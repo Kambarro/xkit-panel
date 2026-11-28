@@ -40,7 +40,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.0.4"
+const Version = "1.1.0"
 
 func main() {
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
@@ -71,6 +71,9 @@ func main() {
 		log.Fatalf("store: %v", err)
 	}
 	defer st.Close()
+	if err := st.SeedRoutingModeDefault(); err != nil {
+		log.Fatalf("routing mode seed: %v", err)
+	}
 
 	// SEC-03: tunnel_uuid каскада — из tunnel.env (install.sh), иначе crypto/rand.
 	// Никаких хардкод-дефолтов: общий предсказуемый UUID = доступ к каскаду.
@@ -95,7 +98,7 @@ func main() {
 	srv.SetMaster(subscription.MasterParams{
 		Address: *domain, Port: 443, SNI: *domain,
 		PublicKey: env("XKIT_REALITY_PUB", ""), ShortID: env("XKIT_REALITY_SID", ""),
-		Fingerprint: "chrome", Flow: "xtls-rprx-vision",
+		Fingerprint: "firefox", Flow: "xtls-rprx-vision",
 	})
 	mux := http.NewServeMux()
 
@@ -495,7 +498,7 @@ func main() {
 			// fallback: legacy REALITY (если inbounds таблица пуста — старая установка)
 			m := subscription.MasterParams{Address: *domain, Port: 443, SNI: *domain,
 				PublicKey: env("XKIT_REALITY_PUB", ""), ShortID: env("XKIT_REALITY_SID", ""),
-				Fingerprint: "chrome", Flow: "xtls-rprx-vision"}
+				Fingerprint: "firefox", Flow: "xtls-rprx-vision"}
 			links = subscription.ClientLinks(uuid, email, name, m)
 		}
 		subURL := fmt.Sprintf("https://%s/%s/%s", *domain, subPrefix, subID)

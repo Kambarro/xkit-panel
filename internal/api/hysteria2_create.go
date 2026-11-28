@@ -51,7 +51,7 @@ func (s *Server) createHysteria2Inbound(w http.ResponseWriter, r *http.Request, 
 	ib := store.Inbound{
 		Tag: tag, Protocol: "hysteria2", Port: port, Listen: "0.0.0.0",
 		Network: "hysteria", Security: "tls",
-		Settings: string(settingsJSON), Stream: string(streamJSON), Enabled: true,
+		Settings: string(settingsJSON), Stream: string(streamJSON), Enabled: true, InSub: true,
 	}
 	// добавить разрешённых клиентов в clients[] ДО создания (auth=uuid, персист)
 	clients, _ := s.store.EnabledClients()

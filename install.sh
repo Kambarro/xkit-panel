@@ -225,16 +225,26 @@ fi
 
 # === camo сайт (маскировка) — sitegen: правдоподобный SaaS/игровой сервер ===
 mkdir -p "$CAMO_DIR" /usr/local/lib/xkit-panel
-# копируем генератор (если есть рядом с install.sh)
+# Генератор нужен и при curl|bash, и при установке из репозитория. Сначала берём
+# из репозитория рядом (тот же источник, что пушнулся); при curl|bash рядом tools/ нет —
+# качаем два .py из raw main и проверяем SHA-256 (пин = текущий контент репозитория).
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-if [[ -f "$SCRIPT_DIR/tools/sitegen.py" ]]; then
-  cp "$SCRIPT_DIR/tools/sitegen.py" /usr/local/lib/xkit-panel/sitegen.py
-  cp "$SCRIPT_DIR/tools/camo_sitegen.py" /usr/local/lib/xkit-panel/camo_sitegen.py
+SITEGEN_DIR="/usr/local/lib/xkit-panel"
+if [[ -f "$SCRIPT_DIR/tools/sitegen.py" && -f "$SCRIPT_DIR/tools/camo_sitegen.py" ]]; then
+  cp "$SCRIPT_DIR/tools/sitegen.py" "$SITEGEN_DIR/sitegen.py"
+  cp "$SCRIPT_DIR/tools/camo_sitegen.py" "$SITEGEN_DIR/camo_sitegen.py"
+else
+  curl -fsSL -o "$SITEGEN_DIR/sitegen.py" "https://raw.githubusercontent.com/$REPO/$BRANCH/tools/sitegen.py"
+  curl -fsSL -o "$SITEGEN_DIR/camo_sitegen.py" "https://raw.githubusercontent.com/$REPO/$BRANCH/tools/camo_sitegen.py"
+  echo "ddd17b7eb9be26a622deb3a5909eb37982431f606beb8b43204ad28506999c1e  $SITEGEN_DIR/sitegen.py" | sha256sum -c - >/dev/null \
+    || { echo "ОШИБКА: SHA-256 sitegen.py не совпал"; exit 1; }
+  echo "190cd8d40257266e3495774e67dc6c99c5192853d938e12b8316fcbd8b7dfc4a  $SITEGEN_DIR/camo_sitegen.py" | sha256sum -c - >/dev/null \
+    || { echo "ОШИБКА: SHA-256 camo_sitegen.py не совпал"; exit 1; }
 fi
 if [[ ! -f "$CAMO_DIR/index.html" ]]; then
   CAMO_SEED="$(head -c 32 /dev/urandom | xxd -p -c 64)"
-  if [[ -f /usr/local/lib/xkit-panel/sitegen.py ]]; then
-    python3 /usr/local/lib/xkit-panel/camo_sitegen.py --seed "$CAMO_SEED" --out "$CAMO_DIR" --domain "$DOMAIN" -q 2>/dev/null || true
+  if [[ -f "$SITEGEN_DIR/camo_sitegen.py" ]]; then
+    python3 "$SITEGEN_DIR/camo_sitegen.py" --seed "$CAMO_SEED" --out "$CAMO_DIR" --domain "$DOMAIN" -q 2>/dev/null || true
   fi
   # fallback если sitegen не сработал
   if [[ ! -f "$CAMO_DIR/index.html" ]]; then

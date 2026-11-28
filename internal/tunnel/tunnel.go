@@ -106,7 +106,7 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "fingerprint": "chrome", "serverName": p.SNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
+			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": p.SNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}
@@ -121,7 +121,7 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 			network = "grpc"
 		}
 		stream := map[string]any{"network": network, "security": "tls",
-			"tlsSettings": map[string]any{"serverName": p.SNI, "fingerprint": "chrome"}}
+			"tlsSettings": map[string]any{"serverName": p.SNI, "fingerprint": "firefox"}}
 		if network == "ws" {
 			stream["wsSettings"] = map[string]any{"path": p.path()}
 		} else {
@@ -137,7 +137,7 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 		ob["protocol"] = "hysteria"
 		ob["settings"] = map[string]any{"version": 2, "address": p.Host, "port": p.Port}
 		stream := map[string]any{"network": "hysteria", "security": "tls",
-			"tlsSettings": map[string]any{"serverName": p.SNI, "alpn": []string{"h3"}, "fingerprint": "chrome"},
+			"tlsSettings": map[string]any{"serverName": p.SNI, "alpn": []string{"h3"}, "fingerprint": "firefox"},
 			"hysteriaSettings": map[string]any{"version": 2, "auth": p.Hy2Pass}}
 		if p.MTU > 0 { stream["hysteriaSettings"].(map[string]any)["udpMTU"] = p.MTU }
 		if p.Hy2Obfs != "" {

@@ -81,7 +81,7 @@ func (s *Server) runDoctorChecks() []DoctorCheck {
 	} else { add("sub", "Подписки", "warn", "Префикс не задан", false, "") }
 
 	// 7. BBR
-	if out, err := exec.Command("sysctl", "-n", "net.ipv4.tcp_congestion_control").Output(); err == nil && strings.TrimSpace(string(out)) == "bbr" {
+	if congestion, err := currentCongestionControl(); err == nil && congestion == "bbr" {
 		add("bbr", "BBR", "ok", "Включён", false, "")
 	} else { add("bbr", "BBR", "warn", "Не включён", true, "Включить") }
 
@@ -181,12 +181,11 @@ func (s *Server) doctorFix(w http.ResponseWriter, r *http.Request) {
 		out, e := exec.Command("systemctl", "restart", svc).CombinedOutput()
 		result, err = string(out), e
 	case "reality":
-		s.store.SetInboundEnabled("vless-reality", true)
-		result = "vless-reality enabled"
+		err = s.fixReality(r)
+		if err != nil { result = err.Error() } else { result = "vless-reality enabled and synced" }
 	case "bbr":
-		os.WriteFile("/etc/sysctl.d/99-xkit.conf", []byte("net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\nnet.ipv4.ip_forward=1\n"), 0644)
-		out, e := exec.Command("sysctl", "--system").CombinedOutput()
-		result, err = string(out), e
+		out, e := applyBBR(true)
+		result, err = out, e
 	case "ufw":
 		s.syncFirewall()
 		result = "UFW synced"

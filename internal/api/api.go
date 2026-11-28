@@ -46,7 +46,7 @@ type Server struct {
 
 func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 	return &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
-		master: subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "chrome", Flow: "xtls-rprx-vision"}}
+		master: subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"}}
 }
 
 func (s *Server) SetController(c *balancer.Controller)  { s.ctrl = c }
@@ -75,6 +75,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/settings", s.setSettings)
 	r.Get("/api/health", s.health)
 	r.Get("/api/system/versions", s.systemVersions)
+	r.Get("/api/system/bbr", s.systemBBR)
+	r.Post("/api/system/bbr", s.systemBBR)
 	r.Get("/api/metrics", s.metricsHistory)
 	r.Get("/api/firewall", s.firewallStatus)
 	r.Post("/api/firewall/sync", s.firewallSync)
@@ -370,9 +372,17 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
+	onlineUsers := map[string]bool{}
+	if s.xray != nil {
+		if users, err := s.xray.OnlineUsers(r.Context()); err == nil {
+			for _, email := range users {
+				onlineUsers[email] = true
+			}
+		}
+	}
 	totals := s.store.AllTrafficTotals("client") // ДО Query: MaxOpenConns=1, вложенный query при открытых rows = дедлок
 	periods := s.store.AllTrafficPeriods("client")
-	rows, err := s.store.DB().Query(`SELECT email,country,enabled,expiry,quota_bytes,used_bytes FROM clients ORDER BY email`)
+	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes FROM clients ORDER BY email`)
 	if err != nil {
 		writeJSON(w, []any{})
 		return
@@ -380,7 +390,9 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	type cv struct {
 		Email           string `json:"email"`
+		Name            string `json:"name"`
 		Country         string `json:"country"`
+		Online          bool   `json:"online"`
 		Enabled         bool   `json:"enabled"`
 		Expiry          int64  `json:"expiry"`
 		Quota           int64  `json:"quota_bytes"`
@@ -395,8 +407,9 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		rows.Scan(&c.Email, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used)
+		rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used)
 		c.Enabled = en == 1
+		c.Online = onlineUsers[c.Email]
 		if t, ok := totals[c.Email]; ok {
 			c.TrafficTotal, c.TrafficUp, c.TrafficDown, c.TrafficLifetime = t.Total(), t.UpBytes, t.DownBytes, true
 		} else {

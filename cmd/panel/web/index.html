@@ -109,7 +109,6 @@ tailwind.config = {
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="clients"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> <span data-i18n="clients" class="nav-label">Клиенты</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="protocols"><svg viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/></svg> <span data-i18n="protocols" class="nav-label">Протоколы</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="nodes"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg> <span data-i18n="nodes" class="nav-label">Ноды</span></a>
-      <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="camo"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg> <span data-i18n="camo" class="nav-label">Камуфляж</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> <span data-i18n="settings" class="nav-label">Настройки</span></a>
     </nav>
     <div class="mt-auto px-2 text-xs muted sidebar-footer">
@@ -294,6 +293,16 @@ tailwind.config = {
         <div class="flex items-center justify-between"><span data-i18n="logout">Выход</span><form method="POST" action="{{.Base}}/logout" class="inline"><button type="submit" class="px-3 py-1.5 rounded-lg cell text-sm text-bad"><svg class="icon"><use href="#ic-power"/></svg></button></form></div>
         <div class="muted text-sm">XKIT Panel {{.Version}} · Xray {{.XrayVersion}} · {{.Domain}}</div>
       </div>
+      <div class="card p-5 mt-4">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки)</h2>
+            <p class="muted text-xs mt-1">Система / сеть · fq, BBR, IPv4 forwarding и буферы rmem/wmem</p>
+          </div>
+          <label class="relative inline-flex items-center cursor-pointer shrink-0"><input id="bbr-enabled" type="checkbox" onchange="setBBR(this.checked)" class="sr-only peer"><div class="w-10 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label>
+        </div>
+        <p id="bbr-msg" class="text-xs muted mt-2"></p>
+      </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-chart"/></svg> MTU <span class="muted text-xs" data-i18n="mtu_hint">туннелей по умолчанию</span></h2></div>
         <p class="muted text-xs mb-2" data-i18n="mtu_desc">Меньше MTU помогает на мобилках/PPPoE/ТСПУ (фрагменты режутся). AWG-padding добавляется сверху. Нода/клиент могут переопределить.</p>
@@ -326,11 +335,19 @@ tailwind.config = {
             <div>
               <div class="text-xs font-semibold mb-1" style="color:var(--acc)" data-i18n="always_proxy">Всегда через ноду</div>
               <div id="always-proxy-cats" class="flex flex-wrap gap-1 mb-1.5"></div>
+              <div class="flex gap-2 mb-1.5">
+                <select id="always-proxy-category" class="flex-1 px-2 py-1.5 rounded-lg cell text-xs"></select>
+                <button type="button" onclick="addAlwaysCategory('proxy')" class="px-3 py-1.5 rounded-lg cell text-xs" style="color:var(--acc)">+ категория</button>
+              </div>
               <textarea id="always-proxy-domains" rows="2" class="w-full px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="example.com&#10;my-service.io"></textarea>
             </div>
             <div>
               <div class="text-xs font-semibold mb-1" style="color:var(--ok)" data-i18n="always_direct">Всегда напрямую</div>
               <div id="always-direct-cats" class="flex flex-wrap gap-1 mb-1.5"></div>
+              <div class="flex gap-2 mb-1.5">
+                <select id="always-direct-category" class="flex-1 px-2 py-1.5 rounded-lg cell text-xs"></select>
+                <button type="button" onclick="addAlwaysCategory('direct')" class="px-3 py-1.5 rounded-lg cell text-xs" style="color:var(--acc)">+ категория</button>
+              </div>
               <textarea id="always-direct-domains" rows="2" class="w-full px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="mybank.ru"></textarea>
             </div>
             <p class="muted text-[10px]" data-i18n="always_priority">При пересечении побеждает «Всегда напрямую». Домены — по одному в строке, матчатся с поддоменами.</p>
@@ -374,7 +391,7 @@ tailwind.config = {
 
 <nav class="md:hidden fixed bottom-0 left-0 right-0 card border-t flex py-2 z-40" style="border-radius:0">
   <button data-screen="dash" class="flex-1 flex flex-col items-center gap-0.5 text-xs min-w-0" style="color:var(--acc)"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg><span data-i18n="dash" class="nav-label">Дашборд</span></button>
-  <button data-screen="bal" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 3v18M3 12h18M5 5l14 14M19 5L5 19"/></svg><span data-i18n="bal" class="nav-label truncate max-w-full">Баланс</span></button>
+  <button data-screen="bal" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 3v18M3 12h18M5 5l14 14M19 5L5 19"/></svg><span data-i18n="bal" class="nav-label truncate max-w-full">Балансировщик</span></button>
   <button data-screen="clients" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span data-i18n="clients" class="nav-label">Клиенты</span></button>
   <button data-screen="protocols" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/></svg><span data-i18n="protocols" class="nav-label truncate max-w-full">Протоколы</span></button>
   <button data-screen="nodes" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg><span data-i18n="nodes" class="nav-label">Ноды</span></button>
@@ -445,6 +462,9 @@ const trafficCell=(o)=>{const en=locale==='en';const fb=(b)=>{const[v,u]=fmtByte
   return `<span title="${tip}">${fb(val)}${mark}</span>`;};
 syncTrafficPeriodSelects();
 const flag=c=>({DE:'🇩🇪',NL:'🇳🇱',US:'🇺🇸',RU:'🇷🇺',GB:'🇬🇧',FR:'🇫🇷'}[c]||'<svg class="icon"><use href="#ic-globe"/></svg>️');
+// Технический email нужен Xray; человеку показываем имя или только local-part.
+const displayEmail=(email,name='')=>name||String(email||'').split('@')[0];
+const clientLabel=c=>displayEmail(c.email,c.name);
 async function loadScreen(id){
   if(id==='dash'){const d=await(await fetch(BASE+'/api/dashboard')).json();
     document.getElementById('st-cpu').textContent=Math.round(d.cpu);
@@ -468,15 +488,15 @@ async function loadScreen(id){
     document.getElementById('st-net-tx').textContent=txV;document.getElementById('st-net-tx-u').textContent=' '+txU;
     document.getElementById('nodes-list').innerHTML=(d.nodes||[]).map(n=>`<div class="flex items-center gap-3 p-3 rounded-lg cell border bd cursor-pointer hover:opacity-80" onclick="openNodeSettings('${n.id}')" title="${locale==='en'?'Open node settings':'Открыть настройки ноды'}"><span class="text-xl">${flag(n.country)}</span><div class="flex-1 min-w-0"><div class="flex items-center gap-2"><span class="font-medium text-sm node-name">${n.name}</span><span class="badge-neon text-[10px] px-1.5 py-0.5 rounded">priority ${n.priority}</span></div><div class="text-xs muted font-mono">${n.host} · ${n.tunnel}</div></div><div class="text-right"><div class="flex items-center gap-1.5 justify-end"><span class="w-2 h-2 rounded-full ${n.health==='alive'?'bg-ok':n.health==='down'?'bg-bad':'bg-warn'}"></span><span class="text-xs ${n.health==='alive'?'text-ok':n.health==='down'?'text-bad':'text-warn'}">${n.health}</span></div><div class="text-xs muted">${n.clients} · ${n.load}%</div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';
     document.getElementById('events-list').innerHTML=(d.events||[]).map(e=>`<div class="flex gap-2"><span class="${e.severity==='error'?'text-bad':e.severity==='warn'?'text-warn':e.severity==='ok'?'text-ok':'text-acc'}">●</span><div><div>${e.message}</div><div class="text-xs muted">${e.time}</div></div></div>`).join('')||'<div class="muted">Событий нет</div>';}
-  if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadRoutingMode();}
+  if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadRoutingMode();loadBBR();}
     if(id==='bal'){loadBalancerSettings();const d=await(await fetch(BASE+'/api/balancer')).json();
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<div class="flex justify-between p-2 rounded cell"><span>${n.name} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${n.clients} · ${n.load}%</span></div>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
-    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${a.email}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></td></tr>`).join('');
+    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></td></tr>`).join('');
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
-    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${a.email}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
+    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){const d=await(await fetch(BASE+'/api/clients')).json();document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
-    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${c.email}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><span class="${c.enabled?'text-ok':'text-bad'} text-xs">● ${c.enabled?(locale==='en'?'active':'активен'):(locale==='en'?'disabled':'отключён')}</span></td><td><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button></div></td></tr>`).join('')}</tbody></table>`;
-    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${c.email}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';loadSquads();}
+    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><div class="${c.online?'text-ok':'muted'} text-xs">● ${c.online?(locale==='en'?'online':'онлайн'):(locale==='en'?'offline':'офлайн')}</div><div class="${c.enabled?'text-ok':'text-bad'} text-xs">${c.enabled?(locale==='en'?'active':'активен'):(locale==='en'?'disabled':'отключён')}</div></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
+    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)} <span class="${c.online?'text-ok':'muted'}">● ${c.online?(locale==='en'?'online':'онлайн'):(locale==='en'?'offline':'офлайн')}</span></span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
     document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr><td class="py-2.5 pr-4">${n.name}</td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4"><span class="${n.health==='alive'?'text-ok':'text-bad'} text-xs">● ${n.health}</span></td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}</td><td><div class="flex gap-1.5 items-center"><button onclick="testTunnel('${n.id}','${n.name}')" class="iconbtn" title="${locale==='en'?'Test tunnel':'Тест туннеля'}"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></button><button onclick="openNodeSettingsModal('${n.id}','${n.name}',${n.priority},${n.price||0},'${n.country}')" class="iconbtn" title="${locale==='en'?'Node settings (name/country/expiry/note)':'Настройки ноды (имя/страна/аренда/заметка)'}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6M4.2 4.2l4.3 4.3m5 5l4.3 4.3M1 12h6m6 0h6M4.2 19.8l4.3-4.3m5-5l4.3-4.3"/></svg></button><button onclick="doFailover('${n.id}')" class="px-2 py-1 rounded-lg text-xs btn-neon" style="color:var(--warn);border:1px solid var(--border)" title="${locale==='en'?'Move clients to another node now':'Перевести клиентов на другую ноду сейчас'}">${locale==='en'?'move clients':'перевести'}</button></div></td></tr>`).join('')}</tbody></table>`;
     window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name">${n.name}</span><span class="${n.health==='alive'?'text-ok':'text-bad'} text-xs">● ${n.health}</span></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}</span><div class="flex gap-1.5 items-center"><button onclick="testTunnel('${n.id}','${n.name}')" class="iconbtn" title="${locale==='en'?'Test tunnel':'Тест туннеля'}"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></button><button onclick="openNodeManage('${n.id}','${n.name}')" class="iconbtn" title="${locale==='en'?'Node management':'Управление нодой'}"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></button><div class="relative"><button onclick="toggleNodeMenu(event,'${n.id}')" class="iconbtn" title="${locale==='en'?'More':'Ещё'}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button><div id="nm-${n.id}" class="hidden absolute right-0 top-9 z-50 card border bd rounded-lg p-1.5 w-52 shadow-xl" style="box-shadow:0 8px 30px rgba(0,0,0,.5)"></div></div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
@@ -641,7 +661,7 @@ async function openSub(email){
   const d=await(await fetch(BASE+'/api/subscription?email='+encodeURIComponent(email))).json();
   if(d.error){toast(d.error,false);return;}
   const links=(d.links||[]).map((l,i)=>`<div class="p-2 rounded cell border bd mb-2"><div class="text-xs font-mono break-all" style="color:var(--text)">${l}</div><div class="flex items-center gap-3 mt-1"><button onclick="navigator.clipboard.writeText('${l.replace(/'/g,"\\'")}');toast('${locale==='en'?'Copied':'Скопировано'}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'copy':'копировать'}</button><img src="${BASE}/api/qr?data=${encodeURIComponent(l)}" width="80" height="80" class="rounded" alt="QR"></div></div>`).join('');
-  modal(`<h2 class="text-lg font-semibold mb-1">${locale==='en'?'Subscription':'Подписка'}: ${email}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1">${locale==='en'?'Subscription':'Подписка'}: ${displayEmail(email)}</h2>
   <p class="muted text-xs mb-3">${locale==='en'?'Master':'Мастер'}: ${d.master} · UUID: <span class="font-mono">${d.uuid}</span></p>
   <div class="mb-3"><label class="block text-sm mb-1">${locale==='en'?'Subscription URL':'URL подписки'}</label><div class="p-2 rounded cell border bd text-xs font-mono break-all">${d.subscription_url}</div>
   <button onclick="showCryptoLink('${email}')" class="text-xs mt-1" style="color:var(--acc)"><svg class="icon"><use href="#ic-key"/></svg> ${locale==='en'?'Encrypted link (Happ)':'Зашифрованная ссылка (Happ)'}</button>
@@ -970,7 +990,7 @@ async function toggleTGProto(kind,on){
 async function openAWGPeers(){
   const en=locale==='en';
   const d=await(await fetch(BASE+'/api/amnezia')).json();
-  const rows=(d.peers||[]).map(p=>`<div class="flex items-center gap-2 p-2 rounded cell text-xs"><span class="font-mono">${p.email}</span><span class="muted">${p.address}</span><button onclick="deleteAWGPeer('${p.email}')" class="ml-auto text-bad" title="${en?'delete peer':'удалить пир'}">✕</button></div>`).join('')||`<div class="muted text-xs">${en?'No peers — created automatically when clients open subscription':'Пиров нет — создаются автоматически при открытии подписки клиентом'}</div>`;
+  const rows=(d.peers||[]).map(p=>`<div class="flex items-center gap-2 p-2 rounded cell text-xs"><span class="font-mono">${displayEmail(p.email)}</span><span class="muted">${p.address}</span><button onclick="deleteAWGPeer('${p.email}')" class="ml-auto text-bad" title="${en?'delete peer':'удалить пир'}">✕</button></div>`).join('')||`<div class="muted text-xs">${en?'No peers — created automatically when clients open subscription':'Пиров нет — создаются автоматически при открытии подписки клиентом'}</div>`;
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> AmneziaWG ${en?'peers':'пиры'}</h2>
   <p class="muted text-xs mb-3">${en?'Config/QR — in each client subscription (/<sub>/amnezia).':'Конфиг/QR — в подписке каждого клиента (/<sub>/amnezia).'}</p>
   <div class="space-y-2 mb-3">${rows}</div>
@@ -1013,7 +1033,7 @@ async function openEditProtocol(tag){
     </div>
     <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой camo-сайт (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой camo'})" class="${inp}" ${sty}></div>
     <div><label class="block text-sm mb-1">SNI ${hint(en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="${inp}" ${sty}></div>
-    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = рандомизация per-connection (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="${inp}" ${sty}>${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'chrome')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
+    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = рандомизация per-connection (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="${inp}" ${sty}>${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
     <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint(en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="${inp}" ${sty}></div>
     <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="regen"> ${en?'Regenerate REALITY keys (clients must re-import)':'Перегенерировать ключи REALITY (клиентам нужен ре-импорт)'}</label>
     <div class="muted text-xs">${d.clients} ${en?'clients preserved':'клиентов сохранено'}${d.reality_pub?' · pub: <span class="font-mono">'+d.reality_pub.slice(0,16)+'…</span>':''}</div>
@@ -1271,7 +1291,7 @@ async function pollNodeSurvey(id,name,cur){
   try{d=await(await fetch(BASE+'/api/nodes/survey?id='+encodeURIComponent(id))).json();}catch(e){surveySchedulePoll(id,name,cur);return;}
   renderSurvey(id,name,cur,d);
   if(d.running){surveySchedulePoll(id,name,cur);}
-  else{surveyStopPoll();if(d.done)loadScreen('nodes');}
+  else{surveyStopPoll();}
 }
 async function startNodeSurvey(id,name,cur){
   const en=locale==='en';
@@ -1725,7 +1745,7 @@ async function loadRoutingMode(){
     const d=await(await fetch(BASE+'/api/routing/mode')).json();
     const en=locale==='en';
     document.querySelectorAll('#routing-mode-btns button').forEach(b=>{
-      const on=b.dataset.mode===(d.mode||'');
+      const on=b.dataset.mode===(d.mode||d.effective);
       b.style.background=on?'var(--acc-dim)':'';b.style.color=on?'#fff':'';
     });
     const msg=document.getElementById('routing-mode-msg');
@@ -1747,6 +1767,7 @@ async function loadRoutingMode(){
     const mg=document.getElementById('af-margin');if(mg)mg.checked=!!d.margin;
     // always-правила
     afCategories=d.categories||[];
+    renderAlwaysCategoryOptions();
     const ar=d.always||{};
     renderAlwaysCats('always-proxy-cats',ar.proxy_categories||[]);
     renderAlwaysCats('always-direct-cats',ar.direct_categories||[]);
@@ -1755,13 +1776,26 @@ async function loadRoutingMode(){
     renderAlwaysConflicts(d.conflicts);
   }catch(e){/* сеть/эксперт выключен — не ломаем страницу */}
 }
+function renderAlwaysCategoryOptions(){
+  const opts=afCategories.map(c=>`<option value="${c.token}">${c.label} · ${c.token}</option>`).join('');
+  ['always-proxy-category','always-direct-category'].forEach(id=>{
+    const el=document.getElementById(id);if(el)el.innerHTML=opts;
+  });
+}
 function renderAlwaysCats(elId,selected){
   const el=document.getElementById(elId);if(!el)return;
-  el.innerHTML=afCategories.map(c=>{
-    const on=selected.includes(c.token);
-    return `<button onclick="toggleAlwaysCat('${elId}','${c.token}')" class="px-2 py-0.5 rounded text-[10px] border bd" style="${on?'background:var(--acc-dim);color:#fff;border-color:transparent':''}" title="${c.token}">${c.label}</button>`;
+  el.innerHTML=selected.map(token=>{
+    const c=afCategories.find(c=>c.token===token);
+    return `<button onclick="toggleAlwaysCat('${elId}','${token}')" class="px-2 py-0.5 rounded text-[10px] border bd" style="background:var(--acc-dim);color:#fff;border-color:transparent" title="${token}">${c?c.label:token} ×</button>`;
   }).join('');
   el.dataset.selected=JSON.stringify(selected);
+}
+function addAlwaysCategory(kind){
+  const select=document.getElementById('always-'+kind+'-category');
+  const elId='always-'+kind+'-cats';
+  const el=document.getElementById(elId);
+  const selected=JSON.parse(el.dataset.selected||'[]');
+  if(select.value&&!selected.includes(select.value))toggleAlwaysCat(elId,select.value);
 }
 function toggleAlwaysCat(elId,token){
   const el=document.getElementById(elId);
@@ -1812,6 +1846,27 @@ async function saveAlwaysRules(){
   msg.textContent=en?'Saved':'Сохранено';msg.className='text-xs text-ok';
   loadRoutingMode();
 }
+async function loadBBR(){
+  const el=document.getElementById('bbr-enabled');const msg=document.getElementById('bbr-msg');
+  try{
+    const r=await fetch(BASE+'/api/system/bbr');const d=await r.json();
+    if(!r.ok)throw new Error(d.error||await r.text());
+    el.checked=!!d.enabled;
+    msg.className='text-xs muted mt-2';
+    msg.textContent=(locale==='en'?'Current: ':'Текущий алгоритм: ')+(d.congestion_control||'?');
+  }catch(e){msg.className='text-xs text-bad mt-2';msg.textContent=String(e);}
+}
+async function setBBR(enabled){
+  const el=document.getElementById('bbr-enabled');el.disabled=true;
+  try{
+    const r=await fetch(BASE+'/api/system/bbr',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||'BBR API error');
+    el.checked=!!d.enabled;
+    toast(enabled?(locale==='en'?'BBR + TCP buffers enabled':'BBR + TCP-буферы включены'):(locale==='en'?'BBR + TCP buffers disabled':'BBR + TCP-буферы выключены'));
+    await loadBBR();
+  }catch(e){toast((locale==='en'?'Error: ':'Ошибка: ')+e.message,false);await loadBBR();}
+  finally{el.disabled=false;}
+}
 async function loadMTUDefault(){
   const d=await(await fetch(BASE+'/api/mtu')).json();
   const el=document.getElementById('mtu-default');if(el)el.value=d.default||1280;
@@ -1829,7 +1884,7 @@ async function moveAssignment(email,country){
   const d=await(await fetch(BASE+'/api/countries')).json();
   const opts=(Array.isArray(d)?d:[]).map(c=>c.country);
   const inp='w-full px-3 py-2 text-sm rounded-lg';const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
-  modal(`<h2 class="text-lg font-semibold mb-3">↔ ${en?'Move client':'Перенести клиента'}: ${email}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-3">↔ ${en?'Move client':'Перенести клиента'}: ${displayEmail(email)}</h2>
   <p class="muted text-xs mb-2">${en?'Current country':'Текущая страна'}: ${country||'any'}</p>
   <select id="mv-country" class="${inp}" ${sty}><option value="any">Any</option>${opts.map(c=>`<option value="${c}" ${c===country?'selected':''}>${c}</option>`).join('')}</select>
   <p id="mv-msg" class="text-xs mt-2"></p>
@@ -1887,7 +1942,7 @@ async function toggleClient(email,enabled){
   else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);loadScreen('clients');}
 }
 async function deleteClient(email){
-  if(!confirm((locale==='en'?'Delete client ':'Удалить клиента ')+email+'?'))return;
+  if(!confirm((locale==='en'?'Delete client ':'Удалить клиента ')+displayEmail(email)+'?'))return;
   const r=await fetch(BASE+'/api/clients/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(r.ok){toast(locale==='en'?'Client deleted':'Клиент удалён');loadScreen('clients');}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -1916,7 +1971,7 @@ async function toggleAWG(enabled){
 async function openAddAWGPeer(){
   const en=locale==='en';
   const cs=await(await fetch(BASE+'/api/clients')).json();
-  const opts=cs.map(c=>`<option value="${c.email}">${c.name||c.email}</option>`).join('');
+  const opts=cs.map(c=>`<option value="${c.email}">${clientLabel(c)}</option>`).join('');
   modal(`<h2 class="text-lg font-semibold mb-1">${en?'AmneziaWG peer':'Пир AmneziaWG'}</h2>
   <p class="muted text-xs mb-4">${en?'Create AWG config for a client. Keys and IP assigned automatically.':'Создать AWG-конфиг для клиента. Ключи и IP назначаются автоматически.'}</p>
   <form onsubmit="saveAWGPeer(event)" class="space-y-3">
@@ -1937,7 +1992,7 @@ async function showAWGPeer(email){
 }
 function showAWGPeerData(d){
   const en=locale==='en';
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> ${d.email}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> ${displayEmail(d.email)}</h2>
   <p class="muted text-xs mb-3">${d.address} · ${en?'import into Amnezia app':'импорт в приложение Amnezia'}</p>
   <a href="${d.vpn_link}" class="block text-center py-2 rounded-lg bg-acc-dim text-white text-sm mb-2"><svg class="icon"><use href="#ic-down"/></svg> ${en?'Open in Amnezia (vpn://)':'Открыть в Amnezia (vpn://)'}</a>
   <div class="muted text-xs mb-1">${en?'Config:':'Конфиг:'}</div>
@@ -1946,7 +2001,7 @@ function showAWGPeerData(d){
   <button onclick="closeModal()" class="w-full mt-2 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);
 }
 async function deleteAWGPeer(email){
-  if(!confirm((locale==='en'?'Delete AWG peer ':'Удалить AWG-пир ')+email+'?'))return;
+  if(!confirm((locale==='en'?'Delete AWG peer ':'Удалить AWG-пир ')+displayEmail(email)+'?'))return;
   const r=await fetch(BASE+'/api/amnezia/peer/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(r.ok){toast(locale==='en'?'Peer deleted':'Пир удалён');loadAWG();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -1965,7 +2020,7 @@ async function openClientSettings(email){
   const devList=(dev.devices||[]).map(d=>`<div class="flex items-center gap-2 p-2 rounded cell text-xs"><span class="font-mono">${d.hwid.slice(0,12)}…</span><span class="muted">${d.platform||''} ${d.model||''}</span><button onclick="unlinkDevice('${email}','${d.hwid}')" class="ml-auto text-bad">${en?'unlink':'отвязать'}</button></div>`).join('')||`<div class="muted text-xs">${en?'No devices yet':'Устройств пока нет'}</div>`;
   const arLabels={none:en?'Off':'Выкл',daily:en?'Daily':'Ежедневно',weekly:en?'Weekly':'Еженедельно',monthly:en?'Monthly':'Ежемесячно',days:en?'Every N days':'Каждые N дней'};
   const arOpts=['none','daily','weekly','monthly','days'].map(m=>`<option value="${m}" ${ar.mode===m?'selected':''}>${arLabels[m]}</option>`).join('');
-  modal(`<h2 class="text-lg font-semibold mb-3"><svg class="icon"><use href="#ic-settings"/></svg> ${email}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-3"><svg class="icon"><use href="#ic-settings"/></svg> ${displayEmail(email)}</h2>
   <div class="space-y-4">
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-down"/></svg> ${en?'Device limit (HWID)':'Лимит устройств (HWID)'} <span class="muted text-xs">${dev.count}/${dev.limit||'∞'}</span></div>
@@ -2199,10 +2254,10 @@ function openNodeSettingsModal(id,name,priority,price,country){
           <option value="ws-tls">WebSocket + TLS</option>
           <option value="hysteria2">Hysteria2 (UDP)</option>
         </select>
-        <button onclick="testNodeTunnel('${id}')" class="px-3 py-2 rounded-lg cell text-xs btn-neon" style="color:var(--acc)" title="${en?'Test current tunnel':'Тест текущего туннеля'}">${en?'Test':'Тест'}</button>
+        <button onclick="openNodeSurvey('${id}','${name}','${n.tunnel||''}')" class="px-3 py-2 rounded-lg cell text-xs btn-neon" style="color:var(--acc)" title="${en?'Survey all cascade transports':'Survey всех транспортов каскада'}">${en?'Test':'Тест'}</button>
         <button onclick="retunnelNode('${id}')" class="px-3 py-2 rounded-lg cell text-xs btn-neon" style="color:var(--warn)" title="${en?'Switch transport (re-provisions node, clients keep working)':'Сменить транспорт (пере-провижн ноды, клиенты сохраняются)'}">${en?'Switch':'Сменить'}</button>
       </div>
-      <p class="text-[10px] muted mt-1">${en?'Test = check if the node is reachable. Switch = change how the master talks to this node (clients keep working).':'Тест = проверить доступна ли нода. Сменить = как мастер общается с нодой (клиенты продолжат работать).'}</p>
+      <p class="text-[10px] muted mt-1">${en?'Test = benchmark all cascade transports. Switch = change how the master talks to this node (clients keep working).':'Тест = замерить все транспорты каскада. Сменить = как мастер общается с нодой (клиенты продолжат работать).'}</p>
       <div id="ns-tunnel-result" class="text-[10px] mt-1"></div>
     </div>
     <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда заканчивается (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="${inp}" ${sty} value="${expVal}"></div>

@@ -20,7 +20,7 @@ type MasterParams struct {
 	SNI         string // example.com
 	PublicKey   string // REALITY publicKey мастера
 	ShortID     string // REALITY shortId
-	Fingerprint string // chrome
+	Fingerprint string // firefox
 	Flow        string // xtls-rprx-vision
 }
 
@@ -207,7 +207,7 @@ func applySecurity(params url.Values, spec InboundSpec, address string) {
 		params.Set("sni", sni)
 		fp := strSetting(spec.Settings, "fingerprint")
 		if fp == "" {
-			fp = "chrome"
+			fp = "firefox"
 		}
 		params.Set("fp", fp)
 		params.Set("pbk", pub)
@@ -221,7 +221,7 @@ func applySecurity(params url.Values, spec InboundSpec, address string) {
 		params.Set("sni", sni)
 		fp := strSetting(spec.Settings, "fingerprint")
 		if fp == "" {
-			fp = "chrome"
+			fp = "firefox"
 		}
 		params.Set("fp", fp)
 	case "ss2022":

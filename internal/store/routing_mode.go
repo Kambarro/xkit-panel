@@ -17,12 +17,15 @@ func (s *Store) RoutingMode() string {
 }
 
 // EffectiveRoutingMode — фактический режим с учётом наличия нод.
-// antifilter без нод бессмысленен (туннеля нет) — деградируем в solo.
+// ru-direct и antifilter без нод деградируют в solo: туннеля нет.
 func (s *Store) EffectiveRoutingMode(hasNodes bool) string {
 	switch m := s.RoutingMode(); m {
 	case "solo":
 		return "solo"
 	case "ru-direct":
+		if !hasNodes {
+			return "solo"
+		}
 		return "ru-direct"
 	case "antifilter":
 		if !hasNodes {
@@ -43,6 +46,20 @@ func (s *Store) SetRoutingMode(mode string) error {
 		return s.SetSetting("routing_mode", mode)
 	}
 	return errInvalidRoutingMode
+}
+
+// SeedRoutingModeDefault задаёт дефолт новой установки ровно один раз.
+// Маркер защищает последующий осознанный выбор пользователя, включая «Авто».
+func (s *Store) SeedRoutingModeDefault() error {
+	if s.GetSetting("routing_mode_seeded", "") == "1" {
+		return nil
+	}
+	if s.RoutingMode() == "" {
+		if err := s.SetRoutingMode("ru-direct"); err != nil {
+			return err
+		}
+	}
+	return s.SetSetting("routing_mode_seeded", "1")
 }
 
 var errInvalidRoutingMode = &invalidModeError{}

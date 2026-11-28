@@ -146,7 +146,7 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 	ib := store.Inbound{
 		Tag: body.Tag, Protocol: body.Protocol, Port: body.Port, Listen: "0.0.0.0",
 		Network: body.Network, Security: body.Security,
-		Settings: string(settingsJSON), Stream: string(streamJSON), Enabled: true,
+		Settings: string(settingsJSON), Stream: string(streamJSON), Enabled: true, InSub: true,
 	}
 	// горячо через gRPC (если Xray доступен)
 	if s.xray != nil {

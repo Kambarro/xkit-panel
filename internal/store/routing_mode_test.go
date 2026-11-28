@@ -32,9 +32,13 @@ func TestRoutingModeSet(t *testing.T) {
 		if got := s.RoutingMode(); got != m {
 			t.Errorf("get %q want %q", got, m)
 		}
-		// явный режим не зависит от нод
-		if eff := s.EffectiveRoutingMode(false); m != "antifilter" && eff != m {
-			t.Errorf("effective %q want %q", eff, m)
+		// Без нод режимы, которым нужен туннель, деградируют в solo.
+		wantEffective := m
+		if m == "antifilter" || m == "ru-direct" {
+			wantEffective = "solo"
+		}
+		if eff := s.EffectiveRoutingMode(false); eff != wantEffective {
+			t.Errorf("effective %q want %q", eff, wantEffective)
 		}
 	}
 	if err := s.SetRoutingMode("bogus"); err == nil {
@@ -46,6 +50,28 @@ func TestRoutingModeSet(t *testing.T) {
 	}
 	if s.RoutingMode() != "" {
 		t.Error("reset to auto failed")
+	}
+}
+
+func TestSeedRoutingModeDefaultOnce(t *testing.T) {
+	s := openTestStore(t)
+	if err := s.SeedRoutingModeDefault(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.RoutingMode(); got != "ru-direct" {
+		t.Fatalf("первый seed: mode=%q want ru-direct", got)
+	}
+	if got := s.GetSetting("routing_mode_seeded", ""); got != "1" {
+		t.Fatalf("seed marker=%q want 1", got)
+	}
+	if err := s.SetRoutingMode(""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedRoutingModeDefault(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.RoutingMode(); got != "" {
+		t.Fatalf("повторный seed перезаписал выбор Авто: %q", got)
 	}
 }
 

@@ -191,9 +191,9 @@ func ClashYAMLRouting(links []string, extraRules []string) string {
 			b.WriteString(fmt.Sprintf("    uuid: %s\n    network: %s\n    udp: false\n", p.UUID, p.Network))
 			if p.Flow != "" { b.WriteString(fmt.Sprintf("    flow: %s\n", p.Flow)) }
 			if p.Security == "reality" {
-				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: chrome\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", p.SNI, p.PubKey, p.ShortID))
+				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: firefox\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", p.SNI, p.PubKey, p.ShortID))
 			} else if p.Security == "tls" {
-				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: chrome\n", p.SNI))
+				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: firefox\n", p.SNI))
 			}
 			switch p.Network {
 			case "ws":
@@ -296,7 +296,7 @@ func SingboxJSON(links []string) string {
 		if p.Security == "tls" || p.Security == "reality" || p.Type == "trojan" || p.Type == "hysteria2" {
 			tls := map[string]any{"enabled": true, "server_name": p.SNI}
 			if p.Type != "hysteria2" {
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": "chrome"}
+				tls["utls"] = map[string]any{"enabled": true, "fingerprint": "firefox"}
 			}
 			if p.Security == "reality" {
 				tls["reality"] = map[string]any{"enabled": true, "public_key": p.PubKey, "short_id": p.ShortID}
@@ -420,10 +420,10 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 		switch p.Security {
 		case "reality":
 			stream["security"] = "reality"
-			stream["realitySettings"] = map[string]any{"serverName": p.SNI, "fingerprint": "chrome", "publicKey": p.PubKey, "shortId": p.ShortID}
+			stream["realitySettings"] = map[string]any{"serverName": p.SNI, "fingerprint": "firefox", "publicKey": p.PubKey, "shortId": p.ShortID}
 		case "tls":
 			stream["security"] = "tls"
-			stream["tlsSettings"] = map[string]any{"serverName": p.SNI, "fingerprint": "chrome"}
+			stream["tlsSettings"] = map[string]any{"serverName": p.SNI, "fingerprint": "firefox"}
 		}
 		if p.Type == "hysteria2" {
 			stream["network"] = "hysteria"
