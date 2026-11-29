@@ -41,6 +41,9 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string) (creat
 			continue
 		}
 		tag := "preset-" + id
+		if id == "reality" {
+			tag = realityAnchorTag
+		}
 		if existing, _ := s.store.GetInbound(tag); existing != nil {
 			continue // уже создан — идемпотентно
 		}

@@ -489,6 +489,7 @@ async function loadScreen(id){
     document.getElementById('nodes-list').innerHTML=(d.nodes||[]).map(n=>`<div class="flex items-center gap-3 p-3 rounded-lg cell border bd cursor-pointer hover:opacity-80" onclick="openNodeSettings('${n.id}')" title="${locale==='en'?'Open node settings':'Открыть настройки ноды'}"><span class="text-xl">${flag(n.country)}</span><div class="flex-1 min-w-0"><div class="flex items-center gap-2"><span class="font-medium text-sm node-name">${n.name}</span><span class="badge-neon text-[10px] px-1.5 py-0.5 rounded">priority ${n.priority}</span></div><div class="text-xs muted font-mono">${n.host} · ${n.tunnel}</div></div><div class="text-right"><div class="flex items-center gap-1.5 justify-end"><span class="w-2 h-2 rounded-full ${n.health==='alive'?'bg-ok':n.health==='down'?'bg-bad':'bg-warn'}"></span><span class="text-xs ${n.health==='alive'?'text-ok':n.health==='down'?'text-bad':'text-warn'}">${n.health}</span></div><div class="text-xs muted">${n.clients} · ${n.load}%</div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';
     document.getElementById('events-list').innerHTML=(d.events||[]).map(e=>`<div class="flex gap-2"><span class="${e.severity==='error'?'text-bad':e.severity==='warn'?'text-warn':e.severity==='ok'?'text-ok':'text-acc'}">●</span><div><div>${e.message}</div><div class="text-xs muted">${e.time}</div></div></div>`).join('')||'<div class="muted">Событий нет</div>';}
   if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadRoutingMode();loadBBR();}
+  if(id==='camo'){loadCamo();}
     if(id==='bal'){loadBalancerSettings();const d=await(await fetch(BASE+'/api/balancer')).json();
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<div class="flex justify-between p-2 rounded cell"><span>${n.name} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${n.clients} · ${n.load}%</span></div>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
     const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></td></tr>`).join('');
@@ -1607,12 +1608,26 @@ async function checkPanelUpdate(){
   }catch(e){}
 }
 async function applyPanelUpdate(){
-  if(!confirm(locale==='en'?'Update panel to latest version? The panel will restart (~3s).':'Обновить панель до последней версии? Панель перезапустится (~3с).'))return;
-  toast(locale==='en'?'Updating…':'Обновление…');
-  const r=await fetch(BASE+'/api/system/panel-update',{method:'POST'});
-  const d=await r.json();
-  if(d.ok){toast(locale==='en'?'Updated to '+d.version+'! Reloading…':'Обновлено до '+d.version+'! Перезагрузка…');setTimeout(()=>location.reload(),4000);}
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(d.error||await r.text()),false);
+  const en=locale==='en';
+  if(!confirm(en?'Update panel to latest version? After download the panel will restart; wait for it to return (up to 90s).':'Обновить панель до последней версии? После скачивания панель перезапустится; дождёмся восстановления (до 90с).'))return;
+  modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><p id="panel-update-progress" class="text-sm muted">${en?'Downloading and verifying the release…':'Скачивание и проверка релиза…'}</p>`);
+  const msg=document.getElementById('panel-update-progress');
+  try{
+    const r=await fetch(BASE+'/api/system/panel-update',{method:'POST'});
+    const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
+    if(!r.ok||!d.ok){msg.textContent=(en?'Error: ':'Ошибка: ')+(d.error||'');msg.style.color='var(--bad)';return;}
+    const target=String(d.version||'').replace(/^v/,'');
+    const deadline=Date.now()+90000;
+    while(Date.now()<deadline){
+      msg.textContent=en?'Update installed. Waiting for the new panel version…':'Обновление установлено. Ждём запуск новой версии панели…';
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      try{
+        const hr=await fetch(BASE+'/api/health',{cache:'no-store'});
+        if(hr.ok){const h=await hr.json();if(h.version===target){location.reload();return;}}
+      }catch(e){}
+    }
+    msg.textContent=en?'Update installed, but the panel is still restarting. Reload this page shortly.':'Обновление установлено, но панель ещё перезапускается. Перезагрузите страницу немного позже.';
+  }catch(e){msg.textContent=(en?'Update request failed: ':'Ошибка запроса обновления: ')+e;msg.style.color='var(--bad)';}
 }
 async function runDoctor(){
   const btn=document.getElementById('doctor-btn');const el=document.getElementById('doctor-results');

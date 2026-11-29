@@ -83,6 +83,15 @@ func (s *Server) RestoreInbounds() {
 				s.store.AddEvent("inbound_restore", "ok", fmt.Sprintf("%s: hidden-stream → plaintext за dispatcher", ib.Tag), "{}")
 			}
 		}
+		// После миграции 038 старый горячий tag мог остаться в Xray: убираем его,
+		// иначе doctor/balancer и restore работают с разными inbound'ами.
+		if ib.Tag == realityAnchorTag && s.xrayInboundExists(ctx, "preset-reality") {
+			if err := s.xray.RemoveInbound(ctx, "preset-reality"); err != nil {
+				s.store.AddEvent("inbound_restore", "warn", fmt.Sprintf("RemoveInbound preset-reality: %v", err), "{}")
+				continue
+			}
+			delete(existing, "preset-reality")
+		}
 		if !existing[ib.Tag] && !s.xrayInboundExists(ctx, ib.Tag) {
 			// создать недостающий inbound горячо.
 			// УРОК (QA BUG-9): двойной рестарт панели — inbound уже жив (первый

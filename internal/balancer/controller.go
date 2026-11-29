@@ -76,13 +76,12 @@ func (c *Controller) Start(ctx context.Context) {
 	c.EnforceInterval = time.Duration(bs.EnforceSec) * time.Second
 	// миграция упрощения: легаси cs/vlessRoute-правила из config.json до первого sync
 	StripLegacyCountryRules()
-	// первичный push всех assignments в Xray (синхронизация при старте)
-	c.syncAllRules(ctx)
-
 	c.wg.Add(3)
 	go c.loop(ctx, c.ProbeInterval, c.probeAllNodes, "health")
 	go c.loop(ctx, c.ReevalInterval, c.reevaluate, "reeval")
 	go c.loop(ctx, c.EnforceInterval, c.enforce, "enforce")
+	// Медленный gRPC не должен задерживать ListenAndServe и окно self-update.
+	go c.syncAllRules(ctx)
 	log.Printf("balancer controller запущен: probe=%s reeval=%s enforce=%s", c.ProbeInterval, c.ReevalInterval, c.EnforceInterval)
 }
 

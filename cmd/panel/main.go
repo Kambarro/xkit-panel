@@ -40,7 +40,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.1.0"
+const Version = "1.1.1"
 
 func main() {
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
@@ -128,7 +128,8 @@ func main() {
 	})
 	// FIREWALL АВТОМАТИКА (директива: домохозяйка не трогает ufw вручную).
 	// Базовая политика deny incoming + ssh/http/https, сверка портов с активными протоколами.
-	srv.InitFirewall()
+	// Внешние ufw-команды не задерживают открытие HTTP после self-update.
+	go srv.InitFirewall()
 	go srv.InitFail2ban()
 	srv.SetContext(context.Background())
 	go srv.InitTGProxy()

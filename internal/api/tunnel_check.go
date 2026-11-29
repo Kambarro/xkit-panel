@@ -67,7 +67,7 @@ func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
 	if !netOK {
 		if c, err := net.DialTimeout("tcp", addr, 4*time.Second); err == nil { c.Close(); netOK = true }
 	}
-	checks = append(checks, check{"tunnel", netOK, ternary(tlsOK, "TLS handshake до ноды OK (туннель жив)", ternary(netOK, "TCP до ноды OK (TLS не прошёл — REALITY fallback?)", "Нода недоступна с мастера: "+addr))})
+	checks = append(checks, check{"tunnel", tlsOK, ternary(tlsOK, "TLS handshake до ноды OK (туннель жив)", ternary(netOK, "TCP до ноды OK (TLS не прошёл — REALITY fallback?)", "Нода недоступна с мастера: "+addr))})
 
 	allOK := true
 	for _, c := range checks { if !c.OK { allOK = false } }
