@@ -10,7 +10,6 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"html/template"
@@ -40,7 +39,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.1.1"
+const Version = "1.1.2"
 
 func main() {
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
@@ -445,74 +444,9 @@ func main() {
 			w.Header().Set("x-hwid-limit", fmt.Sprintf("%d", st.ClientHWIDLimit(email)))
 			w.Header().Set("x-hwid-count", fmt.Sprintf("%d", st.DeviceCount(email)))
 		}
-		// УРОК (владелец): подписка из ВСЕХ включённых протоколов мастера (inbounds таблица).
-		// Одна ссылка на протокол (базовый UUID): страна = clients.country, меняется
-		// через /country API или TG-бот → балансир горячо перестраивает assignment.
-		var specs []subscription.InboundSpec
-		ibRows, _ := st.DB().Query(`SELECT tag,protocol,port,network,security,settings,stream,hidden,public_port FROM inbounds WHERE enabled=1 AND in_sub=1 AND tag NOT IN ('api-in','api','tls-dispatcher')`)
-		if ibRows != nil {
-			for ibRows.Next() {
-				var tag, protocol, network, security, settingsJ, streamJ string
-				var port, hidden, pubPort int
-				ibRows.Scan(&tag,&protocol,&port,&network,&security,&settingsJ,&streamJ,&hidden,&pubPort)
-				sp := subscription.ParseInboundSpec(tag, protocol, port, network, security, settingsJ, streamJ)
-				// маскировка: hidden-протокол клиент видит как домен:443 TLS (dispatcher терминирует)
-				if hidden == 1 && pubPort > 0 {
-					sp.Port = pubPort
-					sp.Security = "tls"
-					var stg map[string]any
-					json.Unmarshal([]byte(streamJ), &stg)
-					if stg == nil { stg = map[string]any{} }
-					sni := *domain
-					var sett map[string]any
-					json.Unmarshal([]byte(settingsJ), &sett)
-					if sett != nil { if sn, _ := sett["subSni"].(string); sn != "" { sni = sn } }
-					stg["tlsSettings"] = map[string]any{"serverName": sni}
-					sp.Stream = stg
-				}
-				specs = append(specs, sp)
-			}
-			ibRows.Close()
-		}
-		// Набор протоколов клиента (вариант B): свой override > группа > все включённые.
-		// Реальный запрет синхронизируется отдельно (syncClientInboundAccess).
-		if eff, _ := st.EffectiveProtocols(email); eff != nil {
-			allowed := map[string]bool{}
-			for _, t := range eff { allowed[t] = true }
-			var filtered []subscription.InboundSpec
-			for _, sp := range specs {
-				if allowed[sp.Tag] { filtered = append(filtered, sp) }
-			}
-			specs = filtered
-		}
-		var links []string
-		if len(specs) > 0 {
-			// hosts (P1 #10): несколько рекламных точек входа (CDN-фронтинг/per-host SNI).
-			var hosts []subscription.HostEntry
-			if mh, _ := st.AllMasterHosts(); len(mh) > 0 {
-				for _, h := range mh {
-					hosts = append(hosts, subscription.HostEntry{Address: h.Address, Port: h.Port, SNI: h.SNI, Label: h.Label})
-				}
-			}
-			links = subscription.LinksFromInboundsHosts(specs, uuid, email, name, hosts, *domain)
-		} else {
-			// fallback: legacy REALITY (если inbounds таблица пуста — старая установка)
-			m := subscription.MasterParams{Address: *domain, Port: 443, SNI: *domain,
-				PublicKey: env("XKIT_REALITY_PUB", ""), ShortID: env("XKIT_REALITY_SID", ""),
-				Fingerprint: "firefox", Flow: "xtls-rprx-vision"}
-			links = subscription.ClientLinks(uuid, email, name, m)
-		}
+		// Публичная подписка и админ-превью используют один генератор ссылок.
+		links := srv.SubscriptionLinks(uuid, email, name, subID)
 		subURL := fmt.Sprintf("https://%s/%s/%s", *domain, subPrefix, subID)
-		// AWG в подписке: пир создаётся автоматически (если сервер включён), vpn:// ссылка
-		// добавляется к остальным протоколам. УРОК: «не вижу амнезии в подписках».
-		srv.EnsureAWGPeerForSub(email)
-		if awgPeer, ok := srv.AWGPeerBySubID(subID); ok {
-			if vl := awgPeer.VPNLink(); vl != "" {
-				links = append(links, vl)
-			}
-		}
-		// Telegram-прокси (MTProto FakeTLS + Web Proxy) — если включены
-		links = append(links, srv.TGProxyLinks()...)
 
 		// УРОК (исследование): реальный Subscription-Userinfo (был захардкожен нулями),
 		// UA-детект формата, браузерная страница с QR вместо голого base64.

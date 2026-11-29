@@ -235,15 +235,14 @@ func (s *Server) liveRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// clientSubscription — ссылки/подписка клиента (базовый UUID + QR data).
+// clientSubscription — админ-превью той же подписки, которую получает клиент.
 func (s *Server) clientSubscription(w http.ResponseWriter, r *http.Request) {
 	email := r.URL.Query().Get("email")
 	cl, err := s.store.GetClient(email)
 	if err != nil || cl == nil {
 		http.Error(w, "client not found", 404); return
 	}
-	// базовая ссылка (один UUID; страна — clients.country, меняется через API/бот)
-	links := subscription.ClientLinks(cl.UUID, cl.Email, cl.Name, s.master)
+	links := s.SubscriptionLinks(cl.UUID, cl.Email, cl.Name, cl.SubID)
 	sub := subscription.Subscription(links)
 	// подписочный URL (base64 отдаётся по /sub/<subId> — later отдельный endpoint)
 	writeJSON(w, map[string]any{

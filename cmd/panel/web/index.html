@@ -1953,8 +1953,8 @@ async function saveClientCountry(e,email){
 }
 async function toggleClient(email,enabled){
   const r=await fetch(BASE+'/api/clients/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,enabled})});
-  if(r.ok){toast(enabled?(locale==='en'?'Client enabled':'Клиент включён'):(locale==='en'?'Client disabled':'Клиент отключён'));loadScreen('clients');}
-  else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);loadScreen('clients');}
+  if(r.ok){toast(enabled?(locale==='en'?'Client enabled':'Клиент включён'):(locale==='en'?'Client disabled':'Клиент отключён'));await loadScreen('clients');}
+  else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);await loadScreen('clients');}
 }
 async function deleteClient(email){
   if(!confirm((locale==='en'?'Delete client ':'Удалить клиента ')+displayEmail(email)+'?'))return;
