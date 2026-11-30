@@ -33,7 +33,17 @@ var protoPresets = map[string]protoPreset{
 func (s *Server) applyProtocolPresets(r *http.Request, selected []string) (created []string, errs []string) {
 	for _, id := range selected {
 		if id == "amnezia" {
-			continue // AWG в процессе панели, включается отдельно
+			cfg, err := s.store.GetAWGServer()
+			if err != nil { errs = append(errs, id+": "+err.Error()); continue }
+			if !cfg.Enabled {
+				req, _ := http.NewRequestWithContext(r.Context(), "POST", "/api/amnezia/enable", stringReader(`{"enabled":true}`))
+				req.Header.Set("Content-Type", "application/json")
+				rec := &captureWriter{header: http.Header{}}
+				s.awgEnable(rec, req)
+				if rec.status >= 400 { errs = append(errs, id+": "+rec.body.String()); continue }
+			}
+			created = append(created, id)
+			continue
 		}
 		p, ok := protoPresets[id]
 		if !ok {

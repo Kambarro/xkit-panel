@@ -21,6 +21,12 @@ const (
 	Hysteria2    Transport = "hysteria2" // UDP, нативный, brutal congestion
 )
 
+// Provision не поднимает TLS camo на 127.0.0.1:8443 — используем живой публичный dest.
+const (
+	nodeRealityDest = "1.1.1.1:443"
+	nodeRealitySNI  = "cloudflare-dns.com"
+)
+
 // Params — параметры туннеля (генерируются при provision ноды).
 type Params struct {
 	Transport  Transport
@@ -53,8 +59,8 @@ func (p Params) NodeInbound() (map[string]any, error) {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "dest": "127.0.0.1:8443", "xver": 0,
-				"serverNames": []string{p.SNI}, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
+			"realitySettings": map[string]any{"show": false, "dest": nodeRealityDest, "xver": 0,
+				"serverNames": []string{nodeRealitySNI}, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}
@@ -106,7 +112,7 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": p.SNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
+			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": nodeRealitySNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}

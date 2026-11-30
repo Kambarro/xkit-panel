@@ -34,9 +34,13 @@ func (s *Server) agentToken(nodeID string) string {
 
 // sshToNode — выполнить команду на ноде по ключу панели.
 func (s *Server) sshToNode(host, remote string) (string, error) {
+	return s.sshToNodeContext(context.Background(), host, remote)
+}
+
+func (s *Server) sshToNodeContext(ctx context.Context, host, remote string) (string, error) {
 	key := nodeSSHKey()
 	args := []string{"-i", key, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@" + host, remote}
-	out, err := exec.Command("ssh", args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "ssh", args...).CombinedOutput()
 	return string(out), err
 }
 

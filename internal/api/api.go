@@ -112,6 +112,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/nodes/versions", s.nodeVersions)
 	r.Post("/api/nodes/update", s.nodeUpdate)
 	r.Get("/api/nodes/check", s.nodeCheck)
+	r.Get("/api/nodes/passport", s.nodePassport)
+	r.Post("/api/nodes/passport", s.nodePassport)
 	r.Post("/api/nodes/awg-cascade", s.awgCascadeHandler)
 	r.Get("/api/nodes/awg-cascade", s.awgCascadeStatus)
 	r.Get("/api/nodes/awg-cascade/test", s.awgCascadeTest)

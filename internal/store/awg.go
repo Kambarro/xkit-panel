@@ -67,7 +67,7 @@ func (s *Store) UpsertAWGPeer(p AWGPeer) error {
 func (s *Store) GetAWGPeer(email string) (*AWGPeer, error) {
 	var p AWGPeer
 	var en int
-	err := s.db.QueryRow(`SELECT email,name,private_key,public_key,preshared_key,address,enabled FROM awg_peers WHERE email=?`, email).
+	err := s.db.QueryRow(`SELECT email,name,private_key,public_key,preshared_key,address,enabled FROM awg_peers WHERE email=? COLLATE NOCASE`, email).
 		Scan(&p.Email, &p.Name, &p.PrivateKey, &p.PublicKey, &p.PresharedKey, &p.Address, &en)
 	if err == sql.ErrNoRows {
 		return nil, nil

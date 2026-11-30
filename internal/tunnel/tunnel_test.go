@@ -100,6 +100,29 @@ func TestHysteria2(t *testing.T) {
 	}
 }
 
+func TestRealityNodeDestUsesPublicFallback(t *testing.T) {
+	for _, tr := range []Transport{TCPReality, XHTTPReality} {
+		p := Params{Transport: tr, Host: "node.example", Port: 443, UUID: "uuid-1",
+			PublicKey: "pub", PrivateKey: "priv", ShortID: "sid", SNI: "node.example"}
+		ib, err := p.NodeInbound()
+		if err != nil { t.Fatal(err) }
+		rs := ib["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)
+		if got := rs["dest"]; got != "1.1.1.1:443" {
+			t.Errorf("%s: dest=%v, хотели публичный TLS fallback", tr, got)
+		}
+		names := rs["serverNames"].([]string)
+		if len(names) != 1 || names[0] != "cloudflare-dns.com" {
+			t.Errorf("%s: serverNames=%v, не совпадает с fallback", tr, names)
+		}
+		ob, err := p.MasterOutbound("node-1")
+		if err != nil { t.Fatal(err) }
+		ors := ob["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)
+		if got := ors["serverName"]; got != names[0] {
+			t.Errorf("%s: master serverName=%v, node=%v", tr, got, names[0])
+		}
+	}
+}
+
 func TestUnknownTransport(t *testing.T) {
 	p := Params{Transport: "bogus"}
 	if _, err := p.NodeInbound(); err == nil {

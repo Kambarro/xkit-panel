@@ -336,7 +336,9 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 	presetMap := map[string][3]string{"reality":{"vless","tcp","reality"},"xhttp":{"vless","xhttp","reality"},"ws-tls":{"vless","ws","tls"},"hysteria2":{"hysteria2","udp","tls"},"trojan-tls":{"trojan","tcp","tls"},"vmess-ws":{"vmess","ws","tls"},"ss2022":{"shadowsocks","tcp","none"}}
+	awgCfg, awgErr := s.store.GetAWGServer()
 	for i := range protos {
+		if protos[i].ID == "amnezia" { protos[i].Installed = awgErr == nil && awgCfg.Enabled; continue }
 		if ib, _ := s.store.GetInbound("preset-"+protos[i].ID); ib != nil { protos[i].Installed = true; continue }
 		if pm, ok := presetMap[protos[i].ID]; ok {
 			for _, h := range have { if h.Protocol==pm[0]&&h.Network==pm[1]&&h.Security==pm[2] { protos[i].Installed = true; break } }

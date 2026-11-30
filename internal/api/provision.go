@@ -248,16 +248,15 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 	}
 	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: tunnelUUID,
 		PublicKey: pub, PrivateKey: priv, ShortID: sid, SNI: host, MTU: s.store.NodeMTU(nodeID)}
-	// УРОК (QA BUG#21): REALITY serverName ДОЛЖЕН совпадать с доменом camo-cert ноды
-	// (nginx dest 127.0.0.1:8443). Если host=IP, клиент получит x509 "no IP SANs".
-	// Читаем домен из nginx cert на ноде; если host уже домен — оставляем.
-	if net.ParseIP(host) != nil {
+	// REALITY dest/SNI задаёт пакет tunnel (публичный fallback). Для TLS-транспортов
+	// serverName должен совпадать с camo-cert: при host=IP читаем домен из nginx cert.
+	if net.ParseIP(host) != nil && tr != tunnel.TCPReality && tr != tunnel.XHTTPReality {
 		// grep -R (следует по symlink sites-enabled), читаем домен из letsencrypt cert пути
 		certDomain, _ := sshCmd(`grep -Rh 'ssl_certificate ' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | grep letsencrypt | head -1 | sed 's|.*/live/||;s|/.*||'`)
 		certDomain = strings.TrimSpace(certDomain)
 		if certDomain != "" {
 			tp.SNI = certDomain
-			logEvent("info", "REALITY SNI = "+certDomain+" (домен camo-cert, host=IP)")
+			logEvent("info", "TLS SNI = "+certDomain+" (домен camo-cert, host=IP)")
 		}
 	}
 	// hysteria2: пароль + obfs (генерим)
@@ -493,8 +492,21 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// 2) удалить ноду из SQLite. УРОК (QA): проверяем ошибку — database locked/busy
-	// при MaxOpenConns(1) молча съедал DELETE (нода "воскресала").
+	// 2) сначала остановить каскад и очистить node-owned строки: на боевых БД
+	// node_samples/awg_cascades имеют FK на nodes, DELETE nodes иначе падает.
+	s.stopAWGCascade(nodeID)
+	s.store.DeleteAWGCascade(nodeID)
+	s.store.DeleteTrafficTotal("node", nodeID)
+	for _, cleanup := range []struct{ query, arg string }{
+		{`DELETE FROM node_samples WHERE node_id=?`, nodeID},
+		{`DELETE FROM node_notifications WHERE node_key=?`, "node:" + nodeID},
+	} {
+		if _, err := s.store.DB().Exec(cleanup.query, cleanup.arg); err != nil {
+			http.Error(w, "cleanup node: "+err.Error(), 500)
+			return
+		}
+	}
+	// УРОК (QA): проверяем ошибку DELETE, иначе нода "воскресала".
 	if res, err := s.store.DB().Exec(`DELETE FROM nodes WHERE id=?`, nodeID); err != nil {
 		s.store.AddEvent("node_delete", "error", fmt.Sprintf("DELETE nodes %s: %v", nodeID, err), "{}")
 		http.Error(w, "delete node: "+err.Error(), 500)
@@ -502,11 +514,6 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	} else if n, _ := res.RowsAffected(); n == 0 {
 		s.store.AddEvent("node_delete", "warn", fmt.Sprintf("DELETE nodes %s: 0 rows (уже удалена?)", nodeID), "{}")
 	}
-	s.store.DeleteTrafficTotal("node", nodeID) // lifetime-трафик удалённой ноды
-	// УРОК (QA): удалить AWG-каскад ноды (иначе осиротевший каскад поднимется при рестарте
-	// к несуществующей ноде) + остановить активный каскад.
-	s.store.DeleteAWGCascade(nodeID)
-	s.stopAWGCascade(nodeID)
 	// 3) убрать outbound из config мастера + рестарт + reconnect + пересборка правил
 	s.removeMasterOutbound(nodeID)
 	// 4) пересобрать коды стран и правила (соло-минимум если нод не осталось)

@@ -1154,12 +1154,49 @@ async function openNodeManage(id,name){
   <div class="flex flex-wrap gap-2 mb-4 mt-3">
     <button onclick="nodeCheck('${id}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'Health check':'Проверка'}</button>
     <button onclick="nodeVersions('${id}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-package"/></svg> ${en?'Versions':'Версии'}</button>
+    <button data-expert style="display:none" onclick="openNodePassport('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'VPS passport':'Паспорт VPS'}</button>
     <button onclick="toggleNode('${id}',${!enabled})" class="px-3 py-2 rounded-lg cell text-xs ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
     <button onclick="nodeReboot('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs text-bad"><svg class="icon"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
     <button onclick="deleteNodeUI('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs text-bad"><svg class="icon"><use href="#ic-power"/></svg> ${en?'Delete node':'Удалить ноду'}</button>
   </div>
   <div id="nm-body" class="text-sm"></div>
   <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
+  applyExpert();
+}
+let passportPollTimer=null;
+function openNodePassport(id,name){
+  const en=locale==='en';
+  modal(`<h2 class="text-lg font-semibold mb-3">${en?'VPS passport':'Паспорт VPS'}: ${name}</h2>
+  <div class="space-y-2">
+    <button onclick="showPassport('${id}','bench','${name}')" class="w-full px-3 py-2 rounded-lg cell text-sm">Benchmark</button>
+    <button onclick="showPassport('${id}','ipregion','${name}')" class="w-full px-3 py-2 rounded-lg cell text-sm">IP-region</button>
+  </div>
+  <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
+}
+function passportWarning(kind){
+  const en=locale==='en';
+  if(kind==='bench')return en?'Benchmark downloads about 6 GB, writes large files and heavily loads the server for 30+ minutes. Continue?':'Benchmark скачает около ~6 ГБ, запишет большие файлы и будет сильно грузить сервер 30+ минут. Продолжить?';
+  return en?'IP-region queries third-party APIs and exposes this server IP and datacenter to them. Continue?':'IP-region обратится на сторонние API и раскроет им IP и датацентр этого сервера. Продолжить?';
+}
+async function showPassport(id,kind,name){
+  const en=locale==='en';
+  const d=await(await fetch(BASE+'/api/nodes/passport?id='+encodeURIComponent(id)+'&kind='+kind)).json();
+  modal(`<h2 class="text-lg font-semibold mb-1">${kind==='bench'?'Benchmark':'IP-region'}: ${name}</h2>
+  <div id="passport-status" class="muted text-xs mb-2"></div>
+  <pre id="passport-output" class="text-xs cell p-3 rounded-lg overflow-auto" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh"></pre>
+  <div class="flex gap-2 mt-3"><button onclick="runPassport('${id}','${kind}','${name}')" class="px-3 py-2 rounded-lg cell text-xs">${d.saved?(en?'Run again':'Запустить снова'):(en?'Run':'Запустить')}</button>
+  <button onclick="openNodePassport('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs">${en?'Back':'Назад'}</button></div>`);
+  document.getElementById('passport-output').textContent=d.output||(d.error||(d.status==='running'?(en?'Running…':'Выполняется…'):(en?'No saved report yet':'Сохранённого отчёта пока нет')));
+  const status=d.status==='running'?(en?'Running on the node…':'Выполняется на ноде…'):(d.error||'');
+  document.getElementById('passport-status').textContent=status;
+  clearTimeout(passportPollTimer);
+  if(d.status==='running')passportPollTimer=setTimeout(()=>{if(document.getElementById('passport-output'))showPassport(id,kind,name);},5000);
+}
+async function runPassport(id,kind,name){
+  if(!confirm(passportWarning(kind)))return;
+  const r=await fetch(BASE+'/api/nodes/passport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,kind})});
+  if(!r.ok){toast(await r.text(),false);return;}
+  showPassport(id,kind,name);
 }
 async function toggleNode(id,enabled){
   const en=locale==='en';
