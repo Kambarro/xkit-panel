@@ -209,7 +209,7 @@ func verifyReleaseFile(tag, assetName, filePath string) error {
 }
 
 const panelRestartDelay = 500 * time.Millisecond
-const panelUpdateDownloadTimeout = 300 * time.Second
+const panelUpdateDownloadTimeout = 1800 * time.Second
 
 type panelUpdateState struct {
 	Status  string
@@ -225,7 +225,9 @@ func panelReleaseDownloadTag(tag string) string { return "v" + strings.TrimPrefi
 var panelUpdateDownload = func(downloadTag, assetName, tmp string) error {
 	dlURL := fmt.Sprintf("https://github.com/kambarro/xkit-panel/releases/download/%s/%s", downloadTag, assetName)
 	timeout := fmt.Sprintf("%.0f", panelUpdateDownloadTimeout.Seconds())
-	if out, err := exec.Command("curl", "-fsSL", "--max-time", timeout, "-o", tmp, dlURL).CombinedOutput(); err != nil {
+	// -C - (resume) + --retry: РФ→GitHub медленный (~88 КБ/с, 62 МБ > 5 мин) —
+	// докачка с повторами, суммарный прогресс сохраняется между попытками.
+	if out, err := exec.Command("curl", "-fsSL", "-C", "-", "--retry", "5", "--retry-all-errors", "--retry-delay", "2", "--max-time", timeout, "-o", tmp, dlURL).CombinedOutput(); err != nil {
 		return fmt.Errorf("download: %v: %s", err, out)
 	}
 	// SEC-05: подпись и SHA-256 проверяются ДО перехода в ready.
