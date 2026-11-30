@@ -7,7 +7,7 @@ func TestDetectFormat(t *testing.T){
   {"Hiddify/4.0","","","raw",false},  // hiddify→raw не clash!
   {"ClashMeta/1.0","","","clash",false},
   {"sing-box/1.9","","","singbox",false},
-  {"incy/1.0","","","raw",false}, // incy→raw: xray-json parser не поддерживает multi-outbound (урок userinfo.go)
+  {"incy/1.0","","","raw",false}, // incy→raw: full-config показывает 1 профиль, raw = все ссылки (live-урок 30.11.2026)
   {"Mozilla/5.0","text/html","clash","clash",false}, // ?format приоритетнее
   {"Mozilla/5.0","text/html","page","raw",true},
   {"SomeApp/1.0","*/*","","raw",false},

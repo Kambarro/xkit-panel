@@ -55,7 +55,7 @@ func DetectFormat(userAgent, accept, queryFormat string) (format string, wantsPa
 	case strings.Contains(ua, "hiddify"):
 		return "raw", false // Hiddify 4.x ломается на Clash-YAML
 	case strings.Contains(ua, "incy"):
-		return "raw", false // incy xray-json parser не поддерживает multi-outbound; raw base64 = все ссылки
+		return "raw", false // УРОК (live 30.11.2026): incy full-config показывает ТОЛЬКО 1 профиль (multi-outbound прячет остальные). raw base64 = все ссылки. Routing в подписку для INCY иначе не доставить — решено совместно с владельцем.
 	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"),
 		strings.Contains(ua, "sfa"), strings.Contains(ua, "sfi"), strings.Contains(ua, "sfm"), strings.Contains(ua, "sft"):
 		return "singbox", false

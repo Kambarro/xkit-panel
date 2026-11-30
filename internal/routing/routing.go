@@ -16,8 +16,10 @@ import (
 // DefaultRules — наш базовый роутинг (RU мимо VPN, банки РФ direct, block рекламы/шпионов).
 // Основа для всех клиентов. Владелец может расширять серверными правилами (не здесь).
 var DefaultDirectSites = []string{
-	"geosite:private", "geosite:category-ru", "geosite:microsoft", "geosite:apple",
-	"geosite:steam", "geosite:epicgames", "geosite:riot",
+	// RU + приватное — напрямую; всё остальное (в т.ч. западные сервисы) через VPN.
+	// УРОК (владелец, 30.11.2026): западные geosite (microsoft/apple/steam/epic/riot)
+	// в direct давали кривое поведение — убраны.
+	"geosite:private", "geosite:category-ru",
 }
 var DefaultProxySites = []string{
 	"geosite:google-play", "geosite:github", "geosite:youtube", "geosite:telegram",
@@ -127,6 +129,35 @@ func HappDeeplink(name string, direct, proxy, block, dip, pip, bip []string) str
 	b, _ := json.Marshal(cfg)
 	enc := base64.RawURLEncoding.EncodeToString(b)
 	return "happ://routing/onadd/" + enc
+}
+
+// IncyRoutingJSON — профиль маршрутизации INCY (3x-ui формат): ТОЛЬКО core-поля,
+// без Happ-специфичных (UseChunkFiles/RemoteDns/DomesticDns/… — INCY их не понимает,
+// могли давать read-timeout). Сверено с docs.sanaei.dev routing-profiles → Incy.
+func IncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
+	nz := func(s []string) []string { if s == nil { return []string{} }; return s }
+	return map[string]any{
+		"Name":          name,
+		"GlobalProxy":   "true",
+		"RouteOrder":    "block-proxy-direct",
+		"DirectSites":   nz(direct),
+		"DirectIp":      nz(dip),
+		"ProxySites":    nz(proxy),
+		"ProxyIp":       nz(pip),
+		"BlockSites":    nz(block),
+		"BlockIp":       nz(bip),
+		"DomainStrategy": "IPIfNonMatch",
+	}
+}
+
+// IncyDeeplink — incy://routing/onadd/<base64url(IncyRoutingJSON)>.
+func IncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
+	// GlobalProxy="true" → ProxySites/ProxyIp излишни (всё не-direct и так через прокси).
+	// НЕПУСТОЙ ProxySites INCY трактует как split-режим (только эти домены через прокси,
+	// остальное напрямую) — потому для GlobalProxy=true отдаём ПУСТОЙ ProxySites.
+	cfg := IncyRoutingJSON(name, direct, nil, block, dip, nil, bip)
+	b, _ := json.Marshal(cfg)
+	return "incy://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }
 
 // XrayRules — правила для Xray-JSON подписки (routing.rules). direct/proxy/block.

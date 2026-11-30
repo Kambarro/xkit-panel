@@ -41,9 +41,22 @@ func TestHappDeeplink(t *testing.T){
  if !foundStun{t.Error("Happ BlockSites: stun domains missing (WebRTC leak)")}
 }
 func TestClashRules(t *testing.T){
- d,p,b,dip,_,_:=MergedRules("default",CustomRules{})
- rules:=ClashRules(d,p,b,dip,nil,nil)
- hasGeo:=false
- for _,r:=range rules{if strings.HasPrefix(r,"GEOSITE,category-ru,DIRECT"){hasGeo=true}}
- if !hasGeo{t.Error("clash geosite rule")}
+	d,p,b,dip,_,_:=MergedRules("default",CustomRules{})
+	rules:=ClashRules(d,p,b,dip,nil,nil)
+	hasGeo:=false
+	for _,r:=range rules{if strings.HasPrefix(r,"GEOSITE,category-ru,DIRECT"){hasGeo=true}}
+	if !hasGeo{t.Error("clash geosite rule")}
+}
+func TestIncyDeeplink(t *testing.T){
+	d,p,b,dip,pip,bip:=MergedRules("default",CustomRules{})
+	link:=IncyDeeplink("XKIT",d,p,b,dip,pip,bip)
+	if !strings.HasPrefix(link,"incy://routing/onadd/"){t.Fatal("incy prefix")}
+	payload:=strings.TrimPrefix(link,"incy://routing/onadd/")
+	raw,err:=base64.RawURLEncoding.DecodeString(payload)
+	if err!=nil{t.Fatal("base64url:",err)}
+	var cfg map[string]any
+	if err:=json.Unmarshal(raw,&cfg);err!=nil{t.Fatal("json:",err)}
+	if cfg["RouteOrder"]!="block-proxy-direct"{t.Error("RouteOrder")}
+	if cfg["GlobalProxy"]!="true"{t.Error("GlobalProxy")}
+	if _,ok:=cfg["DirectSites"];!ok{t.Error("DirectSites missing")}
 }

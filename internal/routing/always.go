@@ -247,3 +247,12 @@ func AntifilterHappDeeplink(name string, direct, proxy, block, dip, pip, bip []s
 	b, _ := json.Marshal(cfg)
 	return "happ://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }
+
+// AntifilterIncyDeeplink — то же, для INCY (antifilter-инверсия, slim JSON).
+func AntifilterIncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
+	cfg := IncyRoutingJSON(name, direct, proxy, block, dip, pip, bip)
+	cfg["GlobalProxy"] = "false"
+	cfg["RouteOrder"] = "block-direct-proxy"
+	b, _ := json.Marshal(cfg)
+	return "incy://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
+}

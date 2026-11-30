@@ -19,7 +19,10 @@ type DefaultRouting struct {
 // BuiltinDefaultRouting — наш базовый набор (по образцу roscomvpn-routing, курируемый под РФ).
 func BuiltinDefaultRouting() DefaultRouting {
  return DefaultRouting{
-  DirectSites: []string{"geosite:private", "geosite:category-ru", "geosite:microsoft", "geosite:apple", "geosite:steam", "geosite:epicgames", "geosite:riot"},
+  // Западные geosite (microsoft/apple/steam/epic/riot) из DirectSites убраны
+  // (владелец, 30.11.2026): давали кривое поведение client-side роутинга.
+  // Держать синхронно с routing.DefaultDirectSites.
+  DirectSites: []string{"geosite:private", "geosite:category-ru"},
   ProxySites:  []string{"geosite:google-play", "geosite:github", "geosite:youtube", "geosite:telegram"},
   BlockSites:  []string{"geosite:category-ads", "geosite:win-spy",
    // STUN WebRTC (аудит #5) — синхронно с routing.DefaultBlockSites

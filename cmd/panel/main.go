@@ -39,7 +39,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.1.5"
+const Version = "1.1.6"
 
 func main() {
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
@@ -546,9 +546,23 @@ func main() {
 				fmt.Fprint(w, subscription.XrayJSONRouting(links, xrayExtra))
 			}
 		default:
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			fmt.Fprint(w, subscription.Subscription(links))
-		}
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				body := links
+				// INCY: маршрутизация едет строкой incy://routing/onadd/<base64> ВНУТРИ тела
+				// подписки (3x-ui так и делает для UA 'incy'; full-xray-config показывал 1 профиль).
+				if strings.Contains(strings.ToLower(r.UserAgent()), "incy") {
+					var incyLine string
+					if afRules != nil {
+						incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, nil, afRules.DirectIP, afRules.ProxyIP, nil)
+					} else {
+						cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
+						d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
+						incyLine = routing.IncyDeeplink("XKIT "+name, d, p, b, dip, pip, bip)
+					}
+					body = append(append([]string{}, links...), incyLine)
+				}
+				fmt.Fprint(w, subscription.Subscription(body))
+			}
 	})
 
 	httpSrv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
