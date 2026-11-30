@@ -1646,16 +1646,63 @@ async function checkPanelUpdate(){
 }
 async function applyPanelUpdate(){
   const en=locale==='en';
-  if(!confirm(en?'Update panel to latest version? After download the panel will restart; wait for it to return (up to 90s).':'Обновить панель до последней версии? После скачивания панель перезапустится; дождёмся восстановления (до 90с).'))return;
+  if(!confirm(en?'Download and verify the panel update? Installation and restart will be a separate step.':'Скачать и проверить обновление панели? Установка и перезапуск будут отдельным шагом.'))return;
   modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><p id="panel-update-progress" class="text-sm muted">${en?'Downloading and verifying the release…':'Скачивание и проверка релиза…'}</p>`);
-  const msg=document.getElementById('panel-update-progress');
   try{
     const r=await fetch(BASE+'/api/system/panel-update',{method:'POST'});
     const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
-    if(!r.ok||!d.ok){msg.textContent=(en?'Error: ':'Ошибка: ')+(d.error||'');msg.style.color='var(--bad)';return;}
-    const target=String(d.version||'').replace(/^v/,'');
+    if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
+    while(true){
+      const msg=document.getElementById('panel-update-progress');
+      const sr=await fetch(BASE+'/api/system/panel-update/status',{cache:'no-store'});
+      const st=await sr.json().catch(()=>({error:'HTTP '+sr.status}));
+      if(!sr.ok){panelUpdateShowError(st.error||'HTTP '+sr.status,en);return;}
+      if(st.status==='ready'){
+        const version=String(st.version||'').replace(/^v/,'');
+        msg.style.color='var(--ok)';
+        msg.textContent=(en?'Update v'+version+' downloaded and verified ✓':'Обновление v'+version+' скачано и проверено ✓');
+        const btn=document.createElement('button');
+        btn.id='panel-update-install';
+        btn.className='w-full mt-4 py-2 rounded-lg cell border bd text-sm btn-neon';
+        btn.style.color='var(--acc)';
+        btn.textContent=en?'Install and restart':'Установить и перезапустить';
+        btn.onclick=()=>installPanelUpdate(version,en);
+        msg.after(btn);
+        return;
+      }
+      if(st.status==='error'){panelUpdateShowError(st.error||'Download failed',en);return;}
+      msg.textContent=en?'Downloading and verifying the release…':'Скачивание и проверка релиза…';
+      await new Promise(resolve=>setTimeout(resolve,2000));
+    }
+  }catch(e){panelUpdateShowError(e.message||String(e),en);}
+}
+
+function panelUpdateShowError(error,en){
+  const msg=document.getElementById('panel-update-progress');
+  if(!msg)return;
+  msg.style.color='var(--bad)';
+  msg.textContent=(en?'Error: ':'Ошибка: ')+error;
+  document.getElementById('panel-update-install')?.remove();
+  const retry=document.createElement('button');
+  retry.className='w-full mt-4 py-2 rounded-lg cell border bd text-sm btn-neon';
+  retry.style.color='var(--acc)';
+  retry.textContent=en?'Retry':'Повторить';
+  retry.onclick=()=>applyPanelUpdate();
+  msg.after(retry);
+}
+
+async function installPanelUpdate(version,en){
+  const msg=document.getElementById('panel-update-progress');
+  const btn=document.getElementById('panel-update-install');
+  if(btn)btn.disabled=true;
+  try{
+    const r=await fetch(BASE+'/api/system/panel-update/install',{method:'POST'});
+    const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
+    if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
+    const target=String(d.version||version||'').replace(/^v/,'');
     const deadline=Date.now()+90000;
     while(Date.now()<deadline){
+      msg.style.color='var(--ok)';
       msg.textContent=en?'Update installed. Waiting for the new panel version…':'Обновление установлено. Ждём запуск новой версии панели…';
       await new Promise(resolve=>setTimeout(resolve,1000));
       try{
@@ -1664,7 +1711,7 @@ async function applyPanelUpdate(){
       }catch(e){}
     }
     msg.textContent=en?'Update installed, but the panel is still restarting. Reload this page shortly.':'Обновление установлено, но панель ещё перезапускается. Перезагрузите страницу немного позже.';
-  }catch(e){msg.textContent=(en?'Update request failed: ':'Ошибка запроса обновления: ')+e;msg.style.color='var(--bad)';}
+  }catch(e){panelUpdateShowError(e.message||String(e),en);}
 }
 async function runDoctor(){
   const btn=document.getElementById('doctor-btn');const el=document.getElementById('doctor-results');

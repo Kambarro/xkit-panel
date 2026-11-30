@@ -209,11 +209,60 @@ func verifyReleaseFile(tag, assetName, filePath string) error {
 }
 
 const panelRestartDelay = 500 * time.Millisecond
+const panelUpdateDownloadTimeout = 300 * time.Second
+
+type panelUpdateState struct {
+	Status  string
+	Version string
+	Err     string
+	BinPath string
+}
 
 // githubReleasesFull отдаёт версии без v для UI; GitHub download URL требует исходный v-тег.
 func panelReleaseDownloadTag(tag string) string { return "v" + strings.TrimPrefix(tag, "v") }
 
-// POST /api/system/panel-update — скачать, ПРОВЕРИТЬ ПОДПИСЬ и установить обновление панели.
+// Переменная объединяет download+verify, чтобы тест стадий не ходил в сеть.
+var panelUpdateDownload = func(downloadTag, assetName, tmp string) error {
+	dlURL := fmt.Sprintf("https://github.com/kambarro/xkit-panel/releases/download/%s/%s", downloadTag, assetName)
+	timeout := fmt.Sprintf("%.0f", panelUpdateDownloadTimeout.Seconds())
+	if out, err := exec.Command("curl", "-fsSL", "--max-time", timeout, "-o", tmp, dlURL).CombinedOutput(); err != nil {
+		return fmt.Errorf("download: %v: %s", err, out)
+	}
+	// SEC-05: подпись и SHA-256 проверяются ДО перехода в ready.
+	if err := verifyReleaseFile(downloadTag, assetName, tmp); err != nil {
+		return fmt.Errorf("проверка релиза: %w", err)
+	}
+	return nil
+}
+
+var panelUpdateInstall = func(binPath string) error {
+	if out, err := exec.Command("install", "-m755", binPath, "/usr/local/bin/xkit-panel").CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, out)
+	}
+	return nil
+}
+
+var panelUpdateRestart = func() {
+	exec.Command("systemctl", "restart", "xkit-panel").Run()
+}
+
+func (s *Server) panelUpdateSnapshot() panelUpdateState {
+	s.panelUpdateMu.Lock()
+	state := s.panelUpdate
+	s.panelUpdateMu.Unlock()
+	if state.Status == "" {
+		state.Status = "idle"
+	}
+	return state
+}
+
+// GET /api/system/panel-update/status — состояние фоновой загрузки/установки.
+func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	state := s.panelUpdateSnapshot()
+	writeJSON(w, map[string]any{"status": state.Status, "version": state.Version, "error": state.Err})
+}
+
+// POST /api/system/panel-update — запустить фоновые download+verify.
 func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 	rels := githubReleasesFull("kambarro/xkit-panel", 1)
 	if len(rels) == 0 {
@@ -225,40 +274,89 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "некорректный тег релиза", 500)
 		return
 	}
-	// архитектура
 	arch := "linux-64"
 	if out, _ := exec.Command("uname", "-m").Output(); strings.Contains(string(out), "aarch64") {
 		arch = "linux-arm64-v8a"
 	}
 	assetName := "xkit-panel-" + arch
-	downloadTag := panelReleaseDownloadTag(tag)
-	dlURL := fmt.Sprintf("https://github.com/kambarro/xkit-panel/releases/download/%s/%s", downloadTag, assetName)
-	// скачиваем во временный каталог
+
+	s.panelUpdateMu.Lock()
+	state := s.panelUpdate
+	if state.Status == "downloading" || state.Status == "ready" || state.Status == "installing" {
+		s.panelUpdateMu.Unlock()
+		writeJSON(w, map[string]any{"ok": true, "status": state.Status, "version": state.Version})
+		return
+	}
+	if state.BinPath != "" {
+		os.Remove(state.BinPath)
+		os.Remove(filepath.Dir(state.BinPath))
+	}
+	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag}
+	s.panelUpdateMu.Unlock()
+
+	go s.panelUpdateFetch(tag, assetName)
+	writeJSON(w, map[string]any{"ok": true, "status": "downloading", "version": tag})
+}
+
+func (s *Server) panelUpdateFetch(tag, assetName string) {
 	tmpDir, err := os.MkdirTemp("", "xkit-panel-update-")
+	tmp := ""
+	if err == nil {
+		tmp = filepath.Join(tmpDir, assetName)
+		err = panelUpdateDownload(panelReleaseDownloadTag(tag), assetName, tmp)
+	}
 	if err != nil {
-		http.Error(w, "tmp: "+err.Error(), 500)
+		if tmpDir != "" {
+			os.RemoveAll(tmpDir)
+		}
+		s.panelUpdateMu.Lock()
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = err.Error()
+		s.panelUpdate.BinPath = ""
+		s.panelUpdateMu.Unlock()
+		if s.store != nil {
+			s.store.AddEvent("system_update", "error", "обновление панели отклонено: "+err.Error(), "{}")
+		}
 		return
 	}
-	defer os.RemoveAll(tmpDir)
-	tmp := filepath.Join(tmpDir, assetName)
-	if out, err := exec.Command("curl", "-fsSL", "--max-time", "120", "-o", tmp, dlURL).CombinedOutput(); err != nil {
-		http.Error(w, "download: "+string(out), 500)
+	s.panelUpdateMu.Lock()
+	s.panelUpdate.Status = "ready"
+	s.panelUpdate.BinPath = tmp
+	s.panelUpdate.Err = ""
+	s.panelUpdateMu.Unlock()
+}
+
+// POST /api/system/panel-update/install — установить уже проверенный бинарь один раз.
+func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	s.panelUpdateMu.Lock()
+	if s.panelUpdate.Status != "ready" {
+		status := s.panelUpdate.Status
+		if status == "" {
+			status = "idle"
+		}
+		s.panelUpdateMu.Unlock()
+		http.Error(w, "обновление не готово: "+status, http.StatusConflict)
 		return
 	}
-	// SEC-05: SHA256SUMS + Ed25519-подпись ДО установки (иначе подмена бинаря = RCE)
-	if err := verifyReleaseFile(downloadTag, assetName, tmp); err != nil {
-		s.store.AddEvent("system_update", "error", "обновление панели отклонено: "+err.Error(), "{}")
-		http.Error(w, "проверка релиза: "+err.Error(), 400)
+	state := s.panelUpdate
+	s.panelUpdate.Status = "installing"
+	s.panelUpdate.Err = ""
+	s.panelUpdateMu.Unlock()
+
+	if err := panelUpdateInstall(state.BinPath); err != nil {
+		s.panelUpdateMu.Lock()
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = "install: " + err.Error()
+		s.panelUpdateMu.Unlock()
+		http.Error(w, "install: "+err.Error(), 500)
 		return
 	}
-	// устанавливаем; restart только ПОСЛЕ HTTP-ответа, иначе клиент получает 500 при успехе
-	if out, err := exec.Command("bash", "-c", "install -m755 "+tmp+" /usr/local/bin/xkit-panel && rm -f "+tmp).CombinedOutput(); err != nil {
-		http.Error(w, "install: "+err.Error()+": "+string(out), 500)
-		return
-	}
-	writeJSON(w, map[string]any{"ok": true, "version": tag})
+	os.Remove(state.BinPath)
+	os.Remove(filepath.Dir(state.BinPath))
+	writeJSON(w, map[string]any{"ok": true, "version": state.Version})
+	// Даём HTTP-ответу уйти до restart собственного процесса.
 	go func() {
 		time.Sleep(panelRestartDelay)
-		exec.Command("systemctl", "restart", "xkit-panel").Run()
+		panelUpdateRestart()
 	}()
 }

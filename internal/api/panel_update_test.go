@@ -16,10 +16,9 @@ func TestPanelReleaseDownloadTag(t *testing.T) {
 	}
 }
 
-func TestPanelUpdateResponseBudget(t *testing.T) {
-	const downloadAndVerifyBudget = 120*time.Second + 2*30*time.Second + 10*time.Second
-	if apiRequestTimeout < downloadAndVerifyBudget {
-		t.Fatalf("API timeout %v меньше бюджета скачивания и проверки %v", apiRequestTimeout, downloadAndVerifyBudget)
+func TestPanelUpdateAsyncBudget(t *testing.T) {
+	if panelUpdateDownloadTimeout < 300*time.Second {
+		t.Fatalf("download timeout %v меньше 300s", panelUpdateDownloadTimeout)
 	}
 	if panelRestartDelay < 200*time.Millisecond {
 		t.Fatalf("restart после %v не оставляет времени на HTTP-ответ", panelRestartDelay)

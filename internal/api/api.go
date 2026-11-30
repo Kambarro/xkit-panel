@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -38,10 +39,12 @@ type Server struct {
 	awgMu     *awgState
 	webhook   *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
-	tgTunnel *tgproxy.Tunnel
-	tgMgr    *tgproxy.Manager
-	afMgr    *antifilter.Manager
-	ctx      context.Context
+	tgTunnel      *tgproxy.Tunnel
+	tgMgr         *tgproxy.Manager
+	afMgr         *antifilter.Manager
+	ctx           context.Context
+	panelUpdateMu sync.Mutex
+	panelUpdate   panelUpdateState
 }
 
 func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
@@ -84,6 +87,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/update", s.systemUpdate)
 	r.Get("/api/system/panel-update", s.panelUpdateCheck)
 	r.Post("/api/system/panel-update", s.panelUpdateApply)
+	r.Get("/api/system/panel-update/status", s.panelUpdateStatus)
+	r.Post("/api/system/panel-update/install", s.panelUpdateInstall)
 	r.Get("/api/system/xray-versions", s.xrayVersions)
 	r.Get("/api/fail2ban", s.fail2banStatus)
 	r.Post("/api/fail2ban/unban", s.fail2banUnban)
