@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -17,6 +18,16 @@ import (
 
 const tag = "XKIT:auto"
 
+var errUFWNotInstalled = errors.New("ufw не установлен (image без пакета)")
+
+// Бинарь ставит install.sh; панель только сообщает об отсутствии ufw.
+func requireUFW() error {
+	if _, err := exec.LookPath("ufw"); err != nil {
+		return errUFWNotInstalled
+	}
+	return nil
+}
+
 func ufwActive() bool {
 	return exec.Command("bash", "-c", "command -v ufw >/dev/null && ufw status | grep -q 'Status: active'").Run() == nil
 }
@@ -24,6 +35,9 @@ func ufwActive() bool {
 // EnsureBase — базовая политика: deny incoming, allow outgoing, SSH/HTTP/HTTPS открыты.
 // Вызывается при старте панели и установке. НЕ закрывает SSH.
 func EnsureBase() error {
+	if err := requireUFW(); err != nil {
+		return err
+	}
 	if !ufwActive() {
 		// включаем ufw с дефолтной политикой (ssh уже разрешён правилом ниже)
 		exec.Command("ufw", "default", "deny", "incoming").Run()
@@ -47,7 +61,9 @@ func OpenPort(port int, proto string) error {
 		proto = "tcp"
 	}
 	if !ufwActive() {
-		EnsureBase()
+		if err := EnsureBase(); err != nil {
+			return err
+		}
 	}
 	rule := fmt.Sprintf("%d/%s", port, proto)
 	out, err := exec.Command("ufw", "allow", rule, "comment", tag).CombinedOutput()
@@ -170,7 +186,9 @@ func CleanupLegacy(needed map[int]string) {
 // Базовые 22/80/443 и SSH не трогаются. Лишние auto-порты (которых нет в needed) закрываются.
 func Sync(needed map[int]string) error {
 	if !ufwActive() {
-		EnsureBase()
+		if err := EnsureBase(); err != nil {
+			return err
+		}
 	}
 	// открываем нужные
 	for port, proto := range needed {
@@ -193,6 +211,9 @@ func Sync(needed map[int]string) error {
 
 // Status — текстовый статус ufw для UI.
 func Status() string {
+	if err := requireUFW(); err != nil {
+		return "ufw не установлен"
+	}
 	out, _ := exec.Command("ufw", "status", "verbose").CombinedOutput()
 	return string(out)
 }

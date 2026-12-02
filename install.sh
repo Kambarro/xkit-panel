@@ -92,8 +92,12 @@ echo "→ Установка Xray…"
 mkdir -p "$XRAY_DIR" /usr/local/share/xray
 # geoip/geosite для RU-direct routing (трафик .ru не покидает Россию)
 if [[ ! -f /usr/local/share/xray/geoip.dat ]]; then
-  curl -sL "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" -o /usr/local/share/xray/geoip.dat
-  curl -sL "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" -o /usr/local/share/xray/geosite.dat
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -C - --max-time 600 \
+    -o /usr/local/share/xray/geoip.dat "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" \
+    || { echo "ОШИБКА: не удалось скачать geoip.dat с GitHub (сеть/троттлинг). Повторите позже."; exit 1; }
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -C - --max-time 600 \
+    -o /usr/local/share/xray/geosite.dat "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
+    || { echo "ОШИБКА: не удалось скачать geosite.dat с GitHub (сеть/троттлинг). Повторите позже."; exit 1; }
 fi
 TMP=$(mktemp -d)
 # ИНВАРИАНТ: версия xray = xrayPinnedVersion в internal/api/system_update.go
@@ -403,15 +407,19 @@ rm -f /etc/nginx/sites-enabled/xkit-panel.conf /etc/nginx/sites-enabled/default 
 # === FIREWALL (автоматика панели, директива «домохозяйка») ===
 # Панель сама управляет UFW при старте (InitFirewall): default deny incoming,
 # ssh/http/https + порты активных протоколов. Здесь — базовая страховка до старта панели.
-if command -v ufw >/dev/null 2>&1; then
-  ufw default deny incoming >/dev/null 2>&1
-  ufw default allow outgoing >/dev/null 2>&1
-  ufw allow 22/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # SSH НЕ закрываем никогда
-  ufw allow 80/tcp comment 'XKIT:http' >/dev/null 2>&1
-  ufw allow 443/tcp comment 'XKIT:https' >/dev/null 2>&1
-  ufw --force enable >/dev/null 2>&1
-  echo "→ UFW: deny incoming, открыты 22/80/443 (порты протоколов панель откроет сама)"
+# На минимальных образах ufw может отсутствовать: без установки сервер останется без файервола.
+if ! command -v ufw >/dev/null 2>&1; then
+  echo "→ UFW не найден, устанавливаем…"
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null 2>&1 || {
+    echo "ОШИБКА: не удалось установить ufw"; exit 1; }
 fi
+ufw default deny incoming >/dev/null 2>&1
+ufw default allow outgoing >/dev/null 2>&1
+ufw allow 22/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # SSH НЕ закрываем никогда
+ufw allow 80/tcp comment 'XKIT:http' >/dev/null 2>&1
+ufw allow 443/tcp comment 'XKIT:https' >/dev/null 2>&1
+ufw --force enable >/dev/null 2>&1
+echo "→ UFW: deny incoming, открыты 22/80/443 (порты протоколов панель откроет сама)"
 
 # === запуск ===
 # УРОК (MSK reinstall, 27.11.2026): `nginx -t` ≠ «nginx встанет». Юнит
