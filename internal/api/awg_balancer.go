@@ -47,7 +47,7 @@ func (s *Server) restoreMasterOutboundXray(nodeID string) {
 
 // swapMasterOutbound — заменить outbound tag=nodeID на mob (nil = удалить) + restart + sync rules.
 func (s *Server) swapMasterOutbound(nodeID string, mob map[string]any) {
-	cfgPath := "/usr/local/etc/xray/config.json"
+	cfgPath := masterConfigPath
 	out, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return

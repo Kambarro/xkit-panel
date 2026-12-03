@@ -52,7 +52,10 @@ func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 		master: subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"}}
 }
 
-func (s *Server) SetController(c *balancer.Controller)  { s.ctrl = c }
+func (s *Server) SetController(c *balancer.Controller) {
+	s.ctrl = c
+	c.ProbeAWG = s.probeAWGCascade
+}
 func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
 func (s *Server) SetBotManager(m *BotManager)           { s.botMgr = m }
 func (s *Server) SetAuth(a *auth.Auth)                  { s.auth = a }
@@ -264,22 +267,25 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	// NodesByCountry("") вернёт пусто — берём все ноды отдельно
 	allNodes := s.allNodes()
 	type nodeView struct {
-		ID       string  `json:"id"`
-		Name     string  `json:"name"`
-		Country  string  `json:"country"`
-		Priority int     `json:"priority"`
-		Host     string  `json:"host"`
-		Tunnel   string  `json:"tunnel"`
-		Health   string  `json:"health"`
-		Clients  int     `json:"clients"`
-		Load     int     `json:"load"`
-		Expiry   int64   `json:"expiry"`
-		Note     string  `json:"note"`
-		Price    float64 `json:"price"`
-		Capacity int     `json:"capacity"`
-		Enabled  bool    `json:"enabled"`
+		ID         string  `json:"id"`
+		Name       string  `json:"name"`
+		Country    string  `json:"country"`
+		Priority   int     `json:"priority"`
+		Host       string  `json:"host"`
+		Tunnel     string  `json:"tunnel"`
+		Health     string  `json:"health"`
+		Clients    int     `json:"clients"`
+		Load       int     `json:"load"`
+		Expiry     int64   `json:"expiry"`
+		Note       string  `json:"note"`
+		Price      float64 `json:"price"`
+		Capacity   int     `json:"capacity"`
+		Enabled    bool    `json:"enabled"`
+		XrayTunnel string  `json:"xray_tunnel"`
+		AWGCascade bool    `json:"awg_cascade"`
 	}
 	var nv []nodeView
+	awgNodes := s.awgCascadeNodeSet()
 	online := 0
 	if s.xray != nil {
 		if u, err := s.xray.OnlineUsers(r.Context()); err == nil {
@@ -291,7 +297,13 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if a, err := s.store.AssignmentsByNode(n.ID); err == nil {
 			cnt = len(a)
 		}
-		nv = append(nv, nodeView{n.ID, n.Name, n.Country, n.Priority, n.Host, n.Tunnel, n.Health, cnt, 0, n.Expiry, n.Note, n.Price, n.Capacity, n.Enabled})
+		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, Clients: cnt,
+			Expiry: n.Expiry, Note: n.Note, Price: n.Price, Capacity: n.Capacity, Enabled: n.Enabled}
+		if awgNodes[n.ID] {
+			v.Tunnel, v.AWGCascade = "awg", true
+		}
+		nv = append(nv, v)
 	}
 	_ = nodes
 	events, _ := s.store.RecentEvents(8)
@@ -307,6 +319,14 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"hardware": hw,
 		"nodes":    nv, "events": events,
 	})
+}
+
+func (s *Server) awgCascadeNodeSet() map[string]bool {
+	out := map[string]bool{}
+	for _, c := range s.store.EnabledAWGCascades() {
+		out[c.NodeID] = true
+	}
+	return out
 }
 
 func (s *Server) allNodes() []store.Node {
@@ -447,6 +467,8 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		Price           float64 `json:"price"`
 		Host            string  `json:"host"`
 		Tunnel          string  `json:"tunnel"`
+		XrayTunnel      string  `json:"xray_tunnel"`
+		AWGCascade      bool    `json:"awg_cascade"`
 		Health          string  `json:"health"`
 		Capacity        int     `json:"capacity"`
 		Enabled         bool    `json:"enabled"`
@@ -459,8 +481,13 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		store.TrafficPeriods
 	}
 	var out []nv
+	awgNodes := s.awgCascadeNodeSet()
 	for _, n := range all {
-		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host, Tunnel: n.Tunnel, Health: n.Health, Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
+		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
+			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
+		if awgNodes[n.ID] {
+			v.Tunnel, v.AWGCascade = "awg", true
+		}
 		if t, ok := totals[n.ID]; ok {
 			v.TrafficTotal, v.TrafficUp, v.TrafficDown, v.TrafficLifetime = t.Total(), t.UpBytes, t.DownBytes, true
 		} else {

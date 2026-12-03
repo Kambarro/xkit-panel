@@ -63,9 +63,7 @@ func (s *Server) awgCascadeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Action {
 	case "stop":
-		s.stopAWGCascade(req.ID)
-		s.store.DeleteAWGCascade(req.ID)    // явный стоп → убрать персист (не восстановится при рестарте)
-		s.restoreMasterOutboundXray(req.ID) // outbound мастера обратно к xray-транспорту ноды
+		s.stopAWGCascadeAndRestore(req.ID)
 		writeJSON(w, map[string]any{"ok": true, "running": false})
 	case "start", "":
 		c, err := s.startAWGCascade(req.ID, host, req.Port)
@@ -124,6 +122,50 @@ func (s *Server) awgCascadeStatus(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	writeJSON(w, map[string]any{"running": c.running, "socks_port": c.socksPort, "awg_port": c.nodePort, "node_pub": c.nodePub, "master_ip": c.masterIP, "client_uapi": c.client.UAPI()})
+}
+
+// probeAWGCascade проверяет SOCKS-handshake локального data plane, а не UDP-порт AWG.
+// Сквозной CONNECT через ноду остаётся в awgCascadeTest, чтобы фон не ходил в интернет.
+func (s *Server) probeAWGCascade(nodeID string) (bool, float64) {
+	start := time.Now()
+	cascadesMu.Lock()
+	c := cascades[nodeID]
+	cascadesMu.Unlock()
+	if c == nil {
+		return false, 0
+	}
+	c.mu.Lock()
+	port, running := c.socksPort, c.running
+	c.mu.Unlock()
+	if !running {
+		return false, 0
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+	if err != nil {
+		return false, 0
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+		return false, 0
+	}
+	reply := make([]byte, 2)
+	if _, err := io.ReadFull(conn, reply); err != nil || reply[0] != 5 || reply[1] != 0 {
+		return false, 0
+	}
+	return true, float64(time.Since(start).Microseconds()) / 1000
+}
+
+// stopAWGCascadePersist гасит каскад и запрещает его восстановление после рестарта панели.
+func (s *Server) stopAWGCascadePersist(nodeID string) {
+	s.stopAWGCascade(nodeID)
+	s.store.DeleteAWGCascade(nodeID)
+}
+
+// stopAWGCascadeAndRestore возвращает outbound ноды к сохранённому xray-транспорту.
+func (s *Server) stopAWGCascadeAndRestore(nodeID string) {
+	s.stopAWGCascadePersist(nodeID)
+	s.restoreMasterOutboundXray(nodeID)
 }
 
 func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade, error) {

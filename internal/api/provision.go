@@ -572,8 +572,7 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	// 2) сначала остановить каскад и очистить node-owned строки: на боевых БД
 	// node_samples/awg_cascades имеют FK на nodes, DELETE nodes иначе падает.
-	s.stopAWGCascade(nodeID)
-	s.store.DeleteAWGCascade(nodeID)
+	s.stopAWGCascadePersist(nodeID)
 	s.store.DeleteTrafficTotal("node", nodeID)
 	for _, cleanup := range []struct{ query, arg string }{
 		{`DELETE FROM node_samples WHERE node_id=?`, nodeID},

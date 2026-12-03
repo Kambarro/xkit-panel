@@ -311,15 +311,11 @@ func (s *Server) surveyAWGCandidate(nodeID, host string, res *SurveyResult) {
 		if err != nil {
 			res.Error = "awg cascade: " + err.Error()
 			// startAWGCascade мог частично подняться — гарантированная уборка
-			s.stopAWGCascade(nodeID)
-			s.store.DeleteAWGCascade(nodeID)
-			s.restoreMasterOutboundXray(nodeID)
+			s.stopAWGCascadeAndRestore(nodeID)
 			return
 		}
 		defer func() {
-			s.stopAWGCascade(nodeID)
-			s.store.DeleteAWGCascade(nodeID)
-			s.restoreMasterOutboundXray(nodeID)
+			s.stopAWGCascadeAndRestore(nodeID)
 		}()
 	} else {
 		c = existing

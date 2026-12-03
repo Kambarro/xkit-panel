@@ -37,6 +37,8 @@ type Controller struct {
 	ReevalInterval  time.Duration // re-evaluate assignment (default 30s)
 	EnforceInterval time.Duration // expiry/quota (default 60s)
 	InboundTag      string        // inbound мастера для TestRoute (vless-reality)
+	// ProbeAWG проверяет локальный SOCKS активного каскада; задаётся api.SetController.
+	ProbeAWG func(nodeID string) (bool, float64)
 
 	// NotifyClient — отправка уведомления клиенту в TG (P0 #3). Задаётся из main.go
 	// (botMgr.SendText). nil = уведомления выключены (бот не настроен).
@@ -113,8 +115,21 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 	loads := copyLoads(c.loads)
 	c.mu.Unlock()
 
+	awgNodes := map[string]bool{}
+	for _, cascade := range c.store.EnabledAWGCascades() {
+		awgNodes[cascade.NodeID] = true
+	}
 	for _, n := range nodes {
-		ok, latencyMs := probeNodeTransport(n, c.store.BalancerSettings().ProbeTimeoutSec)
+		ok := false
+		latencyMs := 0.0
+		if awgNodes[n.ID] {
+			// AWG заменяет outbound ноды: её xray-порт больше не является data plane.
+			if c.ProbeAWG != nil {
+				ok, latencyMs = c.ProbeAWG(n.ID)
+			}
+		} else {
+			ok, latencyMs = probeNodeTransport(n, c.store.BalancerSettings().ProbeTimeoutSec)
+		}
 		// запишем сэмпл качества ноды (история) + текущие метрики
 		loadPct := 0.0
 		clients := 0

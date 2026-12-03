@@ -127,7 +127,7 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 	s.store.DB().Exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=?, health='alive' WHERE id=?`, string(tr), string(tcBytes), nodeID)
 	// 2.5) если для ноды был поднят AWG-каскад, его socks-outbound держит tag=nodeID.
 	// Смена на xray-транспорт должна убрать socks, иначе он перекроет hysteria/ws/xhttp.
-	s.stopAWGCascade(nodeID)
+	s.stopAWGCascadePersist(nodeID)
 	// 3) заменим outbound мастера (удалить старый + добавить новый)
 	s.replaceMasterOutbound(nodeID, tp)
 	// 4) firewall ноды: порт мог сменить протокол (hysteria2=udp)
@@ -143,7 +143,7 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 
 // replaceMasterOutbound — удалить старый outbound ноды + добавить новый (горячо через рестарт).
 func (s *Server) replaceMasterOutbound(nodeID string, tp tunnel.Params) {
-	cfgPath := "/usr/local/etc/xray/config.json"
+	cfgPath := masterConfigPath
 	out, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return
