@@ -1389,8 +1389,14 @@ function openNodeTransport(id,name,cur){
   loadNodeMTU(id);
 }
 async function loadNodeMTU(id){
-  const d=await(await fetch(BASE+'/api/mtu')).json();
-  const el=document.getElementById('nt-mtu');if(el)el.placeholder=d.node||1280;
+  const [d,nd]=await Promise.all([
+    fetch(BASE+'/api/mtu').then(r=>r.json()),
+    fetch(BASE+'/api/nodes').then(r=>r.json())
+  ]);
+  const el=document.getElementById('nt-mtu');if(!el)return;
+  el.placeholder=d.node||1280;
+  const n=(Array.isArray(nd)?nd:[]).find(x=>x.id===id);
+  if(n&&n.mtu>0)el.value=n.mtu;
 }
 async function probeNodeMTU(id){
   const en=locale==='en';const msg=document.getElementById('nt-mtu-msg');
@@ -1407,7 +1413,7 @@ async function saveNodeMTU(id){
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying to both ends…':'Применяю к обоим концам…';}
   const r=await fetch(BASE+'/api/nodes/mtu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mtu})});
   const d=await r.json();
-  if(d.ok){toast(en?'MTU applied':'MTU применён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Effective MTU: ':'MTU: ')+d.mtu;}}
+  if(d.ok){if(el)el.value=d.mtu;toast(en?'MTU applied':'MTU применён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Effective MTU: ':'MTU: ')+d.mtu;}}
   else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error||'error';}
 }
 async function changeTransport(id,tr){

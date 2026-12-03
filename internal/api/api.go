@@ -466,6 +466,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		Priority        int     `json:"priority"`
 		Price           float64 `json:"price"`
 		Host            string  `json:"host"`
+		MTU             int     `json:"mtu"`
 		Tunnel          string  `json:"tunnel"`
 		XrayTunnel      string  `json:"xray_tunnel"`
 		AWGCascade      bool    `json:"awg_cascade"`
@@ -484,7 +485,8 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	awgNodes := s.awgCascadeNodeSet()
 	for _, n := range all {
 		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
-			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
+			MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
+			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true
 		}

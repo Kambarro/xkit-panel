@@ -19,14 +19,16 @@ func (s *Server) ServeAntifilterBlocked(w http.ResponseWriter, r *http.Request, 
 }
 
 // AntifilterSubscriptionRules — mode-aware набор для генераторов подписок.
-// Возвращает nil если режим не antifilter (генераторы остаются дефолтными).
+// Без непустого blocked-доменного списка возвращает nil: подписка остаётся дефолтной.
 func (s *Server) AntifilterSubscriptionRules(hasNodes bool) *subscription.AntifilterRules {
 	if s.store.EffectiveRoutingMode(hasNodes) != "antifilter" || s.afMgr == nil || !s.afMgr.Ready() {
 		return nil
 	}
-	ar := subscription.AntifilterFromAlways(s.store.AlwaysRules())
-	if ds, err := s.afMgr.BlockedDomains(); err == nil {
-		ar.BlockedDomains = ds
+	ds, err := s.afMgr.BlockedDomains()
+	if err != nil || len(ds) == 0 {
+		return nil
 	}
+	ar := subscription.AntifilterFromAlways(s.store.AlwaysRules())
+	ar.BlockedDomains = ds
 	return &ar
 }

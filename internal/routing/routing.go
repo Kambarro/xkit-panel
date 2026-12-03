@@ -64,12 +64,14 @@ func MergedRules(mode string, custom CustomRules) (direct, proxy, block, dip, pi
 }
 
 // MergedRulesBase — базовый набор владельца + кастом клиента (дефолт первым = фундамент).
-// Если base пуст — встроенный дефолт. Дедупликация.
+// Пустые поля base наследуют встроенный дефолт независимо друг от друга. Дедупликация.
 func MergedRulesBase(mode string, custom CustomRules, base BaseRules) (direct, proxy, block, dip, pip, bip []string) {
-	bd, bp, bb, bdip, bpip, bbip := DefaultDirectSites, DefaultProxySites, DefaultBlockSites, DefaultDirectIP, DefaultProxyIP, DefaultBlockIP
-	if len(base.DirectSites) > 0 || len(base.BlockSites) > 0 || len(base.ProxySites) > 0 {
-		bd, bp, bb, bdip, bpip, bbip = base.DirectSites, base.ProxySites, base.BlockSites, base.DirectIP, base.ProxyIP, base.BlockIP
-	}
+	bd := rulesOrDefault(base.DirectSites, DefaultDirectSites)
+	bp := rulesOrDefault(base.ProxySites, DefaultProxySites)
+	bb := rulesOrDefault(base.BlockSites, DefaultBlockSites)
+	bdip := rulesOrDefault(base.DirectIP, DefaultDirectIP)
+	bpip := rulesOrDefault(base.ProxyIP, DefaultProxyIP)
+	bbip := rulesOrDefault(base.BlockIP, DefaultBlockIP)
 	direct = append(direct, bd...)
 	proxy = append(proxy, bp...)
 	block = append(block, bb...)
@@ -87,6 +89,13 @@ func MergedRulesBase(mode string, custom CustomRules, base BaseRules) (direct, p
 	return
 }
 
+func rulesOrDefault(base, fallback []string) []string {
+	if len(base) > 0 {
+		return base
+	}
+	return fallback
+}
+
 func appendUniq(base, extra []string) []string {
 	seen := map[string]bool{}
 	for _, s := range base { seen[s] = true }
@@ -100,27 +109,23 @@ func appendUniq(base, extra []string) []string {
 // HappRoutingJSON — JSON роутинга для Happ deeplink (формат roscomvpn DEFAULT.JSON).
 // GlobalProxy=true: всё через VPN кроме direct-списка. RouteOrder block-proxy-direct.
 func HappRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
-	return map[string]any{
-		"Name":          name,
-		"GlobalProxy":   "true",
-		"UseChunkFiles": "true",
-		"RemoteDns":     "8.8.8.8",
-		"DomesticDns":   "77.88.8.8",
-		"RemoteDNSType": "DoH",
-		"RemoteDNSDomain": "https://8.8.8.8/dns-query",
-		"RemoteDNSIP":   "8.8.8.8",
-		"DomesticDNSType": "DoH",
+	cfg := map[string]any{
+		"Name":              name,
+		"GlobalProxy":       "true",
+		"UseChunkFiles":     "true",
+		"RemoteDns":         "8.8.8.8",
+		"DomesticDns":       "77.88.8.8",
+		"RemoteDNSType":     "DoH",
+		"RemoteDNSDomain":   "https://8.8.8.8/dns-query",
+		"RemoteDNSIP":       "8.8.8.8",
+		"DomesticDNSType":   "DoH",
 		"DomesticDNSDomain": "https://77.88.8.8/dns-query",
-		"DomesticDNSIP": "77.88.8.8",
-		"RouteOrder":    "block-proxy-direct",
-		"DirectSites":   direct,
-		"DirectIp":      dip,
-		"ProxySites":    proxy,
-		"ProxyIp":       pip,
-		"BlockSites":    block,
-		"BlockIp":       bip,
-		"DomainStrategy": "IPIfNonMatch",
+		"DomesticDNSIP":     "77.88.8.8",
+		"RouteOrder":        "block-proxy-direct",
+		"DomainStrategy":    "IPIfNonMatch",
 	}
+	putRuleGroups(cfg, direct, proxy, block, dip, pip, bip)
+	return cfg
 }
 
 // HappDeeplink — happ://routing/onadd/<base64url(JSON)> (формат проверен по roscomvpn).
@@ -135,18 +140,30 @@ func HappDeeplink(name string, direct, proxy, block, dip, pip, bip []string) str
 // без Happ-специфичных (UseChunkFiles/RemoteDns/DomesticDns/… — INCY их не понимает,
 // могли давать read-timeout). Сверено с docs.sanaei.dev routing-profiles → Incy.
 func IncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
-	nz := func(s []string) []string { if s == nil { return []string{} }; return s }
-	return map[string]any{
-		"Name":          name,
-		"GlobalProxy":   "true",
-		"RouteOrder":    "block-proxy-direct",
-		"DirectSites":   nz(direct),
-		"DirectIp":      nz(dip),
-		"ProxySites":    nz(proxy),
-		"ProxyIp":       nz(pip),
-		"BlockSites":    nz(block),
-		"BlockIp":       nz(bip),
+	cfg := map[string]any{
+		"Name":           name,
+		"GlobalProxy":    "true",
+		"RouteOrder":     "block-proxy-direct",
 		"DomainStrategy": "IPIfNonMatch",
+	}
+	putRuleGroups(cfg, direct, proxy, block, dip, pip, bip)
+	return cfg
+}
+
+// putRuleGroups — единая точка сериализации групп Happ/INCY: пустая группа опускается.
+func putRuleGroups(cfg map[string]any, direct, proxy, block, dip, pip, bip []string) {
+	groups := []struct {
+		key    string
+		values []string
+	}{
+		{"DirectSites", direct}, {"DirectIp", dip},
+		{"ProxySites", proxy}, {"ProxyIp", pip},
+		{"BlockSites", block}, {"BlockIp", bip},
+	}
+	for _, group := range groups {
+		if len(group.values) > 0 {
+			cfg[group.key] = group.values
+		}
 	}
 }
 
@@ -154,7 +171,7 @@ func IncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) 
 func IncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
 	// GlobalProxy="true" → ProxySites/ProxyIp излишни (всё не-direct и так через прокси).
 	// НЕПУСТОЙ ProxySites INCY трактует как split-режим (только эти домены через прокси,
-	// остальное напрямую) — потому для GlobalProxy=true отдаём ПУСТОЙ ProxySites.
+	// остальное напрямую) — потому для GlobalProxy=true ProxySites не включаем.
 	cfg := IncyRoutingJSON(name, direct, nil, block, dip, nil, bip)
 	b, _ := json.Marshal(cfg)
 	return "incy://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
