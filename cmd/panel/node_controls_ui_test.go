@@ -14,7 +14,10 @@ func nodeControlsHTML(t *testing.T) string {
 	return string(data)
 }
 
-func TestNodeControlsParityAndUniqueMenus(t *testing.T) {
+// Одна иконка (⋮) в строке/карточке ноды открывает ЕДИНУЮ модалку (openNodeHub),
+// где собраны настройки, транспорт+MTU, тесты и управление (решение владельца:
+// «разные иконки с разными меню» больше не нужны).
+func TestNodeSingleHubButton(t *testing.T) {
 	html := nodeControlsHTML(t)
 	tableStart := strings.Index(html, `document.getElementById('nodes-table')`)
 	cardsStart := strings.Index(html, `document.getElementById('nodes-cards')`)
@@ -25,22 +28,25 @@ func TestNodeControlsParityAndUniqueMenus(t *testing.T) {
 	table := html[tableStart:cardsStart]
 	cards := html[cardsStart : cardsStart+cardsEnd]
 	for name, view := range map[string]string{"table": table, "cards": cards} {
-		for _, call := range []string{"openNodeManage(", "toggleNodeMenu(event,"} {
-			if !strings.Contains(view, call) {
-				t.Errorf("%s missing %s", name, call)
+		if !strings.Contains(view, "openNodeHub(") {
+			t.Errorf("%s missing openNodeHub(", name)
+		}
+		// старые разрозненные иконки/меню не должны остаться в строке/карточке
+		for _, gone := range []string{"openNodeManage(", "toggleNodeMenu(event,", "openNodeSettingsModal("} {
+			if strings.Contains(view, gone) {
+				t.Errorf("%s still has legacy control %s", name, gone)
 			}
 		}
 	}
-	if !strings.Contains(table, `id="nm-t-${n.id}"`) || !strings.Contains(cards, `id="nm-c-${n.id}"`) {
-		t.Error("table and cards must use distinct menu ids")
+	// в хаб-модалке присутствуют ключевые секции
+	hubStart := strings.Index(html, "async function openNodeHub(")
+	if hubStart < 0 {
+		t.Fatal("openNodeHub not defined")
 	}
-	menuStart := strings.Index(html, "function toggleNodeMenu(")
-	menuEnd := strings.Index(html[menuStart:], "document.addEventListener('click'")
-	menu := html[menuStart : menuStart+menuEnd]
-	if !strings.Contains(menu, "ev.currentTarget.nextElementSibling") {
-		t.Error("menu must be resolved relative to its button")
-	}
-	if !strings.Contains(menu, "deleteNodeUI(") {
-		t.Error("node menu has no delete action")
+	hub := html[hubStart:]
+	for _, want := range []string{"saveNodeSettings(", "changeTransport(", "testTunnel(", "doFailover(", "deleteNodeUI(", "ns-tunnel"} {
+		if !strings.Contains(hub, want) {
+			t.Errorf("openNodeHub missing %s", want)
+		}
 	}
 }

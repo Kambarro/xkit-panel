@@ -114,7 +114,7 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 	c.mu.Unlock()
 
 	for _, n := range nodes {
-		ok, latencyMs := probeNode(n.Host, n.Port, c.store.BalancerSettings().ProbeTimeoutSec)
+		ok, latencyMs := probeNodeTransport(n, c.store.BalancerSettings().ProbeTimeoutSec)
 		// запишем сэмпл качества ноды (история) + текущие метрики
 		loadPct := 0.0
 		clients := 0
@@ -144,6 +144,44 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 			c.syncAllRules(ctx)
 		}
 	}
+}
+
+// probeNodeTransport — выбор пробы по транспорту ноды. hysteria2/QUIC слушает UDP,
+// поэтому TCP/TLS-проба всегда падает и даёт ЛОЖНЫЙ health=down (реальный баг:
+// нода жива, xray слушает UDP:443, но балансир считал её мёртвой и уводил клиентов).
+func probeNodeTransport(n store.Node, timeoutSec int) (bool, float64) {
+	if strings.EqualFold(n.Tunnel, "hysteria2") || strings.EqualFold(n.Tunnel, "hysteria") {
+		return probeNodeUDP(n.Host, n.Port, timeoutSec)
+	}
+	return probeNode(n.Host, n.Port, timeoutSec)
+}
+
+// probeNodeUDP — лёгкая проба UDP-транспорта (hysteria2/QUIC):
+// шлём датаграм; ICMP port-unreachable ("connection refused") = порт закрыт → down;
+// молчание до таймаута = UDP-порт открыт (сервис не отвечает на мусор) → alive.
+func probeNodeUDP(host string, port, timeoutSec int) (bool, float64) {
+	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	start := time.Now()
+	conn, err := net.DialTimeout("udp", addr, time.Duration(timeoutSec)*time.Second)
+	if err != nil {
+		return false, 0
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(time.Duration(timeoutSec) * time.Second))
+	conn.Write([]byte{0})
+	buf := make([]byte, 1)
+	_, rerr := conn.Read(buf)
+	lat := float64(time.Since(start).Microseconds()) / 1000.0
+	if rerr == nil {
+		return true, lat
+	}
+	if strings.Contains(strings.ToLower(rerr.Error()), "refused") {
+		return false, 0
+	}
+	if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
+		return true, lat
+	}
+	return true, lat
 }
 
 // probeNode — реальная health-проба ноды: TCP dial + TLS handshake на REALITY порту.

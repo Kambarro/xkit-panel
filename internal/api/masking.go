@@ -184,6 +184,9 @@ func (s *Server) patchRealityDestInConfig(dest string) {
 	s.rebuildConfigClients(cfg)
 	out, _ := json.MarshalIndent(cfg, "", "  ")
 	os.WriteFile("/usr/local/etc/xray/config.json", out, 0644)
+	// BUG-фикс: раньше писали файл БЕЗ рестарта → xray крутил старый конфиг
+	// (файл новее процесса). Теперь применяем сразу.
+	s.restartXrayAndSync()
 }
 
 // hideInbound — прячет inbound за 443: listen 127.0.0.1, public_port=443,

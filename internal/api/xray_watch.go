@@ -84,5 +84,10 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 		s.store.AddEvent("xray_watch", "ok", "xray перезапущен извне — восстановление inbound/routing", "{}")
 		_ = s.xray.Reconnect()
 		s.RestoreInbounds()
+		// BUG-фикс (B5): per-user правила живут в памяти xray и теряются при рестарте.
+		// Без этого клиенты после внешнего рестарта уходят в catch-all (direct).
+		if s.ctrl != nil {
+			s.ctrl.SyncRules(context.Background())
+		}
 	}
 }

@@ -1,12 +1,9 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"time"
 )
 
 // Привязка AWG-каскада к балансировщику (принцип проекта: «каскад как транспорт»).
@@ -74,12 +71,5 @@ func (s *Server) swapMasterOutbound(nodeID string, mob map[string]any) {
 	s.rebuildConfigClients(cfg) // УРОК (QA BUG#23): сохранить клиентов при перезаписи config
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	os.WriteFile(cfgPath, data, 0644)
-	exec.Command("systemctl", "restart", "xray").Run()
-	time.Sleep(2 * time.Second)
-	if s.xray != nil {
-		if err := s.xray.Reconnect(); err == nil && s.ctrl != nil {
-			s.ctrl.SyncRulesNow(context.Background())
-		}
-	}
-	go s.RestoreInbounds() // УРОК (QA): рестарт xray убивает горячие preset-inbound — восстановить
+	s.restartXrayAndSync()
 }

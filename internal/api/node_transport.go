@@ -1,13 +1,10 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
-	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
@@ -128,6 +125,9 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 	}
 	tcBytes, _ := json.Marshal(newTC)
 	s.store.DB().Exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=?, health='alive' WHERE id=?`, string(tr), string(tcBytes), nodeID)
+	// 2.5) если для ноды был поднят AWG-каскад, его socks-outbound держит tag=nodeID.
+	// Смена на xray-транспорт должна убрать socks, иначе он перекроет hysteria/ws/xhttp.
+	s.stopAWGCascade(nodeID)
 	// 3) заменим outbound мастера (удалить старый + добавить новый)
 	s.replaceMasterOutbound(nodeID, tp)
 	// 4) firewall ноды: порт мог сменить протокол (hysteria2=udp)
@@ -175,14 +175,7 @@ func (s *Server) replaceMasterOutbound(nodeID string, tp tunnel.Params) {
 	s.rebuildConfigClients(cfg)
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	os.WriteFile(cfgPath, data, 0644)
-	exec.Command("systemctl", "restart", "xray").Run()
-	time.Sleep(2 * time.Second)
-	if s.xray != nil {
-		if err := s.xray.Reconnect(); err == nil && s.ctrl != nil {
-			s.ctrl.SyncRulesNow(context.Background())
-		}
-	}
-	go s.RestoreInbounds() // восстановить горячие preset-inbound после рестарта
+	s.restartXrayAndSync()
 	s.store.AddEvent("node_transport", "ok", fmt.Sprintf("outbound %s (%s) обновлён на мастер", nodeID, tp.Transport), "{}")
 }
 
