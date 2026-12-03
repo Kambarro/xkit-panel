@@ -494,12 +494,19 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 			mode = "ru-direct"
 		}
 	}
+	allClients := c.allClients()
+	adsLevels := map[string]int{}
+	for _, client := range allClients {
+		adsLevels[client.Email] = c.store.AdsBlock(client.Email)
+	}
+	adsPB, adsJSON := adsBlockUserRules(allClients, adsLevels)
 	if mode == "solo" {
-		// явный соло при живых нодах: всё direct с мастера — per-user не строим
-		c.ensureRoutingModeRules(false, nil)
+		// В соло назначений нет, но per-user ad-block работает и на мастере.
+		c.ensureRoutingModeRules(false, adsJSON)
 		snapshot, err := c.routingSnapshot()
 		if err == nil {
-			if err := c.xray.ReplaceRules(ctx, snapshot.Rule, snapshot.BalancingRule); err != nil {
+			rules := rebuildRules(snapshot.Rule, adsPB)
+			if err := c.xray.ReplaceRules(ctx, rules, snapshot.BalancingRule); err != nil {
 				log.Printf("syncAllRules solo: %v", err)
 			}
 		}
@@ -510,7 +517,7 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 	// Все чтения БД ДО ensureRoutingModeRules (MaxOpenConns=1: вложенные rows → дедлок):
 	// клиенты, ноды, always-правила — в память, дальше только сборка правил.
 	clientsByEmail := map[string]store.Client{}
-	for _, cl := range c.allClients() {
+	for _, cl := range allClients {
 		clientsByEmail[cl.Email] = cl
 	}
 	nodesByID := map[string]store.Node{}
@@ -572,9 +579,9 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 		blockedIP = []string{"ext:" + st.DatFile + ":xkit-blocked"}
 	}
 	pd, pi := ar.ProxyTokens()
-	// per-user правила: protobuf для runtime + JSON для персиста (ОДИН порядок).
-	var userPB []*router.RoutingRule
-	var userJSON []any
+	// Ad-block первым среди per-user, далее назначения/always-proxy (фиксированный порядок).
+	userPB := append([]*router.RoutingRule{}, adsPB...)
+	userJSON := append([]any{}, adsJSON...)
 	addUser := func(tag, email, nodeID string, domains, ips []string) {
 		rr := &router.RoutingRule{RuleTag: tag, UserEmail: []string{email},
 			TargetTag: &router.RoutingRule_Tag{Tag: nodeID}}
@@ -753,7 +760,7 @@ func (c *Controller) SyncRulesNow(ctx context.Context) {
 // --- helpers ---
 
 func (c *Controller) allNodes() []store.Node {
-	rows, err := c.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE enabled=1`)
+	rows, err := c.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE enabled=1`)
 	if err != nil {
 		return nil
 	}
@@ -762,7 +769,7 @@ func (c *Controller) allNodes() []store.Node {
 	for rows.Next() {
 		var n store.Node
 		var en int
-		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
+		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
 		n.Enabled = en == 1
 		out = append(out, n)
 	}
@@ -772,8 +779,8 @@ func (c *Controller) allNodes() []store.Node {
 func (c *Controller) getNode(id string) *store.Node {
 	var n store.Node
 	var en int
-	err := c.store.DB().QueryRow(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE id=?`, id).
-		Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
+	err := c.store.DB().QueryRow(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE id=?`, id).
+		Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
 	if err != nil {
 		return nil
 	}
@@ -931,7 +938,7 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 // cs:/cspd:/cspi: — ЛЕГАСИ country-select (слой удалён): префиксы сохранены
 // в списке чтобы миграция вырезала старые правила из config.json при старте.
 func isUserRuleTag(tag string) bool {
-	for _, p := range []string{"c:", "cs:", "afpd:", "afpi:", "cspd:", "cspi:", "apd:", "api:"} {
+	for _, p := range []string{"c:", "cs:", "afpd:", "afpi:", "cspd:", "cspi:", "apd:", "api:", "ads:"} {
 		if strings.HasPrefix(tag, p) {
 			return true
 		}

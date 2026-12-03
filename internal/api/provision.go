@@ -9,24 +9,27 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
-	qrcode "github.com/skip2/go-qrcode"
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 // qrCode — PNG QR-код ссылки (для сканирования клиентским приложением).
 func (s *Server) qrCode(w http.ResponseWriter, r *http.Request) {
 	data := r.URL.Query().Get("data")
 	if data == "" {
-		http.Error(w, "data required", 400); return
+		http.Error(w, "data required", 400)
+		return
 	}
 	png, err := qrcode.Encode(data, qrcode.Medium, 256)
 	if err != nil {
-		http.Error(w, err.Error(), 500); return
+		http.Error(w, err.Error(), 500)
+		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
@@ -43,30 +46,37 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		First   bool   `json:"first"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), 400); return
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	if len(body.New) < 8 {
-		http.Error(w, "new password min 8 chars", 400); return
+		http.Error(w, "new password min 8 chars", 400)
+		return
 	}
 	// определяем пользователя из сессии (не доверяем телу запроса)
 	username := s.auth.User(r)
 	if username == "" {
-		http.Error(w, "unauthorized", 401); return
+		http.Error(w, "unauthorized", 401)
+		return
 	}
 	var hash string
 	if err := s.store.DB().QueryRow(`SELECT pass_hash FROM admins WHERE username=?`, username).Scan(&hash); err != nil {
-		http.Error(w, "admin not found", 500); return
+		http.Error(w, "admin not found", 500)
+		return
 	}
 	if body.First && s.auth.MustChange(username) {
 		// первый вход: сессия с одноразовым паролем — current не требуется
 	} else if !auth.VerifyPassword(body.Current, hash) {
-		http.Error(w, "current password wrong", 403); return
+		http.Error(w, "current password wrong", 403)
+		return
 	}
 	if auth.VerifyPassword(body.New, hash) {
-		http.Error(w, "новый пароль должен отличаться от текущего", 400); return
+		http.Error(w, "новый пароль должен отличаться от текущего", 400)
+		return
 	}
 	if err := s.auth.ChangePassword(username, body.New); err != nil {
-		http.Error(w, err.Error(), 500); return
+		http.Error(w, err.Error(), 500)
+		return
 	}
 	s.store.SetSetting("pass_changed", "1")
 	s.store.AddEvent("password", "ok", "пароль админа изменён", "{}")
@@ -80,20 +90,22 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 // SSH-ключ — опция для продвинутых (ssh_key путь), по умолчанию пароль.
 func (s *Server) addNode(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name     string  `json:"name"`
-		Country  string  `json:"country"`
-		Host     string  `json:"host"`
-		Port     int     `json:"port"`
-		Priority int     `json:"priority"` // дефолт 0 (балансир сам), не спрашивается в форме
-		Price    float64 `json:"price"`    // дефолт 0 (балансир сам), не спрашивается в форме
-		SSHUser  string  `json:"ssh_user"`
-		SSHPass  string  `json:"ssh_pass"` // основной способ для не-технарей
-		SSHKey   string  `json:"ssh_key"`  // опция для продвинутых (путь к ключу на мастере)
-		Tunnel   string  `json:"tunnel"`
-		ExpiryDays int   `json:"expiry_days"` // дата аренды (опционально): дней от сегодня, 0 = бессрочно
+		Name       string  `json:"name"`
+		Country    string  `json:"country"`
+		Host       string  `json:"host"`
+		Port       int     `json:"port"`
+		Priority   int     `json:"priority"` // дефолт 0 (балансир сам), не спрашивается в форме
+		Price      float64 `json:"price"`    // дефолт 0 (балансир сам), не спрашивается в форме
+		SSHUser    string  `json:"ssh_user"`
+		SSHPass    string  `json:"ssh_pass"` // основной способ для не-технарей
+		SSHKey     string  `json:"ssh_key"`  // опция для продвинутых (путь к ключу на мастере)
+		Tunnel     string  `json:"tunnel"`
+		ExpiryDays int     `json:"expiry_days"` // дней от сегодня, 0 = бессрочно
+		ExpiryDate string  `json:"expiry_date"` // YYYY-MM-DD, приоритет над expiry_days
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), 400); return
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	// УРОК XKIT (валидация на границе доверия + input_clean): trim + проверка.
 	body.Host = strings.TrimSpace(body.Host)
@@ -101,54 +113,81 @@ func (s *Server) addNode(w http.ResponseWriter, r *http.Request) {
 	body.Name = strings.TrimSpace(body.Name)
 	// SEC-13: валидация имени (без кавычек/угловых скобок — XSS в onclick)
 	if strings.ContainsAny(body.Name, "'\"<>&;|`$") {
-		http.Error(w, "имя ноды содержит недопустимые символы", 400); return
+		http.Error(w, "имя ноды содержит недопустимые символы", 400)
+		return
 	}
 	if body.Host == "" || body.Country == "" {
-		http.Error(w, "host and country required", 400); return
+		http.Error(w, "host and country required", 400)
+		return
 	}
+	host, sshPort, err := parseNodeHostSSHPort(body.Host)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	body.Host = host
 	// нужен либо пароль, либо ключ (для не-технарей — пароль)
 	if body.SSHPass == "" && body.SSHKey == "" {
-		http.Error(w, "ssh_pass required (пароль root от сервера ноды)", 400); return
+		http.Error(w, "ssh_pass required (пароль root от сервера ноды)", 400)
+		return
 	}
 	// имя по умолчанию = страна+host (чтобы не спрашивать лишнее поле)
-	if body.Name == "" { body.Name = fmt.Sprintf("%s (%s)", body.Country, body.Host) }
-	if body.Port == 0 { body.Port = 443 }
+	if body.Name == "" {
+		body.Name = fmt.Sprintf("%s (%s)", body.Country, body.Host)
+	}
+	if body.Port == 0 {
+		body.Port = 443
+	}
 	// price/priority дефолт 0 — балансировщик сам по тестам/нагрузке (не форма)
-	if body.Tunnel == "" { body.Tunnel = "reality" }
-	if body.SSHUser == "" { body.SSHUser = "root" }
+	if body.Tunnel == "" {
+		body.Tunnel = "reality"
+	}
+	if body.SSHUser == "" {
+		body.SSHUser = "root"
+	}
 
 	// country_code: СТАБИЛЬНЫЙ из country_codes (урок QA: не выводить из нод —
 	// иначе переустановка ноды меняет код и ломает старые UUID клиентов).
 	code, err := s.store.CountryCode(body.Country)
 	if err != nil || code == 0 {
-		http.Error(w, "не удалось выдать код страны", 500); return
+		http.Error(w, "не удалось выдать код страны", 500)
+		return
 	}
 
 	nodeID := fmt.Sprintf("node-%s-%d", strings.ToLower(body.Country), time.Now().Unix()%10000)
 
-	// SSH-оркестрация установки ноды (асинхронно, статус в events)
-	go s.provisionNode(nodeID, body.Name, body.Country, body.Host, body.Port, body.Tunnel, body.SSHUser, body.SSHPass, body.SSHKey, code)
-
 	// сохраняем ноду в SQLite (health=unknown пока ставится)
-	// дата аренды (опционально): expiry_days>0 → unix ts, иначе 0 = бессрочно
-	var expiry int64
-	if body.ExpiryDays > 0 { expiry = time.Now().AddDate(0, 0, body.ExpiryDays).Unix() }
+	expiry, err := nodeExpiry(body.ExpiryDate, body.ExpiryDays)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	n := store.Node{ID: nodeID, Name: body.Name, Country: body.Country, CountryCode: code,
-		Priority: body.Priority, Price: body.Price, Host: body.Host, Port: body.Port,
+		Priority: body.Priority, Price: body.Price, Host: body.Host, Port: body.Port, SSHPort: sshPort,
 		Tunnel: body.Tunnel, Health: "provisioning", Expiry: expiry, Enabled: true}
 	s.store.UpsertNode(n)
+	// SSH-оркестрация установки ноды (асинхронно, статус в events)
+	go s.provisionNode(nodeID, body.Name, body.Country, body.Host, sshPort, body.Port, body.Tunnel, body.SSHUser, body.SSHPass, body.SSHKey, code)
 	s.store.AddEvent("node_add", "info", fmt.Sprintf("нода %s (%s) добавляется: %s", body.Name, body.Country, body.Host), fmt.Sprintf(`{"node":%q}`, nodeID))
 	writeJSON(w, map[string]any{"node": n, "status": "provisioning"})
 }
 
 // provisionNode — SSH-установка Xray на ноде (бинарь+конфиг+systemd+nginx camo).
-func (s *Server) provisionNode(nodeID, name, country, host string, port int, tunnelType, sshUser, sshPass, sshKey string, code uint32) {
+func (s *Server) provisionNode(nodeID, name, country, host string, sshPort, port int, tunnelType, sshUser, sshPass, sshKey string, code uint32) {
+	provisionSetStep(nodeID, 0, "Подготовка")
 	logEvent := func(sev, msg string) {
+		if sev == "error" {
+			provisionSetError(nodeID, msg)
+		}
 		s.store.AddEvent("node_provision", sev, fmt.Sprintf("%s: %s", name, msg), fmt.Sprintf(`{"node":%q}`, nodeID))
+	}
+	step := func(number int, title string) {
+		provisionSetStep(nodeID, number, title)
+		logEvent("info", fmt.Sprintf("%d/%d %s", number, provisionTotalSteps, title))
 	}
 	// SSH команда helper
 	sshCmd := func(remote string) (string, error) {
-		args := []string{"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15"}
+		args := []string{"-p", strconv.Itoa(sshPort), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15"}
 		if sshKey != "" {
 			args = append(args, "-i", sshKey)
 		}
@@ -164,8 +203,10 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 		return string(out), err
 	}
 	scpCmd := func(local, remote string) error {
-		args := []string{"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR"}
-		if sshKey != "" { args = append(args, "-i", sshKey) }
+		args := []string{"-P", strconv.Itoa(sshPort), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR"}
+		if sshKey != "" {
+			args = append(args, "-i", sshKey)
+		}
 		args = append(args, local, fmt.Sprintf("%s@%s:%s", sshUser, host, remote))
 		var cmd *exec.Cmd
 		if sshPass != "" && sshKey == "" {
@@ -175,10 +216,13 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 			cmd = exec.Command("scp", args...)
 		}
 		out, err := cmd.CombinedOutput()
-		if err != nil { return fmt.Errorf("%s: %s", err, out) }
+		if err != nil {
+			return fmt.Errorf("%s: %s", err, out)
+		}
 		return nil
 	}
 
+	step(1, "SSH подключение")
 	logEvent("info", "SSH подключение…")
 	if out, err := sshCmd("echo OK; hostname"); err != nil {
 		logEvent("error", "SSH failed: "+out)
@@ -209,6 +253,7 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 	// копируем xray бинарь (с мастера /usr/local/bin/xray).
 	// УРОК (QA): scp прямо в /usr/local/bin/xray → "text file busy" если xray запущен
 	// (переустановка ноды). Копируем во временный файл, затем install (атомарная замена).
+	step(2, "Установка Xray")
 	logEvent("info", "копирую Xray…")
 	if err := scpCmd("/usr/local/bin/xray", "/tmp/xray-new"); err != nil {
 		logEvent("error", "scp xray: "+err.Error())
@@ -237,14 +282,19 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 		s.store.SetSetting("tunnel_uuid", tunnelUUID)
 	}
 
+	step(3, "Туннель и TLS")
 	// транспорт каскада (УРОК: не ограничены 3X-UI — любой транспорт Xray 26.x).
 	// xhttp-reality приоритет (лучший анти-DPI), дефолт tcp-reality (проверен E2E).
 	tr := tunnel.TCPReality
 	switch tunnelType {
-	case "xhttp", "xhttp-reality": tr = tunnel.XHTTPReality
-	case "ws", "ws-tls": tr = tunnel.WSTLS
-	case "grpc", "grpc-tls": tr = tunnel.GRPCTLS
-	case "hysteria2", "hy2": tr = tunnel.Hysteria2
+	case "xhttp", "xhttp-reality":
+		tr = tunnel.XHTTPReality
+	case "ws", "ws-tls":
+		tr = tunnel.WSTLS
+	case "grpc", "grpc-tls":
+		tr = tunnel.GRPCTLS
+	case "hysteria2", "hy2":
+		tr = tunnel.Hysteria2
 	}
 	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: tunnelUUID,
 		PublicKey: pub, PrivateKey: priv, ShortID: sid, SNI: host, MTU: s.store.NodeMTU(nodeID)}
@@ -259,11 +309,22 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 			logEvent("info", "TLS SNI = "+certDomain+" (домен camo-cert, host=IP)")
 		}
 	}
+	if tr == tunnel.WSTLS || tr == tunnel.GRPCTLS || tr == tunnel.Hysteria2 {
+		tp.TLSCert = "/etc/letsencrypt/live/" + tp.SNI + "/fullchain.pem"
+		tp.TLSKey = "/etc/letsencrypt/live/" + tp.SNI + "/privkey.pem"
+		if err := ensureNodeTLSCert(tp.SNI, sshCmd); err != nil {
+			logEvent("error", err.Error())
+			s.store.SetNodeHealth(nodeID, "down", 3)
+			return
+		}
+		logEvent("ok", "TLS-сертификат ноды готов: "+tp.SNI)
+	}
 	// hysteria2: пароль + obfs (генерим)
 	if tr == tunnel.Hysteria2 {
 		tp.Hy2Pass = randHex(16)
 		tp.Hy2Obfs = randHex(8)
 	}
+	step(4, "Конфигурация Xray")
 	// конфиг ноды через пакет tunnel (inbound + outbounds + routing)
 	nodeIB, err := tp.NodeInbound()
 	if err != nil {
@@ -272,11 +333,11 @@ func (s *Server) provisionNode(nodeID, name, country, host string, port int, tun
 		return
 	}
 	nodeCfgMap := map[string]any{
-		"log": map[string]any{"loglevel": "warning"},
-		"dns": ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
-		"inbounds": []any{nodeIB},
+		"log":       map[string]any{"loglevel": "warning"},
+		"dns":       ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
+		"inbounds":  []any{nodeIB},
 		"outbounds": []any{freedomIPv4("direct"), map[string]any{"tag": "blackhole", "protocol": "blackhole"}},
-		"routing": map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
+		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
 	}
 	nodeCfgBytes, _ := json.MarshalIndent(nodeCfgMap, "", "  ")
 	nodeCfg := string(nodeCfgBytes)
@@ -318,6 +379,7 @@ WantedBy=multi-user.target`
 	s.store.DB().Exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=?, health='alive' WHERE id=?`, string(tr), string(tunnelCfgBytes), nodeID)
 	logEvent("ok", fmt.Sprintf("нода установлена, транспорт=%s pub=%s sid=%s", tr, pub, sid))
 
+	step(5, "Сеть и защита")
 	// BBR + сетевой tuning на ноде (глобальная настройка, как на мастере).
 	bbrScript := `cat > /etc/sysctl.d/99-xkit.conf << 'SYSEOF'
 net.core.default_qdisc=fq
@@ -339,23 +401,17 @@ sysctl --system >/dev/null 2>&1`
 	}
 
 	// FIREWALL АВТОМАТИКА на ноде (директива: домохозяйка не трогает ufw).
-	// Default deny incoming; открыты только SSH(22)/HTTP(80)/HTTPS(443) + порт туннеля.
+	// Default deny incoming; открыты только фактический SSH/HTTP(80)/HTTPS(443) + порт туннеля.
 	// Панель/gRPC на ноде НЕ слушает публично — лишние порты закрыты.
 	nodeProto := "tcp"
-	if tr == tunnel.Hysteria2 { nodeProto = "udp" }
-	fwScript := fmt.Sprintf(`command -v ufw >/dev/null || { apt-get install -y -qq ufw >/dev/null 2>&1; }
-ufw default deny incoming >/dev/null 2>&1
-ufw default allow outgoing >/dev/null 2>&1
-ufw allow 22/tcp comment 'XKIT:node-ssh' >/dev/null 2>&1
-ufw allow 80/tcp comment 'XKIT:node-http' >/dev/null 2>&1
-ufw allow 443/tcp comment 'XKIT:node-https' >/dev/null 2>&1
-ufw allow %d/%s comment 'XKIT:node-tunnel' >/dev/null 2>&1
-ufw --force enable >/dev/null 2>&1
-echo FW_OK`, port, nodeProto)
+	if tr == tunnel.Hysteria2 {
+		nodeProto = "udp"
+	}
+	fwScript := nodeFirewallScript(sshPort, port, nodeProto)
 	if out, err := sshCmd(fwScript); err != nil {
 		logEvent("warn", "UFW на ноде не настроен: "+out)
 	} else {
-		logEvent("info", fmt.Sprintf("UFW ноды: deny incoming, открыты 22/80/443 + %d/%s (туннель)", port, nodeProto))
+		logEvent("info", fmt.Sprintf("UFW ноды: deny incoming, открыты SSH %d/80/443 + %d/%s (туннель)", sshPort, port, nodeProto))
 	}
 	// fail2ban на ноде (защита SSH от брутфорса, эскалация 5→5м→1ч→навсегда)
 	if out, err := sshCmd(f2bSetupScript()); err != nil || !strings.Contains(out, "F2B_OK") {
@@ -364,9 +420,13 @@ echo FW_OK`, port, nodeProto)
 		logEvent("info", "fail2ban ноды настроен (sshd: 5 попыток → 5м/1ч/навсегда)")
 	}
 
+	step(6, "Маскировка и агент")
 	// CAMO на ноде: sitegen с master_seed + node name (лёгкая вариация того же бренда).
 	masterSeed := s.store.GetSetting("camo_seed", "")
-	if masterSeed == "" { masterSeed = randHex(32); s.store.SetSetting("camo_seed", masterSeed) }
+	if masterSeed == "" {
+		masterSeed = randHex(32)
+		s.store.SetSetting("camo_seed", masterSeed)
+	}
 	// копирую генератор на ноду
 	if scpCmd("/usr/local/lib/xkit-panel/sitegen.py", "/tmp/xkit-sitegen.py") == nil {
 		scpCmd("/usr/local/lib/xkit-panel/camo_sitegen.py", "/tmp/xkit-camo-sitegen.py")
@@ -393,17 +453,23 @@ echo CAMO_OK`, masterSeed, camoDomain, name)
 		}
 	}
 
+	step(7, "Подключение к мастеру")
 	// добавляем outbound на мастере (через пакет tunnel — тот же транспорт что нода)
 	s.addMasterOutbound(nodeID, tp)
+	provisionSetDone(nodeID)
 }
 
 // addMasterOutbound — добавляет outbound ноды в конфиг мастера (транспорт из tunnel.Params) + рестарт xray.
 func (s *Server) addMasterOutbound(nodeID string, tp tunnel.Params) {
 	cfgPath := "/usr/local/etc/xray/config.json"
 	out, err := exec.Command("cat", cfgPath).Output()
-	if err != nil { return }
+	if err != nil {
+		return
+	}
 	var cfg map[string]any
-	if json.Unmarshal(out, &cfg) != nil { return }
+	if json.Unmarshal(out, &cfg) != nil {
+		return
+	}
 	ob, _ := cfg["outbounds"].([]any)
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
@@ -464,20 +530,32 @@ func parseX25519(out string) (priv, pub string) {
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	nodeID := r.URL.Query().Get("id")
 	if nodeID == "" {
-		var body struct{ ID string `json:"id"` }
-		if json.NewDecoder(r.Body).Decode(&body) == nil { nodeID = body.ID }
+		var body struct {
+			ID string `json:"id"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) == nil {
+			nodeID = body.ID
+		}
 	}
-	if nodeID == "" { http.Error(w, "id required", 400); return }
+	if nodeID == "" {
+		http.Error(w, "id required", 400)
+		return
+	}
 	var exists int
 	if err := s.store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE id=?`, nodeID).Scan(&exists); err != nil || exists == 0 {
-		http.Error(w, "node not found", 404); return
+		http.Error(w, "node not found", 404)
+		return
 	}
 	// 1) assignments этой ноды — убрать (клиенты будут переназначены reevaluate/failover)
 	moved := 0
 	if rows, err := s.store.DB().Query(`SELECT email,country FROM assignments WHERE node_id=?`, nodeID); err == nil {
 		type ac struct{ email, country string }
 		var affected []ac
-		for rows.Next() { var a ac; rows.Scan(&a.email, &a.country); affected = append(affected, a) }
+		for rows.Next() {
+			var a ac
+			rows.Scan(&a.email, &a.country)
+			affected = append(affected, a)
+		}
 		rows.Close()
 		s.store.DB().Exec(`DELETE FROM assignments WHERE node_id=?`, nodeID)
 		moved = len(affected)
@@ -544,10 +622,15 @@ func (s *Server) removeMasterOutbound(nodeID string) {
 	var kept []any
 	removed := false
 	for _, o := range ob {
-		if m, ok := o.(map[string]any); ok && m["tag"] == nodeID { removed = true; continue }
+		if m, ok := o.(map[string]any); ok && m["tag"] == nodeID {
+			removed = true
+			continue
+		}
 		kept = append(kept, o)
 	}
-	if !removed { return } // outbound уже отсутствует — идемпотентно
+	if !removed {
+		return
+	} // outbound уже отсутствует — идемпотентно
 	cfg["outbounds"] = kept
 	s.rebuildConfigClients(cfg) // УРОК (QA BUG#23): сохранить клиентов при перезаписи config
 	data, _ := json.MarshalIndent(cfg, "", "  ")

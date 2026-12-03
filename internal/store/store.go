@@ -74,42 +74,46 @@ func (s *Store) DB() *sql.DB  { return s.db }
 // ---- Node ----
 
 type Node struct {
-	ID          string
-	Name        string
-	Country     string
-	CountryCode uint32
-	Priority    int
-	Price       float64
-	Host        string
-	Port        int
-	Tunnel      string
-	TunnelCfg   string
-	Health      string
-	HealthFails int
-	Expiry      int64 // дата аренды (unix ts), 0 = бессрочно
-	Enabled     bool
-	Capacity    int   // ёмкость: клиентов = 100% загрузки (0 → дефолт 50)
-	MTU         int   // MTU каскадного туннеля (0 → глобальный дефолт)
-	LastGoodCfg string // последний рабочий конфиг ноды (откат)
-	LatencyMs   float64 // текущая задержка пробы (мс)
-	UptimePct   float64 // доступность за 24ч (%)
+	ID           string
+	Name         string
+	Country      string
+	CountryCode  uint32
+	Priority     int
+	Price        float64
+	Host         string
+	Port         int
+	SSHPort      int // SSH управления нодой; 0 при записи нормализуется в 22
+	Tunnel       string
+	TunnelCfg    string
+	Health       string
+	HealthFails  int
+	Expiry       int64 // дата аренды (unix ts), 0 = бессрочно
+	Enabled      bool
+	Capacity     int     // ёмкость: клиентов = 100% загрузки (0 → дефолт 50)
+	MTU          int     // MTU каскадного туннеля (0 → глобальный дефолт)
+	LastGoodCfg  string  // последний рабочий конфиг ноды (откат)
+	LatencyMs    float64 // текущая задержка пробы (мс)
+	UptimePct    float64 // доступность за 24ч (%)
 	QualityScore float64 // интегральная оценка качества 0..100
 	Note         string  // заметка владельца (хостер/тариф/контакт)
 }
 
 func (s *Store) UpsertNode(n Node) error {
-	_, err := s.db.Exec(`INSERT INTO nodes(id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,expiry,enabled,note)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if n.SSHPort == 0 {
+		n.SSHPort = 22
+	}
+	_, err := s.db.Exec(`INSERT INTO nodes(id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,expiry,enabled,note)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name,country=excluded.country,country_code=excluded.country_code,
-		priority=excluded.priority,price=excluded.price,host=excluded.host,port=excluded.port,tunnel=excluded.tunnel,
+		priority=excluded.priority,price=excluded.price,host=excluded.host,port=excluded.port,ssh_port=excluded.ssh_port,tunnel=excluded.tunnel,
 		tunnel_cfg=excluded.tunnel_cfg,expiry=excluded.expiry,enabled=excluded.enabled,note=excluded.note,updated_at=strftime('%s','now')`,
-		n.ID, n.Name, n.Country, n.CountryCode, n.Priority, n.Price, n.Host, n.Port, n.Tunnel, n.TunnelCfg, n.Health, n.Expiry, b2i(n.Enabled), n.Note)
+		n.ID, n.Name, n.Country, n.CountryCode, n.Priority, n.Price, n.Host, n.Port, n.SSHPort, n.Tunnel, n.TunnelCfg, n.Health, n.Expiry, b2i(n.Enabled), n.Note)
 	return err
 }
 
 // ExpiredNodes — ноды с истёкшей арендой (для enforce тикера). expiry>0 и <now.
 func (s *Store) ExpiredNodes(now int64) ([]Node, error) {
-	rows, err := s.db.Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
+	rows, err := s.db.Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
 		FROM nodes WHERE enabled=1 AND expiry>0 AND expiry<?`, now)
 	if err != nil {
 		return nil, err
@@ -119,7 +123,7 @@ func (s *Store) ExpiredNodes(now int64) ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var en int
-		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
 			return nil, err
 		}
 		n.Enabled = en == 1
@@ -130,7 +134,7 @@ func (s *Store) ExpiredNodes(now int64) ([]Node, error) {
 
 // NodesByCountry возвращает ноды страны по приоритету (для assignment/failover).
 func (s *Store) NodesByCountry(country string) ([]Node, error) {
-	rows, err := s.db.Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
+	rows, err := s.db.Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
 		FROM nodes WHERE country=? AND enabled=1 ORDER BY priority ASC, price ASC`, country)
 	if err != nil {
 		return nil, err
@@ -140,7 +144,7 @@ func (s *Store) NodesByCountry(country string) ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var en int
-		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
 			return nil, err
 		}
 		n.Enabled = en == 1

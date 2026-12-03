@@ -231,10 +231,27 @@ func (s *Server) nodeCheck(w http.ResponseWriter, r *http.Request) {
 		// 7. агент
 		out, _ = s.sshToNode(host, "systemctl is-active xkit-agent 2>/dev/null")
 		add("Агент ноды", strings.TrimSpace(out) == "active", strings.TrimSpace(out))
-		// 8. TLS серт (для tls транспортов)
+		// 8. TLS серт (для tls транспортов) — сверяем с ТЕКУЩИМ sni ноды, а не «есть хоть какой-то»
 		if strings.Contains(tunnelCfg, "tls") || strings.Contains(tunnelCfg, "hysteria") {
-			out, _ = s.sshToNode(host, "ls /etc/letsencrypt/live/*/fullchain.pem 2>/dev/null | head -1")
-			add("TLS сертификат", strings.TrimSpace(out) != "", strings.TrimSpace(out))
+			var tc struct {
+				SNI string `json:"sni"`
+			}
+			json.Unmarshal([]byte(tunnelCfg), &tc)
+			wantSNI := strings.TrimSpace(tc.SNI)
+			if wantSNI == "" {
+				wantSNI = host
+			}
+			out, _ = s.sshToNode(host, fmt.Sprintf(
+				`if [ -f /etc/letsencrypt/live/%s/fullchain.pem ]; then echo OK; else ls /etc/letsencrypt/live/ 2>/dev/null | tr '\n' ' '; fi`, wantSNI))
+			got := strings.TrimSpace(out)
+			switch {
+			case strings.HasPrefix(got, "OK"):
+				add("TLS сертификат", true, wantSNI+" ✓")
+			case got == "":
+				add("TLS сертификат", false, "серта для "+wantSNI+" нет — выпустите/перевыпустите")
+			default:
+				add("TLS сертификат", false, "серт НЕ для текущего домена "+wantSNI+" (есть: "+got+") — перевыпустите")
+			}
 		}
 		// 9. диск не заполнен
 		out, _ = s.sshToNode(host, "df / | tail -1 | awk '{print $5}' | tr -d '%'")

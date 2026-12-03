@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -97,6 +98,27 @@ func toStoreRules(r routing.CustomRules) store.CustomRules {
 	return store.CustomRules{DirectSites: r.DirectSites, ProxySites: r.ProxySites, BlockSites: r.BlockSites, DirectIP: r.DirectIP, ProxyIP: r.ProxyIP, BlockIP: r.BlockIP}
 }
 func boolStr(b bool) string { if b { return "true" }; return "false" }
+
+func (s *Server) getClientAdsBlock(w http.ResponseWriter, r *http.Request) {
+	email := r.URL.Query().Get("email")
+	cl, _ := s.store.GetClient(email)
+	if cl == nil { http.Error(w, "client not found", 404); return }
+	writeJSON(w, map[string]any{"email": email, "level": s.store.AdsBlock(email)})
+}
+
+// setClientAdsBlock — фиксированный пресет; подписка читает его при следующем запросе.
+func (s *Server) setClientAdsBlock(w http.ResponseWriter, r *http.Request) {
+	var body struct { Email string `json:"email"`; Level int `json:"level"` }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" || body.Level < 0 || body.Level > 2 {
+		http.Error(w, "email и level 0..2 обязательны", 400); return
+	}
+	cl, _ := s.store.GetClient(body.Email)
+	if cl == nil { http.Error(w, "client not found", 404); return }
+	if err := s.store.SetAdsBlock(body.Email, body.Level); err != nil { http.Error(w, err.Error(), 500); return }
+	if s.ctrl != nil { s.ctrl.SyncRulesNow(r.Context()) }
+	s.store.AddEvent("ads_block", "ok", fmt.Sprintf("%s: реклама preset=%d", body.Email, body.Level), "{}")
+	writeJSON(w, map[string]any{"ok": true, "level": body.Level})
+}
 
 // routingBase — базовый набор владельца из БД.
 func (s *Server) routingBase() routing.BaseRules {

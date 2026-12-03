@@ -18,15 +18,23 @@ import (
 // TLS/TCP handshake с мастера до ноды (реальная сетевая достижимость туннеля).
 
 func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID string `json:"id"` }
+	var body struct {
+		ID string `json:"id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
-		http.Error(w, "id required", 400); return
+		http.Error(w, "id required", 400)
+		return
 	}
 	var host, tunnelCfg string
-	var port int
-	err := s.store.DB().QueryRow(`SELECT host,port,tunnel_cfg FROM nodes WHERE id=?`, body.ID).Scan(&host, &port, &tunnelCfg)
-	if err != nil { http.Error(w, "node not found", 404); return }
-	if port == 0 { port = 443 }
+	var port, sshPort int
+	err := s.store.DB().QueryRow(`SELECT host,port,ssh_port,tunnel_cfg FROM nodes WHERE id=?`, body.ID).Scan(&host, &port, &sshPort, &tunnelCfg)
+	if err != nil {
+		http.Error(w, "node not found", 404)
+		return
+	}
+	if port == 0 {
+		port = 443
+	}
 
 	type check struct {
 		Name string `json:"name"`
@@ -37,8 +45,10 @@ func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
 
 	// 1. SSH-доступ по ключу панели (нода управляема)
 	keyPath := "/var/lib/xkit-panel/node_key"
-	sshArgs := []string{"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"}
-	if fileExists(keyPath) { sshArgs = append(sshArgs, "-i", keyPath) }
+	sshArgs := []string{"-p", fmt.Sprintf("%d", sshPort), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"}
+	if fileExists(keyPath) {
+		sshArgs = append(sshArgs, "-i", keyPath)
+	}
 	sshArgs = append(sshArgs, "root@"+host, "echo OK")
 	out, err := exec.Command("ssh", sshArgs...).CombinedOutput()
 	sshOK := err == nil && strings.Contains(string(out), "OK")
@@ -65,15 +75,27 @@ func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	netOK := tlsOK
 	if !netOK {
-		if c, err := net.DialTimeout("tcp", addr, 4*time.Second); err == nil { c.Close(); netOK = true }
+		if c, err := net.DialTimeout("tcp", addr, 4*time.Second); err == nil {
+			c.Close()
+			netOK = true
+		}
 	}
 	checks = append(checks, check{"tunnel", tlsOK, ternary(tlsOK, "TLS handshake до ноды OK (туннель жив)", ternary(netOK, "TCP до ноды OK (TLS не прошёл — REALITY fallback?)", "Нода недоступна с мастера: "+addr))})
 
 	allOK := true
-	for _, c := range checks { if !c.OK { allOK = false } }
+	for _, c := range checks {
+		if !c.OK {
+			allOK = false
+		}
+	}
 	s.store.AddEvent("tunnel_test", ternary(allOK, "ok", "warn"), fmt.Sprintf("тест туннеля %s: %v", body.ID, allOK), "{}")
 	writeJSON(w, map[string]any{"ok": allOK, "node": body.ID, "checks": checks})
 }
 
-func ternary(b bool, t, f string) string { if b { return t }; return f }
+func ternary(b bool, t, f string) string {
+	if b {
+		return t
+	}
+	return f
+}
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

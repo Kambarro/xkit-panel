@@ -263,7 +263,7 @@ func (s *Server) runSurvey(nodeID, host string, port int, origTr, origTunnelCfg 
 
 	for i, cand := range surveyCandidates {
 		surveyMu.Lock()
-		report.Progress = fmt.Sprintf("%d/%d %s", i+1, len(surveyCandidates), cand)
+		report.Progress = fmt.Sprintf("%d/%d %s", i, len(surveyCandidates), cand)
 		surveyMu.Unlock()
 		res := s.surveyOneCandidate(nodeID, host, port, cand)
 		surveyMu.Lock()

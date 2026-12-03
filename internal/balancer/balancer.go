@@ -114,7 +114,7 @@ func (b *Balancer) PickNode(country string, loads map[string]NodeLoad) (*store.N
 
 // allEnabledNodes — все включённые ноды (режим Any: выбор среди всех стран).
 func (b *Balancer) allEnabledNodes() ([]store.Node, error) {
-	rows, err := b.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
+	rows, err := b.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note
 		FROM nodes WHERE enabled=1 ORDER BY priority ASC, price ASC`)
 	if err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (b *Balancer) allEnabledNodes() ([]store.Node, error) {
 	for rows.Next() {
 		var n store.Node
 		var en int
-		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
 			return nil, err
 		}
 		n.Enabled = en == 1

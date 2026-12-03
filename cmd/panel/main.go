@@ -153,6 +153,10 @@ func main() {
 			_, err := ctrl.PushAssignment(ctx, email, country)
 			return err
 		})
+		botMgr.SetRulesSync(func(ctx context.Context, email string) error {
+			ctrl.SyncRulesNow(ctx)
+			return nil
+		})
 	}
 
 	// WEBHOOK-уведомления (P1 #14): события панели → внешний URL с HMAC-подписью.
@@ -475,21 +479,23 @@ func main() {
 			// P2 роутинг: режим/разрешение/deeplink для страницы подписки.
 			// УРОК (QA BUG-12): deeplink строим ВСЕГДА (Happ-кнопка применяет наши
 			// правила и без кастома); редактор кастома страница покажет только при rAllowed.
-			rMode, rr, rAllowed := st.ClientRouting(email)
+			rMode, rr, _ := st.ClientRouting(email)
+			adsLevel := st.AdsBlock(email)
 			cr := routing.CustomRules{DirectSites: rr.DirectSites, ProxySites: rr.ProxySites, BlockSites: rr.BlockSites, DirectIP: rr.DirectIP, ProxyIP: rr.ProxyIP, BlockIP: rr.BlockIP}
 			d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
+			b = append(routing.AdsBlockDomains(adsLevel), b...)
 			rDeeplink := routing.HappDeeplink("XKIT "+name, d, p, b, dip, pip, bip)
 			// antifilter: Happ-дефолт инвертируется (GlobalProxy=false), always-правила владельца
 			var nodesN int
 			st.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodesN)
 			if afRules := srv.AntifilterSubscriptionRules(nodesN > 0); afRules != nil {
-				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, nil, afRules.DirectIP, afRules.ProxyIP, nil)
+				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil)
 			}
 			page := subscription.RenderPage(subscription.PageData{
 				Name: name, SubURL: subURL, Links: links, QRDataURL: qrDataURL,
 				UsedBytes: used, QuotaBytes: quota, Expiry: expiry,
 				Platform: subscription.PlatformByUA(r.UserAgent()), Locale: locale, Domain: *domain,
-				RoutingMode: rMode, RoutingAllowed: rAllowed, RoutingDeeplink: rDeeplink, SubID: subID,
+				RoutingMode: rMode, RoutingAllowed: false, RoutingDeeplink: rDeeplink, SubID: subID,
 			})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, page)
@@ -507,6 +513,10 @@ func main() {
 			clashExtra = routing.ClashRules(d, p, b, dip, pip, bip)
 			xrayExtra = routing.XrayRules(d, p, b, dip, pip, bip)
 		}
+		adsLevel := st.AdsBlock(email)
+		adsClash, adsXray := adsBlockExtras(adsLevel)
+		clashExtra = append(adsClash, clashExtra...)
+		xrayExtra = append(adsXray, xrayExtra...)
 		// ANTIFILTER (mode-aware подписки): инверсия — blocked через ноду, остальное
 		// direct; always-правила владельца доходят до клиента. Клиентские blocked-наборы
 		// качаются с панели по подписочному URL (clash provider / sing-box rule-set).
@@ -526,9 +536,9 @@ func main() {
 		case "singbox":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			if afRules != nil {
-				fmt.Fprint(w, subscription.SingboxJSONAntifilter(links, *afRules, afBase))
+				fmt.Fprint(w, subscription.SingboxJSONAntifilterAdsBlock(links, *afRules, afBase, adsLevel))
 			} else {
-				fmt.Fprint(w, subscription.SingboxJSON(links))
+				fmt.Fprint(w, subscription.SingboxJSONAdsBlock(links, adsLevel))
 			}
 		case "xray":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -553,10 +563,11 @@ func main() {
 				if strings.Contains(strings.ToLower(r.UserAgent()), "incy") {
 					var incyLine string
 					if afRules != nil {
-						incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, nil, afRules.DirectIP, afRules.ProxyIP, nil)
+						incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil)
 					} else {
 						cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
 						d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
+						b = append(routing.AdsBlockDomains(adsLevel), b...)
 						incyLine = routing.IncyDeeplink("XKIT "+name, d, p, b, dip, pip, bip)
 					}
 					body = append(append([]string{}, links...), incyLine)
@@ -674,4 +685,11 @@ func seedDemo(st *store.Store) {
 func routingBase(st *store.Store) routing.BaseRules {
 	dr := st.DefaultRouting()
 	return routing.BaseRules{DirectSites: dr.DirectSites, ProxySites: dr.ProxySites, BlockSites: dr.BlockSites, DirectIP: dr.DirectIP, ProxyIP: dr.ProxyIP, BlockIP: dr.BlockIP}
+}
+
+func adsBlockExtras(level int) (clash []string, xray []map[string]any) {
+	domains := routing.AdsBlockDomains(level)
+	if len(domains) == 0 { return nil, nil }
+	return routing.ClashRules(nil, nil, domains, nil, nil, nil),
+		routing.XrayRules(nil, nil, domains, nil, nil, nil)
 }

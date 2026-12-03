@@ -32,6 +32,19 @@ func TestNodeSettingsTestButtonOpensSurvey(t *testing.T) {
 	}
 }
 
+func TestNodeSurveyTotalComesFromProgress(t *testing.T) {
+	html := nodeControlsHTML(t)
+	start := strings.Index(html, "function renderSurvey(")
+	end := strings.Index(html[start:], "async function surveyUseTransport")
+	if start < 0 || end < 0 {
+		t.Fatal("renderSurvey not found")
+	}
+	render := html[start : start+end]
+	if strings.Contains(render, "const total=5") || !strings.Contains(render, "m[2]") {
+		t.Fatal("survey total must come from N/M progress with fallback")
+	}
+}
+
 func TestNodeSurveyCompletionKeepsResultsVisible(t *testing.T) {
 	data, err := webFS.ReadFile("web/index.html")
 	if err != nil {

@@ -51,7 +51,7 @@ func (s *Server) nodeRetunnel(w http.ResponseWriter, r *http.Request) {
 	})
 	// пере-провижн: provisionNode сам обновит tunnel/tunnel_cfg/health в БД
 	go func() {
-		s.provisionNode(n.ID, n.Name, n.Country, n.Host, n.Port, body.Tunnel, "root", "", keyPath, n.CountryCode)
+		s.provisionNode(n.ID, n.Name, n.Country, n.Host, n.SSHPort, n.Port, body.Tunnel, "root", "", keyPath, n.CountryCode)
 		// после провижна — маршруты (addMasterOutbound уже пересобрал outbound + SyncRulesNow)
 		if s.ctrl != nil {
 			s.ctrl.SyncRulesNow(context.Background())

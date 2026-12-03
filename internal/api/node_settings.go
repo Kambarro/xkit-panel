@@ -15,13 +15,14 @@ import (
 // Смена страны → country_code из нод + пересчёт назначений клиентов этой страны.
 func (s *Server) nodeSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID       string   `json:"id"`
-		Priority *int     `json:"priority"`
-		Price    *float64 `json:"price"`
-		Country  string   `json:"country"`
-		Name     string   `json:"name"`
-		Expiry   *int64   `json:"expiry"` // unix ts, 0 = бессрочно
-		Note     *string  `json:"note"`
+		ID         string   `json:"id"`
+		Priority   *int     `json:"priority"`
+		Price      *float64 `json:"price"`
+		Country    string   `json:"country"`
+		Name       string   `json:"name"`
+		Expiry     *int64   `json:"expiry"`      // legacy unix ts, 0 = бессрочно
+		ExpiryDate *string  `json:"expiry_date"` // YYYY-MM-DD; пусто = бессрочно
+		Note       *string  `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
 		http.Error(w, "id обязателен", 400)
@@ -41,7 +42,14 @@ func (s *Server) nodeSettings(w http.ResponseWriter, r *http.Request) {
 	if req.Name != "" {
 		n.Name = req.Name
 	}
-	if req.Expiry != nil {
+	if req.ExpiryDate != nil {
+		expiry, err := nodeExpiry(*req.ExpiryDate, 0)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		n.Expiry = expiry
+	} else if req.Expiry != nil {
 		n.Expiry = *req.Expiry
 	}
 	if req.Note != nil {
@@ -107,7 +115,7 @@ func (s *Server) nodeToggle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getNode(id string) *store.Node {
-	rows, err := s.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE id=?`, id)
+	rows, err := s.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE id=?`, id)
 	if err != nil {
 		return nil
 	}
@@ -117,7 +125,7 @@ func (s *Server) getNode(id string) *store.Node {
 	}
 	var n store.Node
 	var en int
-	if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
+	if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note); err != nil {
 		return nil
 	}
 	n.Enabled = en == 1

@@ -129,6 +129,15 @@ func (s *Server) updateNodeTunnel(w http.ResponseWriter, r *http.Request) {
 		tp.PrivateKey, tp.PublicKey, tp.ShortID = priv, pub, randHex(4)
 	}
 	tp.MTU = s.store.NodeMTU(body.ID)
+	if tp.Transport == tunnel.WSTLS || tp.Transport == tunnel.GRPCTLS || tp.Transport == tunnel.Hysteria2 {
+		tp.TLSCert = "/etc/letsencrypt/live/" + tp.SNI + "/fullchain.pem"
+		tp.TLSKey = "/etc/letsencrypt/live/" + tp.SNI + "/privkey.pem"
+		if err := ensureNodeTLSCert(tp.SNI, func(remote string) (string, error) { return s.sshToNode(host, remote) }); err != nil {
+			s.store.AddEvent("node_tls", "error", err.Error(), fmt.Sprintf(`{"node":%q}`, body.ID))
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
 	// атомарно на оба конца + откат
 	if err := s.applyTunnelBothEnds(body.ID, host, tp); err != nil {
 		http.Error(w, err.Error(), 500)

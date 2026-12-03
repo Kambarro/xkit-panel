@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,7 +40,7 @@ func (s *Server) sshToNode(host, remote string) (string, error) {
 
 func (s *Server) sshToNodeContext(ctx context.Context, host, remote string) (string, error) {
 	key := nodeSSHKey()
-	args := []string{"-i", key, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@" + host, remote}
+	args := []string{"-i", key, "-p", strconv.Itoa(s.nodeSSHPort(host)), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@" + host, remote}
 	out, err := exec.CommandContext(ctx, "ssh", args...).CombinedOutput()
 	return string(out), err
 }
@@ -63,7 +64,7 @@ func (s *Server) installAgent(nodeID, host string) error {
 	// scp бинарь во временный путь (запущенный бинарь нельзя перезаписать — text file busy)
 	key := nodeSSHKey()
 	tmpBin := "/tmp/xkit-agent-new"
-	scpArgs := []string{"-i", key, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", localBin, "root@" + host + ":" + tmpBin}
+	scpArgs := []string{"-i", key, "-P", strconv.Itoa(s.nodeSSHPort(host)), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", localBin, "root@" + host + ":" + tmpBin}
 	if out, err := exec.Command("scp", scpArgs...).CombinedOutput(); err != nil {
 		return fmt.Errorf("scp agent: %v: %s", err, out)
 	}
@@ -120,16 +121,25 @@ func (s *Server) fetchAgentMetrics(ctx context.Context, host, token string) (map
 	return m, nil
 }
 
-func min(a, b int) int { if a < b { return a }; return b }
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
 
 // GET /api/nodes/agent?id — метрики ноды изнутри (через агента).
 func (s *Server) nodeAgentMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
-	if id == "" { http.Error(w, "id обязателен", 400); return }
+	if id == "" {
+		http.Error(w, "id обязателен", 400)
+		return
+	}
 	var host string
 	var installed int
 	if err := s.store.DB().QueryRow(`SELECT host,agent_installed FROM nodes WHERE id=?`, id).Scan(&host, &installed); err != nil {
-		http.Error(w, "нода не найдена", 404); return
+		http.Error(w, "нода не найдена", 404)
+		return
 	}
 	if installed == 0 {
 		writeJSON(w, map[string]any{"installed": false, "hint": "агент не установлен — нажмите «Установить агент»"})
@@ -148,16 +158,21 @@ func (s *Server) nodeAgentMetrics(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/nodes/agent/install {id} — установить/переустановить агент на ноде.
 func (s *Server) nodeAgentInstall(w http.ResponseWriter, r *http.Request) {
-	var req struct{ ID string `json:"id"` }
+	var req struct {
+		ID string `json:"id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-		http.Error(w, "id обязателен", 400); return
+		http.Error(w, "id обязателен", 400)
+		return
 	}
 	var host string
 	if err := s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, req.ID).Scan(&host); err != nil {
-		http.Error(w, "нода не найдена", 404); return
+		http.Error(w, "нода не найдена", 404)
+		return
 	}
 	if err := s.installAgent(req.ID, host); err != nil {
-		http.Error(w, err.Error(), 500); return
+		http.Error(w, err.Error(), 500)
+		return
 	}
 	s.store.AddEvent("node_agent", "ok", "агент установлен на ноде "+req.ID, "{}")
 	writeJSON(w, map[string]any{"ok": true, "id": req.ID})

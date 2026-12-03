@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestClientsTableControlsAndOnlineStatus(t *testing.T) {
+func TestClientsTableControlsAndStateColor(t *testing.T) {
 	data, err := webFS.ReadFile("web/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -17,14 +17,14 @@ func TestClientsTableControlsAndOnlineStatus(t *testing.T) {
 		t.Fatal("не найдены таблица и карточки клиентов")
 	}
 	table := html[start:end]
-	for _, want := range []string{"toggleClient(", "deleteClient(", "c.online"} {
+	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "client-enabled", "client-disabled"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("в таблице клиентов нет %q", want)
 		}
 	}
 	endCards := strings.Index(html[end:], "if(id==='nodes')")
-	if endCards < 0 || !strings.Contains(html[end:end+endCards], "c.online") {
-		t.Error("в карточках клиентов нет online-статуса")
+	if endCards < 0 || !strings.Contains(html[end:end+endCards], "setClientAdsBlock(") || !strings.Contains(html[end:end+endCards], "client-disabled") {
+		t.Error("в карточках клиентов нет ad-block или цвета состояния")
 	}
 }
 
@@ -59,7 +59,7 @@ func TestClientsDeleteHandlersAndToggleRefresh(t *testing.T) {
 	}
 
 	toggleStart := strings.Index(html, "async function toggleClient(")
-	toggleEnd := strings.Index(html[toggleStart:], "async function deleteClient(")
+	toggleEnd := strings.Index(html[toggleStart:], "async function setClientAdsBlock(")
 	if toggleStart < 0 || toggleEnd < 0 {
 		t.Fatal("не найден toggleClient")
 	}

@@ -105,6 +105,7 @@ func (s *Server) Router() http.Handler {
 	// survey транспортов каскада (background job + polling)
 	r.Post("/api/nodes/survey", s.surveyStart)
 	r.Get("/api/nodes/survey", s.surveyStatus)
+	r.Get("/api/nodes/provision-status", s.provisionStatus)
 	r.Get("/api/nodes/tunnel", s.getNodeTunnel)
 	r.Post("/api/nodes/tunnel/update", s.updateNodeTunnel)
 	r.Get("/api/mtu", s.getMTU)
@@ -139,6 +140,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/clients/routing", s.setClientRouting)
 	r.Post("/api/clients/routing/allow", s.setAllowRouting)
 	r.Get("/api/clients/routing/deeplink", s.routingDeeplink)
+	r.Get("/api/clients/ads-block", s.getClientAdsBlock)
+	r.Post("/api/clients/ads-block", s.setClientAdsBlock)
 	// дефолт-маршрутизация владельца (админ)
 	r.Get("/api/routing/default", s.defaultRouting)
 	r.Post("/api/routing/default", s.defaultRouting)
@@ -307,7 +310,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) allNodes() []store.Node {
-	rows, err := s.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes ORDER BY country,priority`)
+	rows, err := s.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes ORDER BY country,priority`)
 	if err != nil {
 		return nil
 	}
@@ -316,7 +319,7 @@ func (s *Server) allNodes() []store.Node {
 	for rows.Next() {
 		var n store.Node
 		var en int
-		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
+		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
 		n.Enabled = en == 1
 		out = append(out, n)
 	}
@@ -389,7 +392,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	}
 	totals := s.store.AllTrafficTotals("client") // ДО Query: MaxOpenConns=1, вложенный query при открытых rows = дедлок
 	periods := s.store.AllTrafficPeriods("client")
-	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes FROM clients ORDER BY email`)
+	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block FROM clients ORDER BY email`)
 	if err != nil {
 		writeJSON(w, []any{})
 		return
@@ -404,6 +407,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Expiry          int64  `json:"expiry"`
 		Quota           int64  `json:"quota_bytes"`
 		Used            int64  `json:"used_bytes"`
+		AdsBlock        int    `json:"ads_block"`
 		TrafficTotal    int64  `json:"traffic_total_bytes"` // lifetime up+down
 		TrafficUp       int64  `json:"traffic_up_bytes"`
 		TrafficDown     int64  `json:"traffic_down_bytes"`
@@ -414,7 +418,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used)
+		rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock)
 		c.Enabled = en == 1
 		c.Online = onlineUsers[c.Email]
 		if t, ok := totals[c.Email]; ok {

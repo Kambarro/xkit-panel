@@ -23,6 +23,16 @@ func TestAddNodeButtonsWired(t *testing.T) {
 	}
 }
 
+func TestAddNodeHostHasSSHPortHint(t *testing.T) {
+	html := nodeControlsHTML(t)
+	start := strings.Index(html, "function openAddNode()")
+	end := strings.Index(html[start:], "function genPassword")
+	form := html[start : start+end]
+	if !strings.Contains(form, "Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)") {
+		t.Fatal("host field has no SSH port hint")
+	}
+}
+
 func TestAddNodeFormPassesOptionalName(t *testing.T) {
 	data, err := webFS.ReadFile("web/index.html")
 	if err != nil {

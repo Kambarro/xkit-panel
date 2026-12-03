@@ -93,6 +93,10 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 	if tr == tunnel.WSTLS || tr == tunnel.GRPCTLS || tr == tunnel.Hysteria2 {
 		tp.TLSCert = "/etc/letsencrypt/live/" + sni + "/fullchain.pem"
 		tp.TLSKey = "/etc/letsencrypt/live/" + sni + "/privkey.pem"
+		if err := ensureNodeTLSCert(sni, func(remote string) (string, error) { return s.sshToNode(host, remote) }); err != nil {
+			s.store.AddEvent("node_tls", "error", err.Error(), fmt.Sprintf(`{"node":%q}`, nodeID))
+			return err
+		}
 	}
 	if tr == tunnel.Hysteria2 {
 		tp.Hy2Pass = randHex(16)
@@ -116,8 +120,6 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 		return fmt.Errorf("нода: конфиг не применился: %w", err)
 	}
 	s.store.SetNodeLastGoodCfg(nodeID, string(nodeCfgBytes))
-	key := nodeSSHKey()
-	sshArgs := []string{"-i", key, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15", "root@" + host}
 	// 2) обновим tunnel_cfg в БД
 	newTC := map[string]any{"publicKey": tp.PublicKey, "privateKey": tp.PrivateKey, "shortId": tp.ShortID, "sni": sni, "uuid": uuid, "transport": string(tr)}
 	if tr == tunnel.Hysteria2 {
@@ -134,7 +136,7 @@ func (s *Server) applyTransport(nodeID string, tr tunnel.Transport) error {
 		nodeProto = "udp"
 	}
 	fwCmd := fmt.Sprintf("ufw allow %d/%s comment 'XKIT:node-tunnel' >/dev/null 2>&1; echo OK", port, nodeProto)
-	exec.Command("ssh", append(sshArgs, fwCmd)...).Run()
+	s.sshToNode(host, fwCmd)
 	s.syncFirewall()
 	return nil
 }

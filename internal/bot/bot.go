@@ -48,6 +48,7 @@ type Bot struct {
 	// countryChange — горячее переназначение после смены страны клиентом (🌍).
 	// Ставится из BotManager (ctrl.PushAssignment). nil = только запись в БД.
 	countryChange func(ctx context.Context, email, country string) error
+	rulesSync    func(ctx context.Context, email string) error
 }
 
 // addState — состояние мастера создания пользователя (шаги email→days→gb).
@@ -359,8 +360,12 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 		case rest == "sub": b.clientSub(ctx, chat)
 		case rest == "help": b.clientHelp(ctx, chat)
 		case rest == "country": b.clientCountryMenu(ctx, chat)
+		case rest == "ads": b.clientAdsBlockMenu(ctx, chat)
 		case rest == "menu": b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
 		case strings.HasPrefix(rest, "cc:"): b.clientCountrySet(ctx, chat, strings.TrimPrefix(rest, "cc:"))
+		case strings.HasPrefix(rest, "ads:"):
+			level, err := strconv.Atoi(strings.TrimPrefix(rest, "ads:"))
+			if err == nil { b.clientAdsBlockSet(ctx, chat, level) }
 		}
 		return
 	}

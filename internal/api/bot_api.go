@@ -25,6 +25,7 @@ type BotManager struct {
 	// countryChange — горячее переназначение после смены страны кнопкой бота
 	// (ctrl.PushAssignment из main.go). Пробрасывается в каждый новый bot.Bot.
 	countryChange func(ctx context.Context, email, country string) error
+	rulesSync     func(ctx context.Context, email string) error
 }
 
 func NewBotManager(st *store.Store, domain string) *BotManager {
@@ -39,6 +40,17 @@ func (m *BotManager) SetCountryChange(fn func(ctx context.Context, email, countr
 	m.mu.Unlock()
 	if b != nil {
 		b.SetCountryChange(fn)
+	}
+}
+
+// SetRulesSync — пересборка per-user правил после смены ad-block кнопкой бота.
+func (m *BotManager) SetRulesSync(fn func(ctx context.Context, email string) error) {
+	m.mu.Lock()
+	m.rulesSync = fn
+	b := m.bot
+	m.mu.Unlock()
+	if b != nil {
+		b.SetRulesSync(fn)
 	}
 }
 
@@ -69,6 +81,9 @@ func (m *BotManager) Restart(ctx context.Context, token, admin string) {
 	if m.countryChange != nil {
 		b.SetCountryChange(m.countryChange)
 	}
+	if m.rulesSync != nil {
+		b.SetRulesSync(m.rulesSync)
+	}
 	bctx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	m.bot = b
@@ -80,6 +95,17 @@ func (m *BotManager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.bot != nil
+}
+
+// botCtx — долгоживущий контекст для жизненного цикла бота (server lifecycle), НЕ r.Context().
+// УРОК (live 02.12.2026): перезапуск бота из UI передавал r.Context() — при завершении
+// HTTP-запроса он отменяется, цикл поллинга ловит ctx.Done и выходит → бот молча умирает
+// сразу после рестарта (в логах одна строка «poll: context canceled» и тишина).
+func (s *Server) botCtx() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
 }
 
 // Transport — канал доставки TG (direct / tunnel + нода).
@@ -143,11 +169,11 @@ func (s *Server) botStatus(w http.ResponseWriter, r *http.Request) {
 		trMode, trNode = s.botMgr.Transport()
 	}
 	writeJSON(w, map[string]any{
-		"configured": configured,
-		"running":    running,
-		"admin":      admin,
-		"token_mask": masked,
-		"transport":  trMode,
+		"configured":     configured,
+		"running":        running,
+		"admin":          admin,
+		"token_mask":     masked,
+		"transport":      trMode,
 		"transport_node": trNode,
 	})
 }
@@ -164,7 +190,7 @@ func (s *Server) botRestart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "бот не настроен (токен пуст)", 400)
 		return
 	}
-	s.botMgr.Restart(r.Context(), token, admin)
+	s.botMgr.Restart(s.botCtx(), token, admin)
 	s.store.AddEvent("bot", "ok", "бот перезапущен", "{}")
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -208,7 +234,7 @@ func (s *Server) botConfigure(w http.ResponseWriter, r *http.Request) {
 	s.store.SetSetting("tg_token", body.Token)
 	s.store.SetSetting("tg_admin", body.Admin)
 	if s.botMgr != nil {
-		s.botMgr.Restart(r.Context(), body.Token, body.Admin)
+		s.botMgr.Restart(s.botCtx(), body.Token, body.Admin)
 	}
 	s.store.AddEvent("bot", "ok", "Telegram-бот настроен и запущен", "{}")
 	writeJSON(w, map[string]any{"ok": true, "running": s.botMgr != nil && s.botMgr.Running()})
