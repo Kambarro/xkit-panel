@@ -39,7 +39,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.1.8"
+const Version = "1.1.9"
 
 func main() {
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).

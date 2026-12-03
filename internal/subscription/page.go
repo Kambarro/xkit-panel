@@ -276,12 +276,41 @@ func linkLabel(link string, idx int, en bool) string {
 		}
 	}
 	if scheme != "" && scheme != link {
-		return scheme
+		return protocolName(scheme)
 	}
 	if en {
 		return fmt.Sprintf("Server %d", idx+1)
 	}
 	return fmt.Sprintf("Сервер %d", idx+1)
+}
+
+// protocolName — понятное имя протокола по схеме ссылки (для ссылок без remark,
+// напр. vpn:// = AmneziaWG, tg:// = Telegram MTProto). Владелец: «амнезия просто
+// подписана как vpn» — нельзя показывать сырую схему.
+func protocolName(scheme string) string {
+	switch strings.ToLower(scheme) {
+	case "vpn":
+		return "AmneziaWG"
+	case "tg":
+		return "Telegram MTProto"
+	case "vless":
+		return "VLESS"
+	case "vmess":
+		return "VMess"
+	case "trojan":
+		return "Trojan"
+	case "ss":
+		return "Shadowsocks"
+	case "hysteria2", "hy2":
+		return "Hysteria2"
+	case "tuic":
+		return "TUIC"
+	case "socks":
+		return "SOCKS"
+	case "http", "https":
+		return "HTTP"
+	}
+	return scheme
 }
 
 type appLink struct{ Name, URL string }

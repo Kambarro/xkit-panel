@@ -21,23 +21,45 @@ import (
 // РФ-мобилки/PPPoE/ТСПУ режут фрагменты; AWG padding добавляется сверху inner MTU.
 // Подбор каскада = бинарный поиск максимального проходящего DF-пинга мастер→нода.
 
-// GET /api/mtu — глобальный дефолт + границы.
+// GET /api/mtu — дефолты MTU по туннелям (client=клиент→мастер, node=мастер→нода) + границы.
 func (s *Server) getMTU(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"default": s.store.DefaultMTU(), "min": store.MTUMin, "max": store.MTUMax})
+	writeJSON(w, map[string]any{
+		"client": s.store.DefaultClientMTU(),
+		"node":   s.store.DefaultNodeMTU(),
+		"min":    store.MTUMin,
+		"max":    store.MTUMax,
+	})
 }
 
-// POST /api/mtu/default {mtu} — глобальный дефолт (0=сброс к 1280).
+// POST /api/mtu/default {client?, node?} — дефолты MTU по туннелям (0=сброс к 1280).
 func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
-	var req struct{ MTU int `json:"mtu"` }
+	var req struct {
+		Client *int `json:"client"`
+		Node   *int `json:"node"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "mtu обязателен", 400); return
+		http.Error(w, "ожидалось {client, node}", 400)
+		return
 	}
-	if req.MTU != 0 && (req.MTU < store.MTUMin || req.MTU > store.MTUMax) {
-		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=сброс)", store.MTUMin, store.MTUMax), 400); return
+	okVal := func(v *int) bool {
+		if v == nil {
+			return true
+		}
+		return *v == 0 || (*v >= store.MTUMin && *v <= store.MTUMax)
 	}
-	s.store.SetDefaultMTU(req.MTU)
-	s.store.AddEvent("mtu", "ok", fmt.Sprintf("глобальный MTU → %d", req.MTU), "{}")
-	writeJSON(w, map[string]any{"ok": true, "default": s.store.DefaultMTU()})
+	if !okVal(req.Client) || !okVal(req.Node) {
+		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=сброс)", store.MTUMin, store.MTUMax), 400)
+		return
+	}
+	if req.Client != nil {
+		s.store.SetDefaultClientMTU(*req.Client)
+	}
+	if req.Node != nil {
+		s.store.SetDefaultNodeMTU(*req.Node)
+	}
+	s.store.AddEvent("mtu", "ok", fmt.Sprintf("дефолт MTU клиент→мастер=%d, мастер→нода=%d",
+		s.store.DefaultClientMTU(), s.store.DefaultNodeMTU()), "{}")
+	writeJSON(w, map[string]any{"ok": true, "client": s.store.DefaultClientMTU(), "node": s.store.DefaultNodeMTU()})
 }
 
 // POST /api/nodes/mtu {id, mtu} — MTU каскада ноды (0=дефолт). Применяется к ОБЕМ концам.
@@ -113,7 +135,7 @@ func (s *Server) probeClientMTU(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" {
 		http.Error(w, "email обязателен", 400); return
 	}
-	rec := s.store.DefaultMTU() - 80
+	rec := s.store.DefaultClientMTU() - 80
 	if rec < store.MTUMin { rec = store.MTUMin }
 	writeJSON(w, map[string]any{"ok": true, "email": req.Email, "recommended": rec,
 		"note": "клиентский путь меряется в приложении; recommended = дефолт с запасом на обфускацию",

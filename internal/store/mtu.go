@@ -6,6 +6,12 @@ import "strconv"
 // клиентов нужна регулировка mtu иногда это очень решает». 0 = наследовать дефолт.
 // Отдельные хелперы (как node_capacity) — НЕ трогаем существующие Scan-запросы
 // (урок: рассинхрон SELECT/Scan ломает per-user rules).
+//
+// ДВа туннеля = два независимых MTU (директива владельца 2026-12-03):
+//   - КЛИЕНТ → МАСТЕР  (входящее плечо; мобилка/PPPoE/ТСПУ) → ClientMTU / mtu_default_client
+//   - МАСТЕР → НОДА    (каскад; xray-TCP или AWG/UDP)        → NodeMTU   / mtu_default_node
+// Мастер терминирует туннель 1 и заново инкапсулирует в туннель 2, поэтому MTU
+// каждого плеча независим — это НЕ один сквозной MTU.
 
 // MTU bounds: AWG inner должен влезть с padding/trailers во внешний UDP ≤1500.
 const (
@@ -14,9 +20,9 @@ const (
 	MTUDefault = 1280
 )
 
-// DefaultMTU — глобальный дефолт (settings mtu_default).
-func (s *Store) DefaultMTU() int {
-	if v := s.GetSetting("mtu_default", ""); v != "" {
+// defaultMTU — дефолт MTU по ключу настроек (clamped к границам), иначе 1280.
+func (s *Store) defaultMTU(key string) int {
+	if v := s.GetSetting(key, ""); v != "" {
 		if n, e := strconv.Atoi(v); e == nil && n >= MTUMin && n <= MTUMax {
 			return n
 		}
@@ -24,35 +30,60 @@ func (s *Store) DefaultMTU() int {
 	return MTUDefault
 }
 
-func (s *Store) SetDefaultMTU(n int) {
-	if n < MTUMin { n = MTUMin }
-	if n > MTUMax { n = MTUMax }
-	s.SetSetting("mtu_default", strconv.Itoa(n))
+func (s *Store) setDefaultMTU(key string, n int) {
+	if n == 0 {
+		n = MTUDefault
+	}
+	if n < MTUMin {
+		n = MTUMin
+	}
+	if n > MTUMax {
+		n = MTUMax
+	}
+	s.SetSetting(key, strconv.Itoa(n))
 }
 
-// NodeMTU — effective MTU каскада ноды (свой или глобальный дефолт).
+// DefaultClientMTU — дефолт MTU туннеля КЛИЕНТ→МАСТЕР (inherit для клиентов без своего MTU).
+func (s *Store) DefaultClientMTU() int { return s.defaultMTU("mtu_default_client") }
+
+func (s *Store) SetDefaultClientMTU(n int) { s.setDefaultMTU("mtu_default_client", n) }
+
+// DefaultNodeMTU — дефолт MTU туннеля МАСТЕР→НОДА (inherit для нод без своего MTU).
+func (s *Store) DefaultNodeMTU() int { return s.defaultMTU("mtu_default_node") }
+
+func (s *Store) SetDefaultNodeMTU(n int) { s.setDefaultMTU("mtu_default_node", n) }
+
+// NodeMTU — effective MTU каскада МАСТЕР→НОДА (свой или нодовый дефолт).
 func (s *Store) NodeMTU(id string) int {
 	var n int
 	s.db.QueryRow(`SELECT mtu FROM nodes WHERE id=?`, id).Scan(&n)
-	if n >= MTUMin && n <= MTUMax { return n }
-	return s.DefaultMTU()
+	if n >= MTUMin && n <= MTUMax {
+		return n
+	}
+	return s.DefaultNodeMTU()
 }
 
 func (s *Store) SetNodeMTU(id string, n int) {
-	if n != 0 && (n < MTUMin || n > MTUMax) { return }
+	if n != 0 && (n < MTUMin || n > MTUMax) {
+		return
+	}
 	s.db.Exec(`UPDATE nodes SET mtu=? WHERE id=?`, n, id)
 }
 
-// ClientMTU — effective MTU клиента (свой или глобальный дефолт).
+// ClientMTU — effective MTU туннеля КЛИЕНТ→МАСТЕР (свой или клиентский дефолт).
 func (s *Store) ClientMTU(email string) int {
 	var n int
 	s.db.QueryRow(`SELECT mtu FROM clients WHERE email=?`, email).Scan(&n)
-	if n >= MTUMin && n <= MTUMax { return n }
-	return s.DefaultMTU()
+	if n >= MTUMin && n <= MTUMax {
+		return n
+	}
+	return s.DefaultClientMTU()
 }
 
 func (s *Store) SetClientMTU(email string, n int) {
-	if n != 0 && (n < MTUMin || n > MTUMax) { return }
+	if n != 0 && (n < MTUMin || n > MTUMax) {
+		return
+	}
 	s.db.Exec(`UPDATE clients SET mtu=? WHERE email=?`, n, email)
 }
 

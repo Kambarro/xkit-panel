@@ -307,9 +307,14 @@ tailwind.config = {
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-chart"/></svg> MTU <span class="muted text-xs" data-i18n="mtu_hint">туннелей по умолчанию</span></h2></div>
-        <p class="muted text-xs mb-2" data-i18n="mtu_desc">Меньше MTU помогает на мобилках/PPPoE/ТСПУ (фрагменты режутся). AWG-padding добавляется сверху. Нода/клиент могут переопределить.</p>
-        <div class="flex gap-2 items-center">
-          <input id="mtu-default" type="number" min="1000" max="1420" class="flex-1 px-3 py-2 rounded-lg cell text-sm" placeholder="1280">
+        <p class="muted text-xs mb-2" data-i18n="mtu_desc">Два независимых туннеля — два MTU. Клиент → мастер (мобилка/PPPoE/ТСПУ) и мастер → нода (каскад). Меньше MTU помогает при фрагментации; AWG-padding сверху. Нода/клиент могут переопределить свой.</p>
+        <div class="grid gap-2">
+          <label class="text-xs muted">Клиент → мастер
+            <input id="mtu-default-client" type="number" min="1000" max="1420" class="w-full mt-1 px-3 py-2 rounded-lg cell text-sm" placeholder="1280">
+          </label>
+          <label class="text-xs muted">Мастер → нода
+            <input id="mtu-default-node" type="number" min="1000" max="1420" class="w-full mt-1 px-3 py-2 rounded-lg cell text-sm" placeholder="1280">
+          </label>
           <button onclick="saveMTUDefault()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm" data-i18n="save">Сохранить</button>
         </div>
         <p id="mtu-msg" class="text-xs mt-1"></p>
@@ -1290,7 +1295,7 @@ function openNodeTransport(id,name,cur){
   <p class="muted text-xs mb-3">${en?'How the master connects to this node. Changes live (node inbound + master outbound regenerated).':'Как мастер подключается к ноде. Меняется на лету (перегенерируется inbound ноды + outbound мастера).'}</p>
   <div class="space-y-2">${opts.map(o=>`<button onclick="changeTransport('${id}','${o[0]}')" class="w-full text-left px-3 py-2 rounded-lg cell text-sm ${cur===o[0]?'border-acc':''}" style="${cur===o[0]?'border:1px solid var(--acc)':''}">${o[1]} ${cur===o[0]?'✓':''}</button>`).join('')}</div>
   <div class="mt-3 p-2 rounded-lg cell">
-    <div class="text-xs font-medium mb-1"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'tunnel':'туннеля'} <span class="muted">(${en?'both ends':'оба конца'})</span></div>
+    <div class="text-xs font-medium mb-1"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'master → node':'мастер → нода'} <span class="muted">(${en?'both ends':'оба конца'})</span></div>
     <div class="flex gap-2 items-center">
       <input id="nt-mtu" type="number" min="1000" max="1420" class="flex-1 px-2 py-1 rounded cell text-sm" placeholder="1280">
       <button onclick="probeNodeMTU('${id}')" class="px-2 py-1 rounded cell text-xs" style="color:var(--acc)">${en?'Auto':'Подобрать'}</button>
@@ -1304,7 +1309,7 @@ function openNodeTransport(id,name,cur){
 }
 async function loadNodeMTU(id){
   const d=await(await fetch(BASE+'/api/mtu')).json();
-  const el=document.getElementById('nt-mtu');if(el)el.placeholder=d.default||1280;
+  const el=document.getElementById('nt-mtu');if(el)el.placeholder=d.node||1280;
 }
 async function probeNodeMTU(id){
   const en=locale==='en';const msg=document.getElementById('nt-mtu-msg');
@@ -1999,14 +2004,16 @@ async function setBBR(enabled){
 }
 async function loadMTUDefault(){
   const d=await(await fetch(BASE+'/api/mtu')).json();
-  const el=document.getElementById('mtu-default');if(el)el.value=d.default||1280;
+  const ec=document.getElementById('mtu-default-client');if(ec)ec.value=d.client||1280;
+  const eno=document.getElementById('mtu-default-node');if(eno)eno.value=d.node||1280;
 }
 async function saveMTUDefault(){
-  const en=locale==='en';const el=document.getElementById('mtu-default');const msg=document.getElementById('mtu-msg');
-  const mtu=parseInt(el.value||'0',10)||0;
-  const r=await fetch(BASE+'/api/mtu/default',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mtu})});
+  const en=locale==='en';const msg=document.getElementById('mtu-msg');
+  const client=parseInt((document.getElementById('mtu-default-client')||{}).value||'0',10)||0;
+  const node=parseInt((document.getElementById('mtu-default-node')||{}).value||'0',10)||0;
+  const r=await fetch(BASE+'/api/mtu/default',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client,node})});
   const d=await r.json();
-  if(d.ok){toast(en?'Default MTU saved':'MTU по умолчанию сохранён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Default: ':'Дефолт: ')+d.default;}}
+  if(d.ok){toast(en?'Default MTU saved':'MTU по умолчанию сохранён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Client→master: ':'Клиент→мастер: ')+d.client+(en?' / master→node: ':' / мастер→нода: ')+d.node;}}
   else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error||'error';}
 }
 async function moveAssignment(email,country){
@@ -2188,7 +2195,7 @@ async function openClientSettings(email){
       <div id="cl-protos-msg" class="text-[10px] muted mt-1"></div>
     </div>
     <div class="p-3 rounded-lg cell border bd">
-      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client tunnel':'туннеля клиента'}</div>
+      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client → master':'клиент → мастер'}</div>
       <p class="muted text-xs mb-2">${en?'Lower helps on mobile/PPPoE. Flows into subscription/conf/QR. 0 = default.':'Меньше помогает на мобилках/PPPoE. Течёт в подписку/conf/QR. 0 = дефолт.'}</p>
       <div class="flex gap-2 items-center">
         <input id="cl-mtu" type="number" min="1000" max="1420" class="${inp}" ${sty} placeholder="1280">
@@ -2292,7 +2299,7 @@ async function resetClientProtocols(email){
 }
 async function loadClientMTU(email){
   const d=await(await fetch(BASE+'/api/mtu')).json();
-  const el=document.getElementById('cl-mtu');if(el)el.placeholder=d.default||1280;
+  const el=document.getElementById('cl-mtu');if(el)el.placeholder=d.client||1280;
 }
 async function probeClientMTU(email){
   const en=locale==='en';const msg=document.getElementById('cl-mtu-msg');
