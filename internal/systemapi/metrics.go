@@ -16,14 +16,32 @@ import (
 // Трафик = дельта кумулятивных счётчиков rx/tx за период (реальный объём ГБ).
 // Нагрузка = avg/max CPU, RAM. Онлайн = avg/max.
 func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().Unix()
+	network := r.URL.Query().Get("network")
+	if network == "recent" {
+		points, err := a.Store.NetworkSamples(now-120, now)
+		if err != nil {
+			http.Error(w, "network metrics unavailable", http.StatusInternalServerError)
+			return
+		}
+		httpx.WriteJSON(w, map[string]any{"until": now, "network_graph": points})
+		return
+	}
 	period := r.URL.Query().Get("period")
 	if period == "" {
 		period = "1h"
 	}
 	sec := PeriodSeconds(period)
-	now := time.Now().Unix()
+	if network == "1" && sec > PeriodSeconds("30d") {
+		http.Error(w, "network history is limited to 30 days", http.StatusBadRequest)
+		return
+	}
 	since := now - int64(sec)
-	samples, _ := a.Store.MetricsSince(since)
+	samples, err := a.Store.MetricsSince(since)
+	if err != nil {
+		http.Error(w, "metrics unavailable", http.StatusInternalServerError)
+		return
+	}
 	// агрегаты
 	var cpuSum, cpuMax float64
 	var ramSum, ramMax int
@@ -62,7 +80,7 @@ func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		return sum / float64(n)
 	}
-	httpx.WriteJSON(w, map[string]any{
+	resp := map[string]any{
 		"period": period, "samples": n, "since": since, "until": now,
 		"traffic_rx_bytes": rxTotal, "traffic_tx_bytes": txTotal,
 		"traffic_total_bytes": rxTotal + txTotal,
@@ -71,7 +89,16 @@ func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 		"online_avg": int(avg(float64(onlineSum))), "online_max": onlineMax,
 		"ram_total_mb": lastRAMTotal(last),
 		"graph":        graph,
-	})
+	}
+	if network == "1" {
+		points, err := a.Store.NetworkSamples(since, now)
+		if err != nil {
+			http.Error(w, "network metrics unavailable", http.StatusInternalServerError)
+			return
+		}
+		resp["network_graph"] = networkGraph(samples, points, since, now)
+	}
+	httpx.WriteJSON(w, resp)
 }
 
 func lastRAMTotal(m *store.MetricSample) int {

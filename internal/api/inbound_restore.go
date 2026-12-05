@@ -47,6 +47,14 @@ func (s *Server) RestoreInbounds() {
 	if changed, err := ensureMasterIPv4DNS(masterConfigPath); err == nil && changed {
 		s.store.AddEvent("inbound_restore", "ok", "мастер: dns/freedom UseIPv4 записан в config.json (аудит #8, применится при рестарте xray)", "{}")
 	}
+	// bug 3 (отчёт 2026-12-05): установочный REALITY-якорь живёт в постоянном
+	// config.json (install.sh), но строки в БД может не быть до запуска доктора.
+	// Подхватываем якорь в БД из конфига ДО цикла восстановления — переиспользуя
+	// ключи/порт из конфига (без генерации новых, без дублирующего слушателя).
+	// Цикл ниже добавит его в живой Xray только если там его нет.
+	if err := s.realityAnchorAPI().EnsureAnchorDB(); err != nil {
+		s.store.AddEvent("inbound_restore", "warn", "REALITY-якорь из config.json не восстановлен в БД: "+err.Error(), "{}")
+	}
 	// теги из конфиг-файла мастера: inbound уже создан — только синхронизируем клиентов
 	existing := map[string]bool{}
 	if cfgData, err := os.ReadFile("/usr/local/etc/xray/config.json"); err == nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/subscription"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"github.com/kambarro/xkit-panel/internal/xray"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -134,6 +135,16 @@ func main() {
 		Fingerprint: "firefox", Flow: "xtls-rprx-vision",
 	})
 	mux := http.NewServeMux()
+	netCtx, stopNetwork := context.WithCancel(context.Background())
+	networkDone := make(chan struct{})
+	go func() {
+		defer close(networkDone)
+		systemapi.SampleNetwork(netCtx, st)
+	}()
+	defer func() {
+		stopNetwork()
+		<-networkDone
+	}()
 
 	// BALANCER CONTROLLER: панель сама управляет Xray routing через gRPC.
 	var ctrl *balancer.Controller
@@ -220,6 +231,7 @@ func main() {
 	// AMNEZIAWG сервер в процессе (amneziawg-go библиотека): восстановление из БД.
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.
 	srv.SetAWGManager()
+	defer srv.StartClientActivity(context.Background())()
 	// УРОК (QA): все restore в горутинах — HTTP должен слушать СРАЗУ (nginx 502 при блокировке).
 	go srv.RestoreAWG()
 	// AWG-каскады мастер→нода: восстановление из БД (мастер-клиент переживает рестарт панели).
@@ -485,6 +497,13 @@ func main() {
 			srv.PublicClientCountry(w, r, subID)
 			return
 		}
+		// /<prefix>/<id>/ads-block — публичный селектор блокировки рекламы (GET/POST, без auth по subId).
+		// Тот же Store.SetAdsBlock и SyncRulesNow, что у админки; no-op на том же уровне.
+		if len(strings.SplitN(subPath, "/", 2)) > 1 && strings.SplitN(subPath, "/", 2)[1] == "ads-block" {
+			r.Body = http.MaxBytesReader(w, r.Body, 64<<10) // R-4: лимит 64KB
+			srv.PublicClientAdsBlock(w, r, subID)
+			return
+		}
 		var email, uuid, name string
 		var quota, used, expiry int64
 		err := st.DB().QueryRow(`SELECT email,uuid,name,quota_bytes,used_bytes,expiry FROM clients WHERE sub_id=? AND enabled=1`, subID).
@@ -581,7 +600,7 @@ func main() {
 				Name: name, SubURL: subURL, Links: links, QRDataURL: qrDataURL,
 				UsedBytes: used, QuotaBytes: quota, Expiry: expiry,
 				Platform: subscription.PlatformByUA(r.UserAgent()), Locale: locale, Domain: *domain,
-				RoutingMode: rMode, RoutingAllowed: false, RoutingDeeplink: rDeeplink, SubID: subID,
+				RoutingDeeplink: rDeeplink, AdsBlock: adsLevel, SubID: subID,
 			})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, page)

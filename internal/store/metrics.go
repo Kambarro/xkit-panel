@@ -29,11 +29,12 @@ func (s *Store) MetricsSince(since int64) ([]MetricSample, error) {
 	var out []MetricSample
 	for rows.Next() {
 		var m MetricSample
-		if err := rows.Scan(&m.Ts, &m.CPUPct, &m.RAMMB, &m.RAMTotal, &m.NetRx, &m.NetTx, &m.Online); err == nil {
-			out = append(out, m)
+		if err := rows.Scan(&m.Ts, &m.CPUPct, &m.RAMMB, &m.RAMTotal, &m.NetRx, &m.NetTx, &m.Online); err != nil {
+			return nil, err
 		}
+		out = append(out, m)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // PruneMetrics — удалить сэмплы старше days дней (retention).

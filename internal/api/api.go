@@ -21,15 +21,16 @@ import (
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/clientactivity"
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/subscription"
 	"github.com/kambarro/xkit-panel/internal/sysinfo"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"github.com/kambarro/xkit-panel/internal/tgproxy"
 	"github.com/kambarro/xkit-panel/internal/xray"
-	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 type Server struct {
@@ -37,6 +38,7 @@ type Server struct {
 	xray      *xray.Client
 	bal       *balancer.Balancer
 	ctrl      *balancer.Controller
+	activity  clientactivity.Tracker
 	botMgr    *BotManager
 	backupMgr *backup.Manager
 	backupDir string
@@ -161,6 +163,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/balancer/settings", s.balancerSettings)
 	r.Post("/api/balancer/settings", s.balancerSettings)
 	r.Get("/api/clients", s.clients)
+	r.Get("/api/clients/activity", s.clientsActivity)
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
 	r.Post("/api/doctor/fix", s.doctorFix)
@@ -376,6 +379,11 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Clients    int     `json:"clients"`
 		ClientsNA  bool    `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
 		Load       int     `json:"load"`
+		LatencyMs  float64 `json:"latency_ms"`
+		UptimePct  float64 `json:"uptime_pct"`
+		Quality    float64 `json:"quality_score"`
+		QualityAt  int64   `json:"quality_at"`
+		TrafficDay int64   `json:"traffic_today_bytes"`
 		Expiry     int64   `json:"expiry"`
 		Note       string  `json:"note"`
 		Price      float64 `json:"price"`
@@ -386,6 +394,19 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	var nv []nodeView
 	awgNodes := s.awgCascadeNodeSet()
+	nodeTraffic := s.store.AllTrafficPeriods("node")
+	// последний сэмпл качества по ноде — UI показывает «15 с назад» / «устарело»
+	qualityAt := map[string]int64{}
+	if rows, err := s.store.DB().Query(`SELECT node_id, MAX(ts) FROM node_samples GROUP BY node_id`); err == nil {
+		for rows.Next() {
+			var id string
+			var ts int64
+			if rows.Scan(&id, &ts) == nil {
+				qualityAt[id] = ts
+			}
+		}
+		rows.Close()
+	}
 	online := 0
 	if s.xray != nil {
 		if u, err := s.xray.OnlineUsers(r.Context()); err == nil {
@@ -401,9 +422,30 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		s.store.AddEvent("dashboard", "error", fmt.Sprintf("назначения не загружены: %v", assignsErr), "{}")
 	}
 	for _, n := range allNodes {
+		cap := n.Capacity
+		if cap <= 0 {
+			cap = s.store.BalancerSettings().DefaultCapacity
+		}
+		if cap <= 0 {
+			cap = 50
+		}
+		clientsOnNode := 0
+		if !assignsNA {
+			clientsOnNode = len(assignsByNode[n.ID])
+		}
+		loadPct := 0
+		if cap > 0 {
+			loadPct = int(float64(clientsOnNode) / float64(cap) * 100)
+			if loadPct > 100 {
+				loadPct = 100
+			}
+		}
 		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
-			Expiry: n.Expiry, Note: n.Note, Price: n.Price, Capacity: n.Capacity, Enabled: n.Enabled}
+			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
+			Load:       loadPct,
+			TrafficDay: nodeTraffic[n.ID].Today,
+			Expiry:     n.Expiry, Note: n.Note, Price: n.Price, Capacity: cap, Enabled: n.Enabled}
 		if !assignsNA {
 			v.Clients = len(assignsByNode[n.ID])
 		}
@@ -413,15 +455,62 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		nv = append(nv, v)
 	}
 	events, _ := s.store.RecentEvents(8)
-	rxSec, txSec := sysinfo.NetRate()
+	var rxSec, txSec float64
+	if sample, _ := s.store.LatestNetworkSample(time.Now().Unix()); sample != nil {
+		rxSec, txSec = sample.Rx, sample.Tx
+	}
 	// реальный трафик за сегодня (дельта счётчиков из истории метрик)
 	trafficToday := int64(0)
 	if ms, err := s.store.MetricsSince(time.Now().Unix() - 86400); err == nil && len(ms) > 1 {
 		trafficToday = systemapi.CounterDelta(ms, func(m store.MetricSample) int64 { return m.NetRx }) + systemapi.CounterDelta(ms, func(m store.MetricSample) int64 { return m.NetTx })
 	}
+	// KPI дашборда: клиенты, истекающие сроки, бэкап, протоколы, события за 24ч,
+	// трафик за предыдущие сутки (для Δ ко вчера). Считаем здесь — UI не должен
+	// склеивать несколько эндпоинтов и расходиться с сервером.
+	clientsTotal, clientsExpiring := 0, 0
+	var activityCounts activitySummary
+	if cls, err := s.store.AllClients(); err == nil {
+		now := time.Now().Unix()
+		activityCounts = summarizeActivity(cls, s.activity.Snapshot(time.Now()))
+		for _, c := range cls {
+			clientsTotal++
+			if c.Enabled && c.Expiry > 0 && c.Expiry > now && c.Expiry <= now+7*86400 {
+				clientsExpiring++
+			}
+		}
+	}
+	protocolsCount := 0
+	if ibs, err := s.store.AllInbounds(); err == nil {
+		for _, ib := range ibs {
+			if ib.Enabled && ib.Tag != "api-in" && ib.Tag != "api" {
+				protocolsCount++
+			}
+		}
+	}
+	events24h := 0
+	s.store.DB().QueryRow(`SELECT COUNT(*) FROM events WHERE ts>=?`, time.Now().Unix()-86400).Scan(&events24h)
+	trafficYesterday := int64(0)
+	if ms, err := s.store.MetricsSince(time.Now().Unix() - 2*86400); err == nil {
+		cut := time.Now().Unix() - 86400
+		prev := []store.MetricSample{}
+		for _, m := range ms {
+			if m.Ts <= cut {
+				prev = append(prev, m)
+			}
+		}
+		trafficYesterday = systemapi.CounterDelta(prev, func(m store.MetricSample) int64 { return m.NetRx }) + systemapi.CounterDelta(prev, func(m store.MetricSample) int64 { return m.NetTx })
+	}
+	backupLast := int64(0)
+	if s.backupMgr != nil {
+		backupLast = s.backupMgr.Settings().LastBackup
+	}
 	writeJSON(w, map[string]any{
 		"cpu": cpu, "ram": ram, "clients_online": online, "traffic_today": trafficToday,
 		"net_rx_sec": rxSec, "net_tx_sec": txSec,
+		"clients_total": clientsTotal, "clients_expiring_7d": clientsExpiring,
+		"clients_active": activityCounts.Active, "clients_activity_known": activityCounts.Known, "clients_activity_unknown": activityCounts.Unknown,
+		"traffic_yesterday": trafficYesterday, "backup_last": backupLast,
+		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
 	})
@@ -516,22 +605,24 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type cv struct {
-		Email           string `json:"email"`
-		Name            string `json:"name"`
-		Country         string `json:"country"`
-		Online          bool   `json:"online"`
-		Enabled         bool   `json:"enabled"`
-		Expiry          int64  `json:"expiry"`
-		Quota           int64  `json:"quota_bytes"`
-		Used            int64  `json:"used_bytes"`
-		AdsBlock        int    `json:"ads_block"`
-		TrafficTotal    int64  `json:"traffic_total_bytes"` // lifetime up+down
-		TrafficUp       int64  `json:"traffic_up_bytes"`
-		TrafficDown     int64  `json:"traffic_down_bytes"`
-		TrafficLifetime bool   `json:"traffic_lifetime"` // false = данные ещё не накопились (показан текущий счётчик)
+		Email           string                `json:"email"`
+		Name            string                `json:"name"`
+		Country         string                `json:"country"`
+		Online          bool                  `json:"online"`
+		Activity        clientactivity.Status `json:"activity"`
+		Enabled         bool                  `json:"enabled"`
+		Expiry          int64                 `json:"expiry"`
+		Quota           int64                 `json:"quota_bytes"`
+		Used            int64                 `json:"used_bytes"`
+		AdsBlock        int                   `json:"ads_block"`
+		TrafficTotal    int64                 `json:"traffic_total_bytes"` // lifetime up+down
+		TrafficUp       int64                 `json:"traffic_up_bytes"`
+		TrafficDown     int64                 `json:"traffic_down_bytes"`
+		TrafficLifetime bool                  `json:"traffic_lifetime"` // false = данные ещё не накопились (показан текущий счётчик)
 		store.TrafficPeriods
 	}
 	var out []cv
+	activity := s.activity.Snapshot(time.Now())
 	for rows.Next() {
 		var c cv
 		var en int
@@ -540,6 +631,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Enabled = en == 1
 		c.Online = onlineUsers[c.Email]
+		c.Activity = activity.ForClient(c.Email, c.Enabled)
 		if t, ok := totals[c.Email]; ok {
 			c.TrafficTotal, c.TrafficUp, c.TrafficDown, c.TrafficLifetime = t.Total(), t.UpBytes, t.DownBytes, true
 		} else {

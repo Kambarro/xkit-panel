@@ -39,6 +39,7 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 		Network    string `json:"network"`
 		Security   string `json:"security"`
 		Enabled    bool   `json:"enabled"`
+		InSub      bool   `json:"in_sub"`
 		Clients    int    `json:"clients"`
 		Hidden     bool   `json:"hidden"`
 		PublicPort int    `json:"public_port"`
@@ -52,7 +53,7 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 			continue
 		} // служебный — не показываем
 		lvl, ru, en := maskBadge(ib)
-		out = append(out, iv{ib.Tag, ib.Protocol, ib.Port, ib.Network, ib.Security, ib.Enabled, len(ib.Clients()), ib.Hidden, ib.ClientPort(), lvl, ru, en})
+		out = append(out, iv{ib.Tag, ib.Protocol, ib.Port, ib.Network, ib.Security, ib.Enabled, ib.InSub, len(ib.Clients()), ib.Hidden, ib.ClientPort(), lvl, ru, en})
 	}
 	if out == nil {
 		out = []iv{}

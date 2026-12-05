@@ -191,6 +191,15 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 		s.store.SetSetting("setup_protocols", strings.Join(body.Selected, ","))
 		// Создаём inbounds из пресетов (переиспользуется и при ручном добавлении галочками).
 		created, errs := s.applyProtocolPresets(r, body.Selected)
+		// УРОК (bug 2, отчёт 2026-12-05): errs не должен теряться. Частичный сбой
+		// пресета → не-2xx с информативным JSON, чтобы JS мастера показал ошибку и
+		// не переходил к следующему шагу. Раньше всегда был 200 ok.
+		if len(errs) > 0 {
+			s.store.AddEvent("wizard", "error", "сбои пресетов: "+strings.Join(errs, "; "), "{}")
+			w.WriteHeader(http.StatusInternalServerError)
+			writeJSON(w, map[string]any{"ok": false, "selected": body.Selected, "created": created, "errors": errs})
+			return
+		}
 		s.store.AddEvent("wizard", "ok", "протоколы выбраны: "+strings.Join(body.Selected, ","), "{}")
 		writeJSON(w, map[string]any{"ok": true, "selected": body.Selected, "created": created, "errors": errs})
 		return

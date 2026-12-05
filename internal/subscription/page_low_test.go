@@ -5,26 +5,40 @@ import (
 	"testing"
 )
 
-// TestPageHappButtonWithoutCustom — BUG-12 (LOW, QA): при allow_custom_routing=0
-// кнопка «Применить в Happ» не отдавалась, хотя deeplink полезен и без кастома
-// (наши дефолтные правила). Кнопка обязана быть при непустом deeplink; редактор
-// своих правил — только при RoutingAllowed.
+// TestPageHappButtonWithoutCustom — BUG-12 (LOW, QA): Happ-кнопка применяет
+// наши правила и без кастомного роутинга. С переносом кнопки в «Приложения» и
+// удалением видимого редактора роутинга с публичной страницы: редактора
+// id="routing-editor" на публичной странице НЕТ никогда (даже если владелец
+// разрешил кастом — управлять им клиент не может отсюда), Happ-кнопка есть при
+// непустом deeplink и живёт в карточке Apps; селектор блокировки рекламы есть.
 func TestPageHappButtonWithoutCustom(t *testing.T) {
 	d := PageData{Name: "client", SubURL: "https://m.com/s/x", Links: []string{testVlessWS},
-		Locale: "ru", Domain: "m.com", RoutingAllowed: false, RoutingMode: "default",
-		RoutingDeeplink: "happ://routing/onadd/abc"}
+		Locale: "ru", Domain: "m.com", RoutingDeeplink: "happ://routing/onadd/abc", AdsBlock: 0}
 	page := RenderPage(d)
 	if !strings.Contains(page, `href="happ://routing/onadd/abc"`) {
-		t.Error("Happ-кнопка не отдана при allow_custom_routing=0 (deeplink полезен и без кастома)")
+		t.Error("Happ-кнопка не отдана при непустом deeplink")
 	}
 	if strings.Contains(page, `id="routing-editor"`) {
-		t.Error("редактор кастомных правил показан при запрете владельца")
+		t.Error("редактор кастомных правил не должен присутствовать на публичной странице")
 	}
-	// с разрешением — редактор есть
-	d.RoutingAllowed = true
-	page = RenderPage(d)
-	if !strings.Contains(page, `id="routing-editor"`) || !strings.Contains(page, `href="happ://routing/onadd/abc"`) {
-		t.Error("при RoutingAllowed должны быть и редактор, и Happ-кнопка")
+	if !strings.Contains(page, `id="ads-sel"`) {
+		t.Error("селектор блокировки рекламы (ads-sel) отсутствует")
+	}
+	if !strings.Contains(page, `Применить в Happ`) {
+		t.Error("Happ-кнопка должна быть в карточке Приложения")
+	}
+}
+
+// TestPageNoRoutingEditorEver — публичная страница не содержит ни редактора,
+// ни SUB_ROUTING_URL, ни saveRouting: видимый роутинг убран полностью.
+func TestPageNoRoutingEditorEver(t *testing.T) {
+	d := PageData{Name: "c", SubURL: "https://m/s/x", Links: []string{testVlessWS},
+		Locale: "ru", Domain: "m", RoutingDeeplink: "happ://routing/onadd/abc", AdsBlock: 1}
+	page := RenderPage(d)
+	for _, bad := range []string{`id="routing-editor"`, "SUB_ROUTING_URL", "saveRouting", "toggleRoutingEditor", "rt-mode"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("публичная страница содержит удалённый роутинг-артефакт: %q", bad)
+		}
 	}
 }
 

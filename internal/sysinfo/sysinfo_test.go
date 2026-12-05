@@ -34,12 +34,14 @@ func TestReadCPUPctRange(t *testing.T) {
 	}
 }
 
-func TestNetRateNonNegative(t *testing.T) {
-	// первый вызов — базовая точка, второй — уже дельта
-	if rx, tx := NetRate(); rx < 0 || tx < 0 {
-		t.Fatalf("первый замер: rx=%v tx=%v, ожидались неотрицательные", rx, tx)
-	}
-	if rx, tx := NetRate(); rx < 0 || tx < 0 {
-		t.Fatalf("дельта: rx=%v tx=%v, ожидались неотрицательные", rx, tx)
+func TestNetDevCountersFiltersVirtualInterfaces(t *testing.T) {
+	data := `lo: 600 0 0 0 0 0 0 0 700
+eth0: 80 0 0 0 0 0 0 0 90
+veth123: 100 0 0 0 0 0 0 0 200
+docker0: 100 0 0 0 0 0 0 0 200
+br-abc: 100 0 0 0 0 0 0 0 200
+eth1: invalid 0 0 0 0 0 0 0 100`
+	if got := parseNetDevCounters(data); len(got) != 1 || got["eth0"] != (NetCounters{Rx: 80, Tx: 90}) {
+		t.Fatalf("parsed counters: %+v", got)
 	}
 }

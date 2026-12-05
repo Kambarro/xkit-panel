@@ -6,8 +6,8 @@ package clientsapi
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -141,11 +141,84 @@ func (a *API) SetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	if ctrl := a.ctrlC(); ctrl != nil {
-		ctrl.SyncRulesNow(r.Context())
-	}
-	a.Store.AddEvent("ads_block", "ok", fmt.Sprintf("%s: реклама preset=%d", body.Email, body.Level), "{}")
+	// общий с публичным путём хвост: sync + аудит (recordAdsBlockChange).
+	a.recordAdsBlockChange(r.Context(), body.Email, body.Level, "admin")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "level": body.Level})
+}
+
+// PublicClientAdsBlock — публичный API блокировки рекламы по subId (как country):
+// GET /<prefix>/<subId>/ads-block → {level}
+// POST {level} — клиент меняет пресет (0..2). Тот же Store-механизм и общий
+// recordAdsBlockChange (sync+event), что у админки; no-op при том же уровне —
+// без лишнего rebuild. Идентификация ТОЛЬКО по subId включённой подписки;
+// email/идентификатор из payload не доверяется. Запись — атомарный CAS по
+// email+sub_id+enabled+ads_block=cur (старый/переработанный аккаунт не мутирует).
+// Content-Type обязан быть application/json (анти cross-origin simple POST);
+// per-client cooldown (adsCooldownAllow) без связи со country_changed_at.
+func (a *API) PublicClientAdsBlock(w http.ResponseWriter, r *http.Request, subID string) {
+	var email string
+	var cur int
+	var adsChanged int64
+	err := a.Store.DB().QueryRow(`SELECT email,ads_block,ads_changed_at FROM clients WHERE sub_id=? AND enabled=1`, subID).Scan(&email, &cur, &adsChanged)
+	if err != nil {
+		http.Error(w, "not found", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store") // уровень мог измениться — не кешировать
+	if r.Method == http.MethodGet {
+		json.NewEncoder(w).Encode(map[string]any{"level": cur})
+		return
+	}
+	if r.Method == http.MethodPost {
+		if !requireJSONContentType(r) {
+			http.Error(w, "Content-Type: application/json required", http.StatusUnsupportedMediaType)
+			return
+		}
+		// *int: отсутствующий/null level — невалидный (не трактуем как 0).
+		var body struct {
+			Level *int `json:"level"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Level == nil {
+			http.Error(w, "level 0..2 required", 400)
+			return
+		}
+		lv := *body.Level
+		if lv < 0 || lv > 2 {
+			http.Error(w, "level 0..2", 400)
+			return
+		}
+		// no-op на том же уровне — без пересборки, без события, без cooldown.
+		if lv == cur {
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": cur})
+			return
+		}
+		// per-client cooldown (ads_changed_at, миграция 045) — анти-дёрганье
+		// уровней → лишние глобальные rebuild. Не country_changed_at.
+		const adsMinInterval = 10
+		if adsChanged > 0 && time.Now().Unix()-adsChanged < adsMinInterval {
+			http.Error(w, "слишком частая смена уровня", http.StatusTooManyRequests)
+			return
+		}
+		// Атомарный CAS: email+sub_id+enabled+ads_block=cur AND cooldown. Между
+		// SELECT и UPDATE строку могли отключить/переработать/изменить уровень —
+		// predicate не даст мутировать чужому аккаунту; ads_block=cur+cooldown
+		// ловят конкурирующую смену и race. applied=false при победе cooldown
+		// или stale → 409 (клиент перечитает GET).
+		applied, err := a.Store.SetAdsBlockCAS(email, subID, cur, lv, adsMinInterval)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		if !applied {
+			http.Error(w, "stale", http.StatusConflict)
+			return
+		}
+		a.recordAdsBlockChange(r.Context(), email, lv, "subscription")
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": lv})
+		return
+	}
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
 
 // routingBase — базовый набор владельца из БД.

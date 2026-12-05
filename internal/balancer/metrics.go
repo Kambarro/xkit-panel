@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/sysinfo"
 )
 
 // MetricSampler — функция сбора текущих метрик мастера (задаётся из api при старте).
 // Возвращает cpu%, ram used/total MB, кумулятивные net rx/tx байт, онлайн клиентов.
 type MetricSampler func(ctx context.Context) store.MetricSample
 
-// StartMetrics запускает сэмплирование метрик раз в 30с + чистку старше 30 дней.
+// StartMetrics запускает сэмплирование метрик раз в 5с + чистку старше 30 дней.
 func (c *Controller) StartMetrics(ctx context.Context, sampler MetricSampler) {
 	if sampler == nil {
 		return
@@ -22,7 +23,7 @@ func (c *Controller) StartMetrics(ctx context.Context, sampler MetricSampler) {
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		t := time.NewTicker(30 * time.Second)
+		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		// первый сэмпл сразу
 		c.store.AddMetric(sampler(ctx))
@@ -80,7 +81,7 @@ func (c *Controller) DefaultSampler() MetricSampler {
 			m.RAMMB = int((tot - avail) / 1024)
 		}
 		// net кумулятивные
-		m.NetRx, m.NetTx = netDevTotalsVals()
+		m.NetRx, m.NetTx, _ = sysinfo.NetDevTotals()
 		// онлайн
 		if c.xray != nil {
 			if u, err := c.xray.OnlineUsers(ctx); err == nil {
@@ -109,32 +110,6 @@ func procStatVals() (idle, total uint64) {
 	}
 	if len(vals) >= 4 {
 		idle = vals[3]
-	}
-	return
-}
-
-func netDevTotalsVals() (rx, tx int64) {
-	data, err := os.ReadFile("/proc/net/dev")
-	if err != nil {
-		return 0, 0
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.Contains(line, ":") {
-			continue
-		}
-		parts := strings.SplitN(line, ":", 2)
-		iface := strings.TrimSpace(parts[0])
-		if iface == "lo" || strings.HasPrefix(iface, "veth") || strings.HasPrefix(iface, "docker") || strings.HasPrefix(iface, "br-") {
-			continue
-		}
-		f := strings.Fields(parts[1])
-		if len(f) < 9 {
-			continue
-		}
-		r, _ := strconv.ParseInt(f[0], 10, 64)
-		t, _ := strconv.ParseInt(f[8], 10, 64)
-		rx += r
-		tx += t
 	}
 	return
 }

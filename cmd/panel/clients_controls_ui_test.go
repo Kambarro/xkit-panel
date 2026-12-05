@@ -17,7 +17,7 @@ func TestClientsTableControlsAndStateColor(t *testing.T) {
 		t.Fatal("не найдены таблица и карточки клиентов")
 	}
 	table := html[start:end]
-	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "client-enabled", "client-disabled"} {
+	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "client-enabled", "client-disabled", `'Ad blocking':'Блокировка рекламы'}</th>`} {
 		if !strings.Contains(table, want) {
 			t.Errorf("в таблице клиентов нет %q", want)
 		}

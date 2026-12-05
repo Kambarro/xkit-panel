@@ -31,3 +31,5 @@ FEATURE-PARITY.md
 demo-assets/
 demo-assets.zip
 tools/__pycache__/
+reports/
+design/

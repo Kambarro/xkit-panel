@@ -53,6 +53,31 @@ func (a *API) configPath() string {
 	return a.ConfigPath()
 }
 
+// EnsureAnchorDB гарантирует наличие записи якоря в БД из постоянного config.json
+// (без генерации новых ключей и без AddInbound). Вызывается при старте панели
+// ДО RestoreInbounds: установочный vless-reality из config.json подхватывается в
+// БД, а обычный цикл восстановления добавляет его в живой Xray только при
+// отсутствии (без дублирующего порта). Если якоря в конфиге нет — НЕ фабрикует
+// новый (это задача доктора/Fix); возвращает nil.
+func (a *API) EnsureAnchorDB() error {
+	ib, err := a.Store.GetInbound(a.Tag)
+	if err != nil {
+		return err
+	}
+	if ib != nil {
+		return nil // уже есть — не трогаем ключи/порт
+	}
+	ib, err = a.anchorFromConfig()
+	if err != nil {
+		return err
+	}
+	if ib == nil {
+		return nil // нет якоря в config.json — не создаём (doctor/Fix займётся)
+	}
+	ib.Enabled = true
+	return a.Store.UpsertInbound(*ib)
+}
+
 // Fix включает якорь не только в SQLite, но и в работающем Xray.
 func (a *API) Fix(r *http.Request) error {
 	if a.AddInbound == nil || a.InboundExists == nil {
@@ -91,43 +116,60 @@ func (a *API) Fix(r *http.Request) error {
 // anchorFromMaster восстанавливает запись БД из постоянного config.json.
 // Если конфига нет, создаёт эквивалент установочного vless-reality:443.
 func (a *API) anchorFromMaster() (*store.Inbound, error) {
-	if data, err := os.ReadFile(a.configPath()); err == nil {
-		var cfg struct {
-			Inbounds []json.RawMessage `json:"inbounds"`
-		}
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return nil, fmt.Errorf("config.json: %w", err)
-		}
-		for _, raw := range cfg.Inbounds {
-			var candidate struct {
-				Tag      string          `json:"tag"`
-				Protocol string          `json:"protocol"`
-				Port     int             `json:"port"`
-				Listen   string          `json:"listen"`
-				Settings json.RawMessage `json:"settings"`
-				Stream   json.RawMessage `json:"streamSettings"`
-			}
-			if httpx.UnmarshalLogged(raw, &candidate) != nil || candidate.Tag != a.Tag {
-				continue
-			}
-			var stream map[string]any
-			if err := json.Unmarshal(candidate.Stream, &stream); err != nil {
-				return nil, fmt.Errorf("%s streamSettings: %w", a.Tag, err)
-			}
-			network, _ := stream["network"].(string)
-			security, _ := stream["security"].(string)
-			settings := a.subscriptionSettings(candidate.Settings, stream)
-			settingsJSON := httpx.MarshalLogged(settings)
-			return &store.Inbound{
-				Tag: a.Tag, Protocol: candidate.Protocol, Port: candidate.Port,
-				Listen: candidate.Listen, Network: network, Security: security,
-				Settings: string(settingsJSON), Stream: string(candidate.Stream), Enabled: true, InSub: true,
-			}, nil
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("прочитать config.json: %w", err)
+	ib, err := a.anchorFromConfig()
+	if err != nil {
+		return nil, err
+	}
+	if ib != nil {
+		return ib, nil
 	}
 	return a.newAnchor()
+}
+
+// anchorFromConfig ищет якорь в постоянном config.json и строит запись БД с
+// оригинальными ключами/портом из конфига (без генерации новых). Возвращает
+// (nil, nil) если якоря в конфиге нет или конфиг отсутствует.
+func (a *API) anchorFromConfig() (*store.Inbound, error) {
+	data, err := os.ReadFile(a.configPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("прочитать config.json: %w", err)
+	}
+	var cfg struct {
+		Inbounds []json.RawMessage `json:"inbounds"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("config.json: %w", err)
+	}
+	for _, raw := range cfg.Inbounds {
+		var candidate struct {
+			Tag      string          `json:"tag"`
+			Protocol string          `json:"protocol"`
+			Port     int             `json:"port"`
+			Listen   string          `json:"listen"`
+			Settings json.RawMessage `json:"settings"`
+			Stream   json.RawMessage `json:"streamSettings"`
+		}
+		if httpx.UnmarshalLogged(raw, &candidate) != nil || candidate.Tag != a.Tag {
+			continue
+		}
+		var stream map[string]any
+		if err := json.Unmarshal(candidate.Stream, &stream); err != nil {
+			return nil, fmt.Errorf("%s streamSettings: %w", a.Tag, err)
+		}
+		network, _ := stream["network"].(string)
+		security, _ := stream["security"].(string)
+		settings := a.subscriptionSettings(candidate.Settings, stream)
+		settingsJSON := httpx.MarshalLogged(settings)
+		return &store.Inbound{
+			Tag: a.Tag, Protocol: candidate.Protocol, Port: candidate.Port,
+			Listen: candidate.Listen, Network: network, Security: security,
+			Settings: string(settingsJSON), Stream: string(candidate.Stream), Enabled: true, InSub: true,
+		}, nil
+	}
+	return nil, nil
 }
 
 func (a *API) subscriptionSettings(raw json.RawMessage, stream map[string]any) map[string]any {

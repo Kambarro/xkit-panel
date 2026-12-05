@@ -9,6 +9,7 @@ package api
 // GET  /api/clients/routing/deeplink?email
 // GET  /api/clients/ads-block?email
 // POST /api/clients/ads-block {email, level}
+// GET/POST /<prefix>/<subId>/ads-block — публичный селектор (без auth по subId)
 
 import "net/http"
 
@@ -34,4 +35,10 @@ func (s *Server) getClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) setClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 	s.clientsAPI().SetClientAdsBlock(w, r)
+}
+
+// PublicClientAdsBlock — публичный селектор блокировки рекламы на странице
+// подписки (GET/POST /<prefix>/<subId>/ads-block). Делегирует в clientsapi.
+func (s *Server) PublicClientAdsBlock(w http.ResponseWriter, r *http.Request, subID string) {
+	s.clientsAPI().PublicClientAdsBlock(w, r, subID)
 }

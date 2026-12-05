@@ -23,11 +23,12 @@ type PageData struct {
 	Platform   string
 	Locale     string
 	Domain     string
-	// P2 роутинг: наш дефолт + кастом клиента.
-	RoutingMode     string // default | custom
-	RoutingAllowed  bool   // тумблер владельца
-	RoutingDeeplink string // happ://routing/onadd/… (кнопка «Применить в Happ»)
-	SubID           string // для публичного API роутинга
+	// P2 роутинг: Happ-кнопка применяет наши правила (deeplink строится всегда).
+	// Видимый редактор кастомного роутинга убран с публичной страницы (владелец);
+	// клиент управляет только пресетом блокировки рекламы — AdsBlock, рядом со страной.
+	RoutingDeeplink string // happ://routing/onadd/… (кнопка «Применить в Happ» в карточке Apps)
+	AdsBlock        int    // 0=выкл, 1=реклама, 2=реклама+трекеры — публичный селектор
+	SubID           string // для публичного API (страна/ads-block)
 }
 
 // RenderPage — HTML-страница подписки (УРОК: голый base64 в браузере бесполезен).
@@ -87,50 +88,34 @@ func RenderPage(d PageData) string {
 	if d.QuotaBytes > 0 {
 		trafficBar = fmt.Sprintf(`<div class="progress"><div class="progress-fill" style="width:%d%%"></div></div>`, pct)
 	}
-	// P2 роутинг-блок: наш дефолт + кастом клиента (если разрешено владельцем).
-	// УРОК (QA BUG-12): Happ-кнопка полезна и БЕЗ кастома (применяет наши правила) —
-	// отдаём при непустом deeplink; редактор своих правил — только при разрешении.
-	routingBlock := ""
-	happBtn := ""
-	if d.RoutingDeeplink != "" {
-		happBtn = fmt.Sprintf(`<a class="app-btn" href="%s">📲 %s</a>`, html.EscapeString(d.RoutingDeeplink), t("Применить в Happ", "Apply in Happ"))
+	// Блокировка рекламы/трекеров — публичный селектор возле страны выхода.
+	// УРОК (владелец): видимый редактор роутинга убран с публичной страницы;
+	// Happ-кнопка применяет наши правила и живёт в карточке «Приложения».
+	adsOpts := ""
+	for _, lv := range []struct {
+		v       int
+		ru, enL string
+	}{
+		{0, "Выключено", "Off"},
+		{1, "Реклама", "Ads"},
+		{2, "Реклама + трекеры", "Ads + trackers"},
+	} {
+		sel := ""
+		if lv.v == d.AdsBlock {
+			sel = " selected"
+		}
+		adsOpts += fmt.Sprintf(`<option value="%d"%s>%s</option>`, lv.v, sel, t(lv.ru, lv.enL))
 	}
-	if d.RoutingAllowed || happBtn != "" {
-		modeLabel := t("Наша (рекомендуется)", "Ours (recommended)")
-		if d.RoutingMode == "custom" {
-			modeLabel = t("Моя (кастомная)", "Mine (custom)")
-		}
-		editor := ""
-		if d.RoutingAllowed {
-			// редактор своих правил (клиент управляет сам, поверх нашего дефолта)
-			editor = fmt.Sprintf(`<div style="margin-top:.75rem">
-<button class="copy-btn" style="background:var(--cell);color:var(--acc);border:1px solid var(--border)" onclick="toggleRoutingEditor()">✎ %s</button>
-<div id="routing-editor" style="display:none;margin-top:.75rem">
-<div class="muted" style="font-size:.75rem;margin-bottom:.5rem">%s</div>
-<div style="margin-bottom:.5rem"><label style="font-size:.8rem">%s</label><textarea id="rt-direct" rows="2" style="width:100%%;font-size:.75rem;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem;color:var(--text)" placeholder="domain:mybank.ru"></textarea></div>
-<div style="margin-bottom:.5rem"><label style="font-size:.8rem">%s</label><textarea id="rt-block" rows="2" style="width:100%%;font-size:.75rem;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem;color:var(--text)" placeholder="domain:ads.example.com"></textarea></div>
-<div style="margin-bottom:.5rem"><label style="font-size:.8rem">%s</label><textarea id="rt-proxy" rows="2" style="width:100%%;font-size:.75rem;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem;color:var(--text)" placeholder="domain:youtube.com"></textarea></div>
-<div style="display:flex;gap:.5rem"><button class="copy-btn" onclick="saveRouting('custom')">%s</button><button class="copy-btn" style="background:var(--cell);color:var(--muted);border:1px solid var(--border)" onclick="saveRouting('default')">%s</button></div>
-<div id="rt-msg" style="font-size:.75rem;margin-top:.5rem"></div>
-</div></div>`,
-				t("Редактировать мои правила", "Edit my rules"),
-				t("По одному правилу в строке. Наши правила работают всегда, ваши добавляются поверх.", "One rule per line. Our rules always apply, yours are added on top."),
-				t("Напрямую (мимо VPN):", "Direct (bypass VPN):"),
-				t("Блокировать:", "Block:"),
-				t("Через VPN:", "Through VPN:"),
-				t("Сохранить мои", "Save mine"),
-				t("Вернуть ваши", "Reset to yours"))
-		}
-		routingBlock = fmt.Sprintf(`<div class="card"><div class="section-title">🧭 %s</div>
-<div class="muted" style="margin-bottom:.5rem">%s</div>
-<div class="stat-row"><span>%s</span><b id="rt-mode">%s</b></div>
-<div style="margin:.5rem 0">%s</div>
-%s
-<div class="muted" style="font-size:.75rem;margin-top:.5rem">%s</div></div>`,
-			t("Маршрутизация", "Routing"),
-			t("Какие сайты идут через VPN, какие напрямую. Наша настройка работает по умолчанию.", "Which sites go through VPN and which direct. Our setup works by default."),
-			t("Режим", "Mode"), modeLabel, happBtn, editor,
-			t("Правила владельца на сервере всегда приоритетны и не изменяются.", "Owner's server-side rules always take priority and cannot be changed."))
+	adsCard := fmt.Sprintf(`<div class="card"><div class="section-title">🛡 %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
+<select id="ads-sel" data-prev="%d" onchange="saveAdsBlock(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem">%s</select>
+<div id="ads-msg" class="muted" style="margin-top:.4rem;font-size:.8rem"></div></div>`,
+		t("Блокировка рекламы", "Ad blocking"),
+		t("Уровень блокировки рекламы и трекеров. Применяется сразу; обновите подписку в приложении.", "Ad and tracker blocking level. Applies instantly; refresh the subscription in your app."),
+		d.AdsBlock, adsOpts)
+	// Happ-кнопка применяет наши правила (deeplink строится всегда, даже без кастома);
+	// убрана из отдельной карточки роутинга — теперь в «Приложения».
+	if d.RoutingDeeplink != "" {
+		appsHTML = fmt.Sprintf(`<a class="app-btn" href="%s">📲 %s</a>`, html.EscapeString(d.RoutingDeeplink), t("Применить в Happ", "Apply in Happ")) + appsHTML
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -170,8 +155,8 @@ h1{font-size:1.25rem;margin-bottom:.25rem}.muted{color:var(--muted);font-size:.8
 <div class="card"><div class="section-title">🌍 %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
 <select id="country-sel" onchange="saveCountry(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem"><option>…</option></select>
 <div id="country-msg" class="muted" style="margin-top:.4rem;font-size:.8rem"></div></div>
-<div class="card"><div class="section-title">%s</div>%s</div>
 %s
+<div class="card"><div class="section-title">%s</div>%s</div>
 <div class="card"><div class="section-title">%s</div><div class="muted" style="margin-bottom:.5rem">%s</div>%s</div>
 <div class="card"><div class="section-title">%s</div><div class="sub-url">%s</div><button class="copy-btn" onclick="copyText('%s')">%s</button></div>
 <div class="muted" style="text-align:center;padding:1rem">XKIT Panel · %s</div>
@@ -183,8 +168,8 @@ function copyText(t){
   var fallback=function(){try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);done();}catch(e){}};
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done).catch(fallback);}else{fallback();}
 }
-var SUB_ROUTING_URL=location.pathname.replace(/\/$/,'')+'/routing';
 var SUB_COUNTRY_URL=location.pathname.replace(/\/$/,'')+'/country';
+var SUB_ADSBLOCK_URL=location.pathname.replace(/\/$/,'')+'/ads-block';
 function loadCountry(){
   fetch(SUB_COUNTRY_URL).then(r=>r.json()).then(d=>{
     var sel=document.getElementById('country-sel');
@@ -201,26 +186,18 @@ function saveCountry(c){
   });
 }
 loadCountry();
-function parseLines(id){return (document.getElementById(id).value||'').split('\n').map(s=>s.trim()).filter(Boolean);}
-function toggleRoutingEditor(){
-  var ed=document.getElementById('routing-editor');
-  if(ed.style.display==='none'){
-    fetch(SUB_ROUTING_URL).then(r=>r.json()).then(d=>{
-      var ru=d.rules||{};
-      document.getElementById('rt-direct').value=(ru.direct_sites||[]).join('\n');
-      document.getElementById('rt-block').value=(ru.block_sites||[]).join('\n');
-      document.getElementById('rt-proxy').value=(ru.proxy_sites||[]).join('\n');
-      ed.style.display='block';
-    });
-  } else { ed.style.display='none'; }
-}
-function saveRouting(mode){
-  var body={mode:mode,rules:{direct_sites:parseLines('rt-direct'),block_sites:parseLines('rt-block'),proxy_sites:parseLines('rt-proxy')}};
-  fetch(SUB_ROUTING_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>{
-    var msg=document.getElementById('rt-msg');
-    if(r.ok){msg.style.color='var(--ok)';msg.textContent=mode==='custom'?'✓ Сохранено. Обновите подписку в приложении.':'✓ Возвращены наши правила.';document.getElementById('rt-mode').textContent=mode==='custom'?'Моя (кастомная)':'Наша (рекомендуется)';}
-    else{r.text().then(t=>{msg.style.color='var(--bad)';msg.textContent='Ошибка: '+t;});}
-  });
+function saveAdsBlock(level){
+  var sel=document.getElementById('ads-sel');
+  var msg=document.getElementById('ads-msg');
+  var prev=sel.getAttribute('data-prev')||'0';
+  // guard: блокируем селектор на время запроса, чтобы наложенные onChange
+  // не соревновались (out-of-order UI updates).
+  sel.disabled=true;
+  var done=function(){sel.disabled=false;};
+  fetch(SUB_ADSBLOCK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({level:Number(level)})}).then(r=>{
+    if(r.ok){msg.style.color='var(--ok)';msg.textContent=document.documentElement.lang==='en'?'✓ Applied. Refresh subscription / Happ link.':'✓ Применено. Обновите подписку / ссылку Happ.';sel.setAttribute('data-prev',level);done();setTimeout(()=>location.reload(),1200);}
+    else{r.text().then(t=>{msg.style.color='var(--bad)';msg.textContent=t;sel.value=prev;done();});}
+  }).catch(()=>{msg.style.color='var(--bad)';msg.textContent=document.documentElement.lang==='en'?'network error':'ошибка сети';sel.value=prev;done();});
 }
 </script></body></html>`,
 		d.Locale, html.EscapeString(d.Name),
@@ -229,8 +206,8 @@ function saveRouting(mode){
 		t("Срок", "Expires"), expiry,
 		qrBlock,
 		t("Страна выхода", "Exit country"), t("Any — лучшая нода автоматически. Смена страны применяется сразу; обновите подписку в приложении.", "Any — best node automatically. Country change applies instantly; refresh the subscription in your app."),
+		adsCard,
 		t("Ссылки для импорта", "Import links"), linksHTML,
-		routingBlock,
 		t("Приложения", "Apps"), t("Установите приложение и импортируйте ссылку или сканируйте QR:", "Install an app and import the link or scan the QR:"), appsHTML,
 		t("URL подписки (автообновление)", "Subscription URL (auto-update)"), html.EscapeString(d.SubURL), d.SubURL, t("копировать URL", "copy URL"),
 		html.EscapeString(d.Domain),
