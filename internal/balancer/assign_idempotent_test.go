@@ -17,6 +17,8 @@ func TestAssignIdempotent(t *testing.T) {
 	routingJSON := `{"domainStrategy":"AsIs","rules":[
 		{"type":"field","inboundTag":["api-in"],"outboundTag":"api","ruleTag":"api"},
 		{"type":"field","port":"0-65535","outboundTag":"direct"}]}`
+	// Ordered replacement requires the same static routing snapshot as production.
+	r09Config(t, routingJSON)
 	xc := startXrayAPI(t, routingJSON)
 	b := New(s, xc)
 	loads := map[string]NodeLoad{}

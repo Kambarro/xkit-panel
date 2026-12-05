@@ -22,7 +22,7 @@ func TestClashDNS(t *testing.T) {
 		"enable: true",
 		"enhanced-mode: fake-ip",
 		"nameserver:",
-		"https://1.1.1.1/dns-query#PROXY",
+		"https://one.one.one.one/dns-query#PROXY",
 		"fallback:",
 		"fallback-filter:",
 		"geoip: true",

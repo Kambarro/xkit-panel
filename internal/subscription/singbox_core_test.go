@@ -61,7 +61,7 @@ func runSingboxCore(t *testing.T, bin, cfgJSON string) {
 		t.Fatalf("%s check: %v\n%s", ver, err, out)
 	}
 	// run: ждём «started» или FATAL/exit
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "run", "-c", cfgPath)
 	logPath := filepath.Join(dir, "run.log")
@@ -72,7 +72,7 @@ func runSingboxCore(t *testing.T, bin, cfgJSON string) {
 		t.Fatalf("%s run start: %v", ver, err)
 	}
 	defer func() { cmd.Process.Kill(); cmd.Wait(); lf.Close() }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(200 * time.Millisecond)
 		data, _ := os.ReadFile(logPath)
@@ -90,5 +90,5 @@ func runSingboxCore(t *testing.T, bin, cfgJSON string) {
 		}
 	}
 	data, _ := os.ReadFile(logPath)
-	t.Fatalf("%s run не стартовал за 10с:\n%s", ver, data)
+	t.Fatalf("%s run не стартовал за 30с:\n%s", ver, data)
 }

@@ -8,9 +8,10 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"log"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,10 +20,18 @@ import (
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
-	"github.com/xtls/xray-core/common/geodata"
 )
 
 // Controller — control plane балансировщика. Запускается панелью, тикает.
+// logf — шлюз пакета в logx (переход с log.Printf без переписывания форматирования).
+func logf(format string, args ...any) { logx.Component("balancer").Info(fmt.Sprintf(format, args...)) }
+
+// Именованные длительности (Q-4): раньше 86400/3600 были россыпью литералов.
+const (
+	secPerHour = 3600
+	secPerDay  = 24 * secPerHour
+)
+
 type Controller struct {
 	store *store.Store
 	xray  *xray.Client
@@ -84,7 +93,7 @@ func (c *Controller) Start(ctx context.Context) {
 	go c.loop(ctx, c.EnforceInterval, c.enforce, "enforce")
 	// Медленный gRPC не должен задерживать ListenAndServe и окно self-update.
 	go c.syncAllRules(ctx)
-	log.Printf("balancer controller запущен: probe=%s reeval=%s enforce=%s", c.ProbeInterval, c.ReevalInterval, c.EnforceInterval)
+	logf("balancer controller запущен: probe=%s reeval=%s enforce=%s", c.ProbeInterval, c.ReevalInterval, c.EnforceInterval)
 }
 
 func (c *Controller) Stop() {
@@ -139,21 +148,21 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 		}
 		c.store.AddNodeSample(store.NodeSample{Ts: time.Now().Unix(), NodeID: n.ID, OK: ok, LatencyMs: latencyMs, LoadPct: loadPct, Clients: clients})
 		// uptime/score за последние 24ч
-		uptime, _, _, _, _ := c.store.NodeQualityStats(n.ID, time.Now().Unix()-86400)
+		uptime, _, _, _, _ := c.store.NodeQualityStats(n.ID, time.Now().Unix()-secPerDay)
 		score := nodeQualityScore(ok, latencyMs, uptime, loadPct)
 		c.store.SetNodeQuality(n.ID, latencyMs, uptime, score)
 		becameDown, err := c.bal.RecordProbe(ctx, n.ID, ok)
 		if err != nil {
-			log.Printf("probe %s: %v", n.ID, err)
+			logf("probe %s: %v", n.ID, err)
 			continue
 		}
 		if becameDown {
 			// нода умерла → failover её клиентов на живую ноду той же страны
 			moved, err := c.bal.FailoverNode(ctx, n.ID, loads)
 			if err != nil {
-				log.Printf("failover %s: %v", n.ID, err)
+				logf("failover %s: %v", n.ID, err)
 			} else {
-				log.Printf("нода %s down → failover %d клиентов", n.ID, moved)
+				logf("нода %s down → failover %d клиентов", n.ID, moved)
 			}
 			// после failover пересобрать правила (порядок per-user выше catch-all)
 			c.syncAllRules(ctx)
@@ -194,9 +203,12 @@ func probeNodeUDP(host string, port, timeoutSec int) (bool, float64) {
 		return false, 0
 	}
 	if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
+		// молчание UDP-порта до таймаута = порт открыт (сервис не отвечает на мусор)
 		return true, lat
 	}
-	return true, lat
+	// L-5 (аудит): прочие ошибки чтения — это не «здоров», а сбой пробы.
+	// Раньше они маскировались как alive; теперь честный down.
+	return false, 0
 }
 
 // probeNode — реальная health-проба ноды: TCP dial + TLS handshake на REALITY порту.
@@ -280,7 +292,7 @@ func (c *Controller) reevaluate(ctx context.Context) {
 			}
 			// текущая мертва/отключена и preferred пуст → Assign с fallback
 			if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-				log.Printf("reeval fallback assign %s: %v", cl.Email, err)
+				logf("reeval fallback assign %s: %v", cl.Email, err)
 				continue
 			}
 			changed = true
@@ -294,7 +306,7 @@ func (c *Controller) reevaluate(ctx context.Context) {
 		// Пока сессия жива (online) — сюда не попадаем, mid-session sticky цел.
 		if onlineOK && cur != nil && !online[cl.Email] {
 			if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-				log.Printf("reeval reconnect assign %s: %v", cl.Email, err)
+				logf("reeval reconnect assign %s: %v", cl.Email, err)
 				continue
 			}
 			changed = true
@@ -309,7 +321,7 @@ func (c *Controller) reevaluate(ctx context.Context) {
 		}
 		// перенос на лучшую (failover вернулся / новая нода / загрузка)
 		if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-			log.Printf("reeval assign %s: %v", cl.Email, err)
+			logf("reeval assign %s: %v", cl.Email, err)
 			continue
 		}
 		changed = true
@@ -370,7 +382,9 @@ func (c *Controller) enforce(ctx context.Context) {
 		defer rows.Close()
 		for rows.Next() {
 			var email string
-			rows.Scan(&email)
+			if err := rows.Scan(&email); err != nil || email == "" {
+				continue // E-3: битая строка не должна отключать пустой email
+			}
 			c.disableClient(ctx, email, "превышена квота")
 		}
 	}
@@ -387,8 +401,8 @@ func (c *Controller) enforce(ctx context.Context) {
 	// трафик-бюджет нод (P1 #5): дельта outbound stats + сброс периода + алерт 90%.
 	c.collectNodeTraffic(ctx, now)
 	// retention почасовых бакетов трафика (~90 дней); lifetime не трогаем
-	if err := c.store.PruneTrafficHourly(now - 90*24*3600); err != nil {
-		log.Printf("enforce: prune traffic_hourly: %v", err)
+	if err := c.store.PruneTrafficHourly(now - 90*secPerDay); err != nil {
+		logf("enforce: prune traffic_hourly: %v", err)
 	}
 }
 
@@ -403,40 +417,26 @@ func (c *Controller) processRenewals(ctx context.Context, now int64) {
 	for _, d := range due {
 		newExpiry, err := c.store.ApplyRenewal(d.Email, now)
 		if err != nil {
-			log.Printf("autorenew %s: %v", d.Email, err)
+			logf("autorenew %s: %v", d.Email, err)
 			continue
 		}
 		// если клиент был отключён (истёк/квота) — вернём в inbound
 		cl, _ := c.store.GetClient(d.Email)
 		if cl != nil && !cl.Enabled {
-			c.store.DB().Exec(`UPDATE clients SET enabled=1 WHERE email=?`, d.Email)
+			if _, err := c.store.DB().Exec(`UPDATE clients SET enabled=1 WHERE email=?`, d.Email); err != nil {
+				logf("autorenew re-enable %s: %v", d.Email, err)
+				continue
+			}
 			if c.xray != nil && cl.UUID != "" {
 				c.xray.AddUser(ctx, c.InboundTag, d.Email, cl.UUID, "xtls-rprx-vision")
 			}
 		}
 		c.store.AddEvent("autorenew", "ok", fmt.Sprintf("клиент %s автопродлён (%s) до %s", d.Email, d.Renew.Mode, time.Unix(newExpiry, 0).Format("02.01.2006")), fmt.Sprintf(`{"email":%q}`, d.Email))
-		log.Printf("autorenew: %s продлён до %s", d.Email, time.Unix(newExpiry, 0).Format("2006-01-02"))
+		logf("autorenew: %s продлён до %s", d.Email, time.Unix(newExpiry, 0).Format("2006-01-02"))
 	}
 }
 
 // disableNode — отключает ноду (аренда истекла/ручная) + failover клиентов на живые ноды.
-func (c *Controller) disableNode(ctx context.Context, n store.Node, reason string) {
-	c.store.DB().Exec(`UPDATE nodes SET enabled=0, health='down', updated_at=strftime('%s','now') WHERE id=?`, n.ID)
-	c.store.AddEvent("node_expiry", "warn", fmt.Sprintf("нода %s (%s) отключена: %s", n.Name, n.Country, reason), fmt.Sprintf(`{"node":%q}`, n.ID))
-	// failover клиентов этой ноды на другие ноды страны
-	c.mu.Lock()
-	loads := copyLoads(c.loads)
-	c.mu.Unlock()
-	moved, err := c.bal.FailoverNode(ctx, n.ID, loads)
-	if err != nil {
-		log.Printf("disableNode failover %s: %v", n.ID, err)
-	} else {
-		log.Printf("нода %s отключена (%s) → failover %d клиентов", n.ID, reason, moved)
-	}
-	c.notifyNodeDisabled(ctx, n, reason, moved)
-	c.syncAllRules(ctx)
-}
-
 // collectTraffic — тянет реальный трафик клиентов из Xray StatsService и обновляет
 // used_bytes в SQLite. Xray счётчики кумулятивные (user>>>email>>>traffic>>>uplink/downlink).
 // reset=false: читаем накопленное за всё время, used_bytes = uplink+downlink.
@@ -448,7 +448,7 @@ func (c *Controller) collectTraffic(ctx context.Context) {
 	}
 	clients, err := c.store.EnabledClients()
 	if err != nil {
-		log.Printf("collectTraffic: list clients: %v", err)
+		logf("collectTraffic: list clients: %v", err)
 		return
 	}
 	for _, cl := range clients {
@@ -487,14 +487,14 @@ func (c *Controller) collectTraffic(ctx context.Context) {
 		}
 		if haveUp || haveDown {
 			if err := c.store.AccumulateClientTraffic(cl.Email, curUp, curDown); err != nil {
-				log.Printf("collectTraffic: accumulate %s: %v", cl.Email, err)
+				logf("collectTraffic: accumulate %s: %v", cl.Email, err)
 			}
 		}
 		// квота: обновляем только если трафик вырос (кумулятивный счётчик не уменьшается)
 		total := curUp + curDown
 		if total > cl.UsedBytes {
 			if err := c.store.SetUsedBytes(cl.Email, total); err != nil {
-				log.Printf("collectTraffic: set used %s: %v", cl.Email, err)
+				logf("collectTraffic: set used %s: %v", cl.Email, err)
 			}
 		}
 	}
@@ -504,20 +504,66 @@ func (c *Controller) disableClient(ctx context.Context, email, reason string) {
 	// RemoveUser из inbound мастера (горячо, AlterInbound)
 	if c.xray != nil {
 		if err := c.xray.RemoveUser(ctx, c.InboundTag, email); err != nil {
-			log.Printf("enforce RemoveUser %s: %v", email, err)
+			logf("enforce RemoveUser %s: %v", email, err)
 		}
 	}
 	// BUG-04 fix: удалить ВСЕ assignment клиента + пересобрать правила (не мёртвый GetAssignment(email,""))
-	c.store.DB().Exec(`UPDATE clients SET enabled=0, updated_at=strftime('%s','now') WHERE email=?`, email)
-	c.store.DB().Exec(`DELETE FROM assignments WHERE email=?`, email)
+	if _, err := c.store.DB().Exec(`UPDATE clients SET enabled=0, updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
+		logf("disableClient %s: %v", email, err)
+	}
+	c.store.ExecLogged(`DELETE FROM assignments WHERE email=?`, email)
 	c.syncAllRules(ctx)
 	c.store.AddEvent("expiry", "warn", fmt.Sprintf("клиент %s отключён: %s", email, reason), fmt.Sprintf(`{"email":%q}`, email))
-	log.Printf("enforce: %s отключён (%s)", email, reason)
+	logf("enforce: %s отключён (%s)", email, reason)
 }
 
 // SyncRules — публичная пересборка routing rules (после рестарта xray / restore inbound).
 // УРОК (QA): reevaluate пропускает sticky-клиентов (changed=false) → после рестарта xray
 // rules пусты, клиенты идут DIRECT. RestoreInbounds обязан позвать SyncRules.
+// RulesMissing — reconcile-lite: в живом xray нет per-user правил, хотя назначения есть.
+// Ловит катастрофический дрейф «после рестарта ядра все ушли в catch-all».
+// false также означает «проверка не удалась»; это НЕ подтверждение здоровья routing.
+func (c *Controller) RulesMissing(ctx context.Context) bool {
+	if c.xray == nil {
+		return false
+	}
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	in, err := loadRoutingInputs(c.store)
+	if err != nil {
+		return false
+	}
+	expected, _, err := in.userRules(nil)
+	if err != nil || len(expected) == 0 {
+		return false
+	}
+	live, err := c.xray.ListRules(ctx)
+	if err != nil {
+		return false
+	}
+	targets := make(map[string]string, len(live))
+	for _, r := range live {
+		targets[r.GetRuleTag()] = r.GetTag()
+	}
+	for _, r := range expected {
+		if target, ok := targets[r.GetRuleTag()]; !ok || target != r.GetTag() {
+			return true
+		}
+		// ListRule exposes only tag/target, not user conditions or rule precedence.
+		// Probe the base route too, so a wrong user or an earlier catch-all cannot hide drift.
+		if strings.HasPrefix(r.GetRuleTag(), "c:") {
+			route, err := c.xray.TestRoute(ctx, c.InboundTag, r.UserEmail[0])
+			if err != nil {
+				return false
+			}
+			if route.GetOutboundTag() != r.GetTag() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *Controller) SyncRules(ctx context.Context) { c.syncAllRules(ctx) }
 
 // syncAllRules — пересобрать ВЕСЬ набор routing rules и атомарно заменить в Xray.
@@ -526,220 +572,204 @@ func (c *Controller) SyncRules(ctx context.Context) { c.syncAllRules(ctx) }
 // (Xray матчит первое совпадение) → правило мертво, клиент выходит direct с мастера
 // мимо ноды. Как insertSurveyRule: снапшот routing + ReplaceRules, per-user ПЕРЕД
 // catch-all. Балансировщики и чужие правила (survey) сохраняются, сессии не рвутся.
+// syncAllRules сериализует полный цикл «сборка правил + ReplaceRules» с точечными
+// мутациями (balancer.Assign, survey): иначе устаревший снапшот затирает новое правило.
 func (c *Controller) syncAllRules(ctx context.Context) {
+	if c == nil || c.xray == nil {
+		return
+	}
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	c.syncAllRulesInner(ctx)
+}
+
+func (c *Controller) syncAllRulesInner(ctx context.Context) {
 	if c.xray == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Режим маршрутизации (solo/ru-direct/antifilter). antifilter = НАШ sticky
-	// per-user балансир: blocked-список решает ЧТО в туннель, КУДА — назначение
-	// клиента. Общий random-балансир XKIT_AF удалён (скачки per-connection).
-	mode := "ru-direct"
-	if c.store != nil {
-		mode = c.store.EffectiveRoutingMode(len(c.allNodes()) > 0)
-	}
-	if mode == "antifilter" {
-		// пустой blocked-кеш → деградация в ru-direct (не включаем молча)
-		st := c.store.AntifilterState()
-		if st.DatFile == "" || st.PrefixCount == 0 {
-			mode = "ru-direct"
-		}
-	}
-	allClients := c.allClients()
-	adsLevels := map[string]int{}
-	for _, client := range allClients {
-		adsLevels[client.Email] = c.store.AdsBlock(client.Email)
-	}
-	adsPB, adsJSON := adsBlockUserRules(allClients, adsLevels)
-	if mode == "solo" {
-		// В соло назначений нет, но per-user ad-block работает и на мастере.
-		c.ensureRoutingModeRules(false, adsJSON)
-		snapshot, err := c.routingSnapshot()
-		if err == nil {
-			rules := rebuildRules(snapshot.Rule, adsPB)
-			if err := c.xray.ReplaceRules(ctx, rules, snapshot.BalancingRule); err != nil {
-				log.Printf("syncAllRules solo: %v", err)
-			}
-		}
+	in, err := loadRoutingInputs(c.store)
+	if err != nil {
+		_ = c.store.AddEvent("routing", "error", "чтение routing из БД не удалось — синхронизация остановлена: "+err.Error(), "{}")
+		logf("syncAllRules: abort — %v", err)
 		return
 	}
-	// RU-direct правила персистят в config.json (geoip:ru, geosite:category-ru, .ru/.su).
-	assigns, _ := c.store.AllAssignments()
-	// Все чтения БД ДО ensureRoutingModeRules (MaxOpenConns=1: вложенные rows → дедлок):
-	// клиенты, ноды, always-правила — в память, дальше только сборка правил.
-	clientsByEmail := map[string]store.Client{}
-	for _, cl := range allClients {
-		clientsByEmail[cl.Email] = cl
+	userPB, userJSON, err := in.userRules(nil)
+	if err != nil {
+		_ = c.store.AddEvent("routing", "error", "построение routing не удалось: "+err.Error(), "{}")
+		logf("syncAllRules: abort — %v", err)
+		return
 	}
-	nodesByID := map[string]store.Node{}
-	for _, n := range c.allNodes() {
-		nodesByID[n.ID] = n
-	}
-	ar := c.store.AlwaysRules()
-	// УРОК (QA BUG-1b/4): дедуп «первый assignment на email» без порядка брал
-	// строку country='' (или устаревшую страну) → базовое правило залипало на
-	// старой ноде после country_change. Группируем по email и выбираем базовое
-	// назначение по clients.country (any/'' → assignment '' или 'any'), а не по
-	// порядку строк в БД.
-	byEmail := map[string][]store.Assignment{}
-	var order []string
-	for _, a := range assigns {
-		if _, ok := byEmail[a.Email]; !ok {
-			order = append(order, a.Email)
-		}
-		byEmail[a.Email] = append(byEmail[a.Email], a)
-	}
-	// базовое назначение email (страна клиента; '' и any взаимозаменяемы)
-	baseByEmail := map[string]*store.Assignment{}
-	for _, email := range order {
-		cl, ok := clientsByEmail[email]
-		if !ok || !cl.Enabled {
-			continue
-		}
-		list := byEmail[email]
-		var base *store.Assignment
-		for i := range list {
-			a := &list[i]
-			if a.Country == cl.Country {
-				base = a
-				break
-			}
-			if (cl.Country == "" || strings.EqualFold(cl.Country, "any")) && (a.Country == "" || strings.EqualFold(a.Country, "any")) {
-				base = a
-				break
-			}
-		}
-		if base == nil {
-			base = &list[0]
-		} // fallback: страна клиента без назначения — любое живое (reeval дочинит)
-		baseByEmail[email] = base
-	}
-	// Живое базовое назначение email: нода существует, включена, не down.
-	// Иначе клиент деградирует в catch-all direct (reeval/failover дочинит).
-	liveBase := map[string]*store.Assignment{}
-	for email, base := range baseByEmail {
-		if n, ok := nodesByID[base.NodeID]; ok && n.Enabled && n.Health != "down" {
-			liveBase[email] = base
-		}
-	}
-	// blocked-токены antifilter (ext: A/B-файл — hot-reload через смену имени)
-	var blockedDom, blockedIP []string
-	if mode == "antifilter" {
-		st := c.store.AntifilterState()
-		blockedDom = []string{"ext:geosite-ru-only.dat:ru-blocked"}
-		blockedIP = []string{"ext:" + st.DatFile + ":xkit-blocked"}
-	}
-	pd, pi := ar.ProxyTokens()
-	// Ad-block первым среди per-user, далее назначения/always-proxy (фиксированный порядок).
-	userPB := append([]*router.RoutingRule{}, adsPB...)
-	userJSON := append([]any{}, adsJSON...)
-	addUser := func(tag, email, nodeID string, domains, ips []string) {
-		rr := &router.RoutingRule{RuleTag: tag, UserEmail: []string{email},
-			TargetTag: &router.RoutingRule_Tag{Tag: nodeID}}
-		if len(domains) > 0 {
-			dr, err := geodata.ParseDomainRules(domains, geodata.Domain_Domain)
-			if err != nil {
-				log.Printf("syncAllRules %s domain: %v", tag, err)
-				return
-			}
-			rr.Domain = dr
-		}
-		if len(ips) > 0 {
-			ir, err := geodata.ParseIPRules(ips)
-			if err != nil {
-				log.Printf("syncAllRules %s ip: %v", tag, err)
-				return
-			}
-			rr.Ip = ir
-		}
-		userPB = append(userPB, rr)
-		userJSON = append(userJSON, ruleToJSON(tag, email, nodeID, domains, ips))
-	}
-	for _, email := range order {
-		base := liveBase[email]
-		if base == nil {
-			continue
-		}
-		cl := clientsByEmail[email]
-		nodeID := base.NodeID
-		if mode == "antifilter" {
-			// antifilter: базового per-user НЕТ — незаблокированное обязано идти
-			// direct (инверсия). В туннель только blocked (afp) и always-proxy (ap).
-			addUser(fmt.Sprintf("afpd:%s", email), email, nodeID, blockedDom, nil)
-			addUser(fmt.Sprintf("afpi:%s", email), email, nodeID, nil, blockedIP)
-		} else {
-			// базовое per-user правило: user:[email] → нода назначения из assignment.
-			// Страна клиента = clients.country (cs/vlessRoute-слой удалён). В
-			// ru-direct покрывает и always-proxy (весь не-RU трафик → нода).
-			addUser(fmt.Sprintf("c:%s:%s", email, cl.Country), email, nodeID, nil, nil)
-			continue
-		}
-		if len(pd) > 0 {
-			addUser(fmt.Sprintf("apd:%s", email), email, nodeID, pd, nil)
-		}
-		if len(pi) > 0 {
-			addUser(fmt.Sprintf("api:%s", email), email, nodeID, nil, pi)
-		}
-	}
-
-	// Персистентные правила + per-user в config.json (переживают рестарт ядра).
-	c.ensureRoutingModeRules(len(c.allNodes()) > 0, userJSON)
-
-	// Снапшот живого routing из config.json: api/RU-direct/catch-all парсятся штатным
-	// парсером Xray (geoip:/geosite: резолвятся), балансировщики сохраняются.
+	// Same checked inputs/selection as Assign and RulesMissing; no Controller.mu across gRPC.
+	c.applyRoutingRules(in.mode, in.hasNodes, in.datFile, in.always, nil, userJSON)
 	snapshot, err := c.routingSnapshot()
 	if err != nil {
-		// Без снапшота ReplaceRules стёр бы RU-direct/catch-all/балансировщики.
-		// Старый путь (remove+append) оставляет per-user после catch-all — честно
-		// логируем деградацию, solo-конфиг без файла не ломаем.
-		log.Printf("syncAllRules: снапшот routing недоступен (%v) — fallback append (порядок не гарантирован)", err)
-		for _, a := range assigns {
-			_ = c.xray.RemoveUserRule(ctx, a.RuleTag)
-		}
-		if err := c.xray.AppendRules(ctx, userPB); err != nil {
-			log.Printf("syncAllRules: %v (пробую reconnect)", err)
-			if rerr := c.xray.Reconnect(); rerr != nil {
-				log.Printf("reconnect failed: %v", rerr)
-				return
-			}
-			if err2 := c.xray.AppendRules(ctx, userPB); err2 != nil {
-				log.Printf("syncAllRules retry: %v", err2)
-				return
-			}
-		}
+		_ = c.store.AddEvent("routing", "error", "синхронизация правил пропущена: снапшот routing недоступен ("+err.Error()+") — live-набор сохранён без деструктивного fallback", "{}")
+		logf("syncAllRules: снапшот routing недоступен (%v) — live-набор сохранён, fallback append отключён (A-07)", err)
 		return
 	}
-	newRules := rebuildRules(snapshot.Rule, userPB)
+	newRules := MergeSurveyRules(rebuildRules(snapshot.Rule, userPB))
 	if err := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err != nil {
-		log.Printf("syncAllRules: %v (пробую reconnect)", err)
+		logf("syncAllRules: %v (пробую reconnect)", err)
 		if rerr := c.xray.Reconnect(); rerr != nil {
-			log.Printf("reconnect failed: %v", rerr)
+			logf("reconnect failed: %v", rerr)
 			return
 		}
 		if err2 := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err2 != nil {
-			log.Printf("syncAllRules retry: %v", err2)
+			logf("syncAllRules retry: %v", err2)
 			return
 		}
-		log.Printf("syncAllRules: reconnect OK, правила применены")
+		logf("syncAllRules: reconnect OK, правила применены")
 		return
 	}
-	log.Printf("syncAllRules: %d per-user правил ПЕРЕД catch-all (ReplaceRules, RU-direct сохранён)", len(userPB))
+	logf("syncAllRules: %d per-user правил ПЕРЕД catch-all (ReplaceRules, RU-direct сохранён)", len(userPB))
 }
 
 // masterConfigPath — путь config.json мастера (var для подмены в тестах).
 var masterConfigPath = "/usr/local/etc/xray/config.json"
 
+// surveyRules — глобальный реестр активных live-only survey правил (A-13).
+// Survey вставляет временное правило только в живой Xray (не в config.json).
+// Прежде следующий syncAllRules строил полный набор из config.json (где этого
+// правила нет) и ReplaceRules стирал его — замер падал или измерял catch-all
+// direct вместо ноды. Второй survey другой ноды同理: его снапшот из config.json
+// не содержал правила survey A и ReplaceRules его удалял.
+// Теперь syncAllRules и insertSurveyRule сливают активные survey-правила в
+// свой набор перед ReplaceRules — временное правило переживает чужой sync.
+// Глобальный (не per-node): survey A и survey B разных нод видят правила друг
+// друга. Регистрация снимается в cleanup survey (RemoveUserRule).
+var (
+	surveyRulesMu sync.Mutex
+	surveyRules   = map[string]*router.RoutingRule{}
+)
+
+// RegisterSurveyRule регистрирует активное live-only survey правило.
+func RegisterSurveyRule(r *router.RoutingRule) {
+	if r == nil || r.GetRuleTag() == "" {
+		return
+	}
+	surveyRulesMu.Lock()
+	surveyRules[r.GetRuleTag()] = r
+	surveyRulesMu.Unlock()
+}
+
+// UnregisterSurveyRule снимает регистрацию survey правила (cleanup survey).
+func UnregisterSurveyRule(tag string) {
+	surveyRulesMu.Lock()
+	delete(surveyRules, tag)
+	surveyRulesMu.Unlock()
+}
+
+// ActiveSurveyRules возвращает копию активных survey-правил (для тестов/инспекции).
+func ActiveSurveyRules() []*router.RoutingRule {
+	surveyRulesMu.Lock()
+	defer surveyRulesMu.Unlock()
+	out := make([]*router.RoutingRule, 0, len(surveyRules))
+	for _, r := range surveyRules {
+		out = append(out, r)
+	}
+	return out
+}
+
+// MergeSurveyRules вставляет активные survey-правила перед первым catch-all
+// (port 0-65535 без user/inboundTag/domain/ip). Правила с ruleTag, уже
+// присутствующим в rules, не дублируются (insertSurveyRule сам вставил своё).
+// Вызывается syncAllRules (перед ReplaceRules) и insertSurveyRule (перед
+// ReplaceRules) — единая точка сохранения live-only survey правил.
+func MergeSurveyRules(rules []*router.RoutingRule) []*router.RoutingRule {
+	surveyRulesMu.Lock()
+	active := make([]*router.RoutingRule, 0, len(surveyRules))
+	for _, r := range surveyRules {
+		active = append(active, r)
+	}
+	surveyRulesMu.Unlock()
+	if len(active) == 0 {
+		return rules
+	}
+	present := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		if r != nil {
+			present[r.GetRuleTag()] = true
+		}
+	}
+	idx := len(rules)
+	for i, r := range rules {
+		if isCatchAllRule(r) {
+			idx = i
+			break
+		}
+	}
+	out := make([]*router.RoutingRule, 0, len(rules)+len(active))
+	out = append(out, rules[:idx]...)
+	for _, r := range active {
+		if r != nil && !present[r.GetRuleTag()] {
+			out = append(out, r)
+		}
+	}
+	out = append(out, rules[idx:]...)
+	return out
+}
+
+// masterConfigMu — ЕДИНАЯ сериализация ВСЕХ писателей config.json мастера
+// (A-12). Atomic rename сам по себе не сериализует транзакцию: два writer'а
+// независимо читают один снапшот, меняют разные части (outbound ноды vs
+// routing rules) и атомарно переименовывают свои файлы — последний затирает
+// изменение первого. Мьютекс держится ТОЛЬКО на цикл «прочитать → изменить →
+// записать», НЕ на последующий restart (иначе deadlock: restart → SyncRulesNow
+// → applyRoutingRules → снова masterConfigMu). Писатели: rewriteMasterOutbound
+// (api, outbound ноды + rebuild clients) и applyRoutingRules (balancer,
+// персистентные routing rules).
+var masterConfigMu sync.Mutex
+
+// LockMasterConfig / UnlockMasterConfig — экспортированный доступ к masterConfigMu
+// для пакета api (rewriteMasterOutbound), который пишет тот же config.json.
+func LockMasterConfig()   { masterConfigMu.Lock() }
+func UnlockMasterConfig() { masterConfigMu.Unlock() }
+
+// WriteConfigAtomic — ЕДИНСТВЕННАЯ атомарная запись config.json мастера
+// (temp в том же каталоге → fsync → rename). Экспортирована, чтобы пакет api
+// (rewriteMasterOutbound, ensureMasterIPv4DNS, masking, откат транспорта) не
+// держал вторую копию того же кода: одна логика — одна точка.
+func WriteConfigAtomic(cfgPath string, data []byte) error {
+	dir := filepath.Dir(cfgPath)
+	tmp, err := os.CreateTemp(dir, ".config-*.json.tmp")
+	if err != nil {
+		return fmt.Errorf("config: open tmp: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("config: write tmp: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("config: fsync tmp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("config: close tmp: %w", err)
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return fmt.Errorf("config: chmod tmp: %w", err)
+	}
+	if err := os.Rename(tmpPath, cfgPath); err != nil {
+		return fmt.Errorf("config: rename: %w", err)
+	}
+	return nil
+}
+
 // routingSnapshot — снапшот routing-секции config.json мастера в protobuf.
 func (c *Controller) routingSnapshot() (*router.Config, error) {
+	return readRoutingSnapshot()
+}
+
+func readRoutingSnapshot() (*router.Config, error) {
 	data, err := os.ReadFile(masterConfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("master config: %w", err)
 	}
 	var cfg map[string]any
-	if json.Unmarshal(data, &cfg) != nil {
-		return nil, fmt.Errorf("master config не парсится")
+	if uerr := json.Unmarshal(data, &cfg); uerr != nil { // E-8: причина — в ошибке, а не «не парсится»
+		return nil, fmt.Errorf("master config не парсится: %w", uerr)
 	}
 	routing, _ := cfg["routing"].(map[string]any)
 	if routing == nil {
@@ -775,20 +805,9 @@ func rebuildRules(snapshot, perUser []*router.RoutingRule) []*router.RoutingRule
 	return out
 }
 
-// isCatchAllRule — catch-all: port 0-65535 без user/inboundTag/domain/ip (перехватывает всё).
+// isCatchAllRule shares policy with both survey and controller rule insertion.
 func isCatchAllRule(r *router.RoutingRule) bool {
-	if r == nil || r.PortList == nil || len(r.PortList.Range) == 0 {
-		return false
-	}
-	if len(r.UserEmail) > 0 || len(r.InboundTag) > 0 || len(r.Domain) > 0 || len(r.Ip) > 0 {
-		return false
-	}
-	for _, pr := range r.PortList.Range {
-		if pr.From == 0 && pr.To == 65535 {
-			return true
-		}
-	}
-	return false
+	return xray.IsCatchAllRule(r)
 }
 
 // PushAssignment — ручное/первичное назначение клиента (вызывается API при создании клиента).
@@ -813,18 +832,15 @@ func (c *Controller) SyncRulesNow(ctx context.Context) {
 // --- helpers ---
 
 func (c *Controller) allNodes() []store.Node {
-	rows, err := c.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE enabled=1`)
+	all, err := c.store.AllNodesFull()
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	var out []store.Node
-	for rows.Next() {
-		var n store.Node
-		var en int
-		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
-		n.Enabled = en == 1
-		out = append(out, n)
+	for _, n := range all {
+		if n.Enabled {
+			out = append(out, n)
+		}
 	}
 	return out
 }
@@ -842,20 +858,11 @@ func (c *Controller) getNode(id string) *store.Node {
 }
 
 func (c *Controller) allClients() []store.Client {
-	rows, err := c.store.DB().Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled FROM clients`)
+	all, err := c.store.AllClients()
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
-	var out []store.Client
-	for rows.Next() {
-		var cl store.Client
-		var en int
-		rows.Scan(&cl.Email, &cl.UUID, &cl.SubID, &cl.Name, &cl.Country, &cl.CountryCode, &cl.Expiry, &cl.QuotaBytes, &cl.UsedBytes, &en)
-		cl.Enabled = en == 1
-		out = append(out, cl)
-	}
-	return out
+	return all
 }
 
 func copyLoads(m map[string]NodeLoad) map[string]NodeLoad {
@@ -878,13 +885,20 @@ func isManagedRuleTag(tag string) bool {
 // catch-all direct. Все ВЫШЕ catch-all (урок CRITICAL #1). Идемпотентно: managed
 // правила вырезаются и вставляются заново после api; чужие (survey/…) сохраняются.
 func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile string, ar routing.AlwaysRules, alive []string, userRules []any) {
+	// A-12: единая сериализация писателей config.json. Прежде applyRoutingRules
+	// и rewriteMasterOutbound независимо читали-меняли-писали config.json —
+	// последний atomic rename затирал изменение первого (терялись outbound ноды
+	// или routing rules). Теперь весь цикл read→modify→write под masterConfigMu.
+	masterConfigMu.Lock()
+	defer masterConfigMu.Unlock()
 	cfgPath := masterConfigPath
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return
 	}
 	var cfg map[string]any
-	if json.Unmarshal(data, &cfg) != nil {
+	if uerr := json.Unmarshal(data, &cfg); uerr != nil {
+		logf("applyRoutingRules: %s не парсится: %v", cfgPath, uerr)
 		return
 	}
 	r, _ := cfg["routing"].(map[string]any)
@@ -961,9 +975,7 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	// per-user: базовые c (ru-direct) → нода назначения; blocked (afp) и
 	// always-proxy (ap) → та же нода. Общего random-балансира НЕТ — каждый
 	// клиент на СВОЕЙ sticky-ноде (страна = clients.country).
-	for _, rm := range userRules {
-		managed = append(managed, rm)
-	}
+	managed = append(managed, userRules...)
 	if mode == "antifilter" && hasNodes && datFile != "" {
 		addIP("af-private", []string{"geoip:private"}, "direct")
 	}
@@ -982,7 +994,11 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	cfg["routing"] = r
 	out, _ := json.MarshalIndent(cfg, "", " ")
 	if string(out) != strings.TrimSuffix(string(data), "\n") {
-		os.WriteFile(cfgPath, out, 0644)
+		// A-12: atomic replace (temp→fsync→rename) вместо os.WriteFile —
+		// единый механизм записи с rewriteMasterOutbound.
+		if werr := WriteConfigAtomic(cfgPath, out); werr != nil {
+			logf("applyRoutingRules write %s: %v", cfgPath, werr)
+		}
 	}
 }
 
@@ -1037,33 +1053,4 @@ func ruleToJSON(tag, email, nodeID string, domains, ips []string) map[string]any
 		m["ip"] = ips
 	}
 	return m
-}
-
-// ensureRoutingModeRules — пересборка персистентных правил под текущий режим.
-// Вызывается из syncAllRules (общий мьютекс уже взван) и при смене режима из API.
-// ВНИМАНИЕ (MaxOpenConns=1): все чтения БД ДО вызовов, которые сами открывают rows.
-func (c *Controller) ensureRoutingModeRules(hasNodes bool, userRules []any) {
-	mode := "solo"
-	var ar routing.AlwaysRules
-	datFile := ""
-	var alive []string
-	if c.store != nil {
-		mode = c.store.EffectiveRoutingMode(hasNodes)
-		ar = c.store.AlwaysRules()
-		for _, n := range c.allNodes() {
-			if n.Health != "down" {
-				alive = append(alive, n.ID)
-			}
-		}
-		if mode == "antifilter" {
-			if st := c.store.AntifilterState(); st.DatFile != "" && st.PrefixCount > 0 {
-				datFile = st.DatFile
-			} else {
-				// пустой кеш → режим не включается молча: деградация в ru-direct
-				log.Printf("antifilter: blocked-список пуст — правила ru-direct (обновите список)")
-				mode = "ru-direct"
-			}
-		}
-	}
-	c.applyRoutingRules(mode, hasNodes, datFile, ar, alive, userRules)
 }

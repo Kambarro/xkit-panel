@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // AWGServer — единственный AWG-сервер мастера (id=1).
@@ -69,7 +70,7 @@ func (s *Store) GetAWGPeer(email string) (*AWGPeer, error) {
 	var en int
 	err := s.db.QueryRow(`SELECT email,name,private_key,public_key,preshared_key,address,enabled FROM awg_peers WHERE email=? COLLATE NOCASE`, email).
 		Scan(&p.Email, &p.Name, &p.PrivateKey, &p.PublicKey, &p.PresharedKey, &p.Address, &en)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {

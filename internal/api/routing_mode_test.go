@@ -1,7 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -19,6 +22,10 @@ func TestRoutingModeAPI(t *testing.T) {
 	s := testStoreAPI(t)
 	srv := NewServer(s, nil, "test", "test.local")
 	af := antifilter.NewManager(s, filepath.Join(t.TempDir(), "cache"), filepath.Join(t.TempDir(), "asset"))
+	// This test checks settings; successful local refresh has its own integration test.
+	af.HTTP = &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("network disabled in routing settings test")
+	}}}
 	srv.SetAntifilterManager(af)
 
 	post := func(body string) *httptest.ResponseRecorder {
@@ -38,6 +45,10 @@ func TestRoutingModeAPI(t *testing.T) {
 	g := get()
 	if g["mode"] != "" || g["effective"] != "solo" {
 		t.Fatalf("default: %v", g)
+	}
+	dns := g["dns"].(map[string]any)
+	if dns["domestic"] != "https://dns.adguard-dns.com/dns-query" {
+		t.Fatalf("default DNS missing: %#v", dns)
 	}
 	// битый режим → 400
 	if w := post(`{"mode":"bogus"}`); w.Code != 400 {
@@ -81,6 +92,16 @@ func TestRoutingModeAPI(t *testing.T) {
 	catsList, _ := g["categories"].([]any)
 	if len(catsList) == 0 {
 		t.Error("categories catalog empty")
+	}
+	// DNS: мусор → 400, валидный список сохраняется
+	if w := post(`{"dns":{"domestic":"ftp://bad","remote":["8.8.8.8"]}}`); w.Code != 400 {
+		t.Errorf("bad DNS: %d", w.Code)
+	}
+	if w := post(`{"dns":{"domestic":"https://domestic.example/dns-query","remote":["https://remote.example/dns-query","9.9.9.9"]}}`); w.Code != 200 {
+		t.Fatalf("valid DNS: %d %s", w.Code, w.Body.String())
+	}
+	if got := s.DNSSettings(); got.Domestic != "https://domestic.example/dns-query" || len(got.Remote) != 2 {
+		t.Errorf("DNS not persisted: %#v", got)
 	}
 	// margin флаг
 	if w := post(`{"margin":true}`); w.Code != 200 || !s.AntifilterMargin() {

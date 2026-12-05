@@ -8,6 +8,8 @@ package api
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/kambarro/xkit-panel/internal/balancer"
 )
 
 // ipv4OnlyDNS — dns-секция xray: только A-записи, резолверы 1.1.1.1/8.8.8.8.
@@ -34,6 +36,11 @@ var masterConfigPath = "/usr/local/etc/xray/config.json"
 // Персист в config.json — применяется при следующем рестарте xray (dns/freedom
 // не имеют горячего gRPC-API); вызывается при старте панели и в RestoreInbounds.
 func ensureMasterIPv4DNS(path string) (bool, error) {
+	// R-06: тот же masterConfigMu, что у rewriteMasterOutbound и
+	// applyRoutingRules. Без него read-modify-write затирает параллельную
+	// правку outbound'ов (потеря правила/ноды при гонке).
+	balancer.LockMasterConfig()
+	defer balancer.UnlockMasterConfig()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
@@ -67,8 +74,9 @@ func ensureMasterIPv4DNS(path string) (bool, error) {
 	if !changed {
 		return false, nil
 	}
-	out, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(path, out, 0644); err != nil {
+	out := marshalJSONIndentLogged(cfg)
+	// ЕДИНАЯ атомарная запись config.json мастера (temp→fsync→rename).
+	if err := writeMasterConfigAtomicWithPath(path, out); err != nil {
 		return false, err
 	}
 	return true, nil

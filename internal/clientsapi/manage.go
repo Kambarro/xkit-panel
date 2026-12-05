@@ -1,0 +1,215 @@
+package clientsapi
+
+// manage.go — удаление/включение/продление клиента (этап 1.4, шаг D1).
+// Уроки сохранены: A-04 (единый путь отзыва), R-02 fail-closed при удалении,
+// A-17 (ошибка revoke не коммитит enabled=0), R-01 (hy2 — оверрайд состояния).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
+)
+
+// revoke — отзыв live-доступа: своя реализация пакета (access.go), не инъекция:
+// иначе получился бы цикл api.RevokeClientAccess → clientsapi → api.
+func (a *API) revoke(ctx context.Context, email string) error {
+	return a.RevokeClientAccess(ctx, email)
+}
+
+func (a *API) syncHy2Overrides(ctx context.Context, ib *store.Inbound, override map[string]bool) (int, int, error) {
+	if a.SyncHy2Overrides == nil {
+		return 0, 0, fmt.Errorf("hy2 sync недоступен")
+	}
+	return a.SyncHy2Overrides(ctx, ib, override)
+}
+
+func (a *API) syncInboundUsers(r *http.Request, email, uuid string) {
+	// AUDIT-5a: сводим к единой реализации syncInboundUsersCtx (access.go).
+	// Прежний делегатор вызывал api/inbound_toggle.go:197 — вторую копию логики.
+	a.syncInboundUsersCtx(r.Context(), email, uuid)
+}
+
+func (a *API) userProto(proto string) bool {
+	if a.UserProto == nil {
+		return false
+	}
+	return a.UserProto(proto)
+}
+
+func (a *API) addRollback(kind, sev, msg, entity, id, action string, before map[string]any) {
+	if a.AddRollback != nil {
+		a.AddRollback(kind, sev, msg, entity, id, action, before)
+	}
+}
+
+func (a *API) DeleteClient(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
+		http.Error(w, "email required", 400)
+		return
+	}
+	// A-04: единый application-service отзыва live-доступа (тот же путь, что у бота).
+	// Сначала revoke (inbound users + AWG peer + assignments), потом DELETE clients.
+	// R-02: fail-closed — при провале revoke строку НЕ удаляем и 200 не возвращаем,
+	// иначе API сообщает «удалён», а креды остаются живыми. Повторный вызов безопасен.
+	if err := a.revoke(r.Context(), body.Email); err != nil {
+		a.Store.AddEvent("client_deleted", "error",
+			fmt.Sprintf("клиент %s: отзыв доступа провален — удаление отменено, live-доступ мог остаться: %v", body.Email, err),
+			fmt.Sprintf(`{"email":%q}`, body.Email))
+		http.Error(w, "revoke failed: "+err.Error(), 500)
+		return
+	}
+	cl, _ := a.Store.GetClient(body.Email)
+	if _, err := a.Store.DB().Exec(`DELETE FROM clients WHERE email=?`, body.Email); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	a.Store.DeleteTrafficTotal("client", body.Email) // lifetime-трафик удалённого клиента
+	if a.ctrlC() != nil {
+		a.ctrlC().SyncRulesNow(r.Context())
+	}
+	if cl != nil {
+		a.addRollback("client_deleted", "ok", "клиент "+body.Email+" удалён", "client", body.Email, "delete", map[string]any{"email": cl.Email, "uuid": cl.UUID, "name": cl.Name, "sub_id": cl.SubID, "country": cl.Country, "country_code": cl.CountryCode, "enabled": cl.Enabled, "quota_bytes": cl.QuotaBytes, "expiry": cl.Expiry})
+	} else {
+		a.Store.AddEvent("client_deleted", "ok", "клиент "+body.Email+" удалён", "{}")
+	}
+	httpx.WriteJSON(w, map[string]any{"ok": true, "deleted": body.Email})
+}
+
+func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email   string `json:"email"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
+		http.Error(w, "email required", 400)
+		return
+	}
+	var uuid string
+	var en int
+	err := a.Store.DB().QueryRow(`SELECT uuid,enabled FROM clients WHERE email=?`, body.Email).Scan(&uuid, &en)
+	if err != nil {
+		http.Error(w, "client not found", 404)
+		return
+	}
+
+	if a.XrayAvailable() {
+		ibs, _ := a.Store.AllInbounds()
+		// A-17: при disable собираем ошибки отзыва live-доступа. Прежде
+		// RemoveUser/syncHysteria2Access ошибки логировались/игнорировались,
+		// после чего enabled=0 коммитился как успешный — при transient gRPC
+		// failure listener/user оставался активным. Теперь реальная ошибка
+		// revoke → 500, enabled не меняется (retry на следующем toggle/enforce).
+		var revokeErrs []string
+		for _, ib := range ibs {
+			if !a.userProto(ib.Protocol) {
+				continue
+			}
+			// hy2: пересоздание clients[] (аудит #2). R-01: строка БД ещё не
+			// отражает toggle (запись ниже), поэтому состояние клиента
+			// передаём оверрайдом: disable — убрать, enable — добавить.
+			if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
+				if ib.Enabled {
+					if _, _, err := a.syncHy2Overrides(r.Context(), &ib, map[string]bool{body.Email: body.Enabled}); err != nil {
+						revokeErrs = append(revokeErrs, fmt.Sprintf("hy2 %s: %v", ib.Tag, err))
+					}
+				}
+				continue
+			}
+			if body.Enabled {
+				if !ib.Enabled {
+					continue
+				}
+				flow := ""
+				if (ib.Network == "tcp" || ib.Network == "") && (ib.Security == "reality" || ib.Security == "tls") {
+					flow = "xtls-rprx-vision"
+				}
+				a.XrayAddUserProto(r.Context(), ib.Tag, body.Email, uuid, flow, ib.Protocol)
+			} else {
+				if err := a.XrayRemoveUser(r.Context(), ib.Tag, body.Email); err != nil {
+					es := err.Error()
+					// не фатально: юзера не было в этом inbound (идемпотентно)
+					if !strings.Contains(es, "not found") && !strings.Contains(es, "already") && !strings.Contains(es, "not enough information") {
+						revokeErrs = append(revokeErrs, fmt.Sprintf("%s: %v", ib.Tag, err))
+					}
+				}
+			}
+		}
+		if !body.Enabled && len(revokeErrs) > 0 {
+			a.Store.AddEvent("client_toggle", "error",
+				fmt.Sprintf("клиент %s: revoke live-доступа провален, enabled не изменён: %s", body.Email, strings.Join(revokeErrs, "; ")),
+				fmt.Sprintf(`{"email":%q}`, body.Email))
+			http.Error(w, "revoke failed: "+strings.Join(revokeErrs, "; "), 500)
+			return
+		}
+	}
+	en = 0
+	if body.Enabled {
+		en = 1
+	}
+	if _, err := a.Store.DB().Exec(`UPDATE clients SET enabled=?, updated_at=strftime('%s','now') WHERE email=?`, en, body.Email); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	state := "отключён"
+	if body.Enabled {
+		state = "включён"
+	}
+	a.Store.AddEvent("client_toggle", "ok", fmt.Sprintf("клиент %s %s", body.Email, state), "{}")
+	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "enabled": body.Enabled})
+}
+
+func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email      string `json:"email"`
+		ExpiryDays int    `json:"expiry_days"` // добавить дней (0 = бессрочно)
+		QuotaGB    int    `json:"quota_gb"`    // новая квота ГБ (0 = безлимит)
+		ResetUsed  bool   `json:"reset_used"`  // сбросить использованный трафик
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
+		http.Error(w, "email required", 400)
+		return
+	}
+	var expiry int64
+	if body.ExpiryDays > 0 {
+		expiry = time.Now().AddDate(0, 0, body.ExpiryDays).Unix()
+	}
+	var quota int64
+	if body.QuotaGB > 0 {
+		quota = int64(body.QuotaGB) * 1024 * 1024 * 1024
+	}
+	if body.ResetUsed {
+		if err := a.execQuery(`UPDATE clients SET expiry=?, quota_bytes=?, used_bytes=0, enabled=1, updated_at=strftime('%s','now') WHERE email=?`, expiry, quota, body.Email); err != nil {
+			http.Error(w, "renew client: "+err.Error(), 500)
+			return
+		}
+	} else {
+		if err := a.execQuery(`UPDATE clients SET expiry=?, quota_bytes=?, enabled=1, updated_at=strftime('%s','now') WHERE email=?`, expiry, quota, body.Email); err != nil {
+			http.Error(w, "renew client: "+err.Error(), 500)
+			return
+		}
+	}
+	// если был отключён по квоте/сроку — вернём в inbound
+	if a.XrayAvailable() {
+		var uuid string
+		a.Store.DB().QueryRow(`SELECT uuid FROM clients WHERE email=?`, body.Email).Scan(&uuid)
+		a.syncInboundUsers(r, body.Email, uuid)
+	}
+	a.Store.AddEvent("client_renew", "ok", "клиент "+body.Email+" продлён", "{}")
+	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "expiry": expiry, "quota_bytes": quota})
+}
+
+func (a *API) execQuery(query string, args ...any) error {
+	if a.Exec == nil {
+		return fmt.Errorf("exec недоступен")
+	}
+	return a.Exec(query, args...)
+}

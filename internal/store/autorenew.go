@@ -19,16 +19,24 @@ func (s *Store) GetAutoRenew(email string) AutoRenew {
 	s.db.QueryRow(`SELECT autorenew_mode,autorenew_days,autorenew_reset_traffic,last_renew_at FROM clients WHERE email=?`, email).
 		Scan(&a.Mode, &a.Days, &reset, &a.LastRenewAt)
 	a.ResetTraffic = reset == 1
-	if a.Mode == "" { a.Mode = "none" }
-	if a.Days == 0 { a.Days = 30 }
+	if a.Mode == "" {
+		a.Mode = "none"
+	}
+	if a.Days == 0 {
+		a.Days = 30
+	}
 	return a
 }
 
 // SetAutoRenew — установить параметры автопродления.
 func (s *Store) SetAutoRenew(email, mode string, days int, resetTraffic bool) error {
 	reset := 0
-	if resetTraffic { reset = 1 }
-	if days <= 0 { days = 30 }
+	if resetTraffic {
+		reset = 1
+	}
+	if days <= 0 {
+		days = 30
+	}
 	_, err := s.db.Exec(`UPDATE clients SET autorenew_mode=?, autorenew_days=?, autorenew_reset_traffic=?, updated_at=strftime('%s','now') WHERE email=?`,
 		mode, days, reset, email)
 	return err
@@ -38,7 +46,9 @@ func (s *Store) SetAutoRenew(email, mode string, days int, resetTraffic bool) er
 // УРОК 3x-ui (краевые случаи): monthly с clamp (31 jan → 28 feb), weekly=+7d, daily=+24h.
 // Возвращает unix ts следующего продления; 0 если mode=none.
 func NextRenewTime(mode string, days int, from int64) int64 {
-	if mode == "none" || mode == "" { return 0 }
+	if mode == "none" || mode == "" {
+		return 0
+	}
 	t := time.Unix(from, 0)
 	switch mode {
 	case "daily":
@@ -52,10 +62,14 @@ func NextRenewTime(mode string, days int, from int64) int64 {
 		firstNext := time.Date(y, m+1, 1, t.Hour(), t.Minute(), t.Second(), 0, t.Location())
 		// последний день следующего месяца
 		lastDay := firstNext.AddDate(0, 1, -1).Day()
-		if d > lastDay { d = lastDay }
+		if d > lastDay {
+			d = lastDay
+		}
 		return time.Date(y, m+1, d, t.Hour(), t.Minute(), t.Second(), 0, t.Location()).Unix()
 	case "days":
-		if days <= 0 { days = 30 }
+		if days <= 0 {
+			days = 30
+		}
 		return t.AddDate(0, 0, days).Unix()
 	}
 	return 0
@@ -66,15 +80,17 @@ func NextRenewTime(mode string, days int, from int64) int64 {
 // Для monthly/weekly/daily: если now >= nextRenew от последнего продления → продлить.
 // Возвращает (email, currentExpiry, autorenew).
 type RenewalDue struct {
-	Email   string
-	Expiry  int64
-	Renew   AutoRenew
+	Email  string
+	Expiry int64
+	Renew  AutoRenew
 }
 
 func (s *Store) ClientsDueForRenewal(now int64) ([]RenewalDue, error) {
 	rows, err := s.db.Query(`SELECT email,expiry,autorenew_mode,autorenew_days,autorenew_reset_traffic,last_renew_at
 		FROM clients WHERE enabled=1 AND autorenew_mode!='none' AND autorenew_mode!=''`)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	var out []RenewalDue
 	for rows.Next() {
@@ -86,8 +102,12 @@ func (s *Store) ClientsDueForRenewal(now int64) ([]RenewalDue, error) {
 		d.Renew.ResetTraffic = reset == 1
 		// база отсчёта: последнее продление, иначе expiry, иначе now
 		base := d.Renew.LastRenewAt
-		if base == 0 { base = d.Expiry }
-		if base == 0 { base = now }
+		if base == 0 {
+			base = d.Expiry
+		}
+		if base == 0 {
+			base = now
+		}
 		next := NextRenewTime(d.Renew.Mode, d.Renew.Days, base)
 		if next > 0 && now >= next {
 			out = append(out, d)
@@ -106,17 +126,27 @@ func (s *Store) ApplyRenewal(email string, now int64) (int64, error) {
 	var expiry int64
 	s.db.QueryRow(`SELECT expiry FROM clients WHERE email=?`, email).Scan(&expiry)
 	base := a.LastRenewAt
-	if base == 0 { base = expiry }
-	if base == 0 { base = now }
+	if base == 0 {
+		base = expiry
+	}
+	if base == 0 {
+		base = now
+	}
 	// catch-up: продлеваем пока не перешагнём now (защита от бесконечного цикла — 1000 итераций)
 	newExpiry := base
 	for i := 0; i < 1000; i++ {
 		next := NextRenewTime(a.Mode, a.Days, newExpiry)
-		if next == 0 || next <= newExpiry { break }
+		if next == 0 || next <= newExpiry {
+			break
+		}
 		newExpiry = next
-		if newExpiry > now { break }
+		if newExpiry > now {
+			break
+		}
 	}
-	if newExpiry <= base { return expiry, nil }
+	if newExpiry <= base {
+		return expiry, nil
+	}
 	if a.ResetTraffic {
 		_, err := s.db.Exec(`UPDATE clients SET expiry=?, last_renew_at=?, used_bytes=0, updated_at=strftime('%s','now') WHERE email=?`, newExpiry, now, email)
 		return newExpiry, err

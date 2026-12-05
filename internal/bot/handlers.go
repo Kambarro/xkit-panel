@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/util"
 	"html"
 	"strings"
 	"time"
@@ -220,14 +221,13 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 		}))
 }
 
-// createClient — создаёт клиента в SQLite (UUID/subId/expiry/quota).
+// createClient — создаёт клиента в SQLite (UUID/subId/expiry/quota) + выдаёт
+// runtime-доступ через provisionCreate-хук (тот же application-service, что у API).
 // УРОК: валидация на границе доверия, ошибка возвращается (не глотается).
+// A-03: раньше только UpsertClient — подписка не работала до постороннего restart.
 func (b *Bot) createClient(email string, days, gb int) error {
 	if !validEmail(email) {
 		return fmt.Errorf("недопустимый email")
-	}
-	if existing, _ := b.store.GetClient(email); existing != nil {
-		return fmt.Errorf("пользователь уже существует")
 	}
 	var expiry int64
 	if days > 0 {
@@ -246,8 +246,31 @@ func (b *Bot) createClient(email string, days, gb int) error {
 		QuotaBytes: quota,
 		Enabled:    true,
 	}
-	return b.store.UpsertClient(cl)
+	created, err := b.store.InsertClientIfAbsent(cl)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return fmt.Errorf("пользователь уже существует")
+	}
+	// A-03: выдаём live-доступ (AddUser во все inbound + AWG peer + assignment).
+	if b.provisionCreate != nil {
+		if err := b.provisionCreate(context.Background(), email); err != nil {
+			// Откат не должен удалять строку, созданную после этого запроса.
+			if _, cleanupErr := b.store.DeleteClientIfCredentials(email, cl.UUID, cl.SubID); cleanupErr != nil {
+				return fmt.Errorf("доступ не выдан: %w; cleanup failed: %v", err, cleanupErr)
+			}
+			return fmt.Errorf("доступ не выдан: %w", err)
+		}
+	}
+	return nil
 }
+
+// CreateClient — публичная обёртка createClient для application-service/тестов.
+func (b *Bot) CreateClient(email string, days, gb int) error { return b.createClient(email, days, gb) }
+
+// DoDelete — публичная обёртка doDelete для application-service/тестов.
+func (b *Bot) DoDelete(ctx context.Context, chat int64, email string) { b.doDelete(ctx, chat, email) }
 
 // --- удаление (confirm) ---
 
@@ -259,6 +282,18 @@ func (b *Bot) confirmDelete(ctx context.Context, chat int64, email string) {
 }
 
 func (b *Bot) doDelete(ctx context.Context, chat int64, email string) {
+	// A-04: сначала отзыв live-доступа (RemoveUser + AWG peer + assignments),
+	// потом DELETE clients — иначе credentials остаются живыми после «удалён».
+	// R-02: fail-closed — при провале revoke строку не удаляем и не рапортуем успех.
+	if b.provisionDelete != nil {
+		if err := b.provisionDelete(ctx, email); err != nil {
+			b.store.AddEvent("client_deleted", "error",
+				"клиент "+email+" (бот): отзыв доступа провален — удаление отменено, live-доступ мог остаться: "+err.Error(), "{}")
+			b.sendMessage(ctx, chat, "⚠️ Не удалось отозвать доступ: "+esc(err.Error())+
+				"\nПользователь <b>не удалён</b>. Повторите удаление.", mainMenu())
+			return
+		}
+	}
 	if _, err := b.store.DB().Exec(`DELETE FROM clients WHERE email=?`, email); err != nil {
 		b.sendMessage(ctx, chat, "⚠️ Ошибка удаления: "+esc(err.Error()), mainMenu())
 		return
@@ -282,32 +317,9 @@ func validEmail(s string) bool {
 	return true
 }
 
-func atoiSafe(s string) int {
-	n := 0
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
+func atoiSafe(s string) int { return util.AtoiSafe(s) }
 
-func humanBytes(n int64) string {
-	if n <= 0 {
-		return "0 Б"
-	}
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d Б", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cБ", float64(n)/float64(div), "KMGTPE"[exp])
-}
+func humanBytes(n int64) string { return util.HumanBytes(n) }
 
 // newUUID — случайный UUID v4 (crypto/rand).
 func newUUID() string {

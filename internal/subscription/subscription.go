@@ -7,7 +7,6 @@ package subscription
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -116,8 +115,7 @@ func LinkForInbound(spec InboundSpec, uuid, email, name string, address string) 
 		if grpcSvc := strStream(spec.Stream, "grpcSettings", "serviceName"); grpcSvc != "" {
 			obj["path"] = grpcSvc
 		}
-		b, _ := json.Marshal(obj)
-		return "vmess://" + base64.StdEncoding.EncodeToString(b)
+		return "vmess://" + base64.StdEncoding.EncodeToString([]byte(jsonMarshal(obj)))
 	case "shadowsocks":
 		// SS2022: ss://base64(method:password)@host:port#remark
 		method := strSetting(spec.Settings, "method")
@@ -265,22 +263,6 @@ func strStream(stream map[string]any, section, key string) string {
 	return ""
 }
 
-func nestedSetting(stream map[string]any, section, key string) map[string]any {
-	if sec, ok := stream[section].(map[string]any); ok {
-		if m, ok := sec[key].(map[string]any); ok {
-			return m
-		}
-	}
-	return nil
-}
-
-func strFromMap(m map[string]any, key string) string {
-	if s, ok := m[key].(string); ok {
-		return s
-	}
-	return ""
-}
-
 func clientAuth(settings map[string]any, email string) string {
 	if clients, ok := settings["clients"].([]any); ok {
 		for _, c := range clients {
@@ -382,8 +364,8 @@ func LinksFromInboundsHosts(specs []InboundSpec, uuid, email, name string, hosts
 // ParseInboundSpec — store.Inbound JSON → InboundSpec.
 func ParseInboundSpec(tag, protocol string, port int, network, security, settingsJSON, streamJSON string) InboundSpec {
 	var settings, stream map[string]any
-	json.Unmarshal([]byte(settingsJSON), &settings)
-	json.Unmarshal([]byte(streamJSON), &stream)
+	_ = jsonUnmarshal(settingsJSON, &settings)
+	_ = jsonUnmarshal(streamJSON, &stream)
 	if settings == nil {
 		settings = map[string]any{}
 	}

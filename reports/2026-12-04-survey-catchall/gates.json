@@ -1,0 +1,48 @@
+[
+  {
+    "gate": "build",
+    "cmd": "go build ./internal/xray ./internal/balancer ./internal/api",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "vet",
+    "cmd": "go vet ./internal/xray ./internal/balancer ./internal/api",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": "/home/hermes/go/bin/staticcheck ./internal/xray ./internal/balancer ./internal/api",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "race",
+    "cmd": "go test -race -json ./internal/xray ./internal/balancer ./internal/api -run \"^(TestIsCatchAllRule|TestSurvey|TestR09|TestR10|TestRulesMissing|TestInsertPerUserBeforeCatchAll|TestRebuildRules)\" -count=1",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 20,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/xray",
+      "github.com/kambarro/xkit-panel/internal/api",
+      "github.com/kambarro/xkit-panel/internal/balancer"
+    ]
+  },
+  {
+    "gate": "survey-repeat",
+    "cmd": "go test -race -json ./internal/api -run \"^TestSurveyNetworkCatchAllLiveRoute$\" -count=5",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 5,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/api"
+    ]
+  }
+]

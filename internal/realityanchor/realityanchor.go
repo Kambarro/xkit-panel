@@ -1,0 +1,202 @@
+// Package realityanchor — починка и восстановление REALITY-якоря :443
+// (этап 1.4, шаг 2.6). Логика перенесена из internal/api; работа с живым Xray,
+// сборка inbound-JSON, добавление клиентов и синк фаервола приходят извне —
+// пакет не знает про *api.Server.
+package realityanchor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+
+	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/util"
+)
+
+// API — починка якоря.
+type API struct {
+	Store *store.Store
+	// Tag — тег якоря (api.realityAnchorTag).
+	Tag string
+	// Domain — домен мастера для SNI по умолчанию.
+	Domain func() string
+	// ConfigPath — путь к постоянному config.json мастера (переопределяется в тестах).
+	ConfigPath       func() string
+	AddInbound       func(ctx context.Context, inboundJSON string) error
+	InboundExists    func(ctx context.Context, tag string) bool
+	BuildInboundJSON func(ib store.Inbound) string
+	AddClients       func(r *http.Request, ib store.Inbound)
+	SyncFirewall     func()
+	GenKeys          func() (priv, pub string, err error)
+}
+
+// Deps — зависимости домена.
+type Deps = API
+
+// New — конструктор.
+func New(d Deps) *API { a := d; return &a }
+
+func (a *API) domain() string {
+	if a.Domain == nil {
+		return ""
+	}
+	return a.Domain()
+}
+
+func (a *API) configPath() string {
+	if a.ConfigPath == nil {
+		return ""
+	}
+	return a.ConfigPath()
+}
+
+// Fix включает якорь не только в SQLite, но и в работающем Xray.
+func (a *API) Fix(r *http.Request) error {
+	if a.AddInbound == nil || a.InboundExists == nil {
+		return fmt.Errorf("xray gRPC недоступен")
+	}
+	ib, err := a.Store.GetInbound(a.Tag)
+	if err != nil {
+		return err
+	}
+	if ib == nil {
+		ib, err = a.anchorFromMaster()
+		if err != nil {
+			return err
+		}
+	}
+	ib.Enabled = true
+	// enabled должен быть записан до AddClients: EffectiveProtocols читает БД.
+	if err := a.Store.UpsertInbound(*ib); err != nil {
+		return err
+	}
+	if !a.InboundExists(r.Context(), a.Tag) {
+		if err := a.AddInbound(r.Context(), a.BuildInboundJSON(*ib)); err != nil {
+			_ = a.Store.SetInboundEnabled(a.Tag, false)
+			return fmt.Errorf("поднять %s: %w", a.Tag, err)
+		}
+	}
+	if a.AddClients != nil {
+		a.AddClients(r, *ib)
+	}
+	if a.SyncFirewall != nil {
+		a.SyncFirewall()
+	}
+	return nil
+}
+
+// anchorFromMaster восстанавливает запись БД из постоянного config.json.
+// Если конфига нет, создаёт эквивалент установочного vless-reality:443.
+func (a *API) anchorFromMaster() (*store.Inbound, error) {
+	if data, err := os.ReadFile(a.configPath()); err == nil {
+		var cfg struct {
+			Inbounds []json.RawMessage `json:"inbounds"`
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return nil, fmt.Errorf("config.json: %w", err)
+		}
+		for _, raw := range cfg.Inbounds {
+			var candidate struct {
+				Tag      string          `json:"tag"`
+				Protocol string          `json:"protocol"`
+				Port     int             `json:"port"`
+				Listen   string          `json:"listen"`
+				Settings json.RawMessage `json:"settings"`
+				Stream   json.RawMessage `json:"streamSettings"`
+			}
+			if httpx.UnmarshalLogged(raw, &candidate) != nil || candidate.Tag != a.Tag {
+				continue
+			}
+			var stream map[string]any
+			if err := json.Unmarshal(candidate.Stream, &stream); err != nil {
+				return nil, fmt.Errorf("%s streamSettings: %w", a.Tag, err)
+			}
+			network, _ := stream["network"].(string)
+			security, _ := stream["security"].(string)
+			settings := a.subscriptionSettings(candidate.Settings, stream)
+			settingsJSON := httpx.MarshalLogged(settings)
+			return &store.Inbound{
+				Tag: a.Tag, Protocol: candidate.Protocol, Port: candidate.Port,
+				Listen: candidate.Listen, Network: network, Security: security,
+				Settings: string(settingsJSON), Stream: string(candidate.Stream), Enabled: true, InSub: true,
+			}, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("прочитать config.json: %w", err)
+	}
+	return a.newAnchor()
+}
+
+func (a *API) subscriptionSettings(raw json.RawMessage, stream map[string]any) map[string]any {
+	settings := map[string]any{}
+	_ = httpx.UnmarshalLogged(raw, &settings)
+	settings["clients"] = []any{}
+	settings["decryption"] = "none"
+	settings["realityPub"] = os.Getenv("XKIT_REALITY_PUB")
+	sid := os.Getenv("XKIT_REALITY_SID")
+	sni := os.Getenv("XKIT_REALITY_SNI")
+	if rs, ok := stream["realitySettings"].(map[string]any); ok {
+		if sid == "" {
+			if ids, ok := rs["shortIds"].([]any); ok && len(ids) > 0 {
+				sid, _ = ids[0].(string)
+			}
+		}
+		if sni == "" {
+			if names, ok := rs["serverNames"].([]any); ok && len(names) > 0 {
+				sni, _ = names[0].(string)
+			}
+		}
+	}
+	if sni == "" {
+		sni = a.domain()
+	}
+	settings["realitySid"] = sid
+	settings["realitySni"] = sni
+	return settings
+}
+
+func (a *API) newAnchor() (*store.Inbound, error) {
+	priv := os.Getenv("XKIT_REALITY_PRIV")
+	pub := os.Getenv("XKIT_REALITY_PUB")
+	if priv == "" || pub == "" {
+		var err error
+		if a.GenKeys == nil {
+			return nil, fmt.Errorf("генератор ключей недоступен")
+		}
+		priv, pub, err = a.GenKeys()
+		if err != nil {
+			return nil, fmt.Errorf("создать REALITY-ключи: %w", err)
+		}
+	}
+	sid := os.Getenv("XKIT_REALITY_SID")
+	if sid == "" {
+		sid = util.RandomHex(4)
+	}
+	sni := os.Getenv("XKIT_REALITY_SNI")
+	if sni == "" {
+		sni = a.domain()
+	}
+	dest := os.Getenv("XKIT_REALITY_DEST")
+	if dest == "" {
+		dest = "127.0.0.1:8443"
+	}
+	settings := map[string]any{
+		"clients": []any{}, "decryption": "none", "realityPub": pub, "realitySid": sid, "realitySni": sni,
+	}
+	stream := map[string]any{
+		"network": "tcp", "security": "reality", "realitySettings": map[string]any{
+			"show": false, "dest": dest, "xver": 0, "serverNames": []string{sni},
+			"privateKey": priv, "shortIds": []string{sid},
+		},
+	}
+	settingsJSON := httpx.MarshalLogged(settings)
+	streamJSON := httpx.MarshalLogged(stream)
+	return &store.Inbound{
+		Tag: a.Tag, Protocol: "vless", Port: 443, Listen: "0.0.0.0",
+		Network: "tcp", Security: "reality", Settings: string(settingsJSON),
+		Stream: string(streamJSON), Enabled: true, InSub: true,
+	}, nil
+}

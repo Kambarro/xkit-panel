@@ -9,7 +9,6 @@ package api
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -109,8 +108,8 @@ func (s *Server) doctorHy2Smoke() []DoctorCheck {
 		id := "hy2_" + ib.Tag
 		name := "Hysteria2 " + ib.Tag
 		var settings, stream map[string]any
-		json.Unmarshal([]byte(ib.Settings), &settings)
-		json.Unmarshal([]byte(ib.Stream), &stream)
+		unmarshalJSONLogged([]byte(ib.Settings), &settings)
+		unmarshalJSONLogged([]byte(ib.Stream), &stream)
 		// version=2 обязателен в settings И stream.hysteriaSettings (аудит #2)
 		if v, _ := settings["version"].(float64); v != 2 {
 			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "error",

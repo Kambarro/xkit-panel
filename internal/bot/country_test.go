@@ -60,7 +60,11 @@ func TestClientCountryButton(t *testing.T) {
 		t.Fatalf("аудит: %d, want 1", events)
 	}
 
-	// повторная смена сразу → rate-limit: БД не меняется, колбэк не зовётся
+	// повторная смена сразу → rate-limit: БД не меняется, колбэк не зовётся.
+	// Не полагаемся на реальное время: sendMessage в этом тесте ходит в сеть
+	// (faketoken) и под нагрузкой может тянуться секундами, «съедая» 10-секундное
+	// окно rate-limit — тест флейкал. Фиксируем метку времени явно.
+	st.DB().Exec(`UPDATE clients SET country_changed_at=strftime('%s','now') WHERE email='c@test.ru'`)
 	hotEmail, hotCountry = "", ""
 	b.clientCountrySet(context.Background(), 555, "NL")
 	st.DB().QueryRow(`SELECT country FROM clients WHERE email='c@test.ru'`).Scan(&country)

@@ -76,7 +76,7 @@ func (s *Store) RegisterDevice(email, hwid, model, platform string) (bool, bool,
 	err := s.db.QueryRow(`SELECT hwid FROM client_devices WHERE email=? AND hwid=?`, email, hwid).Scan(&existing)
 	if err == nil {
 		// обновим last_seen/model
-		s.db.Exec(`UPDATE client_devices SET last_seen=?, model=?, platform=? WHERE email=? AND hwid=?`, now, model, platform, email, hwid)
+		s.execLogged(`UPDATE client_devices SET last_seen=?, model=?, platform=? WHERE email=? AND hwid=?`, now, model, platform, email, hwid)
 		return true, false, nil
 	}
 	// новое устройство — проверим лимит

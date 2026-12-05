@@ -14,7 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"os"
 	"os/exec"
 	"strings"
@@ -42,6 +42,7 @@ type Manager struct {
 	domain     string
 	socks      string
 	running    bool
+	done       chan struct{} // CONC-2: закрывается единственным cmd.Wait(), чтобы stopLocked не ждал дважды
 }
 
 // GenFakeTLSSecret — ee + 16 random hex + hex(domain).
@@ -123,6 +124,12 @@ func (m *Manager) buildConfig() string {
 	return b.String()
 }
 
+// ErrNoSocksCascade — A-08: Telegram-прокси не стартует без SOCKS-каскада.
+// Дизайн проекта: «ВСЕГДА через туннель — TG-прокси не должен палить IP мастера».
+// direct-fallback намеренно отключён; запуск идёт только из OnSwitch с непустым
+// SOCKS-адресом (или при наличии каскада).
+var ErrNoSocksCascade = fmt.Errorf("SOCKS-каскад не поднят — Telegram-прокси не стартует без каскада (палит IP мастера); дождитесь подъёма туннеля")
+
 // Apply — пишет конфиг + перезапускает mtg-multi (или SIGHUP если только secrets).
 func (m *Manager) Apply(domain string, mtEnabled bool, mtPort int, mtSecret string, webEnabled bool, webSecret, webSlug, socks string) error {
 	m.mu.Lock()
@@ -135,6 +142,15 @@ func (m *Manager) Apply(domain string, mtEnabled bool, mtPort int, mtSecret stri
 	m.webSecret = webSecret
 	m.webSlug = webSlug
 	m.socks = socks
+
+	// A-08: при включённом прокси и обязательном каскаде не стартуем без SOCKS.
+	// Раньше пустой SocksAddr() передавался в Apply → buildConfig писал proxies=[]
+	// → mtg-multi стартовал direct, раскрывая исходящий IP мастера (состояние гонки
+	// с ещё не поднятым SSH-туннелем). Настройки сохранены в полях Manager, чтобы
+	// OnSwitch → RestartWithSocks запустил процесс сразу после подъёма SOCKS.
+	if (mtEnabled || webEnabled) && socks == "" {
+		return ErrNoSocksCascade
+	}
 
 	if _, err := os.Stat(mtgMultiBin); err != nil {
 		return fmt.Errorf("mtg-multi не установлен (%s)", mtgMultiBin)
@@ -153,29 +169,39 @@ func (m *Manager) Apply(domain string, mtEnabled bool, mtPort int, mtSecret stri
 	}
 	m.cmd = cmd
 	m.running = true
+	done := make(chan struct{})
+	m.done = done
 	go func() {
-		cmd.Wait()
+		cmd.Wait() // ЕДИНСТВЕННЫЙ Wait на этот процесс
+		close(done)
 		m.mu.Lock()
 		if m.cmd == cmd {
 			m.running = false
 		}
 		m.mu.Unlock()
 	}()
-	time.Sleep(1500 * time.Millisecond)
-	log.Printf("mtg-multi: mtproto=%v(:%d) web=%v(/%s/) socks=%s", mtEnabled, mtPort, webEnabled, webSlug, socks)
+	// A-21: успех только если процесс реально жив после старта.
+	select {
+	case <-done:
+		m.running = false
+		return fmt.Errorf("mtg-multi завершился сразу после старта — проверьте конфиг/порт")
+	case <-time.After(1500 * time.Millisecond):
+	}
+	logx.Component("tgproxy").Info("mtg-multi запущен", "mtproto", mtEnabled, "mt_port", mtPort, "web", webEnabled, "slug", webSlug, "socks", socks)
 	return nil
 }
 
 // RestartWithSocks — перезапуск с новым SOCKS (нода сменилась).
-func (m *Manager) RestartWithSocks(socks string) {
+// A-08: возвращает ошибку Apply, чтобы OnSwitch мог сообщить о провале старта.
+func (m *Manager) RestartWithSocks(socks string) error {
 	m.mu.Lock()
 	domain, mtE, mtP, mtS := m.domain, m.mtEnabled, m.mtPort, m.mtSecret
 	webE, webS, webSl := m.webEnabled, m.webSecret, m.webSlug
 	m.mu.Unlock()
 	if !mtE && !webE {
-		return
+		return nil
 	}
-	m.Apply(domain, mtE, mtP, mtS, webE, webS, webSl, socks)
+	return m.Apply(domain, mtE, mtP, mtS, webE, webS, webSl, socks)
 }
 
 // Stop — гасит процесс.
@@ -188,14 +214,16 @@ func (m *Manager) Stop() {
 func (m *Manager) stopLocked() {
 	if m.cmd != nil && m.cmd.Process != nil {
 		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGTERM)
-		done := make(chan struct{})
-		go func() { m.cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+		// CONC-2: не зовём Wait второй раз — ждём канал от единственного waiter'а
+		if m.done != nil {
+			select {
+			case <-m.done:
+			case <-time.After(3 * time.Second):
+				syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+			}
 		}
 	}
+	m.done = nil
 	m.cmd = nil
 	m.running = false
 }

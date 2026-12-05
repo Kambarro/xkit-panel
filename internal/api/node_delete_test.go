@@ -65,11 +65,6 @@ func TestDeleteNodeCleansAllReferences(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetAssignment(store.Assignment{
-		Email: email, Country: "NL", NodeID: nodeID, RuleTag: "c:" + email + ":nl",
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if err := st.AddNodeSample(store.NodeSample{
 		Ts: time.Now().Unix(), NodeID: nodeID, OK: true, LatencyMs: 20,
 	}); err != nil {

@@ -27,6 +27,7 @@ func setupAWGTransportFixture(t *testing.T, st *store.Store) (*Server, string) {
 case "$*" in
   *TLS_CERT_OK*) echo TLS_CERT_OK ;;
   *"systemctl restart xray"*) echo active ;;
+  *"cat /usr/local/etc/xray/config.json"*) echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}' ;;
   *) echo OK ;;
 esac
 `,

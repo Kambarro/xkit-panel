@@ -1,0 +1,82 @@
+package clientsapi
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kambarro/xkit-panel/internal/store"
+)
+
+// AUDIT-1 (Blocker): CreateClient без precheck перезаписывал UUID/subID
+// существующего клиента через UpsertClient ON CONFLICT(email) DO UPDATE.
+func TestCreateClientRejectsDuplicateEmail(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	original := store.Client{
+		Email: "alice@xkit.local", UUID: "11111111-1111-4111-8111-111111111111",
+		SubID: "originalsub", Enabled: true,
+	}
+	if err := st.UpsertClient(original); err != nil {
+		t.Fatal(err)
+	}
+
+	a := NewDeps(Deps{
+		Store:           st,
+		XrayAvailable:   func() bool { return false },
+		NewUUID:         func() string { return "22222222-2222-4222-8222-222222222222" },
+	})
+
+	w := httptest.NewRecorder()
+	a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients",
+		strings.NewReader(`{"email":"alice@xkit.local"}`)))
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// оригинал не тронут
+	got, _ := st.GetClient(original.Email)
+	if got == nil {
+		t.Fatal("original client was deleted")
+	}
+	if got.UUID != original.UUID {
+		t.Fatalf("UUID overwritten: old=%s new=%s", original.UUID, got.UUID)
+	}
+	if got.SubID != original.SubID {
+		t.Fatalf("subID overwritten: old=%s new=%s", original.SubID, got.SubID)
+	}
+}
+
+func TestCreateClientSucceedsForNewEmail(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	a := NewDeps(Deps{
+		Store:         st,
+		XrayAvailable: func() bool { return false },
+		NewUUID:       func() string { return "33333333-3333-4333-8333-333333333333" },
+	})
+
+	w := httptest.NewRecorder()
+	a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients",
+		strings.NewReader(`{"email":"newuser@xkit.local"}`)))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	got, _ := st.GetClient("newuser@xkit.local")
+	if got == nil {
+		t.Fatal("client not created")
+	}
+}

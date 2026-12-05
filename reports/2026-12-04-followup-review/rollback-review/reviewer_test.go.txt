@@ -1,0 +1,116 @@
+package api
+
+// Reviewer regression tests: expected safety contracts. RED means the bug reproduced.
+// A Go overlay redirects panelRollbackMarker into this report's sandbox.
+import (
+ "encoding/json"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+ "time"
+)
+
+func TestReviewRollbackProductionHealthRoute(t *testing.T) {
+ s,_:=newAPITestServer(t)
+ prefix:="/synthetic-secret"
+ inner:=http.StripPrefix(prefix,s.Router())
+ mux:=http.NewServeMux()
+ mux.Handle(prefix+"/api/",s.APIKeyAuth(s.auth.Require(prefix+"/login",inner),inner))
+ mux.HandleFunc("/",func(w http.ResponseWriter,r *http.Request){w.Header().Set("Content-Type","text/html");fmt.Fprint(w,"<!doctype html><title>decoy</title>")})
+ ts:=httptest.NewServer(mux);defer ts.Close()
+ // The listener host/port is substituted, but exact production watchdog path is kept.
+ path:="/api/health"
+ if !strings.HasSuffix(panelHealthURL,path){t.Fatal("watchdog route changed")}
+ if err:=checkPanelHealth(ts.URL+path,s.version,time.Second);err!=nil {t.Fatalf("HEALTHY panel rejected by production watchdog URL: %v",err)}
+}
+
+func TestReviewRollbackBackupFailureBlocksInstall(t *testing.T) {
+ st:=testStoreAPI(t);s:=NewServer(st,nil,"1.0.0","test.local")
+ src:=filepath.Join(t.TempDir(),"new");if err:=os.WriteFile(src,[]byte("synthetic"),0600);err!=nil{t.Fatal(err)}
+ s.panelUpdate=panelUpdateState{Status:"ready",Version:"9.9.9",BinPath:src}
+ ob,oi,osw,orr:=panelUpdateBackup,panelUpdateInstall,panelUpdateSpawnWatchdog,panelUpdateRestart
+ defer func(){panelUpdateBackup,panelUpdateInstall,panelUpdateSpawnWatchdog,panelUpdateRestart=ob,oi,osw,orr}()
+ installs:=0;restarted:=make(chan struct{},1)
+ panelUpdateBackup=func(string,string)error{return fmt.Errorf("synthetic backup denied")}
+ panelUpdateInstall=func(string)error{installs++;return nil}
+ panelUpdateSpawnWatchdog=func(WatchdogOpts)error{t.Error("watchdog without backup");return nil}
+ panelUpdateRestart=func(){restarted<-struct{}{}}
+ rec:=httptest.NewRecorder();s.panelUpdateInstall(rec,httptest.NewRequest("POST","/api/system/panel-update/install",nil))
+ if rec.Code==200{select{case <-restarted:case <-time.After(2*time.Second):t.Fatal("restart goroutine did not finish")}}
+ if rec.Code<400||installs!=0{t.Fatalf("UNSAFE: backup failed but HTTP=%d installCalls=%d",rec.Code,installs)}
+}
+
+func TestReviewRollbackSpawnFailureNotSuccess(t *testing.T) {
+ st:=testStoreAPI(t);s:=NewServer(st,nil,"1.0.0","test.local")
+ src:=filepath.Join(t.TempDir(),"new");if err:=os.WriteFile(src,[]byte("synthetic"),0600);err!=nil{t.Fatal(err)}
+ s.panelUpdate=panelUpdateState{Status:"ready",Version:"9.9.9",BinPath:src}
+ ob,oi,osw,orr:=panelUpdateBackup,panelUpdateInstall,panelUpdateSpawnWatchdog,panelUpdateRestart
+ defer func(){panelUpdateBackup,panelUpdateInstall,panelUpdateSpawnWatchdog,panelUpdateRestart=ob,oi,osw,orr}()
+ restarted:=make(chan struct{},1)
+ panelUpdateBackup=func(string,string)error{return nil}
+ panelUpdateInstall=func(string)error{return nil}
+ panelUpdateSpawnWatchdog=func(WatchdogOpts)error{return fmt.Errorf("synthetic watchdog failure")}
+ panelUpdateRestart=func(){restarted<-struct{}{}}
+ rec:=httptest.NewRecorder();s.panelUpdateInstall(rec,httptest.NewRequest("POST","/api/system/panel-update/install",nil))
+ if rec.Code==200{select{case <-restarted:case <-time.After(2*time.Second):t.Fatal("restart goroutine did not finish")}}
+ if rec.Code<400{t.Fatalf("UNSAFE: watchdog spawn failed but HTTP=%d and restart was invoked",rec.Code)}
+}
+
+func TestReviewRollbackLauncherAcknowledgesFailure(t *testing.T) {
+ d:=t.TempDir()
+ if err:=os.WriteFile(filepath.Join(d,"systemd-run"),[]byte("#!/bin/sh\nexit 23\n"),0755);err!=nil{t.Fatal(err)}
+ t.Setenv("PATH",d)
+ // Only the fake launcher runs. It exits without executing the panel path.
+ if err:=spawnRollbackWatchdog(WatchdogOpts{TimeoutSec:1});err==nil {
+  time.Sleep(50*time.Millisecond)
+  t.Fatal("FALSE launch acknowledgement: fake systemd-run exits23, spawn returned nil (only c.Start is checked)")
+ }
+}
+
+func TestReviewRollbackMarkerExistsBeforeRestart(t *testing.T) {
+ d:=t.TempDir();mp:=filepath.Join(d,"marker.json")
+ restore,restart:=panelUpdateRestore,panelUpdateRestartService
+ defer func(){panelUpdateRestore,panelUpdateRestartService=restore,restart}()
+ panelUpdateRestore=func(string,string)error{return nil}
+ present:=false
+ panelUpdateRestartService=func(string){_,err:=ReadRollbackMarker(mp);present=err==nil}
+ health:=stubHealthServer(t,"bad","9.9.9")
+ rc:=RunRollbackWatchdog(WatchdogOpts{TimeoutSec:1,HealthURL:health,WantVersion:"9.9.9",MarkerPath:mp})
+ if rc!=0{t.Fatal(rc)}
+ if !present{t.Fatal("MISSING rollback marker when recovered panel starts: watchdog writes it only AFTER restart returns")}
+}
+
+func TestReviewRollbackRestartFailureNotSuccess(t *testing.T) {
+ d:=t.TempDir()
+ if err:=os.WriteFile(filepath.Join(d,"systemctl"),[]byte("#!/bin/sh\nexit 23\n"),0755);err!=nil{t.Fatal(err)}
+ t.Setenv("PATH",d)
+ restore:=panelUpdateRestore;defer func(){panelUpdateRestore=restore}()
+ panelUpdateRestore=func(string,string)error{return nil}
+ rc:=RunRollbackWatchdog(WatchdogOpts{TimeoutSec:1,HealthURL:stubHealthServer(t,"bad","9.9.9"),WantVersion:"9.9.9",MarkerPath:filepath.Join(d,"marker.json")})
+ if rc==0{t.Fatal("FALSE success exit0 after synthetic systemctl restart exit23; recovered health never checked")}
+}
+
+func TestReviewRollbackDefaultToggleMatchesBackend(t *testing.T) {
+ st:=testStoreAPI(t);s:=NewServer(st,nil,"1.0.0","test.local")
+ enabled,_:=s.rollbackSettings()
+ w:=httptest.NewRecorder();s.getSettings(w,httptest.NewRequest("GET","/api/settings?key=auto_rollback_enabled",nil))
+ var body map[string]string;if err:=json.Unmarshal(w.Body.Bytes(),&body);err!=nil{t.Fatal(err)}
+ v:=body["value"];uiChecked:=!(v=="0"||v=="off"||v=="") // exact current JS condition
+ if enabled!=uiChecked{t.Fatalf("DEFAULT MISMATCH: backend enabled=%v UI checked=%v GET value=%q",enabled,uiChecked,v)}
+}
+
+func TestReviewRollbackResultSurvivesPublish(t *testing.T) {
+ st:=testStoreAPI(t);s:=NewServer(st,nil,"1.0.0","test.local")
+ // This path is redirected into the report sandbox by overlay; no /var/lib write.
+ if !strings.Contains(panelRollbackMarker,"/reports/"){t.Fatal("refusing host marker path")}
+ if err:=writeRollbackMarker(panelRollbackMarker,RollbackMarker{To:"9.9.9",Restored:true,Reason:"synthetic health failure"});err!=nil{t.Fatal(err)}
+ defer os.Remove(panelRollbackMarker)
+ s.PublishPendingRollback()
+ w:=httptest.NewRecorder();s.panelUpdateResult(w,httptest.NewRequest("GET","/api/system/panel-update/result",nil))
+ var b map[string]any;if err:=json.Unmarshal(w.Body.Bytes(),&b);err!=nil{t.Fatal(err)}
+ if b["status"]!="rolled_back"{t.Fatalf("LOST rollback result after startup publishing: status=%v",b["status"])}
+}

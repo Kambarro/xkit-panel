@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -38,7 +39,12 @@ func (s *Server) InitTGProxy() {
 	s.tgTunnel = tgproxy.NewTunnel("/var/lib/xkit-panel/node_key", s.tgNodes)
 	s.tgMgr = &tgproxy.Manager{}
 	s.tgTunnel.OnSwitch(func(socks, node string) {
-		s.tgMgr.RestartWithSocks(socks)
+		// A-08: единственный путь старта mtg-multi — из OnSwitch с непустым SOCKS.
+		// Apply при пустом socks возвращает ErrNoSocksCascade (direct-fallback отключён).
+		if err := s.tgMgr.RestartWithSocks(socks); err != nil {
+			s.store.AddEvent("tgproxy", "error", "Telegram-прокси: не стартует после переключения каскада: "+err.Error(), "{}")
+			return
+		}
 		s.store.AddEvent("tgproxy", "info", "Telegram-прокси: каскад переключён на ноду "+node, "{}")
 	})
 	s.tgTunnel.Start(s.ctx)
@@ -49,9 +55,19 @@ func (s *Server) InitTGProxy() {
 		mtS := s.store.GetSetting("tg_mtproto_secret", "")
 		webS := s.store.GetSetting("tg_web_secret", "")
 		slug := s.store.GetSetting("tg_web_slug", "")
-		s.tgMgr.Apply(s.domain, mtE, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr())
-		if webE && slug != "" {
-			s.syncTGWebNginx(slug)
+		// A-08: не стартуем direct. Если SOCKS-туннель ещё не поднялся — Apply
+		// вернёт ErrNoSocksCascade; OnSwitch поднимет процесс, когда каскад готов.
+		if err := s.tgMgr.Apply(s.domain, mtE, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
+			if err == tgproxy.ErrNoSocksCascade {
+				s.store.AddEvent("tgproxy", "info", "Telegram-прокси: ждёт подъёма SOCKS-каскада (direct-fallback отключён)", "{}")
+			} else {
+				s.store.AddEvent("tgproxy", "error", "Telegram-прокси: "+err.Error(), "{}")
+			}
+		} else if webE {
+			slugVal := s.store.GetSetting("tg_web_slug", "")
+			if slugVal != "" {
+				s.syncTGWebNginx(slugVal)
+			}
 		}
 	}
 }
@@ -99,14 +115,27 @@ func (s *Server) tgproxyMTProto(w http.ResponseWriter, r *http.Request) {
 	webE := s.store.GetSetting("tg_web_enabled", "0") == "1"
 	webS := s.store.GetSetting("tg_web_secret", "")
 	slug := s.store.GetSetting("tg_web_slug", "")
-	if err := s.tgMgr.Apply(s.domain, body.Enabled, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
+	// A-08: сохраняем enabled в БД ДО Apply, чтобы OnSwitch поднял процесс при
+	// готовности SOCKS. Apply без каскада → 503 degraded (не direct, не успех).
 	if body.Enabled {
 		s.store.SetSetting("tg_mtproto_enabled", "1")
 		s.store.SetSetting("tg_mtproto_port", fmt.Sprintf("%d", port))
-	} else {
+	}
+	if err := s.tgMgr.Apply(s.domain, body.Enabled, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
+		if err == tgproxy.ErrNoSocksCascade {
+			s.store.AddEvent("tgproxy", "warn", "MTProto прокси: включён, но ждёт подъёма SOCKS-каскада (direct отключён)", "{}")
+			writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "port": port, "degraded": true,
+				"message": "каскад ещё не поднят — прокси стартует автоматически при готовности SOCKS",
+				"link": tgproxy.TgLink(s.domain, port, mtS)})
+			return
+		}
+		if !body.Enabled {
+			s.store.SetSetting("tg_mtproto_enabled", "0")
+		}
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if !body.Enabled {
 		s.store.SetSetting("tg_mtproto_enabled", "0")
 	}
 	s.syncFirewall()
@@ -140,12 +169,25 @@ func (s *Server) tgproxyWeb(w http.ResponseWriter, r *http.Request) {
 	mtE := s.store.GetSetting("tg_mtproto_enabled", "0") == "1"
 	mtP := atoiDefault(s.store.GetSetting("tg_mtproto_port", "8449"), 8449)
 	mtS := s.store.GetSetting("tg_mtproto_secret", "")
+	// A-08: сохраняем enabled ДО Apply (OnSwitch поднимет при готовности SOCKS).
+	if body.Enabled {
+		s.store.SetSetting("tg_web_enabled", "1")
+	}
 	if err := s.tgMgr.Apply(s.domain, mtE, mtP, mtS, body.Enabled, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
+		if err == tgproxy.ErrNoSocksCascade {
+			s.store.AddEvent("tgproxy", "warn", "Web Proxy: включён, но ждёт подъёма SOCKS-каскада (direct отключён)", "{}")
+			writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "slug": slug, "degraded": true,
+				"message": "каскад ещё не поднят — прокси стартует автоматически при готовности SOCKS",
+				"link": tgproxy.WebLink(s.domain, slug, webS), "url": fmt.Sprintf("https://%s/%s/", s.domain, slug)})
+			return
+		}
+		if !body.Enabled {
+			s.store.SetSetting("tg_web_enabled", "0")
+		}
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	if body.Enabled {
-		s.store.SetSetting("tg_web_enabled", "1")
 		s.syncTGWebNginx(slug)
 	} else {
 		s.store.SetSetting("tg_web_enabled", "0")
@@ -176,7 +218,7 @@ func (s *Server) syncTGWebNginx(slug string) {
 		return
 	}
 	confPath := "/etc/nginx/conf.d/xkit-panel.conf"
-	out, err := exec.Command("cat", confPath).Output()
+	out, err := os.ReadFile(confPath)
 	if err != nil {
 		return
 	}
@@ -211,7 +253,7 @@ func (s *Server) syncTGWebNginx(slug string) {
 
 func (s *Server) removeTGWebNginx() {
 	confPath := "/etc/nginx/conf.d/xkit-panel.conf"
-	out, err := exec.Command("cat", confPath).Output()
+	out, err := os.ReadFile(confPath)
 	if err != nil {
 		return
 	}

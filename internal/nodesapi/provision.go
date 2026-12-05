@@ -1,0 +1,453 @@
+package nodesapi
+
+// provision.go — добавление ноды и её SSH-установка (шаг 2.7, шаг C2): бинарь
+// Xray, systemd, REALITY-ключи, каскадный туннель, TLS, UFW, fail2ban, агент,
+// AWG/camo. Прогресс установки и вспомогательные действия приходят из api.
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
+	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/tunnel"
+	"github.com/kambarro/xkit-panel/internal/util"
+)
+
+// AddNode — POST /api/nodes: создать ноду и запустить SSH-установку в фоне.
+func (a *API) AddNode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name       string  `json:"name"`
+		Country    string  `json:"country"`
+		Host       string  `json:"host"`
+		Port       int     `json:"port"`
+		Priority   int     `json:"priority"` // дефолт 0 (балансир сам), не спрашивается в форме
+		Price      float64 `json:"price"`    // дефолт 0 (балансир сам), не спрашивается в форме
+		SSHUser    string  `json:"ssh_user"`
+		SSHPass    string  `json:"ssh_pass"` // основной способ для не-технарей
+		SSHKey     string  `json:"ssh_key"`  // опция для продвинутых (путь к ключу на мастере)
+		Tunnel     string  `json:"tunnel"`
+		ExpiryDays int     `json:"expiry_days"` // дней от сегодня, 0 = бессрочно
+		ExpiryDate string  `json:"expiry_date"` // YYYY-MM-DD, приоритет над expiry_days
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	// УРОК XKIT (валидация на границе доверия + input_clean): trim + проверка.
+	body.Host = strings.TrimSpace(body.Host)
+	body.Country = strings.TrimSpace(body.Country)
+	body.Name = strings.TrimSpace(body.Name)
+	// SEC-13: валидация имени (без кавычек/угловых скобок — XSS в onclick)
+	if strings.ContainsAny(body.Name, "'\"<>&;|`$") {
+		http.Error(w, "имя ноды содержит недопустимые символы", 400)
+		return
+	}
+	if body.Host == "" || body.Country == "" {
+		http.Error(w, "host and country required", 400)
+		return
+	}
+	host, sshPort, err := ParseHostSSHPort(body.Host)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	body.Host = host
+	// нужен либо пароль, либо ключ (для не-технарей — пароль)
+	if body.SSHPass == "" && body.SSHKey == "" {
+		http.Error(w, "ssh_pass required (пароль root от сервера ноды)", 400)
+		return
+	}
+	// имя по умолчанию = страна+host (чтобы не спрашивать лишнее поле)
+	if body.Name == "" {
+		body.Name = fmt.Sprintf("%s (%s)", body.Country, body.Host)
+	}
+	if body.Port == 0 {
+		body.Port = 443
+	}
+	// price/priority дефолт 0 — балансировщик сам по тестам/нагрузке (не форма)
+	if body.Tunnel == "" {
+		body.Tunnel = "reality"
+	}
+	if body.SSHUser == "" {
+		body.SSHUser = "root"
+	}
+
+	// country_code: СТАБИЛЬНЫЙ из country_codes (урок QA: не выводить из нод —
+	// иначе переустановка ноды меняет код и ломает старые UUID клиентов).
+	code, err := a.Store.CountryCode(body.Country)
+	if err != nil || code == 0 {
+		http.Error(w, "не удалось выдать код страны", 500)
+		return
+	}
+
+	nodeID, err := GenerateUniqueNodeID(a.Store, strings.ToLower(body.Country))
+	if err != nil {
+		http.Error(w, "не удалось выдать уникальный ID ноды: "+err.Error(), 500)
+		return
+	}
+
+	// сохраняем ноду в SQLite (health=unknown пока ставится)
+	expiry, err := NodeExpiry(body.ExpiryDate, body.ExpiryDays)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	n := store.Node{ID: nodeID, Name: body.Name, Country: body.Country, CountryCode: code,
+		Priority: body.Priority, Price: body.Price, Host: body.Host, Port: body.Port, SSHPort: sshPort,
+		Tunnel: body.Tunnel, Health: "provisioning", Expiry: expiry, Enabled: true}
+	// AUDIT-4a (Critical): UpsertNode ошибка игнорировалась — goroutine запускалась
+	// даже при провале INSERT → фантомная нода в UI, SSH без записи для отката.
+	if err := a.Store.UpsertNode(n); err != nil {
+		http.Error(w, "save node: "+err.Error(), 500)
+		return
+	}
+	// SSH-оркестрация установки ноды (асинхронно, статус в events)
+	go a.ProvisionNode(nodeID, body.Name, body.Country, body.Host, sshPort, body.Port, body.Tunnel, body.SSHUser, body.SSHPass, body.SSHKey, code)
+	a.Store.AddEvent("node_add", "info", fmt.Sprintf("нода %s (%s) добавляется: %s", body.Name, body.Country, body.Host), fmt.Sprintf(`{"node":%q}`, nodeID))
+	httpx.WriteJSON(w, map[string]any{"node": n, "status": "provisioning"})
+}
+
+// provisionNode — SSH-установка Xray на ноде (бинарь+конфиг+systemd+nginx camo).
+func (a *API) ProvisionNode(nodeID, name, country, host string, sshPort, port int, tunnelType, sshUser, sshPass, sshKey string, code uint32) {
+	a.provisionStep(nodeID, 0, "Подготовка")
+	logEvent := func(sev, msg string) {
+		if sev == "error" {
+			a.provisionError(nodeID, msg)
+		}
+		a.Store.AddEvent("node_provision", sev, fmt.Sprintf("%s: %s", name, msg), fmt.Sprintf(`{"node":%q}`, nodeID))
+	}
+	step := func(number int, title string) {
+		a.provisionStep(nodeID, number, title)
+		logEvent("info", fmt.Sprintf("%d/%d %s", number, a.TotalSteps, title))
+	}
+	// SSH команда helper
+	sshCmd := func(remote string) (string, error) {
+		args := []string{"-p", strconv.Itoa(sshPort), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15"}
+		if sshKey != "" {
+			args = append(args, "-i", sshKey)
+		}
+		args = append(args, fmt.Sprintf("%s@%s", sshUser, host), remote)
+		var cmd *exec.Cmd
+		if sshPass != "" && sshKey == "" {
+			cmd = exec.Command("sshpass", append([]string{"-e", "ssh"}, args...)...)
+			cmd.Env = append(os.Environ(), "SSHPASS="+sshPass)
+		} else {
+			cmd = exec.Command("ssh", args...)
+		}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	scpCmd := func(local, remote string) error {
+		args := []string{"-P", strconv.Itoa(sshPort), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR"}
+		if sshKey != "" {
+			args = append(args, "-i", sshKey)
+		}
+		args = append(args, local, fmt.Sprintf("%s@%s:%s", sshUser, host, remote))
+		var cmd *exec.Cmd
+		if sshPass != "" && sshKey == "" {
+			cmd = exec.Command("sshpass", append([]string{"-e", "scp"}, args...)...)
+			cmd.Env = append(os.Environ(), "SSHPASS="+sshPass)
+		} else {
+			cmd = exec.Command("scp", args...)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s: %s", err, out)
+		}
+		return nil
+	}
+
+	step(1, "SSH подключение")
+	logEvent("info", "SSH подключение…")
+	if out, err := sshCmd("echo OK; hostname"); err != nil {
+		logEvent("error", "SSH failed: "+out)
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	// УРОК (владелец): первое подключение по паролю → панель ставит СВОЙ SSH-ключ на ноду,
+	// дальше работает по ключу (пароль не хранится/не используется повторно).
+	if sshPass != "" && sshKey == "" {
+		keyPath := "/var/lib/xkit-panel/node_key"
+		if _, err := os.Stat(keyPath); os.IsNotExist(err) {
+			// E-5: молчаливый провал keygen → все последующие SSH-by-key тихо не работают
+			if out, kerr := exec.Command("ssh-keygen", "-t", "ed25519", "-f", keyPath, "-N", "", "-C", "xkit-panel").CombinedOutput(); kerr != nil {
+				logEvent("error", "ssh-keygen не сработал, остаюсь по паролю: "+strings.TrimSpace(string(out)))
+			}
+		}
+		if pub, err := os.ReadFile(keyPath + ".pub"); err == nil {
+			pubStr := strings.TrimSpace(string(pub))
+			// положим pubkey на ноду (идемпотентно: grep -q || echo)
+			installKey := fmt.Sprintf("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && grep -qF '%s' ~/.ssh/authorized_keys || echo '%s' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys", pubStr, pubStr)
+			if out, err := sshCmd(installKey); err != nil {
+				logEvent("warn", "SSH-ключ не установлен (продолжаю по паролю): "+out)
+			} else {
+				// переключаемся на ключ для всех последующих команд
+				sshKey = keyPath
+				sshPass = ""
+				logEvent("info", "SSH-ключ панели установлен на ноде — дальше по ключу")
+			}
+		}
+	}
+	// копируем xray бинарь (с мастера /usr/local/bin/xray).
+	// УРОК (QA): scp прямо в /usr/local/bin/xray → "text file busy" если xray запущен
+	// (переустановка ноды). Копируем во временный файл, затем install (атомарная замена).
+	step(2, "Установка Xray")
+	logEvent("info", "копирую Xray…")
+	if err := scpCmd("/usr/local/bin/xray", "/tmp/xray-new"); err != nil {
+		logEvent("error", "scp xray: "+err.Error())
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	if out, err := sshCmd("systemctl stop xray 2>/dev/null; install -m755 /tmp/xray-new /usr/local/bin/xray && rm -f /tmp/xray-new && echo installed"); err != nil || !strings.Contains(out, "installed") {
+		logEvent("error", "install xray: "+out)
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	// генерим REALITY ключи ноды
+	out, err := sshCmd("/usr/local/bin/xray x25519 2>/dev/null | head -2")
+	if err != nil {
+		logEvent("error", "x25519: "+err.Error())
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	priv, pub := ParseX25519(out)
+	sid := fmt.Sprintf("%08x", time.Now().UnixNano()%0xffffffff)
+	// tunnel uuid (общий для каскада). SEC-03: никакого хардкода — берём из settings
+	// (заполняется при старте из tunnel.env), при пустом значении генерим crypto/rand.
+	tunnelUUID := a.Store.GetSetting("tunnel_uuid", "")
+	if tunnelUUID == "" {
+		tunnelUUID = a.newUUID()
+		a.Store.SetSetting("tunnel_uuid", tunnelUUID)
+	}
+
+	step(3, "Туннель и TLS")
+	// транспорт каскада (УРОК: не ограничены 3X-UI — любой транспорт Xray 26.x).
+	// xhttp-reality приоритет (лучший анти-DPI), дефолт tcp-reality (проверен E2E).
+	tr := tunnel.TCPReality
+	switch tunnelType {
+	case "xhttp", "xhttp-reality":
+		tr = tunnel.XHTTPReality
+	case "ws", "ws-tls":
+		tr = tunnel.WSTLS
+	case "grpc", "grpc-tls":
+		tr = tunnel.GRPCTLS
+	case "hysteria2", "hy2":
+		tr = tunnel.Hysteria2
+	}
+	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: tunnelUUID,
+		PublicKey: pub, PrivateKey: priv, ShortID: sid, SNI: host, MTU: a.Store.NodeMTU(nodeID)}
+	// REALITY dest/SNI задаёт пакет tunnel (публичный fallback). Для TLS-транспортов
+	// serverName должен совпадать с camo-cert: при host=IP читаем домен из nginx cert.
+	if net.ParseIP(host) != nil && tr != tunnel.TCPReality && tr != tunnel.XHTTPReality {
+		// grep -R (следует по symlink sites-enabled), читаем домен из letsencrypt cert пути
+		certDomain, _ := sshCmd(`grep -Rh 'ssl_certificate ' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | grep letsencrypt | head -1 | sed 's|.*/live/||;s|/.*||'`)
+		certDomain = strings.TrimSpace(certDomain)
+		if certDomain != "" {
+			tp.SNI = certDomain
+			logEvent("info", "TLS SNI = "+certDomain+" (домен camo-cert, host=IP)")
+		}
+	}
+	if tr == tunnel.WSTLS || tr == tunnel.GRPCTLS || tr == tunnel.Hysteria2 {
+		tp.TLSCert = "/etc/letsencrypt/live/" + tp.SNI + "/fullchain.pem"
+		tp.TLSKey = "/etc/letsencrypt/live/" + tp.SNI + "/privkey.pem"
+		if err := EnsureTLSCert(tp.SNI, sshCmd); err != nil {
+			logEvent("error", err.Error())
+			a.Store.SetNodeHealth(nodeID, "down", 3)
+			return
+		}
+		logEvent("ok", "TLS-сертификат ноды готов: "+tp.SNI)
+	}
+	// hysteria2: пароль + obfs (генерим)
+	if tr == tunnel.Hysteria2 {
+		tp.Hy2Pass = util.RandomHex(16)
+		tp.Hy2Obfs = util.RandomHex(8)
+	}
+	step(4, "Конфигурация Xray")
+	// конфиг ноды через пакет tunnel (inbound + outbounds + routing)
+	nodeIB, err := tp.NodeInbound()
+	if err != nil {
+		logEvent("error", "tunnel config: "+err.Error())
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	nodeCfgMap := map[string]any{
+		"log":       map[string]any{"loglevel": "warning"},
+		"dns":       a.ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
+		"inbounds":  []any{nodeIB},
+		"outbounds": []any{a.freedomIPv4("direct"), map[string]any{"tag": "blackhole", "protocol": "blackhole"}},
+		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
+	}
+	nodeCfgBytes := httpx.MarshalIndentLogged(nodeCfgMap)
+	nodeCfg := string(nodeCfgBytes)
+
+	// заливаем конфиг через SSH base64-обёрткой (SEC-04: не heredoc — SNI/path
+	// внутри JSON могли разорвать heredoc-маркер и выполнить команды на ноде)
+	cfgB64 := base64.StdEncoding.EncodeToString([]byte(nodeCfg))
+	cfgCmd := fmt.Sprintf("mkdir -p /usr/local/etc/xray && echo '%s' | base64 -d > /usr/local/etc/xray/config.json", cfgB64)
+	if out, err := sshCmd(cfgCmd); err != nil {
+		logEvent("error", "config: "+out)
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	// systemd unit
+	unit := `[Unit]
+Description=Xray-core (XKIT Panel node)
+After=network.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/xray run -config /usr/local/etc/xray/config.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+[Install]
+WantedBy=multi-user.target`
+	unitCmd := fmt.Sprintf("cat > /etc/systemd/system/xray.service << 'XEOF'\n%s\nXEOF\nchmod +x /usr/local/bin/xray; systemctl daemon-reload; systemctl enable xray 2>/dev/null; systemctl restart xray", unit)
+	if out, err := sshCmd(unitCmd); err != nil {
+		logEvent("error", "systemd: "+out)
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	// сохраняем tunnel_cfg (pub/sid/transport для мастера outbound)
+	tunnelCfgMap := map[string]any{"publicKey": pub, "privateKey": priv, "shortId": sid, "sni": tp.SNI, "uuid": tunnelUUID, "transport": string(tr)}
+	if tr == tunnel.Hysteria2 {
+		tunnelCfgMap["hy2Pass"] = tp.Hy2Pass
+		tunnelCfgMap["hy2Obfs"] = tp.Hy2Obfs
+	}
+	tunnelCfgBytes := httpx.MarshalLogged(tunnelCfgMap)
+	if _, err := a.Store.DB().Exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=?, health='alive' WHERE id=?`, string(tr), string(tunnelCfgBytes), nodeID); err != nil {
+		logEvent("error", "нода: tunnel_cfg не сохранён: "+err.Error())
+	}
+	logEvent("ok", fmt.Sprintf("нода установлена, транспорт=%s pub=%s sid=%s", tr, pub, sid))
+
+	step(5, "Сеть и защита")
+	// BBR + сетевой tuning на ноде (глобальная настройка, как на мастере).
+	bbrScript := `cat > /etc/sysctl.d/99-xkit.conf << 'SYSEOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_slow_start_after_idle=0
+net.ipv4.tcp_mtu_probing=1
+net.core.rmem_max=16777216
+net.core.wmem_max=16777216
+net.ipv4.tcp_rmem=4096 87380 16777216
+net.ipv4.tcp_wmem=4096 65536 16777216
+net.ipv4.ip_forward=1
+SYSEOF
+sysctl --system >/dev/null 2>&1`
+	if out, err := sshCmd(bbrScript); err != nil {
+		logEvent("warn", "BBR sysctl: "+out)
+	} else {
+		logEvent("ok", "BBR + fq + buffers enabled")
+	}
+
+	// FIREWALL АВТОМАТИКА на ноде (директива: домохозяйка не трогает ufw).
+	// Default deny incoming; открыты только фактический SSH/HTTP(80)/HTTPS(443) + порт туннеля.
+	// Панель/gRPC на ноде НЕ слушает публично — лишние порты закрыты.
+	nodeProto := "tcp"
+	if tr == tunnel.Hysteria2 {
+		nodeProto = "udp"
+	}
+	fwScript := FirewallScript(sshPort, port, nodeProto)
+	if out, err := sshCmd(fwScript); err != nil {
+		logEvent("warn", "UFW на ноде не настроен: "+out)
+	} else {
+		logEvent("info", fmt.Sprintf("UFW ноды: deny incoming, открыты SSH %d/80/443 + %d/%s (туннель)", sshPort, port, nodeProto))
+	}
+	// fail2ban на ноде (защита SSH от брутфорса, эскалация 5→5м→1ч→навсегда)
+	if out, err := sshCmd(securityapi.F2bSetupScript()); err != nil || !strings.Contains(out, "F2B_OK") {
+		logEvent("warn", "fail2ban на ноде не настроен: "+out)
+	} else {
+		logEvent("info", "fail2ban ноды настроен (sshd: 5 попыток → 5м/1ч/навсегда)")
+	}
+
+	step(6, "Маскировка и агент")
+	// CAMO на ноде: sitegen с master_seed + node name (лёгкая вариация того же бренда).
+	masterSeed := a.Store.GetSetting("camo_seed", "")
+	if masterSeed == "" {
+		masterSeed = util.RandomHex(32)
+		a.Store.SetSetting("camo_seed", masterSeed)
+	}
+	// копирую генератор на ноду
+	if scpCmd("/usr/local/lib/xkit-panel/sitegen.py", "/tmp/xkit-sitegen.py") == nil {
+		scpCmd("/usr/local/lib/xkit-panel/camo_sitegen.py", "/tmp/xkit-camo-sitegen.py")
+		camoDomain := host // если host=домен — используем; если IP — sitegen сам сгенерит бренд-домен
+		camoCmd := fmt.Sprintf(`mkdir -p /usr/local/lib/xkit-panel /var/www/camo
+cp /tmp/xkit-sitegen.py /usr/local/lib/xkit-panel/sitegen.py
+cp /tmp/xkit-camo-sitegen.py /usr/local/lib/xkit-panel/camo_sitegen.py
+python3 /usr/local/lib/xkit-panel/camo_sitegen.py --seed %s --out /var/www/camo --domain %s --node %s -q 2>/dev/null
+rm -f /tmp/xkit-sitegen.py /tmp/xkit-camo-sitegen.py
+echo CAMO_OK`, masterSeed, camoDomain, name)
+		if out, err := sshCmd(camoCmd); err != nil || !strings.Contains(out, "CAMO_OK") {
+			logEvent("warn", "camo sitegen на ноде: "+out)
+		} else {
+			logEvent("ok", "Camo-сайт ноды сгенерирован (вариация мастера, seed "+masterSeed[:8]+"…)")
+		}
+	}
+
+	// АГЕНТ НОДЫ (метрики изнутри): ставим автоматически если бинарь есть на мастере.
+	if _, err := os.Stat("/usr/local/bin/xkit-agent"); err == nil {
+		if err := a.InstallAgent(nodeID, host); err != nil {
+			logEvent("warn", "агент не установлен: "+err.Error())
+		} else {
+			logEvent("info", "агент ноды установлен (метрики изнутри через SSH)")
+		}
+	}
+
+	step(7, "Подключение к мастеру")
+	// добавляем outbound на мастере (через пакет tunnel — тот же транспорт что нода)
+	// A-23: провал outbound — НЕ success. Раньше addMasterOutbound лишь логировал
+	// ошибку и возвращал void, после чего provisionSetDone безусловно ставил
+	// «done» с пустым error, хотя нода не подключена к мастеру. Теперь ошибка
+	// фиксирует статус как failed.
+	if err := a.AddMasterOutbound(nodeID, tp); err != nil {
+		a.provisionError(nodeID, "master outbound: "+err.Error())
+		a.Store.SetNodeHealth(nodeID, "down", 3)
+		return
+	}
+	a.provisionDone(nodeID)
+}
+
+// addMasterOutbound — добавляет/заменяет outbound ноды в config мастера через
+// ЕДИНУЮ точку (replaceMasterOutbound → tp.MasterOutbound ставит sockopt.mtu из
+// store → rewriteMasterOutbound атомарно пишет → verifyConfigMTU). УРОК (баг MTU):
+// ранее provision писал config shell-heredoc'ом `cat >` — не атомарно, без
+// проверки, MTU мог не попасть. Теперь тот же код-путь, что и смена транспорта.
+//
+// A-23: возвращает ошибку записи outbound. Caller (provisionNode) обязан
+// перевести ноду в failed/error при провале — прежде provisionSetDone
+// безусловно ставил «done» с пустым error, хотя master outbound не установлен.
+
+func (a *API) provisionStep(id string, step int, name string) {
+	if a.ProvisionStep != nil {
+		a.ProvisionStep(id, step, name)
+	}
+}
+
+func (a *API) provisionError(id, msg string) {
+	if a.ProvisionError != nil {
+		a.ProvisionError(id, msg)
+	}
+}
+
+func (a *API) provisionDone(id string) {
+	if a.ProvisionDone != nil {
+		a.ProvisionDone(id)
+	}
+}
+
+func (a *API) newUUID() string {
+	if a.NewUUID == nil {
+		return util.RandomHex(16)
+	}
+	return a.NewUUID()
+}

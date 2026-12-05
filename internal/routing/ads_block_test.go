@@ -28,3 +28,27 @@ func TestAdsBlockDomainsPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestMergedRulesLeavesAdsToPreset(t *testing.T) {
+	base := BaseRules{BlockSites: []string{"geosite:category-ads", "domain:stun.l.google.com"}}
+	custom := CustomRules{BlockSites: []string{"geosite:win-spy", "domain:custom-block.example"}}
+	_, _, block, _, _, _ := MergedRulesBase("custom", custom, base)
+	for _, token := range []string{"geosite:category-ads", "geosite:category-ads-all", "geosite:win-spy"} {
+		for _, got := range block {
+			if got == token {
+				t.Errorf("managed ads token %s leaked into base rules: %v", token, block)
+			}
+		}
+	}
+	for _, want := range []string{"domain:stun.l.google.com", "domain:custom-block.example"} {
+		found := false
+		for _, got := range block {
+			if got == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("non-ads rule %s lost: %v", want, block)
+		}
+	}
+}

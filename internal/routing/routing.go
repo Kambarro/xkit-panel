@@ -7,6 +7,22 @@ import (
 	"strings"
 )
 
+// NormalizeTokenList — A-29: TrimSpace + drop пустых токенов в списках
+// default/custom routing. Прежде `direct_sites:[""]` сохранялось без валидации
+// и доходило до генераторов: Happ/INCY получали DirectSites:[""], Clash —
+// `DOMAIN-SUFFIX,,DIRECT`, Xray-фильтр проверял длину slice, но не пустые
+// элементы. Единая нормализация на API boundary + генераторы получают чистый набор.
+func NormalizeTokenList(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Package routing — роутинг подписки: наш дефолт (владелец) + кастом клиента поверх.
 // УРОК (владелец): клиентский роутинг НЕ обходит серверные правила мастера — он лишь
 // выбирает direct/proxy/block для СВОЕГО трафика. Серверный слой владельца неприкосновенен.
@@ -25,7 +41,6 @@ var DefaultProxySites = []string{
 	"geosite:google-play", "geosite:github", "geosite:youtube", "geosite:telegram",
 }
 var DefaultBlockSites = []string{
-	"geosite:category-ads", "geosite:win-spy",
 	// УРОК (аудит #5): STUN-домены WebRTC — block не даёт показать реальный IP
 	// клиента. Happ deeplink умеет только domain/IP списки (портов/udp в формате
 	// нет) — QUIC udp/443 режется в clash/singbox/xray-json генераторах.
@@ -68,7 +83,7 @@ func MergedRules(mode string, custom CustomRules) (direct, proxy, block, dip, pi
 func MergedRulesBase(mode string, custom CustomRules, base BaseRules) (direct, proxy, block, dip, pip, bip []string) {
 	bd := rulesOrDefault(base.DirectSites, DefaultDirectSites)
 	bp := rulesOrDefault(base.ProxySites, DefaultProxySites)
-	bb := rulesOrDefault(base.BlockSites, DefaultBlockSites)
+	bb := withoutManagedAds(rulesOrDefault(base.BlockSites, DefaultBlockSites))
 	bdip := rulesOrDefault(base.DirectIP, DefaultDirectIP)
 	bpip := rulesOrDefault(base.ProxyIP, DefaultProxyIP)
 	bbip := rulesOrDefault(base.BlockIP, DefaultBlockIP)
@@ -81,12 +96,25 @@ func MergedRulesBase(mode string, custom CustomRules, base BaseRules) (direct, p
 	if mode == "custom" {
 		direct = appendUniq(direct, custom.DirectSites)
 		proxy = appendUniq(proxy, custom.ProxySites)
-		block = appendUniq(block, custom.BlockSites)
+		block = appendUniq(block, withoutManagedAds(custom.BlockSites))
 		dip = appendUniq(dip, custom.DirectIP)
 		pip = appendUniq(pip, custom.ProxyIP)
 		bip = appendUniq(bip, custom.BlockIP)
 	}
 	return
+}
+
+// Рекламные токены принадлежат только per-client пресету AdsBlockDomains.
+func withoutManagedAds(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, token := range in {
+		switch token {
+		case "geosite:category-ads", "geosite:category-ads-all", "geosite:win-spy":
+			continue
+		}
+		out = append(out, token)
+	}
+	return out
 }
 
 func rulesOrDefault(base, fallback []string) []string {
@@ -98,54 +126,52 @@ func rulesOrDefault(base, fallback []string) []string {
 
 func appendUniq(base, extra []string) []string {
 	seen := map[string]bool{}
-	for _, s := range base { seen[s] = true }
+	for _, s := range base {
+		seen[s] = true
+	}
 	for _, s := range extra {
 		s = strings.TrimSpace(s)
-		if s != "" && !seen[s] { base = append(base, s); seen[s] = true }
+		if s != "" && !seen[s] {
+			base = append(base, s)
+			seen[s] = true
+		}
 	}
 	return base
 }
 
 // HappRoutingJSON — JSON роутинга для Happ deeplink (формат roscomvpn DEFAULT.JSON).
 // GlobalProxy=true: всё через VPN кроме direct-списка. RouteOrder block-proxy-direct.
-func HappRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
+func HappRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) map[string]any {
 	cfg := map[string]any{
-		"Name":              name,
-		"GlobalProxy":       "true",
-		"UseChunkFiles":     "true",
-		"RemoteDns":         "8.8.8.8",
-		"DomesticDns":       "77.88.8.8",
-		"RemoteDNSType":     "DoH",
-		"RemoteDNSDomain":   "https://8.8.8.8/dns-query",
-		"RemoteDNSIP":       "8.8.8.8",
-		"DomesticDNSType":   "DoH",
-		"DomesticDNSDomain": "https://77.88.8.8/dns-query",
-		"DomesticDNSIP":     "77.88.8.8",
-		"RouteOrder":        "block-proxy-direct",
-		"DomainStrategy":    "IPIfNonMatch",
+		"Name":           name,
+		"GlobalProxy":    "true",
+		"UseChunkFiles":  "true",
+		"RouteOrder":     "block-proxy-direct",
+		"DomainStrategy": "IPIfNonMatch",
 	}
+	putDNS(cfg, DNSOrDefault(dnsArgs))
 	putRuleGroups(cfg, direct, proxy, block, dip, pip, bip)
 	return cfg
 }
 
 // HappDeeplink — happ://routing/onadd/<base64url(JSON)> (формат проверен по roscomvpn).
-func HappDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
-	cfg := HappRoutingJSON(name, direct, proxy, block, dip, pip, bip)
+func HappDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
+	cfg := HappRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...)
 	b, _ := json.Marshal(cfg)
 	enc := base64.RawURLEncoding.EncodeToString(b)
 	return "happ://routing/onadd/" + enc
 }
 
-// IncyRoutingJSON — профиль маршрутизации INCY (3x-ui формат): ТОЛЬКО core-поля,
-// без Happ-специфичных (UseChunkFiles/RemoteDns/DomesticDns/… — INCY их не понимает,
-// могли давать read-timeout). Сверено с docs.sanaei.dev routing-profiles → Incy.
-func IncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
+// IncyRoutingJSON — slim-профиль INCY: core-поля маршрутизации и DNS из общей
+// настройки панели; Happ-специфичный UseChunkFiles не передаём.
+func IncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) map[string]any {
 	cfg := map[string]any{
 		"Name":           name,
 		"GlobalProxy":    "true",
 		"RouteOrder":     "block-proxy-direct",
 		"DomainStrategy": "IPIfNonMatch",
 	}
+	putDNS(cfg, DNSOrDefault(dnsArgs))
 	putRuleGroups(cfg, direct, proxy, block, dip, pip, bip)
 	return cfg
 }
@@ -168,14 +194,21 @@ func putRuleGroups(cfg map[string]any, direct, proxy, block, dip, pip, bip []str
 }
 
 // IncyDeeplink — incy://routing/onadd/<base64url(IncyRoutingJSON)>.
-func IncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
+func IncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
 	// GlobalProxy="true" → ProxySites/ProxyIp излишни (всё не-direct и так через прокси).
 	// НЕПУСТОЙ ProxySites INCY трактует как split-режим (только эти домены через прокси,
 	// остальное напрямую) — потому для GlobalProxy=true ProxySites не включаем.
-	cfg := IncyRoutingJSON(name, direct, nil, block, dip, nil, bip)
+	cfg := IncyRoutingJSON(name, direct, nil, block, dip, nil, bip, dnsArgs...)
 	b, _ := json.Marshal(cfg)
 	return "incy://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }
+
+// XrayProxyTag — служебный маркер outbound'а в proxy-правилах XrayRules.
+// Тег реального прокси (первый link или клиентский балансер) известен только
+// внутри генератора подписки, поэтому правила собираются с маркером, а
+// xrayJSONBuild подставляет вместо него фактический тег. В готовый config.json
+// маркер не попадает.
+const XrayProxyTag = "__xkit_proxy__"
 
 // XrayRules — правила для Xray-JSON подписки (routing.rules). direct/proxy/block.
 func XrayRules(direct, proxy, block, dip, pip, bip []string) []map[string]any {
@@ -192,23 +225,55 @@ func XrayRules(direct, proxy, block, dip, pip, bip []string) []map[string]any {
 	if len(dip) > 0 {
 		rules = append(rules, map[string]any{"type": "field", "ip": dip, "outboundTag": "direct"})
 	}
-	// proxy — остальное через прокси (catch-all в конце ставит генератор)
+	// R-13: proxy-списки — явный выбор клиента, раньше они терялись, и
+	// серверный RU-direct (regexp:.*\.ru$, geoip:ru) молча перебивал намерение.
+	// Правила идут после block/direct, но ДО серверного RU-direct (генератор
+	// вставляет extraRules первыми).
+	if len(proxy) > 0 {
+		rules = append(rules, map[string]any{"type": "field", "domain": proxy, "outboundTag": XrayProxyTag})
+	}
+	if len(pip) > 0 {
+		rules = append(rules, map[string]any{"type": "field", "ip": pip, "outboundTag": XrayProxyTag})
+	}
+	// остальное через прокси — catch-all в конце ставит генератор
 	return rules
 }
 
 // ClashRules — правила для Clash/mihomo YAML.
 func ClashRules(direct, proxy, block, dip, pip, bip []string) []string {
 	var rules []string
-	for _, s := range block { rules = append(rules, clashRule(s, "REJECT")) }
-	for _, s := range bip { rules = append(rules, clashIPRule(s, "REJECT")) }
-	for _, s := range direct { rules = append(rules, clashRule(s, "DIRECT")) }
-	for _, s := range dip { rules = append(rules, clashIPRule(s, "DIRECT")) }
-	for _, s := range proxy { rules = append(rules, clashRule(s, "PROXY")) }
-	for _, s := range pip { rules = append(rules, clashIPRule(s, "PROXY")) }
+	// A-29: defence-in-depth — пропускаем пустые токены (нормализация на API
+	// boundary должна убирать их, но генератор не должен плодить malformed
+	// `DOMAIN-SUFFIX,,DIRECT` даже при прямом вызове).
+	emit := func(s, target string, fn func(string, string) string) {
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		rules = append(rules, fn(s, target))
+	}
+	for _, s := range block {
+		emit(s, "REJECT", ClashRule)
+	}
+	for _, s := range bip {
+		emit(s, "REJECT", ClashIPRule)
+	}
+	for _, s := range direct {
+		emit(s, "DIRECT", ClashRule)
+	}
+	for _, s := range dip {
+		emit(s, "DIRECT", ClashIPRule)
+	}
+	for _, s := range proxy {
+		emit(s, "PROXY", ClashRule)
+	}
+	for _, s := range pip {
+		emit(s, "PROXY", ClashIPRule)
+	}
 	return rules
 }
 
-func clashRule(s, target string) string {
+// ClashRule — общий domain/geosite-токен для Clash и antifilter-подписок.
+func ClashRule(s, target string) string {
 	if strings.HasPrefix(s, "geosite:") {
 		return fmt.Sprintf("GEOSITE,%s,%s", strings.TrimPrefix(s, "geosite:"), target)
 	}
@@ -218,7 +283,8 @@ func clashRule(s, target string) string {
 	return fmt.Sprintf("DOMAIN-SUFFIX,%s,%s", s, target)
 }
 
-func clashIPRule(s, target string) string {
+// ClashIPRule — общий geoip/CIDR-токен для Clash и antifilter-подписок.
+func ClashIPRule(s, target string) string {
 	if strings.HasPrefix(s, "geoip:") {
 		return fmt.Sprintf("GEOIP,%s,%s,no-resolve", strings.TrimPrefix(s, "geoip:"), target)
 	}

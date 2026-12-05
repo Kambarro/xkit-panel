@@ -43,10 +43,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		return nil, fmt.Errorf("AWG client: нужны privKey, peerPubKey, endpoint")
 	}
 	if cfg.LocalIP == "" { cfg.LocalIP = "10.9.0.2" }
-	if cfg.PlainWG { cfg.MTU = 1420 } else {
-		if cfg.MTU == 0 { cfg.MTU = cfg.Params.MTU }
-		if cfg.MTU == 0 { cfg.MTU = 1280 }
-	}
+	// L-2: MTU здесь НЕ вычисляем — cfg копия, значение терялось; всё делает Start().
 	return &Client{localIP: cfg.LocalIP}, nil
 }
 

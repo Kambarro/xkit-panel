@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "/home/hermes/projects/xkit-panel/internal/api/orchestrator_current_review_test.go": "/home/hermes/projects/xkit-panel/reports/2026-12-04-followup-review/repro/internal/api/orchestrator_review_test.go.txt"
+  }
+}

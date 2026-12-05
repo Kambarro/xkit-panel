@@ -1,0 +1,39 @@
+package balancer
+import (
+ "context"
+ "fmt"
+ "testing"
+ "github.com/kambarro/xkit-panel/internal/store"
+ "github.com/kambarro/xkit-panel/internal/xray"
+ routercmd "github.com/xtls/xray-core/app/router/command"
+ "google.golang.org/grpc"
+ "google.golang.org/grpc/codes"
+ "google.golang.org/grpc/status"
+)
+func TestReviewRulesMissingVerifiesExpectedRule(t *testing.T){
+ for _,rule:=range []string{
+  `{"type":"field","ruleTag":"ads:review","user":["review"],"domain":["domain:ads.example"],"outboundTag":"direct"}`,
+  `{"type":"field","ruleTag":"c:review:NL","user":["review"],"outboundTag":"direct"}`,
+ } {t.Run(rule,func(t *testing.T){
+ st:=testStore(t);xc:=startXrayAPI(t,fmt.Sprintf(`{"rules":[%s,{"type":"field","network":"tcp,udp","outboundTag":"direct"}]}`,rule));c:=NewController(st,xc)
+ if e:=st.UpsertNode(store.Node{ID:"review-node",Country:"NL",Enabled:true,Health:"alive"});e!=nil{t.Fatal(e)}
+ if e:=st.UpsertClient(store.Client{Email:"review",UUID:"uuid",SubID:"s",Country:"NL",Enabled:true});e!=nil{t.Fatal(e)}
+ if e:=st.SetAssignment(store.Assignment{Email:"review",Country:"NL",NodeID:"review-node",RuleTag:"c:review:NL",Status:"sticky"});e!=nil{t.Fatal(e)}
+ if !c.RulesMissing(context.Background()){t.Fatal("wrong/missing assignment rule masked by unrelated ads rule or wrong outbound; RulesMissing=false")}
+ })}
+}
+type reviewFailAdd struct {routercmd.RoutingServiceClient}
+func (r reviewFailAdd) AddRule(context.Context,*routercmd.AddRuleRequest,...grpc.CallOption)(*routercmd.AddRuleResponse,error){return nil,status.Error(codes.Unavailable,"synthetic AddRule failure")}
+func TestReviewAssignFailurePreservesLiveRule(t *testing.T){
+ st:=testStore(t);xc:=startXrayAPI(t,`{"rules":[{"type":"field","network":"tcp,udp","outboundTag":"direct"}]}`)
+ if e:=st.UpsertNode(store.Node{ID:"review-node",Country:"NL",Enabled:true,Health:"alive"});e!=nil{t.Fatal(e)}
+ if e:=st.UpsertClient(store.Client{Email:"review",UUID:"uuid",SubID:"assignment-review-sub",Country:"NL",Enabled:true});e!=nil{t.Fatal(e)}
+ old:=store.Assignment{Email:"review",Country:"NL",NodeID:"review-node",RuleTag:"c:review:NL",Status:"sticky"}
+ if e:=st.SetAssignment(old);e!=nil{t.Fatal(e)}
+ if e:=xc.AddUserRule(context.Background(),xray.UserRule{RuleTag:old.RuleTag,Email:old.Email,OutboundTag:old.NodeID});e!=nil{t.Fatal(e)}
+ actual:=xc.Routing;xc.Routing=reviewFailAdd{actual}
+ if _,err:=New(st,xc).Assign(context.Background(),old.Email,old.Country,nil);err==nil{t.Fatal("expected injected failure")}
+ resp,e:=actual.ListRule(context.Background(),&routercmd.ListRuleRequest{});if e!=nil{t.Fatal(e)}
+ for _,r:=range resp.Rules{if r.RuleTag==old.RuleTag{return}}
+ t.Fatal("Assign on unrelated AddRule failure REMOVED healthy old rule; failed restore ignored, DB still says assigned")
+}

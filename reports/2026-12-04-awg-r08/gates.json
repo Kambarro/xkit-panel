@@ -1,0 +1,51 @@
+[
+  {
+    "gate": "build",
+    "cmd": "go build -o /dev/null ./cmd/agent",
+    "exit_code": 0,
+    "log_bytes": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "vet",
+    "cmd": "go vet ./cmd/agent",
+    "exit_code": 0,
+    "log_bytes": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": "/home/hermes/go/bin/staticcheck ./cmd/agent",
+    "exit_code": 0,
+    "log_bytes": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "tests",
+    "cmd": "go test -json ./cmd/agent -count=1",
+    "exit_code": 0,
+    "log_bytes": 10106,
+    "failures": [],
+    "top_level_test_passes": 6,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/cmd/agent"
+    ]
+  },
+  {
+    "gate": "race",
+    "cmd": "go test -race -json ./cmd/agent -count=10",
+    "exit_code": 0,
+    "log_bytes": 96085,
+    "failures": [],
+    "top_level_test_passes": 60,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/cmd/agent"
+    ]
+  }
+]

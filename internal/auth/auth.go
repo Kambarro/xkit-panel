@@ -139,7 +139,10 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request, username, password 
 		return false
 	}
 	tok := make([]byte, 32)
-	rand.Read(tok)
+	if _, err := rand.Read(tok); err != nil {
+		http.Error(w, "rng unavailable", http.StatusInternalServerError)
+		return false
+	}
 	token := hex.EncodeToString(tok)
 	a.mu.Lock()
 	a.sessions[token] = session{username: username, expires: time.Now().Add(sessionTTL)}

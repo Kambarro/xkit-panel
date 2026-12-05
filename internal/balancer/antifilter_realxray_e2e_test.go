@@ -316,7 +316,10 @@ func TestAntifilterRealXrayE2E(t *testing.T) {
 		t.Fatalf("blocked → %q, want node-nl-1 (нода назначения)", got)
 	}
 	// инверсия: незаблокированный IP → direct (catch-all), RU IP → direct
-	for _, tc := range []struct{ ip []byte; want string }{
+	for _, tc := range []struct {
+		ip   []byte
+		want string
+	}{
 		{[]byte{93, 184, 216, 34}, "direct"}, // world unblocked
 		{[]byte{10, 77, 1, 1}, "direct"},     // geoip:ru
 	} {

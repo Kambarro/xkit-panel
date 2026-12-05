@@ -2,10 +2,11 @@ package subscription
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/kambarro/xkit-panel/internal/routing"
 )
 
 // Генераторы форматов подписок (порт логики XKIT main clash_yaml_gen/singbox_json_gen).
@@ -41,7 +42,9 @@ func ParseLink(link string) *Proxy {
 		p.Type = "vless"
 		rest := strings.TrimPrefix(link, "vless://")
 		at := strings.Index(rest, "@")
-		if at < 0 { return nil }
+		if at < 0 {
+			return nil
+		}
 		p.UUID = rest[:at]
 		rest = rest[at+1:]
 		p.Name = fragment(rest)
@@ -59,7 +62,9 @@ func ParseLink(link string) *Proxy {
 		p.Type = "trojan"
 		rest := strings.TrimPrefix(link, "trojan://")
 		at := strings.Index(rest, "@")
-		if at < 0 { return nil }
+		if at < 0 {
+			return nil
+		}
 		p.Password = rest[:at]
 		rest = rest[at+1:]
 		p.Name = fragment(rest)
@@ -74,7 +79,9 @@ func ParseLink(link string) *Proxy {
 		p.Type = "hysteria2"
 		rest := strings.TrimPrefix(strings.TrimPrefix(link, "hysteria2://"), "hy2://")
 		at := strings.Index(rest, "@")
-		if at < 0 { return nil }
+		if at < 0 {
+			return nil
+		}
 		p.Password = rest[:at]
 		rest = rest[at+1:]
 		p.Name = fragment(rest)
@@ -87,24 +94,38 @@ func ParseLink(link string) *Proxy {
 		p.Type = "vmess"
 		b64 := strings.TrimPrefix(link, "vmess://")
 		data, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil { data, err = base64.RawStdEncoding.DecodeString(b64); if err != nil { return nil } }
+		if err != nil {
+			data, err = base64.RawStdEncoding.DecodeString(b64)
+			if err != nil {
+				return nil
+			}
+		}
 		var v map[string]any
-		if json.Unmarshal(data, &v) != nil { return nil }
+		if jsonUnmarshal(string(data), &v) != nil {
+			return nil
+		}
 		p.Server, _ = v["add"].(string)
-		if pf, ok := v["port"].(float64); ok { p.Port = int(pf) } else if ps, ok := v["port"].(string); ok { fmt.Sscanf(ps, "%d", &p.Port) }
+		if pf, ok := v["port"].(float64); ok {
+			p.Port = int(pf)
+		} else if ps, ok := v["port"].(string); ok {
+			fmt.Sscanf(ps, "%d", &p.Port)
+		}
 		p.UUID, _ = v["id"].(string)
 		p.Name, _ = v["ps"].(string)
 		p.Network, _ = v["net"].(string)
 		p.Path, _ = v["path"].(string)
 		p.SNI, _ = v["sni"].(string)
-		if tls, _ := v["tls"].(string); tls == "tls" { p.Security = "tls" }
+		if tls, _ := v["tls"].(string); tls == "tls" {
+			p.Security = "tls"
+		}
 		p.Service, _ = v["path"].(string) // grpc serviceName in path
 	case strings.HasPrefix(link, "ss://"):
 		p.Type = "shadowsocks"
 		rest := strings.TrimPrefix(link, "ss://")
 		p.Name = fragment(rest)
-		hostPort, _ := splitParams(rest)
-		p.Server, p.Port = splitHostPort(hostPort)
+		// A-06: сначала отделяем userinfo@host:port, потом парсим host. Раньше
+		// hostPort вычислялся ДО удаления userinfo → server = "userinfo@host".
+		var hostPort string
 		at := strings.Index(rest, "@")
 		if at > 0 {
 			userinfo := rest[:at]
@@ -115,16 +136,31 @@ func ParseLink(link string) *Proxy {
 				userinfo = string(dec)
 			}
 			colon := strings.Index(userinfo, ":")
-			if colon > 0 { p.Method = userinfo[:colon]; p.Password = userinfo[colon+1:] }
+			if colon > 0 {
+				p.Method = userinfo[:colon]
+				p.Password = userinfo[colon+1:]
+			}
+			hostPort, _ = splitParams(rest[at+1:])
+		} else {
+			// SIP002 без userinfo в userinfo-части (credentials в params) —
+			// host:port целиком.
+			hostPort, _ = splitParams(rest)
 		}
+		p.Server, p.Port = splitHostPort(hostPort)
 	default:
 		return nil
 	}
-	if p.Name == "" { p.Name = fmt.Sprintf("%s-%d", p.Type, p.Port) }
-	if p.Network == "" { p.Network = "tcp" }
+	if p.Name == "" {
+		p.Name = fmt.Sprintf("%s-%d", p.Type, p.Port)
+	}
+	if p.Network == "" {
+		p.Network = "tcp"
+	}
 	// УРОК (аудит #7): пустой sni → клиент не валидирует TLS (allowInsecure удалён
 	// в Xray 26.x). Адрес сервера — валидный fallback (сертификат выдан на него).
-	if p.SNI == "" { p.SNI = p.Server }
+	if p.SNI == "" {
+		p.SNI = p.Server
+	}
 	return p
 }
 
@@ -137,51 +173,28 @@ var stunBlockDomains = []string{
 }
 
 // ClashYAML — Clash.Meta/mihomo YAML подписка (дефолт RU-routing).
-func ClashYAML(links []string) string { return ClashYAMLRouting(links, nil) }
+func ClashYAML(links []string, dnsArgs ...routing.DNSConfig) string {
+	return ClashYAMLRouting(links, nil, dnsArgs...)
+}
 
 // ClashYAMLRouting — с кастомными правилами клиента (P2: наш дефолт + его поверх).
 // extraRules — готовые clash-строки (routing.ClashRules), вставляются ПЕРЕД MATCH.
-func ClashYAMLRouting(links []string, extraRules []string) string {
+func ClashYAMLRouting(links []string, extraRules []string, dnsArgs ...routing.DNSConfig) string {
+	dns := routing.DNSOrDefault(dnsArgs)
 	var b strings.Builder
 	b.WriteString("mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\n")
 	// УРОК (аудит #3): без dns-секции mihomo резолвит системным DNS клиента —
 	// DNS-утечка к провайдеру. fake-ip перехватывает резолв, DoH идёт через PROXY,
 	// fallback+geoip RU фильтр не даёт подменить ответы foreign-доменам.
 	// redir-host не берём: он резолвит напрямую и течёт; владелец выбрал fake-ip.
-	b.WriteString(`dns:
-  enable: true
-  ipv6: false
-  enhanced-mode: fake-ip
-  fake-ip-range: 198.18.0.1/16
-  fake-ip-filter:
-    - "*.lan"
-    - "*.local"
-    - "localhost.ptlogin2.qq.com"
-    - "+.msftconnecttest.com"
-    - "+.msftncsi.com"
-  default-nameserver:
-    - 1.1.1.1
-    - 8.8.8.8
-  proxy-server-nameserver:
-    - 1.1.1.1
-    - 8.8.8.8
-  nameserver:
-    - "https://1.1.1.1/dns-query#PROXY"
-    - "https://8.8.8.8/dns-query#PROXY"
-  fallback:
-    - "https://dns.google/dns-query#PROXY"
-    - "tls://dns.quad9.net#PROXY"
-  fallback-filter:
-    geoip: true
-    geoip-code: RU
-    ipcidr:
-      - 240.0.0.0/4
-`)
+	writeClashDNS(&b, dns)
 	b.WriteString("proxies:\n")
 	var names []string
 	for _, l := range links {
 		p := ParseLink(l)
-		if p == nil { continue }
+		if p == nil {
+			continue
+		}
 		names = append(names, p.Name)
 		b.WriteString(fmt.Sprintf("  - name: %q\n    type: %s\n    server: %s\n    port: %d\n", p.Name, clashType(p.Type), p.Server, p.Port))
 		switch p.Type {
@@ -189,7 +202,9 @@ func ClashYAMLRouting(links []string, extraRules []string) string {
 			// УРОК (аудит #11): TCP-транспорты (reality+vision/xhttp/ws) UDP не несут —
 			// udp:true вводил в заблуждение и рвал UDP-сессии. udp:false честно.
 			b.WriteString(fmt.Sprintf("    uuid: %s\n    network: %s\n    udp: false\n", p.UUID, p.Network))
-			if p.Flow != "" { b.WriteString(fmt.Sprintf("    flow: %s\n", p.Flow)) }
+			if p.Flow != "" {
+				b.WriteString(fmt.Sprintf("    flow: %s\n", p.Flow))
+			}
 			if p.Security == "reality" {
 				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: firefox\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", p.SNI, p.PubKey, p.ShortID))
 			} else if p.Security == "tls" {
@@ -203,6 +218,21 @@ func ClashYAMLRouting(links []string, extraRules []string) string {
 			}
 		case "trojan":
 			b.WriteString(fmt.Sprintf("    password: %s\n    sni: %s\n    udp: false\n", p.Password, p.SNI))
+		case "vmess":
+			// A-06: VMess в Clash — uuid/security/alterId/network обязательны.
+			b.WriteString(fmt.Sprintf("    uuid: %s\n    alterId: 0\n    cipher: auto\n    network: %s\n    udp: false\n", p.UUID, p.Network))
+			if p.Security == "tls" {
+				b.WriteString(fmt.Sprintf("    tls: true\n    servername: %s\n    client-fingerprint: firefox\n", p.SNI))
+			}
+			switch p.Network {
+			case "ws":
+				b.WriteString(fmt.Sprintf("    ws-opts:\n      path: %s\n", p.Path))
+			case "grpc":
+				b.WriteString(fmt.Sprintf("    grpc-opts:\n      grpc-service-name: %s\n", p.Service))
+			}
+		case "shadowsocks":
+			// A-06: Shadowsocks в Clash — cipher/password обязательны.
+			b.WriteString(fmt.Sprintf("    cipher: %s\n    password: %s\n    udp: true\n", p.Method, p.Password))
 		case "hysteria2":
 			// hysteria2 — единственный транспорт, реально несущий UDP (QUIC)
 			b.WriteString(fmt.Sprintf("    password: %s\n    sni: %s\n    udp: true\n", p.Password, p.SNI))
@@ -212,15 +242,19 @@ func ClashYAMLRouting(links []string, extraRules []string) string {
 		}
 	}
 	b.WriteString("proxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n")
-	for _, n := range names { b.WriteString(fmt.Sprintf("      - %q\n", n)) }
+	for _, n := range names {
+		b.WriteString(fmt.Sprintf("      - %q\n", n))
+	}
 	b.WriteString("      - DIRECT\n")
 	// url-test автовыбор (как коммерческие VPN)
 	b.WriteString("  - name: AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 120\n    proxies:\n")
-	for _, n := range names { b.WriteString(fmt.Sprintf("      - %q\n", n)) }
+	for _, n := range names {
+		b.WriteString(fmt.Sprintf("      - %q\n", n))
+	}
 	// RU-routing (урок XKIT main: RU-сайты напрямую, остальное через VPN)
 	b.WriteString("rules:\n")
 	// кастомные правила клиента (P2) — ПЕРЕД дефолтом и MATCH (приоритет клиента)
-	for _, r := range extraRules {
+	for _, r := range filterClashRules(extraRules) {
 		b.WriteString("  - " + r + "\n")
 	}
 	// УРОК (аудит #5): block QUIC (браузер не обходит TCP-прокси через HTTP/3)
@@ -247,7 +281,9 @@ func ClashYAMLRouting(links []string, extraRules []string) string {
 }
 
 func clashType(t string) string {
-	if t == "hysteria2" { return "hysteria2" }
+	if t == "hysteria2" {
+		return "hysteria2"
+	}
 	return t
 }
 
@@ -269,13 +305,16 @@ func clashType(t string) string {
 //     select резолвит сам себя — «DNS query loopback in transport[remote]»).
 //   - hy2 БЕЗ utls (QUIC: «unsupported usage for uTLS»).
 //   - xhttp → transport type=http (h2).
-func SingboxJSON(links []string) string {
+func SingboxJSON(links []string, dnsArgs ...routing.DNSConfig) string {
+	dns := routing.DNSOrDefault(dnsArgs)
 	var outbounds []map[string]any
 	var tags []string
 	serverDomains := map[string]bool{}
 	for _, l := range links {
 		p := ParseLink(l)
-		if p == nil { continue }
+		if p == nil {
+			continue
+		}
 		tags = append(tags, p.Name)
 		serverDomains[p.Server] = true
 		ob := map[string]any{"tag": p.Name, "server": p.Server, "server_port": p.Port}
@@ -283,14 +322,28 @@ func SingboxJSON(links []string) string {
 		case "vless":
 			ob["type"] = "vless"
 			ob["uuid"] = p.UUID
-			if p.Flow != "" { ob["flow"] = p.Flow }
+			if p.Flow != "" {
+				ob["flow"] = p.Flow
+			}
+		case "vmess":
+			// A-06: VMess в sing-box — type/uuid/security обязательны.
+			ob["type"] = "vmess"
+			ob["uuid"] = p.UUID
+			ob["security"] = "auto"
 		case "trojan":
 			ob["type"] = "trojan"
+			ob["password"] = p.Password
+		case "shadowsocks":
+			// A-06: Shadowsocks в sing-box — type/method/password обязательны.
+			ob["type"] = "shadowsocks"
+			ob["method"] = p.Method
 			ob["password"] = p.Password
 		case "hysteria2":
 			ob["type"] = "hysteria2"
 			ob["password"] = p.Password
-			if p.Obfs != "" { ob["obfs"] = map[string]any{"type": p.Obfs, "password": p.ObfsPass} }
+			if p.Obfs != "" {
+				ob["obfs"] = map[string]any{"type": p.Obfs, "password": p.ObfsPass}
+			}
 		}
 		// tls (hy2 — БЕЗ utls: sing-box запрещает uTLS на QUIC)
 		if p.Security == "tls" || p.Security == "reality" || p.Type == "trojan" || p.Type == "hysteria2" {
@@ -335,19 +388,14 @@ func SingboxJSON(links []string) string {
 	cfg := map[string]any{
 		"log": map[string]any{"level": "info"},
 		"dns": map[string]any{
-			"servers": []any{
-				map[string]any{"tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "select"},
-				// C-1: detour=direct обязателен (без него local dial'ит через select→proxy
-				// = DNS query loopback при доменном адресе сервера). Legacy-формат →
-				// 1.12 пропускает IsEmpty-проверку detour'а (FATAL только у new-format).
-				map[string]any{"tag": "local", "address": "77.88.8.8", "detour": "direct"},
-			},
+			// C-1: detour=direct у local обязателен против DNS query loopback.
+			"servers": singboxDNSServers(dns),
 			// RU-домены резолвятся локально (direct по политике), остальные — DoH через VPN
 			"rules":    dnsRules,
 			"final":    "remote",
 			"strategy": "ipv4_only",
 		},
-		"inbounds": []any{map[string]any{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}},
+		"inbounds":  []any{map[string]any{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}},
 		"outbounds": append([]any{map[string]any{"type": "selector", "tag": "select", "outbounds": append(append([]string{}, tags...), "direct")}}, toAny(outbounds)...),
 		"route": map[string]any{
 			"rules": []any{
@@ -362,15 +410,14 @@ func SingboxJSON(links []string) string {
 				map[string]any{"ip_is_private": true, "outbound": "direct"},
 				map[string]any{"domain_suffix": ruSuffixes, "outbound": "direct"},
 			},
-			"final": "select",
+			"final":                 "select",
 			"auto_detect_interface": true,
 			// резолв dial-адресов: legacy dns rule (domain серверов → local) выше —
 			// работает и 1.11, и 1.12. default_domain_resolver — поле 1.12-only
 			// (1.11 FATAL unknown field), в общий конфиг не кладём.
 		},
 	}
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return string(b)
+	return jsonMarshalIndent(cfg)
 }
 
 // XrayJSON — xray-client JSON (incy и др.): routing RU direct.
@@ -378,30 +425,36 @@ func XrayJSON(links []string) string { return XrayJSONRouting(links, nil) }
 
 // XrayJSONRouting — с кастомными правилами клиента (P2). extraRules вставляются
 // ПЕРЕД дефолтным RU-routing (приоритет клиента), block-outbound добавляется при block-правилах.
-func XrayJSONRouting(links []string, extraRules []map[string]any) string {
-	return xrayJSONBuild(links, extraRules, true)
+func XrayJSONRouting(links []string, extraRules []map[string]any, dnsArgs ...routing.DNSConfig) string {
+	return xrayJSONBuild(links, extraRules, true, routing.DNSOrDefault(dnsArgs))
 }
 
 // XrayJSONProfiles — все профили видны и выбираемы (для INCY и др. где балансер
 // прячет профили за одним «авто»). Без burstObservatory/balancer — первый профиль активен,
 // остальные пользователь выбирает вручную. Серверный балансировщик всё равно делает failover.
-func XrayJSONProfiles(links []string, extraRules []map[string]any) string {
-	return xrayJSONBuild(links, extraRules, false)
+func XrayJSONProfiles(links []string, extraRules []map[string]any, dnsArgs ...routing.DNSConfig) string {
+	return xrayJSONBuild(links, extraRules, false, routing.DNSOrDefault(dnsArgs))
 }
 
-func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer bool) string {
+func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer bool, dns routing.DNSConfig) string {
 	var outbounds []map[string]any
 	firstTag := ""
 	for _, l := range links {
 		p := ParseLink(l)
-		if p == nil { continue }
+		if p == nil {
+			continue
+		}
 		tag := p.Name
-		if firstTag == "" { firstTag = tag }
+		if firstTag == "" {
+			firstTag = tag
+		}
 		ob := map[string]any{"tag": tag, "protocol": p.Type}
 		switch p.Type {
 		case "vless":
 			user := map[string]any{"id": p.UUID, "encryption": "none"}
-			if p.Flow != "" { user["flow"] = p.Flow }
+			if p.Flow != "" {
+				user["flow"] = p.Flow
+			}
 			ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": p.Server, "port": p.Port, "users": []any{user}}}}
 		case "trojan":
 			ob["settings"] = map[string]any{"servers": []any{map[string]any{"address": p.Server, "port": p.Port, "password": p.Password}}}
@@ -439,15 +492,20 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 			}
 		}
 		switch p.Network {
-		case "ws": stream["wsSettings"] = map[string]any{"path": p.Path}
-		case "grpc": stream["grpcSettings"] = map[string]any{"serviceName": p.Service}
-		case "xhttp": stream["xhttpSettings"] = map[string]any{"path": p.Path, "mode": "auto"}
+		case "ws":
+			stream["wsSettings"] = map[string]any{"path": p.Path}
+		case "grpc":
+			stream["grpcSettings"] = map[string]any{"serviceName": p.Service}
+		case "xhttp":
+			stream["xhttpSettings"] = map[string]any{"path": p.Path, "mode": "auto"}
 		}
 		ob["streamSettings"] = stream
 		outbounds = append(outbounds, ob)
 	}
 	outbounds = append(outbounds, map[string]any{"tag": "direct", "protocol": "freedom"})
-	if firstTag == "" { firstTag = "direct" }
+	if firstTag == "" {
+		firstTag = "direct"
+	}
 	// КЛИЕНТСКИЙ БАЛАНСИРОВЩИК (P1 #9, 3x-ui subscription-balancers): routing.balancers +
 	// burstObservatory — failover на стороне клиента даже при недоступном мастере.
 	// Дополняет серверный sticky-балансировщик. Если >1 прокси-outbound — включаем.
@@ -457,6 +515,9 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 			proxyTags = append(proxyTags, t)
 		}
 	}
+	// R-13: маркер proxy-правил из routing.XrayRules. Пакет routing ниже
+	// shadow'ится локальной переменной routing, поэтому значение фиксируем здесь.
+	proxyMarker := routing.XrayProxyTag
 	routing := map[string]any{"domainStrategy": "IPIfNonMatch", "rules": []any{}}
 	// кастомные правила клиента (P2) — первыми (приоритет над дефолтом)
 	for _, r := range extraRules {
@@ -506,49 +567,59 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "warning"},
 		"dns": map[string]any{
-			"servers": []any{
-				"https://one.one.one.one/dns-query",
-				"https://dns.google/dns-query",
-				map[string]any{
-					"address": "https://common.dot.dns.yandex.net/dns-query",
-					"domains": []string{"geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"},
-				},
-			},
+			"servers":       xrayDNSServers(dns),
 			"queryStrategy": "UseIPv4",
 		},
-		"inbounds": []any{map[string]any{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": map[string]any{"udp": true}}},
+		"inbounds":  []any{map[string]any{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": map[string]any{"udp": true}}},
 		"outbounds": outbounds,
 	}
-	if withBalancer && len(proxyTags) > 1 {
+	useBalancer := withBalancer && len(proxyTags) > 1
+	if useBalancer {
 		// burstObservatory: health-check прокси, выбирает живой с наименьшим RTT
 		cfg["burstObservatory"] = map[string]any{
 			"subjectSelector": proxyTags,
 			"pingConfig": map[string]any{
 				"destination": "https://www.gstatic.com/generate_204",
-				"interval": "30s",
-				"sampling": 3,
-				"timeout": "5s",
+				"interval":    "30s",
+				"sampling":    3,
+				"timeout":     "5s",
 			},
 		}
 		routing["balancers"] = []any{map[string]any{
-			"tag": "auto-balancer",
+			"tag":      "auto-balancer",
 			"selector": proxyTags,
 			"strategy": map[string]any{"type": "leastPing"},
 		}}
 		routing["rules"] = append(routing["rules"].([]any),
-			map[string]any{"type": "field", "port": "0-65535", "balancerTag": "auto-balancer"})
+			map[string]any{"type": "field", "network": "tcp,udp", "balancerTag": "auto-balancer"})
 	} else {
 		routing["rules"] = append(routing["rules"].([]any),
-			map[string]any{"type": "field", "port": "0-65535", "outboundTag": firstTag})
+			map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": firstTag})
 	}
+	// R-13: proxy-правила пришли с маркером — тег прокси известен только здесь
+	// (первый link или клиентский балансер). Маркер в готовый конфиг не попадает.
+	for _, raw := range routing["rules"].([]any) {
+		rm, ok := raw.(map[string]any)
+		if !ok || rm["outboundTag"] != proxyMarker {
+			continue
+		}
+		delete(rm, "outboundTag")
+		if useBalancer {
+			rm["balancerTag"] = "auto-balancer"
+		} else {
+			rm["outboundTag"] = firstTag
+		}
+	}
+	routing["rules"] = filterXrayRules(routing["rules"].([]any))
 	cfg["routing"] = routing
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return string(b)
+	return jsonMarshalIndent(cfg)
 }
 
 func toAny[T any](s []T) []any {
 	out := make([]any, len(s))
-	for i, v := range s { out[i] = v }
+	for i, v := range s {
+		out[i] = v
+	}
 	return out
 }
 
@@ -557,14 +628,18 @@ func fragment(rest string) string {
 	if i := strings.Index(rest, "#"); i >= 0 {
 		f := rest[i+1:]
 		// url-decode
-		if dec, err := urlQueryUnescape(f); err == nil { return dec }
+		if dec, err := urlQueryUnescape(f); err == nil {
+			return dec
+		}
 		return f
 	}
 	return ""
 }
 
 func splitParams(rest string) (hostPort string, params urlValues) {
-	if i := strings.Index(rest, "#"); i >= 0 { rest = rest[:i] }
+	if i := strings.Index(rest, "#"); i >= 0 {
+		rest = rest[:i]
+	}
 	if i := strings.Index(rest, "?"); i >= 0 {
 		return rest[:i], parseQuery(rest[i+1:])
 	}
@@ -573,7 +648,9 @@ func splitParams(rest string) (hostPort string, params urlValues) {
 
 func splitHostPort(hp string) (string, int) {
 	i := strings.LastIndex(hp, ":")
-	if i < 0 { return hp, 443 }
+	if i < 0 {
+		return hp, 443
+	}
 	port := 443
 	fmt.Sscanf(hp[i+1:], "%d", &port)
 	return hp[:i], port
@@ -581,14 +658,19 @@ func splitHostPort(hp string) (string, int) {
 
 // мини url.Values (без импорта net/url чтобы не тащить Encode порядок)
 type urlValues map[string]string
+
 func (v urlValues) Get(k string) string { return v[k] }
 func parseQuery(q string) urlValues {
 	v := urlValues{}
 	for _, kv := range strings.Split(q, "&") {
 		i := strings.Index(kv, "=")
-		if i < 0 { continue }
+		if i < 0 {
+			continue
+		}
 		k, val := kv[:i], kv[i+1:]
-		if dec, err := urlQueryUnescape(val); err == nil { val = dec }
+		if dec, err := urlQueryUnescape(val); err == nil {
+			val = dec
+		}
 		v[k] = val
 	}
 	return v
@@ -602,7 +684,9 @@ func urlQueryUnescape(s string) (string, error) {
 			if i+2 < len(s) {
 				var x int
 				if _, err := fmt.Sscanf(s[i+1:i+3], "%02x", &x); err == nil {
-					b.WriteByte(byte(x)); i += 2; continue
+					b.WriteByte(byte(x))
+					i += 2
+					continue
 				}
 			}
 			b.WriteByte(s[i])

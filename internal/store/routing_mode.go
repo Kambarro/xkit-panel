@@ -40,12 +40,19 @@ func (s *Store) EffectiveRoutingMode(hasNodes bool) string {
 	}
 }
 
-func (s *Store) SetRoutingMode(mode string) error {
+func validateRoutingMode(mode string) error {
 	switch mode {
 	case "", "solo", "ru-direct", "antifilter":
-		return s.SetSetting("routing_mode", mode)
+		return nil
 	}
 	return errInvalidRoutingMode
+}
+
+func (s *Store) SetRoutingMode(mode string) error {
+	if err := validateRoutingMode(mode); err != nil {
+		return err
+	}
+	return s.SetSetting("routing_mode", mode)
 }
 
 // SeedRoutingModeDefault задаёт дефолт новой установки ровно один раз.
@@ -106,16 +113,16 @@ func (s *Store) SetAlwaysRules(ar routing.AlwaysRules) error {
 type AntifilterState struct {
 	Source      string            `json:"source"`
 	PrefixCount int               `json:"prefix_count"`
-	LastFetch   int64             `json:"last_fetch"`   // unix: последняя успешная загрузка antifilter lst
-	UpdatedAt   int64             `json:"updated_at"`   // unix: последняя успешная генерация/замена dat
-	Stale       bool              `json:"stale"`        // кеш старше 48ч
-	Error       string            `json:"error"`        // последняя ошибка (для UI)
-	ETags       map[string]string `json:"etags"`        // ETag по каждому источнику
-	Sources     []string          `json:"sources"`      // какие lst вошли в набор
-	GeositeAt   int64             `json:"geosite_at"`   // unix: обновление geosite-ru-only.dat
-	FallbackAt  int64             `json:"fallback_at"`  // unix: переход на fallback
-	Domains     int               `json:"domains"`      // доменов в geosite RU-BLOCKED (информативно)
-	DatFile     string            `json:"dat_file"`     // активный A/B-файл xkit-blocked (hot-reload без кеша ядра)
+	LastFetch   int64             `json:"last_fetch"`  // unix: последняя успешная загрузка antifilter lst
+	UpdatedAt   int64             `json:"updated_at"`  // unix: последняя успешная генерация/замена dat
+	Stale       bool              `json:"stale"`       // кеш старше 48ч
+	Error       string            `json:"error"`       // последняя ошибка (для UI)
+	ETags       map[string]string `json:"etags"`       // ETag по каждому источнику
+	Sources     []string          `json:"sources"`     // какие lst вошли в набор
+	GeositeAt   int64             `json:"geosite_at"`  // unix: обновление geosite-ru-only.dat
+	FallbackAt  int64             `json:"fallback_at"` // unix: переход на fallback
+	Domains     int               `json:"domains"`     // доменов в geosite RU-BLOCKED (информативно)
+	DatFile     string            `json:"dat_file"`    // активный A/B-файл xkit-blocked (hot-reload без кеша ядра)
 }
 
 func (s *Store) AntifilterState() AntifilterState {

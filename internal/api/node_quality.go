@@ -1,94 +1,145 @@
 package api
 
+// node_quality.go — HTTP-слой истории качества нод. Логика — в internal/nodesapi.
+//
+// GET  /api/nodes/quality?id=&period= — история одной ноды
+// GET  /api/nodes/quality/all — сравнение всех нод
+// POST /api/nodes/quality/reset {id} — сброс статистики
+
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
-	"time"
+	"os"
 
-	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 )
 
-// GET /api/nodes/quality?id=<nodeID>&period=1h|24h|7d|30d — история качества ноды.
-// Агрегаты: uptime%, avg/max latency, avg load, online + график (downsample).
-func (s *Server) nodeQuality(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	if id == "" {
-		http.Error(w, "id обязателен", 400)
-		return
-	}
-	period := r.URL.Query().Get("period")
-	if period == "" { period = "24h" }
-	sec := periodSeconds(period)
-	now := time.Now().Unix()
-	since := now - int64(sec)
-	samples, _ := s.store.NodeSamplesSince(id, since)
-	uptime, avgLat, maxLat, avgLoad, total := s.store.NodeQualityStats(id, since)
-	// текущие метрики ноды
-	var curLat, curUptime, curScore float64
-	var health string
-	s.store.DB().QueryRow(`SELECT latency_ms,uptime_pct,quality_score,health FROM nodes WHERE id=?`, id).Scan(&curLat, &curUptime, &curScore, &health)
-	graph := downsampleNode(samples, 200)
-	writeJSON(w, map[string]any{
-		"id": id, "period": period, "samples": total, "since": since, "until": now,
-		"uptime_pct": uptime, "avg_latency_ms": avgLat, "max_latency_ms": maxLat, "avg_load_pct": avgLoad,
-		"current_latency_ms": curLat, "current_uptime_pct": curUptime, "quality_score": curScore, "health": health,
-		"graph": graph,
+// nodesAPI собирает домен нод: действия, требующие контроллера/мастер-конфига,
+// приходят из api (домен нод не знает про *Server).
+func (s *Server) nodesAPI() *nodesapi.API {
+	return nodesapi.NewDeps(nodesapi.Deps{
+		Store: s.store,
+		Ctrl:  func() *balancer.Controller { return s.ctrl },
+		PushAssignment: func(ctx context.Context, email, country string) error {
+			if s.ctrl == nil {
+				return fmt.Errorf("controller недоступен")
+			}
+			_, err := s.ctrl.PushAssignment(ctx, email, country)
+			return err
+		},
+		Exec:            s.execLogged,
+		GetNode:         s.getNode,
+		RemoveMasterOut: s.removeMasterOutbound,
+		RestartXray:     s.restartXrayAndSync,
+		XrayPinned:      xrayPinnedVersion,
+		ValidVersion:    validVersion,
+		Releases:        releasesForNodes,
+		MasterSnapshot: func() ([]byte, error) {
+			balancer.LockMasterConfig()
+			defer balancer.UnlockMasterConfig()
+			return os.ReadFile(masterConfigPath)
+		},
+		WriteMasterConfig: func(data []byte) error {
+			balancer.LockMasterConfig()
+			defer balancer.UnlockMasterConfig()
+			return writeMasterConfigAtomic(data)
+		},
+		VerifyMTU:   verifyConfigMTU,
+		IPv4OnlyDNS: ipv4OnlyDNS,
+		FreedomIPv4: freedomIPv4,
+		AWGState: func(nodeID string) (bool, int) {
+			cascadesMu.Lock()
+			defer cascadesMu.Unlock()
+			if c := cascades[nodeID]; c != nil {
+				return c.running, c.nodePort
+			}
+			return false, 0
+		},
+		StartAWG: func(nodeID, host string, awgPort int) error {
+			_, err := s.startAWGCascade(nodeID, host, awgPort)
+			return err
+		},
+		StopAWGPersist: s.stopAWGCascadePersist,
+		StartApplyJob:  s.startApplyJob,
+		SetJobTransport: func(nodeID, tr string) {
+			applyJobsMu.Lock()
+			if j := applyJobs[nodeID]; j != nil {
+				j.mu.Lock()
+				j.transport = tr
+				j.mu.Unlock()
+			}
+			applyJobsMu.Unlock()
+		},
+		AWGSocksPort: func(nodeID string) (int, bool) {
+			cascadesMu.Lock()
+			c := cascades[nodeID]
+			cascadesMu.Unlock()
+			if c == nil || !c.running {
+				return 0, false
+			}
+			c.mu.Lock()
+			port := c.socksPort
+			c.mu.Unlock()
+			return port, true
+		},
+		StopAWGAndRestore: s.stopAWGCascadeAndRestore,
+		XrayAvailable:     func() bool { return s.xray != nil },
+		XrayAddInbound: func(ctx context.Context, inboundJSON string) error {
+			if s.xray == nil {
+				return errNoXray
+			}
+			return s.xray.AddInbound(ctx, inboundJSON)
+		},
+		XrayRemoveInbound: func(ctx context.Context, tag string) error {
+			if s.xray == nil {
+				return errNoXray
+			}
+			return s.xray.RemoveInbound(ctx, tag)
+		},
+		XrayLockRules: func() {
+			if s.xray != nil {
+				s.xray.LockRules()
+			}
+		},
+		XrayUnlockRules: func() {
+			if s.xray != nil {
+				s.xray.UnlockRules()
+			}
+		},
+		XrayRemoveUserRule: func(ctx context.Context, tag string) {
+			if s.xray != nil {
+				_ = s.xray.RemoveUserRule(ctx, tag)
+			}
+		},
+		ProvisionStep:         provisionSetStep,
+		ProvisionError:        provisionSetError,
+		ProvisionDone:         provisionSetDone,
+		TotalSteps:            provisionTotalSteps,
+		NewUUID:               newUUID,
+		InsertSurveyRule:      s.insertSurveyRule,
+		UnregisterSurveyRule:  balancer.UnregisterSurveyRule,
+		DeliverNodeConfig:     s.deliverNodeConfig,
+		RewriteMasterOutbound: s.rewriteMasterOutbound,
+		UserProto:             userProto,
+		ParamsFromCfg:         s.paramsFromCfg,
+		ApplyBothEnds:         s.applyTunnelBothEnds,
+		SurveyRunning:         surveyRunning,
+		GenKeys:               genRealityKeys,
+		ValidTunnelField:      validTunnelField,
+		SyncFirewall:          s.syncFirewall,
 	})
 }
 
-// GET /api/nodes/quality/all — сравнение всех нод по качеству (для выбора/ранжирования).
-func (s *Server) nodesQualityAll(w http.ResponseWriter, r *http.Request) {
-	period := r.URL.Query().Get("period")
-	if period == "" { period = "24h" }
-	since := time.Now().Unix() - int64(periodSeconds(period))
-	all := s.allNodes()
-	type nq struct {
-		ID           string  `json:"id"`
-		Name         string  `json:"name"`
-		Country      string  `json:"country"`
-		Health       string  `json:"health"`
-		LatencyMs    float64 `json:"latency_ms"`
-		UptimePct    float64 `json:"uptime_pct"`
-		QualityScore float64 `json:"quality_score"`
-		Clients      int     `json:"clients"`
-	}
-	var out []nq
-	for _, n := range all {
-		cnt := 0
-		if a, err := s.store.AssignmentsByNode(n.ID); err == nil { cnt = len(a) }
-		// uptime за период из истории (точнее чем текущий 24h)
-		up, _, _, _, _ := s.store.NodeQualityStats(n.ID, since)
-		if up == 0 { up = n.UptimePct }
-		out = append(out, nq{n.ID, n.Name, n.Country, n.Health, n.LatencyMs, up, n.QualityScore, cnt})
-	}
-	// сортировка по quality_score DESC (лучшие сверху)
-	for i := 0; i < len(out); i++ {
-		for j := i + 1; j < len(out); j++ {
-			if out[j].QualityScore > out[i].QualityScore { out[i], out[j] = out[j], out[i] }
-		}
-	}
-	if out == nil { out = []nq{} }
-	writeJSON(w, map[string]any{"period": period, "nodes": out})
+func (s *Server) nodeQuality(w http.ResponseWriter, r *http.Request) {
+	s.nodesAPI().Quality(w, r)
 }
 
-func downsampleNode(samples []store.NodeSample, maxPoints int) []store.NodeSample {
-	if len(samples) <= maxPoints { return samples }
-	step := len(samples) / maxPoints
-	if step < 1 { step = 1 }
-	var out []store.NodeSample
-	for i := 0; i < len(samples); i += step { out = append(out, samples[i]) }
-	return out
+func (s *Server) nodesQualityAll(w http.ResponseWriter, r *http.Request) {
+	s.nodesAPI().QualityAll(w, r)
 }
-// POST /api/nodes/quality/reset {id} — сброс статистики качества ноды.
+
 func (s *Server) nodeQualityReset(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID string `json:"id"` }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
-		http.Error(w, "id обязателен", 400); return
-	}
-	if err := s.store.ResetNodeSamples(body.ID); err != nil {
-		http.Error(w, err.Error(), 500); return
-	}
-	s.store.AddEvent("node_quality", "ok", "статистика качества ноды сброшена", fmt.Sprintf(`{"node":%q}`, body.ID))
-	writeJSON(w, map[string]any{"ok": true})
+	s.nodesAPI().QualityReset(w, r)
 }

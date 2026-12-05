@@ -44,6 +44,19 @@ func findMihomoBinary(t *testing.T) string {
 	return ""
 }
 
+func skipMihomoMMDBNetworkFailure(t *testing.T, out []byte) {
+	t.Helper()
+	text := strings.ToLower(string(out))
+	if !strings.Contains(text, "can't download mmdb") {
+		return
+	}
+	for _, marker := range []string{"context deadline exceeded", "timeout", "no such host", "network is unreachable"} {
+		if strings.Contains(text, marker) {
+			t.Skip("mihomo geoip.metadb недоступен из окружения: " + marker)
+		}
+	}
+}
+
 // afTestManager — РЕАЛЬНЫЙ antifilter.Manager с тестовыми dat-ассетами:
 // blocked-наборы отдаются тем же кодом, что и панелью (ServeBlocked).
 func afTestManager(t *testing.T) *antifilter.Manager {
@@ -162,6 +175,7 @@ func TestClashAntifilterSubdomainMihomoE2E(t *testing.T) {
 	}
 	// 1) mihomo -t: конфиг подписки валиден, провайдеры загружаются
 	if out, err := exec.Command(mh, "-t", "-d", dir, "-f", cfgPath).CombinedOutput(); err != nil {
+		skipMihomoMMDBNetworkFailure(t, out)
 		t.Fatalf("mihomo -t: %v\n%s", err, out)
 	}
 	// 2) живой run
@@ -190,7 +204,16 @@ func TestClashAntifilterSubdomainMihomoE2E(t *testing.T) {
 
 	// 3) ПОДДОМЕН blocked-домена (корень AF-BUG-4) → RuleSet → PROXY → нода
 	for _, host := range []string{"www.youtube.com", "a.b.youtube.com", "youtube.com"} {
-		code, body, err := socksGETSub(socksAddr, fmt.Sprintf("http://%s:%d/", host, targetPort), 15*time.Second)
+		var code int
+		var body string
+		var err error
+		for attempt := 0; attempt < 3; attempt++ {
+			code, body, err = socksGETSub(socksAddr, fmt.Sprintf("http://%s:%d/", host, targetPort), 15*time.Second)
+			if err == nil && code == 200 && body == "200-VIA-NODE" {
+				break
+			}
+			time.Sleep(250 * time.Millisecond) // rule-providers поднимаются после mixed-port
+		}
 		if err != nil || code != 200 || body != "200-VIA-NODE" {
 			b, _ := os.ReadFile(logPath)
 			t.Fatalf("%s → нода: code=%d body=%q err=%v\nmihomo log:\n%s", host, code, body, err, b)

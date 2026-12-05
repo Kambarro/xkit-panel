@@ -15,8 +15,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"io"
-	"log"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -48,7 +48,11 @@ type Bot struct {
 	// countryChange — горячее переназначение после смены страны клиентом (🌍).
 	// Ставится из BotManager (ctrl.PushAssignment). nil = только запись в БД.
 	countryChange func(ctx context.Context, email, country string) error
-	rulesSync    func(ctx context.Context, email string) error
+	rulesSync     func(ctx context.Context, email string) error
+	// A-03/A-04: provisioning runtime-доступа (создание/отзыв) — тот же
+	// application-service, что у API. nil = только SQLite-строка (legacy-деградация).
+	provisionCreate func(ctx context.Context, email string) error
+	provisionDelete func(ctx context.Context, email string) error
 }
 
 // addState — состояние мастера создания пользователя (шаги email→days→gb).
@@ -90,7 +94,7 @@ func New(token string, adminID int64, st *store.Store, domain string) *Bot {
 // Start запускает polling-цикл (если токен задан).
 func (b *Bot) Start(ctx context.Context) {
 	if b.token == "" {
-		log.Println("bot: токен не задан — бот не запущен (опционален)")
+		logx.Component("bot").Warn("токен не задан — бот не запущен")
 		return
 	}
 	// автоопределение username бота (getMe) → settings tg_bot_username (для invite-link P0 #4)
@@ -99,7 +103,7 @@ func (b *Bot) Start(ctx context.Context) {
 	b.tr.start(ctx)
 	b.wg.Add(1)
 	go b.loop(ctx)
-	log.Println("bot: Telegram-бот запущен (inline-меню, пошаговый мастер, авто-транспорт через ноду)")
+	logx.Component("bot").Info("Telegram-бот запущен")
 }
 
 // detectUsername — getMe → сохранит username в settings (claim-link строит t.me/<username>?start=).
@@ -109,10 +113,12 @@ func (b *Bot) detectUsername(ctx context.Context) {
 	for i := 0; i < 30; i++ {
 		res, err := b.api(ctx, "getMe", url.Values{})
 		if err == nil {
-			var me struct{ Username string `json:"username"` }
+			var me struct {
+				Username string `json:"username"`
+			}
 			if json.Unmarshal(res, &me) == nil && me.Username != "" {
 				b.store.SetSetting("tg_bot_username", me.Username)
-				log.Printf("bot: username @%s (invite-link готов)", me.Username)
+				logx.Component("bot").Info("username получен", "username", me.Username)
 				return
 			}
 		}
@@ -154,7 +160,7 @@ func (b *Bot) loop(ctx context.Context) {
 		}
 		if err := b.pollOnce(ctx); err != nil {
 			// УРОК: не паниковать при сбое сети — пауза и повтор (не crash-loop).
-			log.Printf("bot: poll: %v", err)
+			logx.Component("bot").Warn("poll", "err", err)
 			select {
 			case <-b.stopCh:
 				return
@@ -206,14 +212,20 @@ func (b *Bot) pollOnce(ctx context.Context) error {
 	var updates []struct {
 		UpdateID int64 `json:"update_id"`
 		Message  *struct {
-			Chat struct{ ID int64 `json:"id"` } `json:"chat"`
+			Chat struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
 			Text string `json:"text"`
 		} `json:"message"`
 		CallbackQuery *struct {
 			ID   string `json:"id"`
-			From struct{ ID int64 `json:"id"` } `json:"from"`
+			From struct {
+				ID int64 `json:"id"`
+			} `json:"from"`
 			Message struct {
-				Chat struct{ ID int64 `json:"id"` } `json:"chat"`
+				Chat struct {
+					ID int64 `json:"id"`
+				} `json:"chat"`
 			} `json:"message"`
 			Data string `json:"data"`
 		} `json:"callback_query"`
@@ -245,7 +257,7 @@ func (b *Bot) sendMessage(ctx context.Context, chat int64, text string, kb strin
 		params.Set("reply_markup", kb)
 	}
 	if _, err := b.api(ctx, "sendMessage", params); err != nil {
-		log.Printf("bot: sendMessage %d: %v", chat, err)
+		logx.Component("bot").Warn("sendMessage", "chat", chat, "err", err)
 	}
 }
 
@@ -284,8 +296,12 @@ func (b *Bot) SendFile(ctx context.Context, path string) error {
 	defer f.Close()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	mw.WriteField("chat_id", strconv.FormatInt(b.adminID, 10))
-	mw.WriteField("caption", "💾 Бэкап XKIT Panel "+time.Now().Format("02.01.2006 15:04"))
+	if err := mw.WriteField("chat_id", strconv.FormatInt(b.adminID, 10)); err != nil {
+		return err
+	}
+	if err := mw.WriteField("caption", "💾 Бэкап XKIT Panel "+time.Now().Format("02.01.2006 15:04")); err != nil {
+		return err
+	}
 	fw, err := mw.CreateFormFile("document", filepath.Base(path))
 	if err != nil {
 		return err
@@ -293,7 +309,9 @@ func (b *Bot) SendFile(ctx context.Context, path string) error {
 	if _, err := io.Copy(fw, f); err != nil {
 		return err
 	}
-	mw.Close()
+	if err := mw.Close(); err != nil {
+		return err
+	}
 	u := fmt.Sprintf("https://api.telegram.org/bot%s/sendDocument", b.token)
 	req, err := http.NewRequestWithContext(ctx, "POST", u, &buf)
 	if err != nil {
@@ -309,7 +327,9 @@ func (b *Bot) SendFile(ctx context.Context, path string) error {
 		OK   bool   `json:"ok"`
 		Desc string `json:"description"`
 	}
-	json.NewDecoder(resp.Body).Decode(&r)
+	if derr := json.NewDecoder(resp.Body).Decode(&r); derr != nil && !r.OK {
+		return fmt.Errorf("telegram sendDocument: decode: %w", derr)
+	}
 	if !r.OK {
 		return fmt.Errorf("telegram sendDocument: %s", r.Desc)
 	}
@@ -350,22 +370,33 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 	if strings.HasPrefix(data, "cl:") {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("bot: client callback panic recovered: %v", r)
+				logx.Component("bot").Error("panic в callback клиента", "panic", r)
 			}
 		}()
-		if !b.isLinkedClient(chat) { return }
+		if !b.isLinkedClient(chat) {
+			return
+		}
 		rest := strings.TrimPrefix(data, "cl:")
 		switch {
-		case rest == "status": b.clientStatus(ctx, chat)
-		case rest == "sub": b.clientSub(ctx, chat)
-		case rest == "help": b.clientHelp(ctx, chat)
-		case rest == "country": b.clientCountryMenu(ctx, chat)
-		case rest == "ads": b.clientAdsBlockMenu(ctx, chat)
-		case rest == "menu": b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
-		case strings.HasPrefix(rest, "cc:"): b.clientCountrySet(ctx, chat, strings.TrimPrefix(rest, "cc:"))
+		case rest == "status":
+			b.clientStatus(ctx, chat)
+		case rest == "sub":
+			b.clientSub(ctx, chat)
+		case rest == "help":
+			b.clientHelp(ctx, chat)
+		case rest == "country":
+			b.clientCountryMenu(ctx, chat)
+		case rest == "ads":
+			b.clientAdsBlockMenu(ctx, chat)
+		case rest == "menu":
+			b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
+		case strings.HasPrefix(rest, "cc:"):
+			b.clientCountrySet(ctx, chat, strings.TrimPrefix(rest, "cc:"))
 		case strings.HasPrefix(rest, "ads:"):
 			level, err := strconv.Atoi(strings.TrimPrefix(rest, "ads:"))
-			if err == nil { b.clientAdsBlockSet(ctx, chat, level) }
+			if err == nil {
+				b.clientAdsBlockSet(ctx, chat, level)
+			}
 		}
 		return
 	}
@@ -375,7 +406,7 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 	// УРОК XKIT (crash-loop): recover чтобы одна плохая кнопка не роняла бот.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("bot: callback panic recovered (data=%q): %v", data, r)
+			logx.Component("bot").Error("panic в callback", "data", data, "panic", r)
 			b.sendMessage(ctx, chat, "⚠️ Внутренняя ошибка кнопки. Попробуйте /menu.", mainMenu())
 		}
 	}()
@@ -430,7 +461,7 @@ func (b *Bot) handleMenu(ctx context.Context, chat int64, action string) {
 func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("bot: message panic recovered: %v", r)
+			logx.Component("bot").Error("panic в обработке сообщения", "panic", r)
 		}
 	}()
 	text = strings.TrimSpace(text)

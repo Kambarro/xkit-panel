@@ -112,6 +112,7 @@ tailwind.config = {
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="protocols"><svg viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/></svg> <span data-i18n="protocols" class="nav-label">Протоколы</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="nodes"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg> <span data-i18n="nodes" class="nav-label">Ноды</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> <span data-i18n="settings" class="nav-label">Настройки</span></a>
+      <a data-expert style="display:none" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="logs"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg> <span data-i18n="logs" class="nav-label">Логи</span></a>
     </nav>
     <div class="mt-auto px-2 text-xs muted sidebar-footer">
       <div class="flex items-center gap-2 mb-2"><span class="w-2 h-2 rounded-full bg-ok"></span> <span data-i18n="master_online">Мастер онлайн</span></div>
@@ -306,6 +307,14 @@ tailwind.config = {
         <p id="bbr-msg" class="text-xs muted mt-2"></p>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
+        <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-key"/></svg> <span data-i18n="apikeys_title">API-ключи</span> <span class="muted text-xs" data-i18n="apikeys_sub">доступ для автоматизации</span></h2><button onclick="loadAPIKeys()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
+        <p class="muted text-xs mb-2" data-i18n="apikeys_desc">Read — только GET/HEAD, Full — как админ-сессия. Секрет показывается один раз при создании. Использование: Authorization: Bearer xk_...</p>
+        <div class="flex items-center justify-between mb-3">
+          <button onclick="openCreateAPIKey()" class="px-3 py-1.5 rounded-lg bg-acc-dim text-white text-sm" data-i18n="apikeys_create">+ Создать ключ</button>
+        </div>
+        <div id="apikeys-list" class="space-y-1"></div>
+      </div>
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-chart"/></svg> MTU <span class="muted text-xs" data-i18n="mtu_hint">туннелей по умолчанию</span></h2></div>
         <p class="muted text-xs mb-2" data-i18n="mtu_desc">Два независимых туннеля — два MTU. Клиент → мастер (мобилка/PPPoE/ТСПУ) и мастер → нода (каскад). Меньше MTU помогает при фрагментации; AWG-padding сверху. Нода/клиент могут переопределить свой.</p>
         <div class="grid gap-2">
@@ -337,6 +346,19 @@ tailwind.config = {
           </div>
           <p id="af-refresh-msg" class="text-xs"></p>
         </div>
+        <details data-expert style="display:none" class="mt-3 text-sm">
+          <summary class="muted cursor-pointer text-xs" style="color:var(--muted)">DNS <span class="hint-q" tabindex="0" data-tip="Domestic резолвит российские домены напрямую. Remote резолвит остальные через туннель. Можно указать DoH https://, DoT tls:// или IP.">?</span></summary>
+          <div class="mt-2 space-y-2">
+            <label class="block text-xs muted">Domestic / direct
+              <input id="dns-domestic" type="text" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://dns.adguard-dns.com/dns-query">
+            </label>
+            <label class="block text-xs muted">Remote / tunnel <span class="hint-q" tabindex="0" data-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google.">?</span>
+              <textarea id="dns-remote" rows="3" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://one.one.one.one/dns-query&#10;https://dns.google/dns-query"></textarea>
+            </label>
+            <p class="muted text-[10px]">По умолчанию domestic = AdGuard, remote = Cloudflare + Google. RU: geosite:category-ru, .ru, .su, .xn--p1ai.</p>
+            <div class="flex items-center gap-2"><button onclick="saveDNS()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm">Сохранить</button><span id="dns-msg" class="text-xs"></span></div>
+          </div>
+        </details>
         <details class="mt-3 text-sm"><summary class="muted cursor-pointer text-xs" style="color:var(--muted)" data-i18n="always_rules_title">Всегда через ноду / Всегда напрямую</summary>
           <div class="mt-2 space-y-3">
             <div>
@@ -367,6 +389,15 @@ tailwind.config = {
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> Версии компонентов</h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> Проверить</button></div>
         <div id="versions-list" class="space-y-2 text-sm"></div>
       </div>
+      <div data-expert style="display:none" class="card p-5 mt-4">
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-refresh"/></svg> Авто-откат обновления</h2><button onclick="checkPanelUpdateResult()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" id="rollback-check-btn">Проверить сейчас</button></div>
+        <p class="muted text-xs mb-3">После самообновления панель сохраняет предыдущий бинарь и watchdog проверяет здоровье/версию. Если новая версия не поднялась — автоматически восстанавливается старая.</p>
+        <div class="flex flex-wrap items-center gap-4 text-sm">
+          <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="auto-rollback-toggle" onchange="saveAutoRollback(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span>Авто-откат включён</span></label>
+          <label class="flex items-center gap-2"><span class="text-xs muted">Таймаут проверки, сек:</span><input id="rollback-timeout" type="number" min="1" max="600" class="w-20 px-2 py-1 rounded-lg cell text-sm" onchange="saveRollbackTimeout(this.value)"></label>
+        </div>
+        <div id="rollback-result" class="mt-3 text-sm"></div>
+      </div>
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW)</h2><button onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
         <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Default deny incoming. SSH/HTTP/HTTPS всегда открыты.</p>
@@ -393,6 +424,33 @@ tailwind.config = {
         <p id="restart-msg" class="text-xs mt-2"></p>
       </div>
     </section>
+    <section id="logs" class="hidden">
+      <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+        <h1 class="text-2xl font-semibold" data-i18n="logs_title">Логи</h1>
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1 text-xs muted cursor-pointer"><input type="checkbox" id="logs-autorefresh" checked onchange="toggleLogsAutorefresh(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="autorefresh">Авто</span> <span class="muted">(5с)</span></label>
+          <button onclick="loadLogs()" class="text-xs px-2 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button>
+          <a id="logs-download" href="#" class="text-xs px-2 py-1.5 rounded-lg cell border bd" style="color:var(--acc)"><svg class="icon" style="width:14px;height:14px"><use href="#ic-down"/></svg> <span data-i18n="download">Скачать</span></a>
+        </div>
+      </div>
+      <div class="card p-4 mb-4">
+        <div class="flex flex-wrap gap-2 items-center">
+          <input id="logs-component" type="text" placeholder="component" class="px-3 py-1.5 rounded-lg cell text-xs font-mono w-32" oninput="logsFilterDebounced()">
+          <select id="logs-level" onchange="loadLogs()" class="px-3 py-1.5 rounded-lg cell text-xs">
+            <option value="" data-i18n="all_levels">Все уровни</option>
+            <option value="debug">debug</option>
+            <option value="info">info</option>
+            <option value="warn">warn</option>
+            <option value="error">error</option>
+          </select>
+          <input id="logs-q" type="text" placeholder="🔍" class="flex-1 min-w-[120px] px-3 py-1.5 rounded-lg cell text-xs" oninput="logsFilterDebounced()">
+          <span id="logs-count" class="text-xs muted"></span>
+        </div>
+      </div>
+      <div class="card p-0 overflow-hidden">
+        <div id="logs-table" class="text-xs font-mono" style="max-height:70vh;overflow:auto"><div class="muted p-4" data-i18n="loading">Загрузка…</div></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -406,7 +464,7 @@ tailwind.config = {
 
 <script>
 const BASE='{{.Base}}';
-const I18N={en:{dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Clients online',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',always_priority:'On overlap, Always direct wins. Domains — one per line, subdomains matched.',save:'Save'}};
+const I18N={en:{dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Clients online',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',always_priority:'On overlap, Always direct wins. Domains — one per line, subdomains matched.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels'}};
 let locale='{{.Locale}}';const orig={};document.querySelectorAll('[data-i18n]').forEach(e=>orig[e.dataset.i18n]=e.textContent);
 
 function toggleSidebar(){
@@ -494,9 +552,9 @@ async function loadScreen(id){
     const [rxV,rxU]=fmtRate(d.net_rx_sec||0);const [txV,txU]=fmtRate(d.net_tx_sec||0);
     document.getElementById('st-net-rx').textContent=rxV;document.getElementById('st-net-rx-u').textContent=' '+rxU;
     document.getElementById('st-net-tx').textContent=txV;document.getElementById('st-net-tx-u').textContent=' '+txU;
-    document.getElementById('nodes-list').innerHTML=(d.nodes||[]).map(n=>`<div class="flex items-center gap-3 p-3 rounded-lg cell border bd cursor-pointer hover:opacity-80" onclick="openNodeSettings('${n.id}')" title="${locale==='en'?'Open node settings':'Открыть настройки ноды'}"><span class="text-xl">${flag(n.country)}</span><div class="flex-1 min-w-0"><div class="flex items-center gap-2"><span class="font-medium text-sm node-name">${n.name}</span><span class="badge-neon text-[10px] px-1.5 py-0.5 rounded">priority ${n.priority}</span></div><div class="text-xs muted font-mono">${n.host} · ${nodeTunnelLabel(n)}</div></div><div class="text-right"><div class="flex items-center gap-1.5 justify-end"><span class="w-2 h-2 rounded-full ${n.health==='alive'?'bg-ok':n.health==='down'?'bg-bad':'bg-warn'}"></span><span class="text-xs ${n.health==='alive'?'text-ok':n.health==='down'?'text-bad':'text-warn'}">${n.health}</span></div><div class="text-xs muted">${n.clients} · ${n.load}%</div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';
+    document.getElementById('nodes-list').innerHTML=(d.nodes||[]).map(n=>`<div class="flex items-center gap-3 p-3 rounded-lg cell border bd cursor-pointer hover:opacity-80" onclick="openNodeSettings('${n.id}')" title="${locale==='en'?'Open node settings':'Открыть настройки ноды'}"><span class="text-xl">${flag(n.country)}</span><div class="flex-1 min-w-0"><div class="flex items-center gap-2"><span class="font-medium text-sm node-name">${n.name}</span><span class="badge-neon text-[10px] px-1.5 py-0.5 rounded">priority ${n.priority}</span></div><div class="text-xs muted font-mono">${n.host} · ${nodeTunnelLabel(n)}</div></div><div class="text-right"><div class="flex items-center gap-1.5 justify-end"><span class="w-2 h-2 rounded-full ${n.health==='alive'?'bg-ok':n.health==='down'?'bg-bad':'bg-warn'}"></span><span class="text-xs ${n.health==='alive'?'text-ok':n.health==='down'?'text-bad':'text-warn'}">${n.health}</span></div><div class="text-xs muted">${n.clients_na?(locale==='en'?'n/a':'н/д'):n.clients} · ${n.load}%</div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';
     document.getElementById('events-list').innerHTML=(d.events||[]).map(e=>`<div class="flex gap-2"><span class="${e.severity==='error'?'text-bad':e.severity==='warn'?'text-warn':e.severity==='ok'?'text-ok':'text-acc'}">●</span><div><div>${e.message}</div><div class="text-xs muted">${e.time}</div></div></div>`).join('')||'<div class="muted">Событий нет</div>';}
-  if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadRoutingMode();loadBBR();}
+  if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadRoutingMode();loadBBR();loadAutoRollbackSettings();}
   if(id==='camo'){loadCamo();}
     if(id==='bal'){loadBalancerSettings();const d=await(await fetch(BASE+'/api/balancer')).json();
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<div class="flex justify-between p-2 rounded cell"><span>${n.name} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${n.clients} · ${n.load}%</span></div>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
@@ -504,17 +562,18 @@ async function loadScreen(id){
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
     document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){const d=await(await fetch(BASE+'/api/clients')).json();document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
-    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad-block':'Реклама'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${c.in_sub?'client-enabled':'client-disabled'}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
-    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${c.in_sub?'client-enabled':'client-disabled'}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';loadSquads();}
+    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad-block':'Реклама'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${c.enabled?'client-enabled':'client-disabled'}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
+    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${c.enabled?'client-enabled':'client-disabled'}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
     document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr><td class="py-2.5 pr-4">${n.name}<div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4"><span class="${n.health==='alive'?'text-ok':'text-bad'} text-xs">● ${n.health}</span></td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td></tr>`).join('')}</tbody></table>`;
     window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name">${n.name}</span><span class="${n.health==='alive'?'text-ok':'text-bad'} text-xs">● ${n.health}</span></div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}</span><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
   if(id==='dash'){checkPanelUpdate();}
   if(id==='protocols'){loadProtocols();loadAWG();}
+  if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
   if(id==='settings'){fetch(BASE+'/api/settings?key=expert_mode').then(r=>r.ok?r.json():null).then(d=>{if(d&&d.value!==undefined&&d.value!==null&&d.value!==''){expertMode=truthySetting(d.value);applyExpert();}}).catch(()=>{});}
   applyExpert();
-  if(id==='settings'){loadBotStatus();loadBackupStatus();loadWebhookStatus();}
+  if(id==='settings'){loadBotStatus();loadBackupStatus();loadWebhookStatus();if(expertMode)loadAPIKeys();}
 }
 window.__provisionWatch={};
 function renderProvisionStatus(id,d){
@@ -908,6 +967,59 @@ async function testWebhook(){
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 
+// ===== API-КЛЮЧИ (задача 1.3.0): scoped read/full, секрет один раз =====
+const t=k=>locale==='en'?(I18N.en[k]??k):k;
+const fmtTS=ts=>{if(!ts)return locale==='en'?'never':'никогда';const d=new Date(ts*1000);return d.toLocaleString(locale==='en'?'en-US':'ru-RU',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});};
+async function loadAPIKeys(){
+  const el=document.getElementById('apikeys-list');if(!el)return;
+  el.innerHTML='<div class="muted text-xs">…</div>';
+  const r=await fetch(BASE+'/api/apikeys');const d=r.ok?await r.json():[];
+  if(!d||!d.length){el.innerHTML=`<div class="muted text-xs">${t('apikeys_empty')}</div>`;return;}
+  el.innerHTML=d.map(k=>`
+    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg cell text-sm">
+      <div class="min-w-0">
+        <div class="font-medium truncate">${k.name} ${k.revoked_at?`<span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(255,59,107,.15);color:var(--bad)">${t('apikeys_revoked')}</span>`:''}</div>
+        <div class="text-[10px] muted font-mono">${k.key_prefix} · ${k.scope} · ${t('apikeys_lastused')}: ${fmtTS(k.last_used_at)}</div>
+      </div>
+      ${k.revoked_at?'':`<button onclick="revokeAPIKey(${k.id},'${k.name.replace(/'/g,"\\'")}')" class="px-2 py-1 rounded text-xs text-bad shrink-0">${t('apikeys_revoke')}</button>`}
+    </div>`).join('');
+}
+function openCreateAPIKey(){
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-key"/></svg> ${t('apikeys_create')}</h2>
+  <form onsubmit="createAPIKey(event)" class="space-y-3 mt-2">
+    <div><label class="block text-xs muted mb-1">${t('apikeys_name')}</label><input name="name" required maxlength="64" class="w-full px-3 py-2 rounded-lg cell text-sm" placeholder="monitoring"></div>
+    <div><label class="block text-xs muted mb-1">${t('apikeys_scope')}</label>
+      <select name="scope" class="w-full px-3 py-2 rounded-lg cell text-sm">
+        <option value="read">read — GET/HEAD only</option>
+        <option value="full">full — like admin session</option>
+      </select>
+    </div>
+    <button type="submit" class="w-full py-2 rounded-lg bg-acc-dim text-white text-sm">${t('apikeys_create')}</button>
+  </form>`);
+}
+async function createAPIKey(e){
+  e.preventDefault();
+  const f=new FormData(e.target);
+  const r=await fetch(BASE+'/api/apikeys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.get('name'),scope:f.get('scope')})});
+  if(!r.ok){toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);return;}
+  const d=await r.json();
+  closeModal();loadAPIKeys();
+  // секрет показывается ОДИН раз — копирование, без хранения в UI
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-key"/></svg> ${d.name}</h2>
+  <p class="text-xs text-bad mb-2">${t('apikeys_secret_once')}</p>
+  <div class="flex gap-2">
+    <input id="apikey-secret" readonly value="${d.key}" class="flex-1 px-3 py-2 rounded-lg cell text-xs font-mono">
+    <button onclick="navigator.clipboard.writeText(document.getElementById('apikey-secret').value);toast(locale==='en'?'Copied':'Скопировано')" class="px-3 py-2 rounded-lg cell text-xs">⧉</button>
+  </div>
+  <button onclick="closeModal()" class="w-full mt-3 py-2 rounded-lg bg-acc-dim text-white text-sm">${locale==='en'?'Done':'Готово'}</button>`);
+}
+async function revokeAPIKey(id,name){
+  if(!confirm(t('apikeys_revoke_confirm')+(name?`\n${name}`:'')))return;
+  const r=await fetch(BASE+'/api/apikeys/'+id,{method:'DELETE'});
+  if(r.ok){toast(locale==='en'?'Revoked':'Отозван');loadAPIKeys();}
+  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
+}
+
 // ===== ПРОТОКОЛЫ: переключатели на лету + добавление + сканер маскировки =====
 const protoLabel=p=>({vless:'VLESS',vmess:'VMess',trojan:'Trojan',shadowsocks:'Shadowsocks',hysteria:'Hysteria2',hysteria2:'Hysteria2'}[p]||p);
 const nodeTunnelLabel=n=>({'tcp-reality':'TCP + REALITY','xhttp-reality':'XHTTP + REALITY','ws-tls':'WebSocket + TLS','grpc-tls':'gRPC + TLS','hysteria2':'Hysteria2 (UDP)','awg':locale==='en'?'AmneziaWG (cascade)':'AmneziaWG (каскад)'}[n.tunnel]||n.tunnel||'—');
@@ -1097,6 +1209,7 @@ async function toggleExpert(on){
   document.querySelectorAll('[data-noexpert]').forEach(el=>el.style.display=on?'none':'');
   await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'expert_mode',value:on?'1':''})});
   toast(on?(locale==='en'?'Expert mode ON':'Экспертный режим ВКЛ'):(locale==='en'?'Expert mode OFF':'Экспертный режим ВЫКЛ'));
+  if(on&&document.getElementById('settings')&&!document.getElementById('settings').classList.contains('hidden'))loadAPIKeys();
 }
 async function toggleProtocol(tag,enabled){
   const r=await fetch(BASE+'/api/inbounds/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag,enabled})});
@@ -1412,9 +1525,35 @@ async function saveNodeMTU(id){
   const mtu=parseInt(el.value||'0',10)||0;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying to both ends…':'Применяю к обоим концам…';}
   const r=await fetch(BASE+'/api/nodes/mtu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mtu})});
+  // 202 + job_id → поллим /api/nodes/apply-status до applied; 200/other → синхронный ответ
+  if(r.status===202){
+    const d=await r.json();
+    if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying…':'Применяю…';}
+    pollNodeApply(id,(st,res)=>{
+      if(st==='applied'){if(el&&res&&res.mtu!=null)el.value=res.mtu;toast(en?'MTU applied':'MTU применён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Effective MTU: ':'MTU: ')+(res&&res.mtu!=null?res.mtu:mtu);}}
+      else if(st==='error'){if(msg){msg.style.color='var(--bad)';msg.textContent=(res&&res.error)||'error';}}
+    },mtu);
+    return;
+  }
   const d=await r.json();
   if(d.ok){if(el)el.value=d.mtu;toast(en?'MTU applied':'MTU применён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Effective MTU: ':'MTU: ')+d.mtu;}}
   else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error||'error';}
+}
+// pollNodeApply — поллинг фоновой операции применения MTU/транспорта ноды.
+// callback(status, result): status='pending'|'applied'|'error'. doneValue — для UI-отката при ошибке.
+function pollNodeApply(id,cb,doneValue){
+  const en=locale==='en';let tries=0;
+  const tick=async()=>{
+    tries++;
+    try{
+      const d=await(await fetch(BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id))).json();
+      if(d.status==='applied'){cb('applied',d);return;}
+      if(d.status==='error'){cb('error',d);return;}
+    }catch(e){}
+    if(tries>90){cb('error',{error:en?'timeout':'таймаут'});return;} // ~180с
+    setTimeout(tick,2000);
+  };
+  setTimeout(tick,800);
 }
 async function changeTransport(id,tr){
   const en=locale==='en';const msg=document.getElementById('nt-msg');
@@ -1430,6 +1569,13 @@ async function changeTransport(id,tr){
   if(!confirm(en?'Change tunnel transport to '+tr+'? Clients briefly reconnect.':'Сменить транспорт туннеля на '+tr+'? Клиенты кратко переподключатся.'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying…':'Применяю…';}
   const r=await fetch(BASE+'/api/nodes/transport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,transport:tr})});
+  if(r.status===202){
+    pollNodeApply(id,(st,res)=>{
+      if(st==='applied'){toast(en?'Transport changed':'Транспорт изменён');closeModal();loadScreen('nodes');}
+      else if(st==='error'){const t=(res&&res.error)||'error';if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
+    });
+    return;
+  }
   if(r.ok){toast(en?'Transport changed':'Транспорт изменён');closeModal();loadScreen('nodes');}
   else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
 }
@@ -1755,6 +1901,99 @@ async function doRollback(id){
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 
+// ---- B) Логи: фильтры/поиск/авто-обновление/скачивание ----
+let logsTimer=null, logsQTimer=null;
+function logsFilterDebounced(){clearTimeout(logsQTimer);logsQTimer=setTimeout(loadLogs,300);}
+function toggleLogsAutorefresh(on){if(logsTimer){clearInterval(logsTimer);logsTimer=null;}if(on)logsTimer=setInterval(()=>{const s=document.getElementById('logs');if(s&&!s.classList.contains('hidden'))loadLogs();},5000);}
+async function loadLogs(){
+  const en=locale==='en';
+  const section=document.getElementById('logs');if(!section||section.classList.contains('hidden'))return;
+  const dl=document.getElementById('logs-download');if(dl)dl.href=BASE+'/api/logs/download';
+  const comp=encodeURIComponent(document.getElementById('logs-component')?.value||'');
+  const lvl=encodeURIComponent(document.getElementById('logs-level')?.value||'');
+  const q=encodeURIComponent(document.getElementById('logs-q')?.value||'');
+  let url=BASE+'/api/logs?limit=200';
+  if(comp)url+='&component='+comp;if(lvl)url+='&level='+lvl;if(q)url+='&q='+q;
+  try{
+    const r=await fetch(url);if(!r.ok){document.getElementById('logs-table').innerHTML='<div class="muted p-4">'+(en?'Log file unavailable':'Файл логов недоступен')+'</div>';return;}
+    const d=await r.json();
+    document.getElementById('logs-count').textContent=(en?'total ':'всего ')+(d.total||0);
+    const lines=d.lines||[];
+    const lvlColor={error:'var(--bad)',warn:'var(--warn)',debug:'var(--muted)',info:'var(--acc)'};
+    document.getElementById('logs-table').innerHTML=lines.length?('<table class="w-full"><tbody>'+lines.map(l=>{
+      const fields=l.fields?Object.keys(l.fields).map(k=>`<span class="text-[10px] px-1 py-0.5 rounded cell bd" title="${escHtml(l.raw)}">${escHtml(k)}=${escHtml(JSON.stringify(l.fields[k]))}</span>`).join(' '):'';
+      return `<tr class="border-b bd hover:bg-cell"><td class="py-1 px-2 align-top" style="color:${lvlColor[l.level]||'var(--text)'};width:14px;white-space:nowrap">${l.level==='error'?'■':l.level==='warn'?'▲':l.level==='debug'?'·':'●'}</td><td class="py-1 px-2 align-top muted" style="white-space:nowrap">${escHtml(l.time||'')}</td><td class="py-1 px-2 align-top" style="color:var(--acc);white-space:nowrap">${escHtml(l.component||'')}</td><td class="py-1 px-2"><div>${escHtml(l.msg||'')}</div>${fields?`<div class="mt-1 flex flex-wrap gap-1">${fields}</div>`:''}</td></tr>`;
+    }).join('')+'</tbody></table>'):`<div class="muted p-4">${en?'No logs':'Лог пуст'}</div>`;
+  }catch(e){document.getElementById('logs-table').innerHTML='<div class="muted p-4">'+(en?'Load failed':'Ошибка загрузки')+'</div>';}
+}
+
+// ---- C) События: фильтры kind/severity + поиск + пагинация ----
+let eventsPage={kind:'',severity:'',q:'',offset:0,limit:50};
+async function openEventsModal(){
+  const en=locale==='en';
+  eventsPage={kind:'',severity:'',q:'',offset:0,limit:50};
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-alert"/></svg> ${en?'Events':'События'}</h2>
+    <div class="flex flex-wrap gap-2 my-3">
+      <input id="ev-q" type="text" placeholder="🔍" value="" oninput="eventsPage.q=this.value;eventsPage.offset=0;loadEventsList()" class="flex-1 min-w-[100px] px-2 py-1 rounded-lg cell text-xs">
+      <select id="ev-kind" onchange="eventsPage.kind=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs"><option value="">${en?'all kinds':'все типы'}</option></select>
+      <select id="ev-sev" onchange="eventsPage.severity=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs">
+        <option value="">${en?'all':'все'}</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option><option value="ok">ok</option>
+      </select>
+    </div>
+    <div id="events-filtered-list" class="space-y-2" style="max-height:360px;overflow-y:auto"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
+    <div class="flex items-center justify-between gap-2 mt-3">
+      <button onclick="eventsPage.offset=Math.max(0,eventsPage.offset-eventsPage.limit);loadEventsList()" class="text-xs px-2 py-1 rounded cell border bd">← ${en?'Prev':'Назад'}</button>
+      <span id="ev-pager" class="text-xs muted"></span>
+      <button onclick="eventsPage.offset+=eventsPage.limit;loadEventsList()" class="text-xs px-2 py-1 rounded cell border bd">${en?'Next':'Вперёд'} →</button>
+    </div>
+    <div class="flex items-center justify-between gap-2 mt-2 text-xs">
+      <a onclick="closeModal();show('logs')" class="cursor-pointer" style="color:var(--acc)">${en?'Technical logs ↗':'Технические логи ↗'}</a>
+      <button onclick="loadRollbackList()" class="px-2 py-1 rounded cell border bd" style="color:var(--acc)">↩ ${en?'Rollback (24h)':'Откаты (24ч)'}</button>
+    </div>
+    <button onclick="closeModal()" class="w-full mt-1 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);
+  loadEventsList();
+}
+async function loadRollbackList(){
+  const en=locale==='en';
+  const el=document.getElementById('events-filtered-list');if(!el)return;
+  el.innerHTML='<span class="muted text-xs">'+(en?'Loading…':'Загрузка…')+'</span>';
+  try{
+    const evs=await(await fetch(BASE+'/api/events/rollback')).json();
+    el.innerHTML=evs.length?evs.map(e=>{
+      const t=new Date(e.ts*1000).toLocaleTimeString(locale==='en'?'en':'ru',{hour:'2-digit',minute:'2-digit'});
+      const sev=e.severity==='error'?'var(--bad)':e.severity==='warn'?'var(--warn)':'var(--ok)';
+      const rb=e.rollback?`<button onclick="doRollback(${e.id})" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon ml-auto shrink-0" style="color:var(--acc)">↩ ${en?'Rollback':'Откат'}</button>`:'';
+      return `<div class="flex items-start gap-2 p-2 rounded cell text-xs"><span style="color:${sev}">●</span><div class="flex-1 min-w-0"><div>${escHtml(e.message)}</div><div class="text-[10px] muted">${t} · ${escHtml(e.kind)}</div></div>${rb}</div>`;
+    }).join(''):`<div class="muted text-xs">${en?'No rollback-able events in 24h':'Откатываемых событий за 24ч нет'}</div>`;
+    const pg=document.getElementById('ev-pager');if(pg)pg.textContent=en?'rollback (24h)':'откаты (24ч)';
+  }catch(e){el.innerHTML='<div class="muted text-xs">'+(en?'Error':'Ошибка')+'</div>';}
+}
+async function loadEventsList(){
+  const en=locale==='en';
+  let url=BASE+'/api/events?limit='+eventsPage.limit+'&offset='+eventsPage.offset;
+  if(eventsPage.kind)url+='&kind='+encodeURIComponent(eventsPage.kind);
+  if(eventsPage.severity)url+='&severity='+encodeURIComponent(eventsPage.severity);
+  if(eventsPage.q)url+='&q='+encodeURIComponent(eventsPage.q);
+  try{
+    const d=await(await fetch(url)).json();
+    const el=document.getElementById('events-filtered-list');if(!el)return;
+    const evs=d.events||[];
+    // уникальные kind'ы для выпадающего фильтра (берём из текущей страницы + уже известные)
+    const sel=document.getElementById('ev-kind');if(sel){
+      const cur=sel.value;const seen=new Set([...Array.from(sel.options)].map(o=>o.value));
+      [...evs].forEach(e=>{if(e.kind&&!seen.has(e.kind)){const o=document.createElement('option');o.value=e.kind;o.textContent=e.kind;sel.appendChild(o);seen.add(e.kind);}});
+      sel.value=cur;
+    }
+    el.innerHTML=evs.length?evs.map(e=>{
+      const t=new Date(e.ts*1000).toLocaleString(locale==='en'?'en':'ru');
+      const sev=e.severity==='error'?'var(--bad)':e.severity==='warn'?'var(--warn)':e.severity==='ok'?'var(--ok)':'var(--acc)';
+      const rb=e.rollback?`<button onclick="doRollback(${e.id})" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon ml-auto shrink-0" style="color:var(--acc)">↩ ${en?'Rollback':'Откат'}</button>`:'';
+      return `<div class="flex items-start gap-2 p-2 rounded cell text-xs"><span style="color:${sev}">●</span><div class="flex-1 min-w-0"><div>${escHtml(e.message)}</div><div class="text-[10px] muted">${t} · ${escHtml(e.kind)}</div></div>${rb}</div>`;
+    }).join(''):`<div class="muted text-xs">${en?'No events':'Событий нет'}</div>`;
+    const pg=document.getElementById('ev-pager');if(pg)pg.textContent=(d.total||0)+` ${en?'total':'всего'} · ${eventsPage.offset+1}-${Math.min(eventsPage.offset+evs.length,d.total||0)}`;
+  }catch(e){document.getElementById('events-filtered-list').innerHTML='<div class="muted text-xs">'+(en?'Error':'Ошибка')+'</div>';}
+}
+
 async function loadCamo(){
   const en=locale==='en';
   const link=document.getElementById('camo-open-link');
@@ -1775,6 +2014,61 @@ async function checkPanelUpdate(){
     if(badge&&d.update_available){badge.innerHTML='<a onclick="applyPanelUpdate()" class="text-[10px] px-1.5 py-0.5 rounded cursor-pointer" style="background:rgba(0,229,255,.15);color:var(--acc)" title="Доступно обновление '+d.latest+'">⬆ '+d.latest+'</a>';}
     else if(badge){badge.innerHTML='';}
   }catch(e){}
+}
+// --- Авто-откат: настройки + результат обновления (1.3.0) ---
+// RB-07: esc() для безопасного интерполирования server text в innerHTML.
+function escRB(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+async function loadAutoRollbackSettings(){
+  try{
+    const [en,to]=await Promise.all([
+      fetch(BASE+'/api/settings?key=auto_rollback_enabled').then(r=>r.json()),
+      fetch(BASE+'/api/settings?key=rollback_timeout_sec').then(r=>r.json()),
+    ]);
+    const t=document.getElementById('auto-rollback-toggle'); if(t)t.checked=!(en.value==='0'||en.value==='off'||en.value==='');
+    const ti=document.getElementById('rollback-timeout'); if(ti)ti.value=to.value||'20';
+  }catch(e){}
+}
+// RB-07: проверяем HTTP success, реверсим toggle при ошибке, безопасный вывод.
+async function saveAutoRollback(on){
+  const r=await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'auto_rollback_enabled',value:on?'1':'0'})});
+  if(!r.ok){
+    const t=document.getElementById('auto-rollback-toggle'); if(t)t.checked=!on;
+    const el=document.getElementById('rollback-result');
+    if(el){const txt=await r.text().catch(()=>'HTTP '+r.status);el.textContent=txt;}
+    return;
+  }
+  toast('Авто-откат: '+(on?'включён':'выключен'));
+}
+async function saveRollbackTimeout(v){
+  const n=parseInt(v,10); if(!n||n<1||n>600){toast('Таймаут: 1..600 сек',false);return;}
+  const r=await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'rollback_timeout_sec',value:String(n)})});
+  if(!r.ok){
+    const el=document.getElementById('rollback-result');
+    if(el){const txt=await r.text().catch(()=>'HTTP '+r.status);el.textContent=txt;}
+    return;
+  }
+  toast('Таймаут отката: '+n+' сек');
+}
+async function checkPanelUpdateResult(){
+  const el=document.getElementById('rollback-result'); if(!el)return;
+  const btn=document.getElementById('rollback-check-btn'); if(btn){btn.disabled=true;btn.textContent='Проверка…';}
+  try{
+    const r=await fetch(BASE+'/api/system/panel-update/result',{cache:'no-store'});
+    const d=await r.json().catch(()=>({status:'unknown'}));
+    const en=locale==='en';
+    if(d.status==='rolled_back'){
+      el.innerHTML='<span style="color:var(--bad)">⚠ '+(en?'Rolled back: ':'Откат: ')+escRB(d.rollback_reason||'')+(d.rollback_at?(' · '+escRB(d.rollback_at)):'')+'</span>';
+    }else if(d.status==='failed'){
+      el.innerHTML='<span style="color:var(--bad)">✗ '+(en?'Failed: ':'Ошибка: ')+escRB(d.error||'')+'</span>';
+    }else if(d.status==='applied'){
+      el.innerHTML='<span style="color:var(--ok)">✓ '+(en?'Applied, version '+(escRB(d.version||'')):'Применено, версия '+(escRB(d.version||'')))+'</span>';
+    }else if(d.status==='idle'){
+      el.innerHTML='<span class="muted">'+(en?'No update applied':'Обновление не выполнялось')+'</span>';
+    }else{
+      el.innerHTML='<span class="muted">'+(en?'Unknown':'Неизвестно')+'</span>';
+    }
+  }catch(e){el.textContent=String(e.message||e);}
+  finally{if(btn){btn.disabled=false;btn.textContent=locale==='en'?'Check now':'Проверить сейчас';}}
 }
 async function applyPanelUpdate(){
   const en=locale==='en';
@@ -1842,6 +2136,16 @@ async function installPanelUpdate(version,en){
         if(hr.ok){const h=await hr.json();if(h.version===target){location.reload();return;}}
       }catch(e){}
     }
+    // Новая версия не поднялась в срок — проверяем, был ли откат (watchdog).
+    try{
+      const rr=await fetch(BASE+'/api/system/panel-update/result',{cache:'no-store'});
+      const rd=await rr.json().catch(()=>({status:'unknown'}));
+      if(rd.status==='rolled_back'){
+        msg.style.color='var(--bad)';
+        msg.textContent=en?('Rolled back to previous version: '+(rd.rollback_reason||'')):('Откат на предыдущую версию: '+(rd.rollback_reason||''));
+        const rb=document.createElement('button');rb.className='w-full mt-4 py-2 rounded-lg cell border bd text-sm btn-neon';rb.style.color='var(--acc)';rb.textContent=en?'Reload':'Перезагрузить';rb.onclick=()=>location.reload();msg.after(rb);return;
+      }
+    }catch(e){}
     msg.textContent=en?'Update installed, but the panel is still restarting. Reload this page shortly.':'Обновление установлено, но панель ещё перезапускается. Перезагрузите страницу немного позже.';
   }catch(e){panelUpdateShowError(e.message||String(e),en);}
 }
@@ -1996,6 +2300,9 @@ async function loadRoutingMode(){
       stEl.innerHTML=d.mode==='antifilter'||d.effective==='antifilter'?`<span class="text-bad">${en?'blocked list empty — press Refresh':'blocked-список пуст — нажмите «Обновить»'}</span>`:'';
     }
     const mg=document.getElementById('af-margin');if(mg)mg.checked=!!d.margin;
+    const dns=d.dns||{};
+    const domesticEl=document.getElementById('dns-domestic');if(domesticEl)domesticEl.value=dns.domestic||'';
+    const remoteEl=document.getElementById('dns-remote');if(remoteEl)remoteEl.value=(dns.remote||[]).join('\n');
     // always-правила
     afCategories=d.categories||[];
     renderAlwaysCategoryOptions();
@@ -2061,6 +2368,16 @@ async function refreshAntifilter(){
     if(d.ok){msg.textContent=en?'Lists updated':'Списки обновлены';msg.className='text-xs text-ok';}
     else{msg.textContent=d.error||'error';msg.className='text-xs text-bad';}
   }catch(e){msg.textContent=String(e);msg.className='text-xs text-bad';}
+  loadRoutingMode();
+}
+async function saveDNS(){
+  const en=locale==='en';const msg=document.getElementById('dns-msg');
+  const domestic=document.getElementById('dns-domestic').value.trim();
+  const remote=document.getElementById('dns-remote').value.split(/[\n,]/).map(s=>s.trim()).filter(Boolean);
+  msg.textContent=en?'Saving…':'Сохранение…';msg.className='text-xs muted';
+  const r=await fetch(BASE+'/api/routing/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dns:{domestic,remote}})});
+  if(!r.ok){msg.textContent=await r.text();msg.className='text-xs text-bad';return;}
+  msg.textContent=en?'Saved — subscriptions use new DNS':'Сохранено — подписки используют новый DNS';msg.className='text-xs text-ok';
   loadRoutingMode();
 }
 async function saveAlwaysRules(){

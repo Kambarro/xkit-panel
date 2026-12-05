@@ -40,9 +40,15 @@ type ServerConfig struct {
 
 // NewServer создаёт AWG-сервер (не запускает).
 func NewServer(cfg ServerConfig) (*Server, error) {
-	if cfg.Iface == "" { cfg.Iface = "awg0" }
-	if cfg.Port == 0 { cfg.Port = 51820 }
-	if cfg.PrivKey == "" { return nil, fmt.Errorf("AWG: нужен private key сервера") }
+	if cfg.Iface == "" {
+		cfg.Iface = "awg0"
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 51820
+	}
+	if cfg.PrivKey == "" {
+		return nil, fmt.Errorf("AWG: нужен private key сервера")
+	}
 	return &Server{port: cfg.Port, privKey: cfg.PrivKey, params: cfg.Params, iface: cfg.Iface}, nil
 }
 
@@ -50,10 +56,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running { return nil }
+	if s.running {
+		return nil
+	}
 	// TUN-интерфейс
 	tunDev, err := awgtun.CreateTUN(s.iface, s.params.MTU)
-	if err != nil { return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err) }
+	if err != nil {
+		return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err)
+	}
 	s.tun = tunDev
 	// UDP bind: НЕ открываем вручную! device.Up()→BindUpdate() сам откроет bind
 	// на порту из IpcSet listen_port. УРОК (live-проба): ручной bind.Open() до Up()
@@ -110,7 +120,9 @@ func (s *Server) serverUAPI() string {
 	b.WriteString(fmt.Sprintf("h2=%s\n", s.params.H2))
 	b.WriteString(fmt.Sprintf("h3=%s\n", s.params.H3))
 	b.WriteString(fmt.Sprintf("h4=%s\n", s.params.H4))
-	if s.params.I1 != "" { b.WriteString(fmt.Sprintf("i1=%s\n", s.params.I1)) }
+	if s.params.I1 != "" {
+		b.WriteString(fmt.Sprintf("i1=%s\n", s.params.I1))
+	}
 	// AWG 3.1: randomTrailers=true (УРОК: инвариант), disableCookies=false.
 	// 2.0 (роутеры): поля 3.1 не отправляем — старый клиент их не понимает.
 	if s.params.Version != "2.0" {
@@ -126,9 +138,13 @@ func (s *Server) serverUAPI() string {
 func (s *Server) StartWithPeer(p Peer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running { return nil }
+	if s.running {
+		return nil
+	}
 	tunDev, err := awgtun.CreateTUN(s.iface, s.params.MTU)
-	if err != nil { return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err) }
+	if err != nil {
+		return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err)
+	}
 	s.tun = tunDev
 	bind := awgconn.NewStdNetBind()
 	s.bind = bind
@@ -138,13 +154,22 @@ func (s *Server) StartWithPeer(p Peer) error {
 	// params + peer В ОДНОМ IpcSet
 	uapi := s.serverUAPI()
 	uapi += "public_key=" + hexKey(p.PublicKey) + "\n"
-	if p.PresharedKey != "" { uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n" }
+	if p.PresharedKey != "" {
+		uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n"
+	}
 	uapi += "allowed_ip=" + strings.TrimSuffix(p.Address, "/32") + "/32\n"
-	if err := dev.IpcSet(uapi); err != nil { dev.Close(); return fmt.Errorf("AWG IpcSet: %w", err) }
-	if err := dev.Up(); err != nil { dev.Close(); return fmt.Errorf("AWG Up: %w", err) }
+	if err := dev.IpcSet(uapi); err != nil {
+		dev.Close()
+		return fmt.Errorf("AWG IpcSet: %w", err)
+	}
+	if err := dev.Up(); err != nil {
+		dev.Close()
+		return fmt.Errorf("AWG Up: %w", err)
+	}
 	s.running = true
 	if raw, err := base64.StdEncoding.DecodeString(s.privKey); err == nil && len(raw) == 32 {
-		var sk [32]byte; copy(sk[:], raw)
+		var sk [32]byte
+		copy(sk[:], raw)
 		if pub, err := curve25519.X25519(sk[:], curve25519.Basepoint); err == nil {
 			s.pubKey = base64.StdEncoding.EncodeToString(pub)
 		}
@@ -156,9 +181,13 @@ func (s *Server) StartWithPeer(p Peer) error {
 func (s *Server) AddPeer(p Peer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.running { return fmt.Errorf("AWG сервер не запущен") }
+	if !s.running {
+		return fmt.Errorf("AWG сервер не запущен")
+	}
 	uapi := "public_key=" + hexKey(p.PublicKey) + "\n"
-	if p.PresharedKey != "" { uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n" }
+	if p.PresharedKey != "" {
+		uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n"
+	}
 	uapi += "allowed_ip=" + strings.TrimSuffix(p.Address, "/32") + "/32\n"
 	if err := s.dev.IpcSet(uapi); err != nil {
 		return fmt.Errorf("AWG AddPeer: %w", err)
@@ -170,7 +199,9 @@ func (s *Server) AddPeer(p Peer) error {
 func (s *Server) RemovePeer(pubKey string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.running { return fmt.Errorf("AWG сервер не запущен") }
+	if !s.running {
+		return fmt.Errorf("AWG сервер не запущен")
+	}
 	uapi := "public_key=" + hexKey(pubKey) + "\nremove=true\n"
 	return s.dev.IpcSet(uapi)
 }
@@ -185,9 +216,13 @@ func (s *Server) Port() int { return s.port }
 func (s *Server) PeersUAPI() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dev == nil { return "" }
+	if s.dev == nil {
+		return ""
+	}
 	var buf strings.Builder
-	if err := s.dev.IpcGetOperation(&buf); err != nil { return "" }
+	if err := s.dev.IpcGetOperation(&buf); err != nil {
+		return ""
+	}
 	return buf.String()
 }
 
@@ -202,40 +237,38 @@ func (s *Server) Running() bool {
 func (s *Server) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dev != nil { s.dev.Close() }
+	if s.dev != nil {
+		s.dev.Close()
+	}
 	s.running = false
 }
 
 // devicePubKey извлекает pub key через UAPI get.
-func (s *Server) devicePubKey() string {
-	// IpcGet возвращает full конфиг; парсим public_key=
-	var buf strings.Builder
-	if err := s.dev.IpcGetOperation(&buf); err != nil { return "" }
-	for _, line := range strings.Split(buf.String(), "\n") {
-		if strings.HasPrefix(line, "public_key=") {
-			return strings.TrimPrefix(line, "public_key=")
-		}
-	}
-	return ""
-}
-
 // hexKey — base64 ключ → hex (UAPI формат amneziawg-go).
 func hexKey(b64 string) string {
 	raw, err := base64.StdEncoding.DecodeString(b64)
-	if err != nil { return b64 }
+	if err != nil {
+		return b64
+	}
 	return fmt.Sprintf("%x", raw)
 }
 
 // AssignIP — назначает свободный IP пиру из подсети (10.8.1.x).
 func AssignIP(subnet string, used map[string]bool) (string, error) {
 	_, netw, err := net.ParseCIDR(subnet)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	ip := netw.IP.To4()
-	if ip == nil { return "", fmt.Errorf("только IPv4") }
+	if ip == nil {
+		return "", fmt.Errorf("только IPv4")
+	}
 	base := uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])
 	for host := uint32(2); host < 255; host++ {
 		cand := fmt.Sprintf("%d.%d.%d.%d/32", byte((base+host)>>24), byte((base+host)>>16), byte((base+host)>>8), byte(base+host))
-		if !used[cand] { return cand, nil }
+		if !used[cand] {
+			return cand, nil
+		}
 	}
 	return "", fmt.Errorf("нет свободных IP в подсети")
 }

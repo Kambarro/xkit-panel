@@ -1,0 +1,23 @@
+{
+  "exit_code": 1,
+  "failed_tests": [
+    "TestReviewRollbackProductionHealthRoute",
+    "TestReviewRollbackBackupFailureBlocksInstall",
+    "TestReviewRollbackSpawnFailureNotSuccess",
+    "TestReviewRollbackLauncherAcknowledgesFailure",
+    "TestReviewRollbackMarkerExistsBeforeRestart",
+    "TestReviewRollbackRestartFailureNotSuccess",
+    "TestReviewRollbackDefaultToggleMatchesBackend",
+    "TestReviewRollbackResultSurvivesPublish"
+  ],
+  "failed_count": 8,
+  "race_reported": false,
+  "source_sha256": {
+    "internal/api/rollback_watchdog.go": "1c8e1946fc491fa8930a2dae7feb9401bcae7f2809fe964a034763f38a8baa39",
+    "internal/api/rollback_watchdog_test.go": "bcf91fde9b3d1492beac11b39a2238d42baf7287855636feb0e514b02ad3b3b5",
+    "internal/api/system_update.go": "4d8ecd51a9bbaf1811e4c49b4614eb760ab2c7ed1c7d50bdfdb189341d679825",
+    "internal/api/api.go": "22dbdce12b7e85d822a47c323df247009d3e06d86b70c4ea0731174f5eaef281",
+    "cmd/panel/main.go": "b16cc35133795af682404185f78da1a1f35319fd3e734b57af3a2412232dda6a",
+    "cmd/panel/web/index.html": "0a6476f5f1844a4f391429d1dbc0ed4c9f1c5559489d4fde6b55cb2b024b549e"
+  }
+}

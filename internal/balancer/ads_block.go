@@ -1,8 +1,6 @@
 package balancer
 
 import (
-	"log"
-
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
 	router "github.com/xtls/xray-core/app/router"
@@ -21,7 +19,7 @@ func adsBlockUserRules(clients []store.Client, levels map[string]int) ([]*router
 		domains := routing.AdsBlockDomains(level)
 		parsed, err := geodata.ParseDomainRules(domains, geodata.Domain_Domain)
 		if err != nil {
-			log.Printf("ads block %s: %v", client.Email, err)
+			logf("ads block %s: %v", client.Email, err)
 			continue
 		}
 		tag := "ads:" + client.Email

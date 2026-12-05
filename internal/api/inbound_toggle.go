@@ -71,10 +71,16 @@ func (s *Server) toggleInbound(w http.ResponseWriter, r *http.Request) {
 			// выключить: RemoveInbound (порт закрывается).
 			// УРОК (QA): ErrNoClue/"not enough information"/"not found" = inbound уже отсутствует
 			// в живом xray (например после рестарта xray) — это НЕ ошибка, идемпотентно.
+			// A-17: реальная ошибка RemoveInbound (transient gRPC) — НЕ коммитим
+			// enabled=false. Прежде ошибка логировалась warn, после чего БД ставил
+			// disabled, хотя live inbound оставался активным (порт открыт).
 			if err := s.xray.RemoveInbound(r.Context(), body.Tag); err != nil {
 				es := err.Error()
 				if !strings.Contains(es, "not enough information") && !strings.Contains(es, "not found") {
-					s.store.AddEvent("inbound_toggle", "warn", "gRPC RemoveInbound: "+es, "{}")
+					s.store.AddEvent("inbound_toggle", "error",
+						fmt.Sprintf("gRPC RemoveInbound %s провален — enabled не изменён: %s", body.Tag, es), "{}")
+					http.Error(w, "gRPC RemoveInbound: "+es, 500)
+					return
 				}
 			}
 			if err := s.store.SetInboundEnabled(body.Tag, false); err != nil {
@@ -187,46 +193,6 @@ func (s *Server) availableCountries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// enabledInboundSpecs — включённые протоколы мастера для подписок (динамически).
-func (s *Server) enabledInboundSpecs() []inboundSpecForSub {
-	ibs, err := s.store.AllInbounds()
-	if err != nil { return nil }
-	var out []inboundSpecForSub
-	for _, ib := range ibs {
-		if !ib.Enabled { continue }
-		if ib.Tag == "api-in" || ib.Tag == "api" { continue }
-		out = append(out, inboundSpecForSub{ib})
-	}
-	return out
-}
-
-type inboundSpecForSub struct{ ib store.Inbound }
-
-// syncInboundUsers — синхронизирует клиентов во ВСЕХ включённых vless-inbound (после создания клиента).
-func (s *Server) syncInboundUsers(r *http.Request, email, uuid string) {
-	if s.xray == nil { return }
-	ibs, _ := s.store.AllInbounds()
-	for _, ib := range ibs {
-		if !ib.Enabled || !userProto(ib.Protocol) { continue }
-		if ib.Tag == "api-in" || ib.Tag == "api" { continue }
-		// hy2: доступ пересозданием с clients[] (аудит #2, персист в БД)
-		if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
-			if _, _, err := s.syncHysteria2Access(r.Context(), &ib); err != nil {
-				s.store.AddEvent("client_sync", "warn", fmt.Sprintf("hy2 sync %s: %v", ib.Tag, err), "{}")
-			}
-			continue
-		}
-		// вариант B: новый клиент добавляется только в разрешённые протоколы (effective set)
-		if !s.store.ProtocolAllowed(email, ib.Tag) { continue }
-		flow := ""
-		if (ib.Network == "tcp" || ib.Network == "") && (ib.Security == "reality" || ib.Security == "tls") {
-			flow = "xtls-rprx-vision"
-		}
-		if err := s.xray.AddUserProto(r.Context(), ib.Tag, email, uuid, flow, ib.Protocol); err != nil {
-			// не фатально: inbound мог быть уже с этим юзером
-			if !strings.Contains(err.Error(), "already") {
-				s.store.AddEvent("client_sync", "warn", fmt.Sprintf("AddUser %s в %s: %v", email, ib.Tag, err), "{}")
-			}
-		}
-	}
-}
+// AUDIT-5a: удалена дублирующая реализация syncInboundUsers (была здесь,
+// строки 197-223). Каноническая реализация — clientsapi/access.go:133.
+// RenewClient вызывает её через clientsapi.manage.syncInboundUsers → syncInboundUsersCtx.

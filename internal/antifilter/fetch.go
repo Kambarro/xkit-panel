@@ -59,6 +59,13 @@ type Manager struct {
 	mu      sync.Mutex
 	backoff time.Duration // 30м→60м→120м… потолок 6ч (при ошибке источников)
 	nextTry time.Time
+	refresh *refreshCall
+}
+
+type refreshCall struct {
+	done chan struct{}
+	st   store.AntifilterState
+	err  error
 }
 
 func NewManager(st *store.Store, cacheDir, assetDir string) *Manager {
@@ -160,14 +167,40 @@ func (m *Manager) StartLoop(ctx context.Context, onChanged func()) {
 }
 
 // Refresh — один цикл обновления (тик 30 мин или принудительно из API).
-// Возвращает итоговое состояние; ошибка = все источники недоступны И кеш пуст.
+// Параллельные вызовы ждут активный цикл и получают его результат без повторной загрузки.
 func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	if call := m.refresh; call != nil {
+		m.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.st, call.err
+		case <-ctx.Done():
+			return m.Store.AntifilterState(), ctx.Err()
+		}
+	}
 	if m.now().Before(m.nextTry) {
 		st := m.Store.AntifilterState()
-		return st, fmt.Errorf("backoff: следующая попытка через %s", m.nextTry.Sub(m.now()).Round(time.Minute))
+		next := m.nextTry
+		m.mu.Unlock()
+		return st, fmt.Errorf("backoff: следующая попытка через %s", next.Sub(m.now()).Round(time.Minute))
 	}
+	call := &refreshCall{done: make(chan struct{})}
+	m.refresh = call
+	m.mu.Unlock()
+
+	st, err := m.refreshCycle(ctx)
+	m.mu.Lock()
+	call.st, call.err = st, err
+	m.refresh = nil
+	close(call.done)
+	m.mu.Unlock()
+	return st, err
+}
+
+// refreshCycle — сеть, разбор и файлы только вне мьютекса; состояние локально до коммита.
+// Возвращает итоговое состояние; ошибка = все источники недоступны И кеш пуст.
+func (m *Manager) refreshCycle(ctx context.Context) (store.AntifilterState, error) {
 	st := m.Store.AntifilterState()
 	if st.ETags == nil {
 		st.ETags = map[string]string{}
@@ -241,8 +274,7 @@ func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 					st.UpdatedAt = now
 					if len(fetchErrs) == 0 {
 						st.LastFetch = now
-						m.backoff = 0
-						m.nextTry = time.Time{}
+						m.resetBackoff()
 					}
 				} else {
 					fetchErrs = append(fetchErrs, "dat write: "+err.Error())
@@ -250,8 +282,7 @@ func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 			}
 		} else if len(fetchErrs) == 0 {
 			st.LastFetch = now // 304: источники проверены, данные не менялись
-			m.backoff = 0
-			m.nextTry = time.Time{}
+			m.resetBackoff()
 		}
 	}
 
@@ -267,21 +298,34 @@ func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 
 	// 4. geosite-ru-only.dat (6ч источник, ETag; raw → CDN).
 	if err := m.refreshGeosite(ctx, &st, now); err != nil {
-		fetchErrs = append(fetchErrs, "geosite: "+err.Error())
+		msg := "geosite: " + err.Error()
+		fetchErrs = append(fetchErrs, msg)
+		if !strings.Contains(st.Error, msg) {
+			m.Store.AddEvent("antifilter", "error", msg, "{}")
+		}
 	}
 
 	// 5. Итог: пустой кеш + все ошибки = режим НЕ включается молча.
 	st.Error = strings.Join(fetchErrs, "; ")
 	st.Stale = st.LastFetch > 0 && now-st.LastFetch > 48*3600
+	m.mu.Lock()
 	if len(fetchErrs) > 0 {
 		m.backoff = nextBackoff(m.backoff)
 		m.nextTry = m.now().Add(m.backoff)
 	}
 	m.Store.SetAntifilterState(st)
+	m.mu.Unlock()
 	if st.PrefixCount == 0 {
 		return st, fmt.Errorf("blocked-список пуст: %s", st.Error)
 	}
 	return st, nil
+}
+
+func (m *Manager) resetBackoff() {
+	m.mu.Lock()
+	m.backoff = 0
+	m.nextTry = time.Time{}
+	m.mu.Unlock()
 }
 
 func nextBackoff(cur time.Duration) time.Duration {
@@ -331,8 +375,14 @@ func (m *Manager) swapDat(data []byte, active string) (string, error) {
 
 // ActiveDatFile — имя активного dat для правила (по умолчанию A).
 func (m *Manager) ActiveDatFile() string {
-	if f := m.Store.AntifilterState().DatFile; f != "" {
-		return f
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return activeDatFile(m.Store.AntifilterState())
+}
+
+func activeDatFile(st store.AntifilterState) string {
+	if st.DatFile != "" {
+		return st.DatFile
 	}
 	return DatFileA
 }
@@ -382,48 +432,66 @@ func (m *Manager) refreshGeosite(ctx context.Context, st *store.AntifilterState,
 	if err != nil {
 		body, etag, err = m.fetchETag(ctx, URLGeositeCDN, st.ETags["geosite"])
 		if err != nil {
-			// файл на диске остаётся working (§5.2 п.3)
+			// Рабочий кеш остаётся источником подписки, но его содержимое проверяем.
 			if _, serr := os.Stat(path); serr == nil {
-				return nil
+				return updateGeositeDomains(path, st)
 			}
 			return err
 		}
 	}
 	if body == nil {
-		return nil // 304
+		return updateGeositeDomains(path, st) // 304: счётчик восстанавливаем из файла
 	}
-	if !geositeHasRuBlocked(body) {
-		return fmt.Errorf("geosite dat без категории RU-BLOCKED (повреждён?)")
+	count, ok := geositeDomainCount(body)
+	if !ok {
+		return fmt.Errorf("geosite dat без непустой категории RU-BLOCKED (повреждён?)")
 	}
 	if err := WriteAtomic(path, body); err != nil {
 		return err
 	}
 	st.ETags["geosite"] = etag
 	st.GeositeAt = now
+	st.Domains = count
 	return nil
 }
 
-// geositeHasRuBlocked — sanity geosite dat: категория RU-BLOCKED присутствует.
-func geositeHasRuBlocked(data []byte) bool {
+func updateGeositeDomains(path string, st *store.AntifilterState) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	count, ok := geositeDomainCount(data)
+	if !ok {
+		return fmt.Errorf("кеш geosite без непустой категории RU-BLOCKED")
+	}
+	st.Domains = count
+	return nil
+}
+
+func geositeDomainCount(data []byte) (int, bool) {
 	var list geodata.GeoSiteList
 	if proto.Unmarshal(data, &list) != nil {
-		return false
+		return 0, false
 	}
 	for _, e := range list.Entry {
 		if strings.EqualFold(e.Code, "RU-BLOCKED") && len(e.Domain) > 0 {
-			return true
+			return len(e.Domain), true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // Ready — оба файла на месте (условие включения режима, не молчаливое).
 func (m *Manager) Ready() bool {
-	if _, err := os.Stat(filepath.Join(m.AssetDir, m.ActiveDatFile())); err != nil {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.Store.AntifilterState()
+	if st.PrefixCount == 0 {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(m.AssetDir, GeositeFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(m.AssetDir, activeDatFile(st))); err != nil {
 		return false
 	}
-	return m.Store.AntifilterState().PrefixCount > 0
+	_, err := os.Stat(filepath.Join(m.AssetDir, GeositeFile))
+	return err == nil
 }

@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 )
 
 func seedPanelUpdateRelease(t *testing.T) {
@@ -76,7 +78,24 @@ func TestPanelUpdateAsyncStages(t *testing.T) {
 	installCalls := 0
 	panelUpdateInstall = func(string) error { installCalls++; return nil }
 	restarted := make(chan struct{}, 1)
-	panelUpdateRestart = func() { restarted <- struct{}{} }
+	var restartFired int32
+	panelUpdateRestart = func() { atomic.StoreInt32(&restartFired, 1); restarted <- struct{}{} }
+	// RB-02/RB-03: stub backup+spawnwatchdog — иначе реальный panelupdate.BackupBinary
+	// обращается к /usr/local/bin/xkit-panel и блокирует install при ошибке.
+	oldBackup, oldSpawn := panelupdate.Backup, panelupdate.SpawnWatchdog
+	t.Cleanup(func() {
+		// БЕЗОПАСНОСТЬ: ждём delayed-restart goroutine перед восстановлением stub.
+		// Если restart уже отработал (restartFired==1), пропускаем ожидание.
+		if atomic.LoadInt32(&restartFired) == 0 {
+			select {
+			case <-restarted:
+			case <-time.After(3 * time.Second):
+			}
+		}
+		panelupdate.Backup, panelupdate.SpawnWatchdog = oldBackup, oldSpawn
+	})
+	panelupdate.Backup = func(string, string) error { return nil }
+	panelupdate.SpawnWatchdog = func(panelupdate.WatchdogOpts) error { return nil }
 
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})

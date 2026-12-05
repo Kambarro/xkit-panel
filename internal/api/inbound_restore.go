@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -21,7 +20,9 @@ func (s *Server) RestoreInbounds() {
 	if s.xray == nil {
 		return
 	}
-	// ожидание готовности gRPC xray (до ~40с): лёгкий запрос OnlineUsers как probe
+	// ожидание готовности gRPC xray (до ~40с): лёгкий запрос OnlineUsers как probe.
+	// Q-3 (аудит): это уже ожидание условия (poll готовности), а не blind sleep —
+	// sleep лишь интервал между пробами; выходим сразу при первом успехе.
 	ready := false
 	for i := 0; i < 20; i++ {
 		probeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -31,7 +32,7 @@ func (s *Server) RestoreInbounds() {
 			ready = true
 			break
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second) // интервал poll-готовности gRPC (не синхронизация)
 	}
 	if !ready {
 		s.store.AddEvent("inbound_restore", "warn", "gRPC xray недоступен — восстановление inbound отложено", "{}")
@@ -54,7 +55,7 @@ func (s *Server) RestoreInbounds() {
 				Tag string `json:"tag"`
 			} `json:"inbounds"`
 		}
-		if json.Unmarshal(cfgData, &cfg) == nil {
+		if unmarshalJSONLogged(cfgData, &cfg) == nil {
 			for _, ib := range cfg.Inbounds {
 				existing[ib.Tag] = true
 			}

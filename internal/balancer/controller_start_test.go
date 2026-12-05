@@ -26,6 +26,11 @@ func (s *blockingRoutingServer) AddRule(ctx context.Context, req *routercmd.AddR
 	}
 }
 
+func TestSyncRulesNoopWithoutXray(t *testing.T) {
+	ctrl := NewController(testStore(t), nil)
+	ctrl.SyncRulesNow(context.Background())
+}
+
 func TestControllerStartDoesNotWaitInitialRuleSync(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,7 +30,7 @@ const xrayPinnedVersion = "26.11.9"
 
 // xrayVersions — GET /api/system/xray-versions: текущая + стабильные + бета (для мастера).
 func (s *Server) xrayVersions(w http.ResponseWriter, r *http.Request) {
-	cur := extractVer(cmdOut("/usr/local/bin/xray", "version"))
+	cur := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
 	full := githubReleasesFull("XTLS/Xray-core", 14)
 	var stable, beta []string
 	for _, rel := range full {
@@ -345,6 +347,26 @@ func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	s.panelUpdate.Err = ""
 	s.panelUpdateMu.Unlock()
 
+	// АВТО-ОТКАТ (1.3.0): перед подменой бинаря — атомарный backup .prev.
+	enabled, timeout := s.rollbackSettings()
+	var prevPath string
+	if enabled {
+		prevPath = panelupdate.PanelPrevPath
+		if err := panelupdate.Backup(panelupdate.PanelBinPath, prevPath); err != nil {
+			// RB-02: при включённой защите ошибка backup ПРИРЫВАЕТ установку.
+			// Нельзя выполнять install+restart без страховки отката.
+			if s.store != nil {
+				s.store.AddEvent("system_update", "error", "update прерван: backup .prev не создан (откат недоступен): "+err.Error(), "{}")
+			}
+			s.panelUpdateMu.Lock()
+			s.panelUpdate.Status = "error"
+			s.panelUpdate.Err = "backup недоступен — откат невозможен: " + err.Error()
+			s.panelUpdateMu.Unlock()
+			http.Error(w, "update прерван: backup недоступен — откат невозможен", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	if err := panelUpdateInstall(state.BinPath); err != nil {
 		s.panelUpdateMu.Lock()
 		s.panelUpdate.Status = "error"
@@ -355,6 +377,36 @@ func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	os.Remove(state.BinPath)
 	os.Remove(filepath.Dir(state.BinPath))
+
+	// АВТО-ОТКАТ: detached-сторож проверит health+версию через N секунд и при
+	// неудаче восстановит .prev. Запускаем ДО restart — процесс переживёт убитую
+	// панель (systemd-run --scope / setsid).
+	if enabled && prevPath != "" {
+		opts := panelupdate.WatchdogOpts{
+			TimeoutSec:  timeout,
+			WantVersion: state.Version,
+			PrevPath:    prevPath,
+			BinPath:     panelupdate.PanelBinPath,
+			HealthURL:   s.HealthURL(), // RB-01: фактический listen addr
+			MarkerPath:  s.markerPath(),
+			ResultPath:  s.resultPath(),
+			ServiceName: panelupdate.PanelServiceName,
+		}
+		if err := panelupdate.SpawnWatchdog(opts); err != nil {
+			// RB-03: при ошибке spawn watchdog ПРИРЫВАЕТ update — нельзя
+			// рестартить панель без подтверждённой защиты отката.
+			if s.store != nil {
+				s.store.AddEvent("system_update", "error", "update прерван: watchdog не запущен (откат недоступен): "+err.Error(), "{}")
+			}
+			s.panelUpdateMu.Lock()
+			s.panelUpdate.Status = "error"
+			s.panelUpdate.Err = "watchdog не запущен — откат невозможен: " + err.Error()
+			s.panelUpdateMu.Unlock()
+			http.Error(w, "update прерван: watchdog не запущен — откат невозможен", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	writeJSON(w, map[string]any{"ok": true, "version": state.Version})
 	// Даём HTTP-ответу уйти до restart собственного процесса.
 	go func() {

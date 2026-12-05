@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"testing"
 )
 
@@ -29,7 +31,7 @@ func TestTruthySetting(t *testing.T) {
 }
 
 // TestExpertModeSettingsNormalize — POST expert_mode строкой/числом/bool
-// персистит канон '1'; GET отдаёт '1'. Выключение любым falsy → ''.
+// персистит канон '1'; GET отдаёт '1'. Выключение любым falsy → ”.
 func TestExpertModeSettingsNormalize(t *testing.T) {
 	s := testStoreAPI(t)
 	srv := NewServer(s, nil, "test", "test.local")
@@ -88,7 +90,7 @@ func TestExpertModeSettingsNormalize(t *testing.T) {
 // TestHysteriaComponentViaXray — без standalone hysteria-server компонент
 // называется «hysteria2 (via xray)», current/latest = версии xray, без Update.
 func TestHysteriaComponentViaXray(t *testing.T) {
-	c := hysteriaComponent("26.11.9", "26.11.9")
+	c := systemapi.HysteriaComponent("26.11.9", "26.11.9")
 	if c.Name == "hysteria" {
 		t.Skip("standalone hysteria-server установлен — via-xray ветка не проверяется")
 	}
@@ -106,7 +108,7 @@ func TestHysteriaComponentViaXray(t *testing.T) {
 // TestAwgComponentFromBuildInfo — current берётся из go.mod (BuildInfo),
 // совпадает с реальным тегом v3.x. Сетевой latest не проверяем (офлайн-CI).
 func TestAwgComponentFromBuildInfo(t *testing.T) {
-	c := awgComponent()
+	c := systemapi.AWGComponent()
 	if c.Name != "AmneziaWG (встроена)" {
 		t.Errorf("name = %q", c.Name)
 	}

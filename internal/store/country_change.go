@@ -18,7 +18,7 @@ var (
 	ErrCountryUnavailable = errors.New("страна недоступна на этом мастере")
 )
 
-// ChangeClientCountry — нормализация (''/any → any), валидация (канон
+// ChangeClientCountry — нормализация (”/any → any), валидация (канон
 // country_codes + включённая нода страны), rate-limit (minIntervalSec>0 →
 // не чаще раза в интервал на клиента), запись clients.country/country_code,
 // аудит AddEvent. minIntervalSec=0 — админский путь без лимита.
@@ -53,4 +53,31 @@ func (s *Store) ChangeClientCountry(email, country string, minIntervalSec int, v
 	s.AddEvent("country_change", "ok", fmt.Sprintf("клиент %s сменил страну выхода → %s (%s)", email, country, via),
 		fmt.Sprintf(`{"email":%q,"country":%q,"via":%q}`, email, country, via))
 	return code, nil
+}
+
+// RestoreClientCountry — откат страны к ранее сохранённому снапшоту БЕЗ проверки
+// доступности и без rate-limit. R-12: ChangeClientCountry валидирует, что у
+// страны есть включённая нода; при откате это неверно — цель вернуть прежнее
+// состояние, даже если страна уже исчезла с мастера (иначе откат молча не
+// происходит, а клиент остаётся на новой стране).
+//
+// country_changed_at НАМЕРЕННО не трогаем (кросс-ревью 2026-12-04,
+// informational): откат — не «свежая смена», и сохранённый timestamp не даёт
+// немедленно ретраить смену после провала PushAssignment (защита от долбёжки).
+func (s *Store) RestoreClientCountry(email, country string, code uint32, via string) error {
+	country = strings.TrimSpace(country)
+	if country == "" || strings.EqualFold(country, "any") {
+		country = "any"
+	}
+	if country == "any" {
+		code = 0
+	}
+	now := time.Now().Unix()
+	if _, err := s.db.Exec(`UPDATE clients SET country=?, country_code=?, updated_at=? WHERE email=?`,
+		country, code, now, email); err != nil {
+		return err
+	}
+	s.AddEvent("country_change", "ok", fmt.Sprintf("клиент %s: страна восстановлена → %s (%s)", email, country, via),
+		fmt.Sprintf(`{"email":%q,"country":%q,"via":%q,"restore":true}`, email, country, via))
+	return nil
 }

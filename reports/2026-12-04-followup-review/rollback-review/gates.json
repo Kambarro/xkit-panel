@@ -1,0 +1,43 @@
+[
+  {
+    "gate": "build",
+    "cmd": [
+      "go",
+      "build",
+      "./..."
+    ],
+    "exit_code": 0
+  },
+  {
+    "gate": "vet",
+    "cmd": [
+      "go",
+      "vet",
+      "./..."
+    ],
+    "exit_code": 0
+  },
+  {
+    "gate": "existing-targeted-tests",
+    "cmd": [
+      "go",
+      "test",
+      "-overlay=/home/hermes/projects/xkit-panel/reports/2026-12-04-followup-review/rollback-review/overlay.json",
+      "./internal/api",
+      "-run",
+      "^(TestRollbackBackupAtomicity|TestRollbackWatchdog.*|TestRollbackEnabledInvokesBackupAndWatchdog|TestRollbackSettingsDefaults|TestPublishPendingRollbackEvent|TestPublishPendingRollbackViaServer|TestPanelUpdateResultEndpoint|TestSetSettingsRollbackKeys|TestRunRollbackWatchdogFromJSON)$",
+      "-count=1",
+      "-v"
+    ],
+    "exit_code": 0
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": [
+      "/home/hermes/go/bin/staticcheck",
+      "./internal/api",
+      "./cmd/panel"
+    ],
+    "exit_code": 0
+  }
+]

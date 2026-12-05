@@ -1,0 +1,98 @@
+[
+  {
+    "gate": "build",
+    "cmd": [
+      "go",
+      "build",
+      "./..."
+    ],
+    "exit": 0,
+    "seconds": 10.43
+  },
+  {
+    "gate": "vet",
+    "cmd": [
+      "go",
+      "vet",
+      "./..."
+    ],
+    "exit": 0,
+    "seconds": 2.15
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": [
+      "/home/hermes/go/bin/staticcheck",
+      "./..."
+    ],
+    "exit": 0,
+    "seconds": 10.46
+  },
+  {
+    "gate": "test",
+    "cmd": [
+      "go",
+      "test",
+      "-json",
+      "./...",
+      "-count=1"
+    ],
+    "exit": 0,
+    "seconds": 76.32,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/amnezia",
+      "github.com/kambarro/xkit-panel/cmd/panel",
+      "github.com/kambarro/xkit-panel/internal/auth",
+      "github.com/kambarro/xkit-panel/internal/backup",
+      "github.com/kambarro/xkit-panel/internal/bot",
+      "github.com/kambarro/xkit-panel/internal/logx",
+      "github.com/kambarro/xkit-panel/internal/nodecomm",
+      "github.com/kambarro/xkit-panel/internal/antifilter",
+      "github.com/kambarro/xkit-panel/internal/reality",
+      "github.com/kambarro/xkit-panel/internal/routing",
+      "github.com/kambarro/xkit-panel/internal/store",
+      "github.com/kambarro/xkit-panel/internal/tgproxy",
+      "github.com/kambarro/xkit-panel/internal/tunnel",
+      "github.com/kambarro/xkit-panel/internal/util",
+      "github.com/kambarro/xkit-panel/internal/subscription",
+      "github.com/kambarro/xkit-panel/internal/xray",
+      "github.com/kambarro/xkit-panel/internal/balancer",
+      "github.com/kambarro/xkit-panel/internal/api"
+    ],
+    "failures": []
+  },
+  {
+    "gate": "race",
+    "cmd": [
+      "go",
+      "test",
+      "-race",
+      "-json",
+      "./...",
+      "-count=1"
+    ],
+    "exit": 0,
+    "seconds": 265.89,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/amnezia",
+      "github.com/kambarro/xkit-panel/cmd/panel",
+      "github.com/kambarro/xkit-panel/internal/auth",
+      "github.com/kambarro/xkit-panel/internal/backup",
+      "github.com/kambarro/xkit-panel/internal/bot",
+      "github.com/kambarro/xkit-panel/internal/logx",
+      "github.com/kambarro/xkit-panel/internal/nodecomm",
+      "github.com/kambarro/xkit-panel/internal/reality",
+      "github.com/kambarro/xkit-panel/internal/routing",
+      "github.com/kambarro/xkit-panel/internal/antifilter",
+      "github.com/kambarro/xkit-panel/internal/subscription",
+      "github.com/kambarro/xkit-panel/internal/tgproxy",
+      "github.com/kambarro/xkit-panel/internal/tunnel",
+      "github.com/kambarro/xkit-panel/internal/util",
+      "github.com/kambarro/xkit-panel/internal/xray",
+      "github.com/kambarro/xkit-panel/internal/store",
+      "github.com/kambarro/xkit-panel/internal/balancer",
+      "github.com/kambarro/xkit-panel/internal/api"
+    ],
+    "failures": []
+  }
+]

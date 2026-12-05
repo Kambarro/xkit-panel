@@ -9,18 +9,20 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
 	router "github.com/xtls/xray-core/app/router"
 	routercmd "github.com/xtls/xray-core/app/router/command"
-	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
 	statscmd "github.com/xtls/xray-core/app/stats/command"
+	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/serial"
-	"github.com/xtls/xray-core/proxy/vless"
-	"github.com/xtls/xray-core/proxy/trojan"
-	"github.com/xtls/xray-core/proxy/vmess"
 	hyaccount "github.com/xtls/xray-core/proxy/hysteria/account"
+	"github.com/xtls/xray-core/proxy/trojan"
+	"github.com/xtls/xray-core/proxy/vless"
+	"github.com/xtls/xray-core/proxy/vmess"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
@@ -28,6 +30,12 @@ import (
 
 // Client — соединение с Xray gRPC API (api inbound на мастере, 127.0.0.1:PORT).
 type Client struct {
+	// rulesMu сериализует цикл «собрать правила → применить» и точечные мутации
+	// (swap/remove/add). Без него два syncAllRules могут примениться в обратном
+	// порядке и стереть только что добавленное per-user правило.
+	rulesMu sync.Mutex
+
+	mu      sync.RWMutex // защищает conn/Routing/Handler/Stats при Reconnect (C-1: data race)
 	conn    *grpc.ClientConn
 	Routing routercmd.RoutingServiceClient
 	Handler proxycmd.HandlerServiceClient
@@ -35,15 +43,33 @@ type Client struct {
 	addr    string
 }
 
+// dialReady — подключение с сохранением семантики старого DialContext+WithBlock:
+// grpc.NewClient ленив, поэтому явно Connect и ждём READY до дедлайна ctx.
+// Нужен fail-fast при старте панели и при reconnect после рестарта xray.
+func dialReady(ctx context.Context, addr string) (*grpc.ClientConn, error) {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+	conn.Connect()
+	for {
+		st := conn.GetState()
+		if st == connectivity.Ready {
+			return conn, nil
+		}
+		if !conn.WaitForStateChange(ctx, st) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("ожидание READY: %w", ctx.Err())
+		}
+	}
+}
+
 // Dial подключается к Xray gRPC API. addr например "127.0.0.1:62789".
 // Xray api inbound без TLS (локальный tunnel) → insecure. Для удалённого — TLS later.
 func Dial(addr string) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	conn, err := grpc.DialContext(ctx, addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithBlock(),
-	)
+	conn, err := dialReady(ctx, addr)
 	if err != nil {
 		return nil, fmt.Errorf("xray dial %s: %w", addr, err)
 	}
@@ -56,35 +82,101 @@ func Dial(addr string) (*Client, error) {
 	}, nil
 }
 
-func (c *Client) Close() error { return c.conn.Close() }
+func (c *Client) Close() error {
+	c.mu.RLock()
+	conn := c.conn
+	c.mu.RUnlock()
+	if conn == nil {
+		return nil
+	}
+	return conn.Close()
+}
 func (c *Client) Addr() string { return c.addr }
 
 // ConnBroken — соединение gRPC не в состоянии READY (рестарт xray рвёт его).
 // Для health-watch внешнего рестарта: процесс мог вернуться быстрее тика.
 func (c *Client) ConnBroken() bool {
-	return c.conn.GetState() != connectivity.Ready
+	c.mu.RLock()
+	conn := c.conn
+	c.mu.RUnlock()
+	return conn == nil || conn.GetState() != connectivity.Ready
 }
 
 // Reconnect переподключается к Xray gRPC (после рестарта xray).
 func (c *Client) Reconnect() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	conn, err := grpc.DialContext(ctx, c.addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithBlock(),
-	)
+	conn, err := dialReady(ctx, c.addr)
 	if err != nil {
 		return fmt.Errorf("xray reconnect %s: %w", c.addr, err)
 	}
+	c.mu.Lock()
 	old := c.conn
 	c.conn = conn
 	c.Routing = routercmd.NewRoutingServiceClient(conn)
 	c.Handler = proxycmd.NewHandlerServiceClient(conn)
 	c.Stats = statscmd.NewStatsServiceClient(conn)
+	c.mu.Unlock()
 	if old != nil {
-		old.Close()
+		old.Close() // закрываем вне блокировки: Close может блокироваться
 	}
 	return nil
+}
+
+// rt/hd/st — снимки сервис-клиентов под RLock: gRPC-стабы безопасны для
+// конкурентного использования, а гонка возможна только на полях при Reconnect.
+func (c *Client) rt() routercmd.RoutingServiceClient {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Routing
+}
+
+// InboundExists — есть ли inbound с тегом в живом xray. Читает stub под RLock:
+// прямой доступ к c.Handler снаружи гонялся с Reconnect (найдено -race).
+func (c *Client) InboundExists(ctx context.Context, tag string) bool {
+	h := c.hd()
+	if h == nil {
+		return false
+	}
+	_, err := h.GetInboundUsersCount(ctx, &proxycmd.GetInboundUserRequest{Tag: tag})
+	return err == nil
+}
+
+func (c *Client) hd() proxycmd.HandlerServiceClient {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Handler
+}
+
+func (c *Client) st() statscmd.StatsServiceClient {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Stats
+}
+
+// LockRules/UnlockRules — сериализация записи routing-правил. Держать ТОЛЬКО
+// вокруг «собрать снапшот + применить», не вокруг долгих операций.
+func (c *Client) LockRules()   { c.rulesMu.Lock() }
+func (c *Client) UnlockRules() { c.rulesMu.Unlock() }
+
+// CountUserRules — сколько per-user правил реально живёт в xray (через ListRule).
+// Нужно для reconcile: правила живут в памяти и теряются при рестарте ядра.
+func (c *Client) CountUserRules(ctx context.Context) (int, error) {
+	resp, err := c.rt().ListRule(ctx, &routercmd.ListRuleRequest{})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range resp.Rules {
+		tag := r.GetRuleTag()
+		for _, p := range []string{"c:", "afpd:", "afpi:", "apd:", "api:", "ads:"} {
+			if strings.HasPrefix(tag, p) {
+				n++
+				break
+			}
+		}
+	}
+	return n, nil
 }
 
 // UserRule — базовое per-user routing rule: клиент (email) → нода (outboundTag).
@@ -110,7 +202,7 @@ func buildRule(r UserRule) *router.RoutingRule {
 // Для гарантии порядка используй ReplaceRules (shouldAppend=false) с полным набором.
 func (c *Client) AddUserRule(ctx context.Context, r UserRule) error {
 	cfg := &router.Config{Rule: []*router.RoutingRule{buildRule(r)}}
-	_, err := c.Routing.AddRule(ctx, &routercmd.AddRuleRequest{
+	_, err := c.rt().AddRule(ctx, &routercmd.AddRuleRequest{
 		Config:       serial.ToTypedMessage(cfg),
 		ShouldAppend: true,
 	})
@@ -122,7 +214,7 @@ func (c *Client) AddUserRule(ctx context.Context, r UserRule) error {
 
 // RemoveUserRule удаляет правило по ruleTag горячо.
 func (c *Client) RemoveUserRule(ctx context.Context, ruleTag string) error {
-	_, err := c.Routing.RemoveRule(ctx, &routercmd.RemoveRuleRequest{RuleTag: ruleTag})
+	_, err := c.rt().RemoveRule(ctx, &routercmd.RemoveRuleRequest{RuleTag: ruleTag})
 	if err != nil {
 		return fmt.Errorf("RemoveRule %s: %w", ruleTag, err)
 	}
@@ -135,7 +227,7 @@ func (c *Client) RemoveUserRule(ctx context.Context, ruleTag string) error {
 // AppendRules — добавляет правила поверх существующих (ShouldAppend=true).
 func (c *Client) AppendRules(ctx context.Context, rules []*router.RoutingRule) error {
 	cfg := &router.Config{Rule: rules}
-	_, err := c.Routing.AddRule(ctx, &routercmd.AddRuleRequest{
+	_, err := c.rt().AddRule(ctx, &routercmd.AddRuleRequest{
 		Config:       serial.ToTypedMessage(cfg),
 		ShouldAppend: true,
 	})
@@ -147,7 +239,7 @@ func (c *Client) AppendRules(ctx context.Context, rules []*router.RoutingRule) e
 
 func (c *Client) ReplaceRules(ctx context.Context, rules []*router.RoutingRule, balancers []*router.BalancingRule) error {
 	cfg := &router.Config{Rule: rules, BalancingRule: balancers}
-	_, err := c.Routing.AddRule(ctx, &routercmd.AddRuleRequest{
+	_, err := c.rt().AddRule(ctx, &routercmd.AddRuleRequest{
 		Config:       serial.ToTypedMessage(cfg),
 		ShouldAppend: false,
 	})
@@ -172,7 +264,7 @@ func (c *Client) SwapUserRule(ctx context.Context, oldRuleTag string, newRule Us
 
 // ListRules возвращает текущие правила (tag outbound + ruleTag).
 func (c *Client) ListRules(ctx context.Context) ([]*routercmd.ListRuleItem, error) {
-	resp, err := c.Routing.ListRule(ctx, &routercmd.ListRuleRequest{})
+	resp, err := c.rt().ListRule(ctx, &routercmd.ListRuleRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("ListRule: %w", err)
 	}
@@ -186,8 +278,9 @@ func (c *Client) TestRoute(ctx context.Context, inboundTag, email string) (*rout
 		InboundTag: inboundTag,
 		User:       email,
 		TargetPort: 443,
+		Network:    xnet.Network_TCP,
 	}
-	resp, err := c.Routing.TestRoute(ctx, &routercmd.TestRouteRequest{RoutingContext: rc})
+	resp, err := c.rt().TestRoute(ctx, &routercmd.TestRouteRequest{RoutingContext: rc})
 	if err != nil {
 		return nil, fmt.Errorf("TestRoute %s: %w", email, err)
 	}
@@ -197,7 +290,7 @@ func (c *Client) TestRoute(ctx context.Context, inboundTag, email string) (*rout
 // QueryStats возвращает статистику по паттерну (reset=true для дельты за окно).
 // Паттерны: "outbound>>>node-de-1>>>traffic>>>downlink", "user>>>email>>>traffic>>>downlink".
 func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
-	resp, err := c.Stats.QueryStats(ctx, &statscmd.QueryStatsRequest{Pattern: pattern, Reset_: reset})
+	resp, err := c.st().QueryStats(ctx, &statscmd.QueryStatsRequest{Pattern: pattern, Reset_: reset})
 	if err != nil {
 		return nil, fmt.Errorf("QueryStats %s: %w", pattern, err)
 	}
@@ -208,7 +301,7 @@ func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]
 // УРОК ядра 26.11.9: GetAllOnlineUsers отдаёт КЛЮЧИ online-карт
 // ("user>>>email>>>online"), не голые email — нормализуем здесь.
 func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
-	resp, err := c.Stats.GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
+	resp, err := c.st().GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("GetAllOnlineUsers: %w", err)
 	}
@@ -226,7 +319,7 @@ func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
 // УРОК (P1 #11, 3x-ui ipLimit gRPC GetStatsOnlineIpList): per-client IP-лимит.
 // name = "user>>>email>>>online". map[ip]unixTs.
 func (c *Client) OnlineIPs(ctx context.Context, email string) (map[string]int64, error) {
-	resp, err := c.Stats.GetStatsOnlineIpList(ctx, &statscmd.GetStatsRequest{
+	resp, err := c.st().GetStatsOnlineIpList(ctx, &statscmd.GetStatsRequest{
 		Name: "user>>>" + email + ">>>online",
 	})
 	if err != nil {
@@ -259,7 +352,7 @@ func (c *Client) AddUserProto(ctx context.Context, inboundTag, email, uuid, flow
 	}
 	user := &protocol.User{Email: email, Account: account}
 	op := &proxycmd.AddUserOperation{User: user}
-	_, err := c.Handler.AlterInbound(ctx, &proxycmd.AlterInboundRequest{
+	_, err := c.hd().AlterInbound(ctx, &proxycmd.AlterInboundRequest{
 		Tag:       inboundTag,
 		Operation: serial.ToTypedMessage(op),
 	})
@@ -273,7 +366,7 @@ func (c *Client) AddUserProto(ctx context.Context, inboundTag, email, uuid, flow
 // Активные сессии не рвутся мгновенно (для жёсткого бана нужен drop коннектов — later).
 func (c *Client) RemoveUser(ctx context.Context, inboundTag, email string) error {
 	op := &proxycmd.RemoveUserOperation{Email: email}
-	_, err := c.Handler.AlterInbound(ctx, &proxycmd.AlterInboundRequest{
+	_, err := c.hd().AlterInbound(ctx, &proxycmd.AlterInboundRequest{
 		Tag:       inboundTag,
 		Operation: serial.ToTypedMessage(op),
 	})
@@ -292,7 +385,7 @@ func (c *Client) AddInbound(ctx context.Context, inboundJSON string) error {
 	if err != nil {
 		return fmt.Errorf("parse inbound: %w", err)
 	}
-	_, err = c.Handler.AddInbound(ctx, &proxycmd.AddInboundRequest{Inbound: cfg})
+	_, err = c.hd().AddInbound(ctx, &proxycmd.AddInboundRequest{Inbound: cfg})
 	if err != nil {
 		return fmt.Errorf("AddInbound: %w", err)
 	}
@@ -301,7 +394,7 @@ func (c *Client) AddInbound(ctx context.Context, inboundJSON string) error {
 
 // RemoveInbound удаляет inbound горячо (HandlerService.RemoveInbound по tag).
 func (c *Client) RemoveInbound(ctx context.Context, tag string) error {
-	_, err := c.Handler.RemoveInbound(ctx, &proxycmd.RemoveInboundRequest{Tag: tag})
+	_, err := c.hd().RemoveInbound(ctx, &proxycmd.RemoveInboundRequest{Tag: tag})
 	if err != nil {
 		return fmt.Errorf("RemoveInbound %s: %w", tag, err)
 	}

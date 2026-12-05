@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,14 +56,21 @@ func testFallbackDat(t *testing.T) []byte {
 }
 
 type fakeSrc struct {
-	body   string
-	etag   string
-	hits   atomic.Int64
-	status atomic.Int64 // 0=200/304 по ETag, иначе явный статус
+	body      string
+	etag      string
+	hits      atomic.Int64
+	status    atomic.Int64 // 0=200/304 по ETag, иначе явный статус
+	entered   chan struct{}
+	release   chan struct{}
+	enterOnce sync.Once
 }
 
 func (f *fakeSrc) handler(w http.ResponseWriter, r *http.Request) {
 	f.hits.Add(1)
+	if f.entered != nil {
+		f.enterOnce.Do(func() { close(f.entered) })
+		<-f.release
+	}
 	if s := f.status.Load(); s != 0 {
 		w.WriteHeader(int(s))
 		return
@@ -147,6 +155,9 @@ func TestRefreshExactDefault(t *testing.T) {
 	}
 	if !e.m.Ready() {
 		t.Error("manager not Ready after refresh")
+	}
+	if st.Domains != 1 {
+		t.Errorf("domains state must reflect parsed geosite, got %d", st.Domains)
 	}
 	// файл — новая geodata-схема, категория XKIT-BLOCKED
 	data, _ := os.ReadFile(filepath.Join(e.asset, e.m.ActiveDatFile()))
@@ -294,6 +305,102 @@ func TestRefreshBackoff(t *testing.T) {
 
 // TestSwapDatAB — горячая замена: каждый refresh с изменениями пишет ДРУГОЙ файл
 // (IPSetFactory ядра кеширует по file:code — смена имени = cache MISS = reload).
+func TestRefreshGeositeFailureAddsPanelEvent(t *testing.T) {
+	e := newTestEnv(t)
+	if _, err := e.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.asset, GeositeFile)); err != nil {
+		t.Fatal(err)
+	}
+	e.geosite.status.Store(http.StatusBadGateway)
+	e.m.nextTry = time.Time{}
+	if _, err := e.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	events, err := e.st.RecentEvents(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range events {
+		if event["kind"] == "antifilter" && event["severity"] == "error" && strings.Contains(event["message"].(string), "geosite") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("geosite failure not surfaced in panel events: %#v", events)
+	}
+}
+
+// CONC-4: Ready не ждёт сеть, а параллельные ручные refresh делят один цикл.
+func TestRefreshConcurrentSingleflight(t *testing.T) {
+	e := newTestEnv(t)
+	blocked := e.srcs["ipresolve"]
+	blocked.entered = make(chan struct{})
+	blocked.release = make(chan struct{})
+	defer func() {
+		select {
+		case <-blocked.release:
+		default:
+			close(blocked.release)
+		}
+	}()
+
+	const callers = 6
+	errs := make(chan error, callers)
+	go func() {
+		_, err := e.m.Refresh(context.Background())
+		errs <- err
+	}()
+	select {
+	case <-blocked.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("первый refresh не дошёл до источника")
+	}
+
+	ready := make(chan bool, 1)
+	go func() { ready <- e.m.Ready() }()
+	readyBlocked := false
+	select {
+	case <-ready:
+	case <-time.After(100 * time.Millisecond):
+		readyBlocked = true
+	}
+
+	var started sync.WaitGroup
+	started.Add(callers - 1)
+	for i := 1; i < callers; i++ {
+		go func() {
+			started.Done()
+			_, err := e.m.Refresh(context.Background())
+			errs <- err
+		}()
+	}
+	started.Wait()
+	time.Sleep(50 * time.Millisecond) // все ожидающие успевают присоединиться к активному циклу
+	close(blocked.release)
+	for i := 0; i < callers; i++ {
+		select {
+		case err := <-errs:
+			if err != nil {
+				t.Errorf("refresh %d: %v", i, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("refresh не завершился")
+		}
+	}
+	if readyBlocked {
+		t.Error("Ready заблокирован на время сетевого I/O")
+	}
+	if got := blocked.hits.Load(); got != 1 {
+		t.Errorf("параллельные refresh сделали %d загрузок ipresolve, ожидалась 1", got)
+	}
+	if got := e.geosite.hits.Load(); got != 1 {
+		t.Errorf("параллельные refresh сделали %d загрузок geosite, ожидалась 1", got)
+	}
+}
+
 func TestSwapDatAB(t *testing.T) {
 	e := newTestEnv(t)
 	if _, err := e.m.Refresh(context.Background()); err != nil {

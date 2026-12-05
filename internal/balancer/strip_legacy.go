@@ -2,7 +2,6 @@ package balancer
 
 import (
 	"encoding/json"
-	"log"
 	"os"
 	"strings"
 )
@@ -14,12 +13,19 @@ import (
 // 6-7), их трафик попадает в базовое per-user правило. Вызывать ДО первого
 // syncAllRules; идемпотентно (нет легаси — файл не трогаем). Возвращает число снятых.
 func StripLegacyCountryRules() int {
+	// R-06: тот же masterConfigMu, что у всех писателей config.json.
+	// Прежде миграция делала read-modify-write и os.WriteFile мимо лока —
+	// могла затереть параллельную перестройку outbound'ов и оставить
+	// частичный файл при падении.
+	LockMasterConfig()
+	defer UnlockMasterConfig()
 	data, err := os.ReadFile(masterConfigPath)
 	if err != nil {
 		return 0
 	}
 	var cfg map[string]any
-	if json.Unmarshal(data, &cfg) != nil {
+	if uerr := json.Unmarshal(data, &cfg); uerr != nil { // E-8: битый конфиг — файл не трогаем, но пишем
+		logf("StripLegacyCountryRules: %s не парсится: %v", masterConfigPath, uerr)
 		return 0
 	}
 	r, _ := cfg["routing"].(map[string]any)
@@ -55,10 +61,10 @@ func StripLegacyCountryRules() int {
 	r["rules"] = kept
 	cfg["routing"] = r
 	out, _ := json.MarshalIndent(cfg, "", " ")
-	if err := os.WriteFile(masterConfigPath, out, 0644); err != nil {
-		log.Printf("strip cs-правил: запись config.json: %v", err)
+	if err := WriteConfigAtomic(masterConfigPath, out); err != nil {
+		logf("strip cs-правил: запись config.json: %v", err)
 		return 0
 	}
-	log.Printf("миграция: снято %d легаси cs/vlessRoute правил из config.json", removed)
+	logf("миграция: снято %d легаси cs/vlessRoute правил из config.json", removed)
 	return removed
 }

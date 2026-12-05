@@ -68,8 +68,8 @@ func TestHumanBytes(t *testing.T) {
 	}{
 		{0, "0 Б"},
 		{512, "512 Б"},
-		{1024, "1.0 KБ"},
-		{1073741824, "1.0 GБ"},
+		{1024, "1.0 КБ"},
+		{1073741824, "1.0 ГБ"},
 	}
 	for _, c := range cases {
 		if got := humanBytes(c.in); got != c.want {

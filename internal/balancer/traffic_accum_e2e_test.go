@@ -55,7 +55,9 @@ func trafficServerXray(t *testing.T) (*xray.Client, int) {
 func vlessFetch(t *testing.T, port int, targetHost string, targetPort int, payload []byte) []byte {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
-	if err != nil { t.Fatalf("vless dial: %v", err) }
+	if err != nil {
+		t.Fatalf("vless dial: %v", err)
+	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	// request: ver(0) uuid(16) addonsLen(0) cmd(1=TCP) port(2,BE) addrType(1=IPv4) ip(4)
@@ -68,14 +70,22 @@ func vlessFetch(t *testing.T, port int, targetHost string, targetPort int, paylo
 	binary.Write(&hdr, binary.BigEndian, uint16(targetPort))
 	hdr.WriteByte(1) // IPv4
 	hdr.Write(net.ParseIP(targetHost).To4())
-	if _, err := conn.Write(hdr.Bytes()); err != nil { t.Fatalf("hdr: %v", err) }
+	if _, err := conn.Write(hdr.Bytes()); err != nil {
+		t.Fatalf("hdr: %v", err)
+	}
 	// response-заголовок (ver+addonsLen) ядро буферизует до первого payload —
 	// шлём запрос СРАЗУ, читаем 2 байта заголовка, затем тело ответа
-	if _, err := conn.Write(payload); err != nil { t.Fatalf("payload: %v", err) }
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
 	resp := make([]byte, 2)
-	if _, err := io.ReadFull(conn, resp); err != nil { t.Fatalf("resp hdr: %v", err) }
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		t.Fatalf("resp hdr: %v", err)
+	}
 	out, err := io.ReadAll(conn)
-	if err != nil { t.Fatalf("read: %v", err) }
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
 	return out
 }
 
@@ -89,7 +99,9 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	s := testStore(t)
 	xc, vlessPort := trafficServerXray(t)
 	c := NewController(s, xc)
-	if err := s.UpsertClient(testClient("client@example.com", "NL", 1)); err != nil { t.Fatal(err) }
+	if err := s.UpsertClient(testClient("client@example.com", "NL", 1)); err != nil {
+		t.Fatal(err)
+	}
 
 	// таргет «в интернете»: отвечает эхом побольше (downlink > uplink)
 	payload := bytes.Repeat([]byte("x"), 4096)
@@ -105,7 +117,9 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	fetch := func() {
 		req := append([]byte(fmt.Sprintf("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(payload))), payload...)
 		out := vlessFetch(t, vlessPort, th, tport, req)
-		if !bytes.Contains(out, []byte("200")) { t.Fatalf("не 200 через туннель: %.80q", out) }
+		if !bytes.Contains(out, []byte("200")) {
+			t.Fatalf("не 200 через туннель: %.80q", out)
+		}
 	}
 
 	// 1) первый трафик + сбор
@@ -114,8 +128,12 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	c.collectNodeTraffic(t.Context(), time.Now().Unix())
 	cl1 := s.GetTrafficTotal("client", "client@example.com")
 	nd1 := s.GetTrafficTotal("node", "node-nl-1")
-	if cl1 == nil || cl1.Total() < 60*1024 { t.Fatalf("client после 1 fetch: %+v", cl1) }
-	if nd1 == nil || nd1.Total() < 60*1024 { t.Fatalf("node после 1 fetch: %+v", nd1) }
+	if cl1 == nil || cl1.Total() < 60*1024 {
+		t.Fatalf("client после 1 fetch: %+v", cl1)
+	}
+	if nd1 == nil || nd1.Total() < 60*1024 {
+		t.Fatalf("node после 1 fetch: %+v", nd1)
+	}
 
 	// 2) повторный сбор БЕЗ нового трафика — не задваиваем
 	c.collectTraffic(t.Context())
@@ -130,7 +148,9 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	// 3) рестарт-сброс: коллектор УЖЕ снял показания, затем счётчики обнулены
 	// (внешний reset=true / рестарт xray). Следующий fetch даёт малый кумулятив
 	// (< last) → вся величина считается новой дельтой, история НЕ теряется.
-	if _, err := xc.QueryStats(t.Context(), "user>>>client@example.com>>>traffic>>>", true); err != nil { t.Fatal(err) }
+	if _, err := xc.QueryStats(t.Context(), "user>>>client@example.com>>>traffic>>>", true); err != nil {
+		t.Fatal(err)
+	}
 	// таргет поменьше, чтобы кумулятив после сброса гарантированно < предыдущего
 	small := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -144,7 +164,9 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 		p := []byte("hello")
 		req := append([]byte(fmt.Sprintf("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(p))), p...)
 		out := vlessFetch(t, vlessPort, sh, sport, req)
-		if !bytes.Contains(out, []byte("200")) { t.Fatalf("small не 200: %.80q", out) }
+		if !bytes.Contains(out, []byte("200")) {
+			t.Fatalf("small не 200: %.80q", out)
+		}
 	}
 	smallFetch()
 	c.collectTraffic(t.Context())
@@ -156,7 +178,9 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	// следующий сбор ноды снимает его дельту; повторный цикл без трафика не растёт.
 	c.collectNodeTraffic(t.Context(), time.Now().Unix())
 	nd2 := s.GetTrafficTotal("node", "node-nl-1")
-	if nd2.Total() <= nd1.Total() { t.Fatalf("node не снял дельту smallFetch: %d → %d", nd1.Total(), nd2.Total()) }
+	if nd2.Total() <= nd1.Total() {
+		t.Fatalf("node не снял дельту smallFetch: %d → %d", nd1.Total(), nd2.Total())
+	}
 	c.collectNodeTraffic(t.Context(), time.Now().Unix())
 	if got := s.GetTrafficTotal("node", "node-nl-1"); got.Total() != nd2.Total() {
 		t.Fatalf("node задвоился без трафика: %d → %d", nd2.Total(), got.Total())
@@ -164,10 +188,16 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	smallFetch() // через node-nl-1 (то же per-user правило)
 	c.collectNodeTraffic(t.Context(), time.Now().Unix())
 	nd3 := s.GetTrafficTotal("node", "node-nl-1")
-	if nd3.Total() <= nd2.Total() { t.Fatalf("node не вырос после small fetch: %d → %d", nd2.Total(), nd3.Total()) }
+	if nd3.Total() <= nd2.Total() {
+		t.Fatalf("node не вырос после small fetch: %d → %d", nd2.Total(), nd3.Total())
+	}
 	// up/down раздельно непустые
-	if cl3.UpBytes == 0 || cl3.DownBytes == 0 { t.Fatalf("up/down не разделены: %+v", cl3) }
-	if nd3.UpBytes == 0 || nd3.DownBytes == 0 { t.Fatalf("node up/down: %+v", nd3) }
+	if cl3.UpBytes == 0 || cl3.DownBytes == 0 {
+		t.Fatalf("up/down не разделены: %+v", cl3)
+	}
+	if nd3.UpBytes == 0 || nd3.DownBytes == 0 {
+		t.Fatalf("node up/down: %+v", nd3)
+	}
 
 	// 4) сброс квоты (SetUsedBytes=0, как при продлении) не трогает lifetime
 	s.SetUsedBytes("client@example.com", 0)
@@ -177,15 +207,25 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	// 5) hour-бакеты зеркалят lifetime (те же дельты, включая рестарт-сброс);
 	// периоды из бакетов непустые — реальный трафик попал в текущий час.
 	var cu, cd, nu, nd int64
-	if err := s.DB().QueryRow(`SELECT COALESCE(SUM(up),0),COALESCE(SUM(down),0) FROM traffic_hourly WHERE kind='client' AND id='client@example.com'`).Scan(&cu, &cd); err != nil { t.Fatal(err) }
-	if cu != cl3.UpBytes || cd != cl3.DownBytes { t.Fatalf("бакеты клиента разошлись с lifetime: %d/%d vs %+v", cu, cd, cl3) }
-	if err := s.DB().QueryRow(`SELECT COALESCE(SUM(up),0),COALESCE(SUM(down),0) FROM traffic_hourly WHERE kind='node' AND id='node-nl-1'`).Scan(&nu, &nd); err != nil { t.Fatal(err) }
-	if nu != nd3.UpBytes || nd != nd3.DownBytes { t.Fatalf("бакеты ноды разошлись с lifetime: %d/%d vs %+v", nu, nd, nd3) }
+	if err := s.DB().QueryRow(`SELECT COALESCE(SUM(up),0),COALESCE(SUM(down),0) FROM traffic_hourly WHERE kind='client' AND id='client@example.com'`).Scan(&cu, &cd); err != nil {
+		t.Fatal(err)
+	}
+	if cu != cl3.UpBytes || cd != cl3.DownBytes {
+		t.Fatalf("бакеты клиента разошлись с lifetime: %d/%d vs %+v", cu, cd, cl3)
+	}
+	if err := s.DB().QueryRow(`SELECT COALESCE(SUM(up),0),COALESCE(SUM(down),0) FROM traffic_hourly WHERE kind='node' AND id='node-nl-1'`).Scan(&nu, &nd); err != nil {
+		t.Fatal(err)
+	}
+	if nu != nd3.UpBytes || nd != nd3.DownBytes {
+		t.Fatalf("бакеты ноды разошлись с lifetime: %d/%d vs %+v", nu, nd, nd3)
+	}
 	cp := s.AllTrafficPeriods("client")["client@example.com"]
 	if cp.Today != cl3.Total() || cp.Week != cl3.Total() || cp.Month != cl3.Total() {
 		t.Fatalf("периоды клиента не равны lifetime (весь трафик свежий): %+v vs %d", cp, cl3.Total())
 	}
 	np := s.AllTrafficPeriods("node")["node-nl-1"]
-	if np.Today != nd3.Total() { t.Fatalf("today ноды: %+v vs %d", np, nd3.Total()) }
+	if np.Today != nd3.Total() {
+		t.Fatalf("today ноды: %+v vs %d", np, nd3.Total())
+	}
 	_ = store.Client{}
 }

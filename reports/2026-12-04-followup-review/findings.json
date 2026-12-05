@@ -1,0 +1,246 @@
+[
+  {
+    "id": "R-01",
+    "severity": "Critical",
+    "old": "A-04/A-17",
+    "title": "Hysteria2-доступ остаётся после delete и disable",
+    "places": "internal/api/client_provision.go:62-69; internal/api/clients_manage.go:21-27,72-78,109; internal/api/hysteria2.go:138-164",
+    "proof": "Два теста с живым in-process Xray: delete возвращает 200 и удаляет клиента из SQLite; disable возвращает 200 и ставит enabled=0; GetInboundUsers в обоих случаях всё ещё возвращает клиента.",
+    "tests": [
+      "TestReviewHysteriaDeleteActuallyRevokes",
+      "TestReviewHysteriaDisableActuallyRevokes"
+    ],
+    "reason": "Revoke/disable пересобирает hy2 из EnabledClients ДО удаления/выключения строки — исключаемый клиент снова попадает в clients[].",
+    "fix": "Согласовать desired state и rebuild: явное исключение клиента/транзакционный сервис отзыва, проверка фактического live user set; не оставлять ложный успех."
+  },
+  {
+    "id": "R-02",
+    "severity": "High",
+    "old": "A-04/A-17",
+    "title": "delete API/бот игнорируют реальный провал revoke",
+    "places": "internal/api/clients_manage.go:21-40; internal/bot/handlers.go:281-295; internal/balancer/controller.go:504-521",
+    "proof": "На живом VLESS передан отменённый request context: RemoveUser проваливается; API возвращает 200, строка удалена, GetInboundUsers подтверждает прежнего пользователя.",
+    "tests": [
+      "TestReviewDeleteAbortOnRevokeFailure"
+    ],
+    "reason": "После ошибки service выполняются DELETE и success. Также controller.disableClient логирует RemoveUser error, но коммитит enabled=0; bot delete продолжает после ошибки hook.",
+    "fix": "Fail-closed либо durable revoke_pending с retry; общий service для API/бота/enforce, без уничтожения единственного учёта действующих credentials."
+  },
+  {
+    "id": "R-03",
+    "severity": "High",
+    "old": "new API keys",
+    "title": "Bearer может управлять ключами через реальный секретный префикс",
+    "places": "cmd/panel/main.go:392-397; internal/api/apikeys.go:194-198,367-399",
+    "proof": "Воспроизведено точное включение APIKeyAuth(... StripPrefix(\"/hidden\", Router())): full Bearer без cookie получает GET /hidden/api/apikeys = 200 и DELETE /hidden/api/apikeys/{id} = 200 вместо 403.",
+    "tests": [
+      "TestReviewPrefixedKeyManagement"
+    ],
+    "reason": "Проверка /api/apikeys выполняется ДО StripPrefix и видит /hidden/api/apikeys; revoke/list не требуют cookie самостоятельно. POST create дополнительно проверяет auth.User — его обход НЕ утверждается.",
+    "fix": "Сравнивать канонический путь внутри router либо отдельный cookie-only subrouter; тестировать production mux с префиксом."
+  },
+  {
+    "id": "R-04",
+    "severity": "High",
+    "old": "new logx/B+C + execLogged",
+    "title": "Санитайзер не предотвращает попадание токенов в лог",
+    "places": "internal/logx/logx.go:33,180-189; internal/api/db_exec.go:14-18; internal/api/node_agent.go:59; cmd/panel/main.go:288,666",
+    "proof": "Искусственная ошибка SQLite в реальном execLogged(UPDATE nodes SET agent_token=?, SYNTHETIC_...) записывает synthetic token в panel.log. Файл затем доступен через logs/download, в том числе read-ключу.",
+    "tests": [
+      "TestReviewExecLoggedDoesNotLeakToken"
+    ],
+    "reason": "log.Printf форматирует args в msg, а санитайзер маскирует только значения атрибутов по ТОЧНОМУ имени. agent_token/privateKey и содержимое err/msg не защищены. Первый admin password и секретный путь также передаются форматированной строкой после InitFile.",
+    "fix": "Не логировать SQL args/секретные URL/пароли в msg; безопасная типизированная лог-модель, маскирование составных ключей и ошибок; позитивные leak-тесты реальных call sites. Не утверждать, что утечка произошла на мастере — это локальное воспроизведение на synthetic token."
+  },
+  {
+    "id": "R-05",
+    "severity": "High",
+    "old": "A-11",
+    "title": "Откат смены транспорта оставляет мастер на новом конфиге",
+    "places": "internal/api/node_transport.go:103-119,168-205; internal/api/master_config.go:95-105",
+    "proof": "Настоящий applyTransport со stub SSH/systemctl: запись master outbound проходит, restart искусственно падает; возвращается «откат ... выполнен», но файл мастера остаётся НОВЫМ, хотя node/DB возвращаются назад.",
+    "tests": [
+      "TestReviewTransportRollbackRestoresMaster"
+    ],
+    "reason": "Снимка/восстановления master outbound нет. Ошибки readback/verify/DB до replaceMasterOutbound также возвращаются без rollback уже изменённой ноды; ошибки самого rollback игнорируются.",
+    "fix": "Полный transaction/saga обеих сторон с проверяемыми compensation, снимком master, rollback на всех post-mutation ошибках; не обещать выполненный откат при неудаче."
+  },
+  {
+    "id": "R-06",
+    "severity": "High",
+    "old": "A-12",
+    "title": "Общий lock охватывает не всех писателей config.json",
+    "places": "internal/api/ipv4dns.go:36-74; internal/api/masking.go:154-192; internal/balancer/strip_legacy.go:15-58; internal/api/master_config.go:71-96; internal/balancer/controller.go:1089-1091",
+    "proof": "При уже удерживаемом balancer.LockMasterConfig реальный ensureMasterIPv4DNS всё равно переписывает тот же файл. По исходникам masking и StripLegacyCountryRules также обходят lock; StripLegacy использует прямой WriteFile.",
+    "tests": [
+      "TestReviewMasterDNSWriterHonorsConfigLock"
+    ],
+    "reason": "Сериализованы только rewriteMasterOutbound и applyRoutingRules. Параллельный RestoreInbounds/маскировка может потерять изменения. Тест 60 RMW сам вручную берёт lock и не вызывает реальные writer-методы.",
+    "fix": "Один общий RMW-API во внутреннем пакете, использовать во ВСЕХ writers; тест реальных production путей, а не только mutex primitives."
+  },
+  {
+    "id": "R-07",
+    "severity": "High",
+    "old": "A-03",
+    "title": "Бот больше не создаёт клиентов на каскадном мастере",
+    "places": "internal/bot/handlers.go:243-260; internal/api/client_provision.go:28-33",
+    "proof": "Bot.CreateClient с подключённым настоящим ProvisionClientAccess и одной enabled нодой возвращает «country обязателен» и удаляет созданную строку.",
+    "tests": [
+      "TestReviewBotCreateWorksWithCascade"
+    ],
+    "reason": "Бот создаёт Client без Country, общий service теперь требует непустую страну при nodeCount>0.",
+    "fix": "Определить согласованный default country/any либо шаг выбора; единый контракт API/бота, regression с enabled node, не только solo."
+  },
+  {
+    "id": "R-08",
+    "severity": "High",
+    "old": "A-20 regression",
+    "title": "AWG start возвращает пустой pub_key после устранения гонки",
+    "places": "cmd/agent/tunnel.go:86-100,109-115,140-148; internal/api/awg_cascade.go:192-195,211-230",
+    "proof": "Подтверждено трассировкой кода, НЕ live: master не отправляет pub_key, startAWGTunnel(cfg awgTunnelConfig) принимает cfg по значению и изменяет только копию; handler отдаёт исходный cfg.PubKey, то есть пустую строку.",
+    "tests": [],
+    "reason": "Гонка чтения глобального awgSrv убрана, но возвращаемого локального результата из startAWGTunnel нет.",
+    "fix": "Возвращать immutable result/pubkey (либо pointer при чётком владении); отдельный тест handler start с generated keys и concurrent stop. Живой AWG/TUN/NAT в этом ревью не запускался."
+  },
+  {
+    "id": "R-09",
+    "severity": "High",
+    "old": "A-15 (Orchestrator)",
+    "title": "Assign всё ещё удаляет рабочее правило при ошибке AddRule",
+    "places": "internal/balancer/balancer.go:180-189",
+    "proof": "Живой Xray содержит старое правило; обёртка gRPC инъецирует Unavailable только AddRule, RemoveRule остаётся настоящим. Assign возвращает ошибку, старое правило реально удалено, SQLite assignment остаётся.",
+    "tests": [
+      "TestReviewAssignFailurePreservesLiveRule"
+    ],
+    "reason": "Любая ошибка add трактуется как duplicate; remove выполняется даже на transport error; неуспешный restore игнорируется. ordered ReplaceRules по-прежнему не используется.",
+    "fix": "Сохраняющий порядок atomic replacement/repair без destructive remove на произвольной ошибке; гарантированный rollback с проверкой."
+  },
+  {
+    "id": "R-10",
+    "severity": "High",
+    "old": "A-16 (Orchestrator)",
+    "title": "Дрейф правил всё ещё маскируется рекламным правилом или неверным outbound",
+    "places": "internal/balancer/controller.go:557-571; internal/xray/client.go:163-178",
+    "proof": "Два живых сценария: вместо expected c: есть только ads:, либо c: указывает на direct вместо assigned node. RulesMissing в обоих случаях false.",
+    "tests": [
+      "TestReviewRulesMissingVerifiesExpectedRule"
+    ],
+    "reason": "Сравниваются только количества; CountUserRules включает ads:/af*/ap*. Неверное соответствие tag/email/outbound не проверяется.",
+    "fix": "Сравнивать ожидаемый и живой набор по идентичности и target; отдельные tests partial loss/ads-only/wrong target."
+  },
+  {
+    "id": "R-11",
+    "severity": "Medium",
+    "old": "A-27",
+    "title": "Невалидный DNS по-прежнему оставляет частично применённый routing mode",
+    "places": "internal/api/routing_mode.go:39-46,69-104; internal/store/dns.go:18-25",
+    "proof": "POST {mode:ru-direct,dns:{domestic:not-an-address,remote:[1.1.1.1]}} даёт 400, но RoutingMode уже ru-direct вместо исходного solo.",
+    "tests": [
+      "TestReviewRoutingInvalidDNSIsAtomic"
+    ],
+    "reason": "До commit проверен Always и Mode, но ValidateDNS остаётся внутри позднего SetDNSSettings; общей DB-транзакции нет.",
+    "fix": "Валидировать весь request заранее, применять все settings одной транзакцией; success events и live sync только после commit."
+  },
+  {
+    "id": "R-12",
+    "severity": "Medium",
+    "old": "A-28",
+    "title": "Public country rollback может сообщить откат, которого не было",
+    "places": "internal/api/public_country.go:97-104; internal/store/country_change.go:31-39",
+    "proof": "Исходная NL больше не имеет enabled node, новая DE enabled/down. Assignment падает; повторная ChangeClientCountry(NL) отклоняет старую страну; ответ country=NL, SQLite country=DE.",
+    "tests": [
+      "TestReviewCountryRollbackRestoresUnavailableOldCountry"
+    ],
+    "reason": "Compensation снова проходит forward-валидацию доступности; её ошибка игнорируется.",
+    "fix": "Восстанавливать сохранённый snapshot без повторной forward-валидации; проверять rollback error и реальное состояние в ответе."
+  },
+  {
+    "id": "R-13",
+    "severity": "High",
+    "old": "A-24 incomplete",
+    "title": "Явные proxy/proxy-IP правила всё ещё теряются в Xray; форматы не эквивалентны",
+    "places": "internal/routing/routing.go:207-222; cmd/panel/main.go:578-600,650-657; internal/subscription/formats.go:311-420",
+    "proof": "XrayRules получает direct example.org + explicit proxy full:vip.example.org + proxy IP и полностью выбрасывает оба proxy-условия. Проверено serialised rules. Sing-box по-прежнему не принимает custom/base rules; ветка INCY вне antifilter использует rMode, а не вычисленный mergeMode (allowed=false не учтён).",
+    "tests": [
+      "TestReviewXrayRulesRetainExplicitProxyPolicy"
+    ],
+    "reason": "Исправлена лишь передача base в две ветки; сам генератор игнорирует proxy-аргументы, sing-box оставлен «limitation», а полный matrix не добавлен.",
+    "fix": "Общая policy model и матрица owner/custom/allowed × formats; согласовать приоритет block/proxy/direct, не закрывать A-24 одним комментарием об ограничении."
+  },
+  {
+    "id": "R-14",
+    "severity": "Medium",
+    "old": "new API keys",
+    "title": "Data race на ленивой инициализации API-key limiter",
+    "places": "internal/api/apikeys.go:104-109; internal/api/api.go:51-60",
+    "proof": "Параллельный вызов реального пути apiKeyLimiter().allow на новом Server под -race даёт DATA RACE (read/write s.apiKeyFails, publication state).",
+    "tests": [
+      "TestReviewLazyLimiterConcurrency"
+    ],
+    "reason": "Незащищённые nil-check и присваивание; внутренний mutex лимитера не защищает указатель Server.",
+    "fix": "Инициализация в NewServer либо sync.Once; HTTP concurrent-invalid-key regression."
+  },
+  {
+    "id": "R-15",
+    "severity": "Medium",
+    "old": "new B+C",
+    "title": "Поиск событий производится после пагинации и считает неверный total",
+    "places": "internal/api/logs.go:140-149,172-186",
+    "proof": "Одно needle-событие и пять более новых unrelated, запрос kind=review&q=needle&limit=2: total=6, events=[] вместо total=1 и найденного события.",
+    "tests": [
+      "TestReviewEventsSearchBeforePagination"
+    ],
+    "reason": "q фильтрует уже SQL LIMIT/OFFSET страницу, не весь набор; COUNT не учитывает q.",
+    "fix": "WHERE для q и общий predicate для count/list, затем pagination; escaped literal search, тест match за пределами первой страницы."
+  },
+  {
+    "id": "R-16",
+    "severity": "Medium",
+    "old": "new B+C",
+    "title": "Переполнение offset вызывает panic обработчика логов",
+    "places": "internal/api/logs.go:76-84,193-209",
+    "proof": "GET /api/logs?offset=9223372036854775807&limit=100: целое парсится, offset+limit переполняется; slice panic с отрицательной верхней границей. Router Recoverer превращает в 500, а НЕ доказанное падение всей панели.",
+    "tests": [
+      "TestReviewLogsExtremeOffsetDoesNotPanic"
+    ],
+    "reason": "end вычислен до clamp offset и без overflow-check.",
+    "fix": "Сначала clamp offset, потом безопасно вычислить page length; валидация максимальных значений."
+  },
+  {
+    "id": "R-17",
+    "severity": "Medium",
+    "old": "A-01 startup path",
+    "title": "На старте Hysteria2 снова получает ложное MTU ok и ненужное reapply",
+    "places": "internal/api/mtu_sync.go:29-53; internal/api/mtu.go:279-282",
+    "proof": "SyncNodeMTUs для hysteria2 с явным MTU на stub окружении публикует mtu/ok «досинхронизирован на обоих концах», хотя MTUSupported=false и поле не применяется.",
+    "tests": [
+      "TestReviewHysteriaStartupMTUDoesNotClaimSuccess"
+    ],
+    "reason": "Основной setNodeMTU исправлен на warn, но startup sync не проверяет unsupported transport; masterOutboundMTU для hy2 всегда 0 → повторный apply при каждом старте.",
+    "fix": "Единый capability-aware apply result для HTTP/startup/default paths; skip unsupported с честным статусом."
+  },
+  {
+    "id": "R-18",
+    "severity": "Medium",
+    "old": "A-34 untouched",
+    "title": "MTU probe по-прежнему рекомендует результат при нуле успешных ping",
+    "places": "internal/api/mtu.go:210-225",
+    "proof": "Все ping в stub возвращают exit1; API всё равно ok=true, path_mtu=1000.",
+    "tests": [
+      "TestReviewMTUProbeFailsWhenAllPingsFail"
+    ],
+    "reason": "best инициализирован минимальным MTU без отдельного индикатора успеха.",
+    "fix": "Отдельный success flag, ошибка измерения/сети вместо выдуманного результата."
+  },
+  {
+    "id": "R-19",
+    "severity": "High",
+    "old": "A-10 incomplete",
+    "title": "Пять провалов gRPC reconnect всё ещё завершаются nil из restartXrayAndSync",
+    "places": "internal/api/xray_restart.go:42-54",
+    "proof": "Подтверждено code-path review, НЕ failure-injection: после исчерпания всех пяти Reconnect ошибок выполнение безусловно доходит до go RestoreInbounds() и return nil; restore запущен асинхронно и не подтверждён.",
+    "tests": [],
+    "reason": "Проверены systemctl restart и active, но actual gRPC readiness/sync по-прежнему не входит в успешный контракт.",
+    "fix": "Возвращать последнюю reconnect/restore ошибку; readiness и success должны подтверждать новый runtime, а не только active процесс."
+  }
+]

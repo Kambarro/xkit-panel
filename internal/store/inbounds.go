@@ -3,29 +3,32 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
 // Inbound — протокол мастера в SQLite (источник правды, как nodes/clients).
 // УРОК (владелец): не ограничены 3X-UI — protocol/network/security любые из Xray 26.x.
 type Inbound struct {
-	Tag      string
-	Protocol string
-	Port     int
-	Listen   string
-	Network  string
-	Security string
-	Settings string // JSON
-	Stream   string // JSON
-	Enabled  bool
-	Hidden   bool // спрятан за 443 (listen 127.0.0.1, клиентский порт = PublicPort)
-	PublicPort int // порт в клиентской ссылке (443 для hidden; 0 = свой Port)
-	InSub    bool // показывать в подписке (false = работает но не отсвечивает)
+	Tag        string
+	Protocol   string
+	Port       int
+	Listen     string
+	Network    string
+	Security   string
+	Settings   string // JSON
+	Stream     string // JSON
+	Enabled    bool
+	Hidden     bool // спрятан за 443 (listen 127.0.0.1, клиентский порт = PublicPort)
+	PublicPort int  // порт в клиентской ссылке (443 для hidden; 0 = свой Port)
+	InSub      bool // показывать в подписке (false = работает но не отсвечивает)
 }
 
 // ClientPort — порт, который видит клиент (hidden → 443).
 func (ib *Inbound) ClientPort() int {
-	if ib.Hidden && ib.PublicPort > 0 { return ib.PublicPort }
+	if ib.Hidden && ib.PublicPort > 0 {
+		return ib.PublicPort
+	}
 	return ib.Port
 }
 
@@ -55,7 +58,7 @@ func (s *Store) GetInbound(tag string) (*Inbound, error) {
 	var insub int
 	err := s.db.QueryRow(`SELECT tag,protocol,port,listen,network,security,settings,stream,enabled,hidden,public_port,in_sub FROM inbounds WHERE tag=?`, tag).
 		Scan(&ib.Tag, &ib.Protocol, &ib.Port, &ib.Listen, &ib.Network, &ib.Security, &ib.Settings, &ib.Stream, &en, &hid, &ib.PublicPort, &insub)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {

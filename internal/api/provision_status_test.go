@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -47,7 +48,7 @@ func TestProvisionRemoteScriptsBashSyntax(t *testing.T) {
 	scripts := map[string]string{
 		"firewall": nodeFirewallScript(2222, 443, "tcp"),
 		"tls":      nodeTLSCertScript("node.example.com"),
-		"fail2ban": f2bSetupScript(),
+		"fail2ban": securityapi.F2bSetupScript(),
 	}
 	for name, script := range scripts {
 		cmd := exec.Command("bash", "-n")

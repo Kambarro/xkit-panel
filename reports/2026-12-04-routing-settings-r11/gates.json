@@ -1,0 +1,64 @@
+[
+  {
+    "gate": "build",
+    "cmd": "go build ./...",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "vet",
+    "cmd": "go vet ./internal/store ./internal/api",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": "/home/hermes/go/bin/staticcheck ./internal/store ./internal/api",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 0,
+    "package_pass": []
+  },
+  {
+    "gate": "store-tests",
+    "cmd": "go test -json ./internal/store -count=1",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 38,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/store"
+    ]
+  },
+  {
+    "gate": "store-race",
+    "cmd": "go test -race -json ./internal/store -count=1",
+    "exit_code": 0,
+    "failures": [],
+    "top_level_test_passes": 38,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/store"
+    ]
+  },
+  {
+    "gate": "api-race",
+    "cmd": "go test -race -json ./internal/api -run \"^(TestR11|TestRoutingMode|TestMarginPostTriggersRefresh)\" -count=3 -timeout=90s",
+    "exit_code": 1,
+    "failures": [
+      {
+        "Package": "github.com/kambarro/xkit-panel/internal/api"
+      }
+    ],
+    "top_level_test_passes": 13,
+    "package_pass": []
+  },
+  {
+    "gate": "api-race-offline",
+    "cmd": "gofmt -w internal/api/routing_mode_test.go; go test -race -json ./internal/api -run \"^(TestR11|TestRoutingMode|TestMarginPostTriggersRefresh)\" -count=3 -timeout=90s",
+    "exit_code": 0,
+    "top_level_passes": 21
+  }
+]

@@ -7,13 +7,13 @@ import (
 )
 
 // SingboxJSONAdsBlock — sing-box с фиксированным per-client пресетом блокировки.
-func SingboxJSONAdsBlock(links []string, level int) string {
-	return singboxApplyAdsBlock(SingboxJSON(links), level)
+func SingboxJSONAdsBlock(links []string, level int, dnsArgs ...routing.DNSConfig) string {
+	return singboxApplyAdsBlock(SingboxJSON(links, dnsArgs...), level)
 }
 
 // SingboxJSONAntifilterAdsBlock — тот же пресет выше antifilter direct/proxy правил.
-func SingboxJSONAntifilterAdsBlock(links []string, ar AntifilterRules, providerBaseURL string, level int) string {
-	return singboxApplyAdsBlock(SingboxJSONAntifilter(links, ar, providerBaseURL), level)
+func SingboxJSONAntifilterAdsBlock(links []string, ar AntifilterRules, providerBaseURL string, level int, dnsArgs ...routing.DNSConfig) string {
+	return singboxApplyAdsBlock(SingboxJSONAntifilter(links, ar, providerBaseURL, dnsArgs...), level)
 }
 
 func singboxApplyAdsBlock(raw string, level int) string {

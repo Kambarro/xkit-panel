@@ -16,8 +16,8 @@ import (
 // ПРИОРИТЕТ (решение владельца): always-direct ВЫШЕ always-proxy. Пересечения не запрещают
 // сохранение — AlwaysConflicts показывает их в UI, а порядок правил отдаёт победу direct.
 type AlwaysRules struct {
-	ProxyCategories  []string `json:"proxy_categories"`  // geosite:telegram, geoip:cloudflare…
-	ProxyDomains     []string `json:"proxy_domains"`     // голые домены (суффикс-матч)
+	ProxyCategories  []string `json:"proxy_categories"` // geosite:telegram, geoip:cloudflare…
+	ProxyDomains     []string `json:"proxy_domains"`    // голые домены (суффикс-матч)
 	DirectCategories []string `json:"direct_categories"`
 	DirectDomains    []string `json:"direct_domains"`
 }
@@ -210,12 +210,18 @@ func splitCategoryTokens(cats []string, kind string) []string {
 }
 
 func domainTokens(domains []string) []string {
-	var out []string
+	out := make([]string, 0, len(domains))
 	for _, d := range domains {
 		out = append(out, "domain:"+d)
 	}
 	return out
 }
+
+// DomainTokens — экспортированная обёртка domainTokens: голые домены →
+// "domain:..." токены для Happ/INCY/Xray deeplink'ов. A-05: antifilter
+// blocked-домены передаются в ProxySites deeplink'а как domain-токены, иначе
+// при GlobalProxy=false они уходят под catch-all DIRECT.
+func DomainTokens(domains []string) []string { return domainTokens(domains) }
 
 // ProxyTokens — domain/ip списки правила always-proxy.
 func (ar AlwaysRules) ProxyTokens() (domains, ips []string) {
@@ -234,23 +240,23 @@ func (ar AlwaysRules) DirectTokens() (domains, ips []string) {
 // AntifilterHappRoutingJSON — Happ routing для antifilter-режима: инверсия дефолта.
 // GlobalProxy=false: всё DIRECT, кроме proxy-списка (заблокированное). RouteOrder
 // block-direct-proxy: direct-правила матчатся раньше proxy (always-direct выше).
-func AntifilterHappRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string) map[string]any {
-	cfg := HappRoutingJSON(name, direct, proxy, block, dip, pip, bip)
+func AntifilterHappRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) map[string]any {
+	cfg := HappRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...)
 	cfg["GlobalProxy"] = "false"
 	cfg["RouteOrder"] = "block-direct-proxy"
 	return cfg
 }
 
 // AntifilterHappDeeplink — happ://routing/onadd/<base64url(JSON)> в antifilter-инверсии.
-func AntifilterHappDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
-	cfg := AntifilterHappRoutingJSON(name, direct, proxy, block, dip, pip, bip)
+func AntifilterHappDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
+	cfg := AntifilterHappRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...)
 	b, _ := json.Marshal(cfg)
 	return "happ://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }
 
 // AntifilterIncyDeeplink — то же, для INCY (antifilter-инверсия, slim JSON).
-func AntifilterIncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string) string {
-	cfg := IncyRoutingJSON(name, direct, proxy, block, dip, pip, bip)
+func AntifilterIncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
+	cfg := IncyRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...)
 	cfg["GlobalProxy"] = "false"
 	cfg["RouteOrder"] = "block-direct-proxy"
 	b, _ := json.Marshal(cfg)

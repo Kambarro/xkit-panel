@@ -1,0 +1,6 @@
+package api
+import("sync";"testing")
+func TestReviewLazyLimiterConcurrency(t *testing.T){
+ // This is the initialization path reached by simultaneous invalid API keys.
+ for attempt:=0;attempt<10;attempt++{s:=NewServer(testStoreAPI(t),nil,"test","test.local");var wg sync.WaitGroup;start:=make(chan struct{});for i:=0;i<32;i++{wg.Add(1);go func(){defer wg.Done();<-start;s.apiKeyLimiter().allow("127.0.0.1")}()};close(start);wg.Wait()}
+}

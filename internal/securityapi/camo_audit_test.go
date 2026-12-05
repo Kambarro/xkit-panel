@@ -1,0 +1,175 @@
+package securityapi
+
+import (
+	"archive/zip"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReplaceCamoDirectoryRollsBackOnPostSwapFailure(t *testing.T) {
+	parent := t.TempDir()
+	active := filepath.Join(parent, "camo-custom")
+	staging := filepath.Join(parent, "camo-upload-staging")
+	if err := os.MkdirAll(active, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, "index.html"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(staging, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "index.html"), []byte("new"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := replaceCamoDirectory(staging, active, func() error { return errors.New("nginx reload failed") })
+	if err == nil {
+		t.Fatal("expected post-swap error")
+	}
+	got, readErr := os.ReadFile(filepath.Join(active, "index.html"))
+	if readErr != nil || string(got) != "old" {
+		t.Fatalf("old site not restored: content=%q err=%v", got, readErr)
+	}
+}
+
+func TestReplaceCamoDirectoryCommitsOnSuccess(t *testing.T) {
+	parent := t.TempDir()
+	active := filepath.Join(parent, "camo-custom")
+	staging := filepath.Join(parent, "camo-upload-staging")
+	if err := os.MkdirAll(active, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, "index.html"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(staging, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "index.html"), []byte("new"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := replaceCamoDirectory(staging, active, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(active, "index.html"))
+	if err != nil || string(got) != "new" {
+		t.Fatalf("new site not installed: content=%q err=%v", got, err)
+	}
+}
+
+func TestSyncCamoNginxAtReturnsAndRollsBackOnValidationFailure(t *testing.T) {
+	confPath := filepath.Join(t.TempDir(), "panel.conf")
+	original := "server {\n  location / {\n    root /var/www/camo;\n  }\n}\n"
+	if err := os.WriteFile(confPath, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := syncCamoNginxAt(confPath, "/var/www/camo-custom", func(args ...string) error {
+		calls++
+		return errors.New("nginx test failed")
+	})
+	if err == nil {
+		t.Fatal("expected nginx validation error")
+	}
+	if calls != 1 {
+		t.Fatalf("expected one validation call, got %d", calls)
+	}
+	got, readErr := os.ReadFile(confPath)
+	if readErr != nil || string(got) != original {
+		t.Fatalf("nginx config not rolled back: content=%q err=%v", got, readErr)
+	}
+}
+
+func TestSyncCamoNginxAtChecksReloadAndWritesRoot(t *testing.T) {
+	confPath := filepath.Join(t.TempDir(), "panel.conf")
+	if err := os.WriteFile(confPath, []byte("location / {\n  root /var/www/camo;\n}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	err := syncCamoNginxAt(confPath, "/var/www/camo-custom", func(args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || calls[0] != "nginx -t" || calls[1] != "systemctl reload nginx" {
+		t.Fatalf("unexpected command sequence: %v", calls)
+	}
+	got, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "root /var/www/camo-custom") {
+		t.Fatalf("nginx root not updated: %s", got)
+	}
+}
+
+func TestSyncCamoNginxAtRollsBackOnReloadFailure(t *testing.T) {
+	confPath := filepath.Join(t.TempDir(), "panel.conf")
+	original := "location / {\n  root /var/www/camo;\n}\n"
+	if err := os.WriteFile(confPath, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := syncCamoNginxAt(confPath, "/var/www/camo-custom", func(args ...string) error {
+		calls++
+		if calls == 2 {
+			return errors.New("reload failed")
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected reload error")
+	}
+	if calls != 3 {
+		t.Fatalf("expected test, failed reload, restored reload; got %d calls", calls)
+	}
+	got, readErr := os.ReadFile(confPath)
+	if readErr != nil || string(got) != original {
+		t.Fatalf("nginx config not restored after reload failure: %q err=%v", got, readErr)
+	}
+}
+
+func TestExtractCamoArchiveRejectsZipSlip(t *testing.T) {
+	parent := t.TempDir()
+	zipPath := filepath.Join(parent, "bad.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	entry, err := zw.Create("../escape.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	root := filepath.Join(parent, "stage")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractCamoArchive(zr.File, root); err == nil {
+		t.Fatal("expected Zip Slip path to be rejected")
+	}
+	if _, err := os.Stat(filepath.Join(parent, "escape.txt")); !os.IsNotExist(err) {
+		t.Fatalf("archive wrote outside stage: err=%v", err)
+	}
+}

@@ -28,7 +28,8 @@ func requireUFW() error {
 	return nil
 }
 
-func ufwActive() bool {
+// UFWActive — активен ли ufw (единая точка проверки).
+func UFWActive() bool {
 	return exec.Command("bash", "-c", "command -v ufw >/dev/null && ufw status | grep -q 'Status: active'").Run() == nil
 }
 
@@ -38,7 +39,7 @@ func EnsureBase() error {
 	if err := requireUFW(); err != nil {
 		return err
 	}
-	if !ufwActive() {
+	if !UFWActive() {
 		// включаем ufw с дефолтной политикой (ssh уже разрешён правилом ниже)
 		exec.Command("ufw", "default", "deny", "incoming").Run()
 		exec.Command("ufw", "default", "allow", "outgoing").Run()
@@ -60,7 +61,7 @@ func OpenPort(port int, proto string) error {
 	if proto != "tcp" && proto != "udp" {
 		proto = "tcp"
 	}
-	if !ufwActive() {
+	if !UFWActive() {
 		if err := EnsureBase(); err != nil {
 			return err
 		}
@@ -81,7 +82,7 @@ func ClosePort(port int, proto string) error {
 	if proto != "tcp" && proto != "udp" {
 		proto = "tcp"
 	}
-	if !ufwActive() {
+	if !UFWActive() {
 		return nil
 	}
 	rule := fmt.Sprintf("%d/%s", port, proto)
@@ -110,7 +111,7 @@ func AutoPorts() []string {
 // ручные/XKIT-порты (xhttp/случайные) от прошлых тестов. Default deny уже блокирует остальное,
 // но явные ALLOW лишних портов = дыры. Чистим их. SSH/базовые НЕ трогаем. DENY не трогаем.
 func CleanupLegacy(needed map[int]string) {
-	if !ufwActive() {
+	if !UFWActive() {
 		return
 	}
 	// базовые порты которые всегда открыты
@@ -118,8 +119,8 @@ func CleanupLegacy(needed map[int]string) {
 	out, _ := exec.Command("bash", "-c", "ufw status numbered").Output()
 	// собираем номера правил ALLOW на лишние порты (удаляем с конца чтобы номера не съезжали)
 	type rule struct {
-		num   int
-		rule  string
+		num  int
+		rule string
 	}
 	var toDelete []rule
 	for _, line := range strings.Split(string(out), "\n") {
@@ -185,7 +186,7 @@ func CleanupLegacy(needed map[int]string) {
 // needed = map[port]proto для всех активных протоколов/сервисов панели.
 // Базовые 22/80/443 и SSH не трогаются. Лишние auto-порты (которых нет в needed) закрываются.
 func Sync(needed map[int]string) error {
-	if !ufwActive() {
+	if !UFWActive() {
 		if err := EnsureBase(); err != nil {
 			return err
 		}

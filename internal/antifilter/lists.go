@@ -43,7 +43,10 @@ func (m *Manager) BlockedIPJSON() (string, error) {
 	for _, p := range ps {
 		cidrs = append(cidrs, p.String())
 	}
-	b, _ := json.Marshal(map[string]any{"version": 1, "rules": []any{map[string]any{"ip_cidr": cidrs}}})
+	b, err := json.Marshal(map[string]any{"version": 1, "rules": []any{map[string]any{"ip_cidr": cidrs}}})
+	if err != nil {
+		return "", fmt.Errorf("blocked IP rule-set JSON: %w", err)
+	}
 	return string(b), nil
 }
 
@@ -109,7 +112,10 @@ func (m *Manager) BlockedDomainJSON() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(map[string]any{"version": 1, "rules": []any{map[string]any{"domain_suffix": ds}}})
+	b, err := json.Marshal(map[string]any{"version": 1, "rules": []any{map[string]any{"domain_suffix": ds}}})
+	if err != nil {
+		return "", fmt.Errorf("blocked domains rule-set JSON: %w", err)
+	}
 	return string(b), nil
 }
 

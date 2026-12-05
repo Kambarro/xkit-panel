@@ -1,0 +1,17 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (ru_RU.UTF-8)
+### settings
+routing_mode=
+sub_prefix=sbc97d6efb6e5
+### antifilter_state
+{"source":"live","prefix_count":89058,"last_fetch":1796361654,"updated_at":1796361654,"stale":false,"error":"","etags":{"community":"\"6b124d81-3b08\"","geosite":"W/\"389a9e211d54b49a3902f3bc3b0aa3822
+### clients
+email|enabled|country|quota_bytes|used_bytes|sub_id
+kalsi@xkit.local|1||0|3998005852|d53b1d93881b2fa4
+### nodes
+id|name|enabled|health|tunnel|mtu
+node-nl-4280|Whisper|1|alive|ws-tls|1340
+node-nl-7039|Harleyquin|1|alive|tcp-reality|1340
+### assignments
+email|country|node_id|rule_tag|status
+kalsi@xkit.local||node-nl-4280|c:kalsi@xkit.local:|sticky
+### backup: ok

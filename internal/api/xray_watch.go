@@ -10,14 +10,11 @@ package api
 import (
 	"context"
 	"time"
-
-	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
 )
 
 // xrayInboundExists — жив ли inbound с тегом (handler not found = снесён рестартом).
 func (s *Server) xrayInboundExists(ctx context.Context, tag string) bool {
-	_, err := s.xray.Handler.GetInboundUsersCount(ctx, &proxycmd.GetInboundUserRequest{Tag: tag})
-	return err == nil
+	return s.xray.InboundExists(ctx, tag)
 }
 
 // hotInboundMissing — ЛЮБОЙ enabled preset-inbound из БД отсутствует в живом xray.
@@ -56,6 +53,7 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 	defer t.Stop()
 	var lastErr bool
 	haveLast := false
+	var lastDriftHeal time.Time // backoff для лечения дрейфа правил
 	for {
 		select {
 		case <-ctx.Done():
@@ -78,6 +76,22 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 			}
 		}
 		haveLast, lastErr = true, failed
+		// reconcile-lite: правила могли потеряться без смены inbound (рестарт ядра
+		// в окне между тиками). Лечим ТОЛЬКО правила (SyncRules), не гоняя полный
+		// RestoreInbounds; backoff 2 минуты, чтобы сбойный конфиг не крутил цикл.
+		if !restarted && !failed && s.ctrl != nil {
+			rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+			missing := s.ctrl.RulesMissing(rctx)
+			rcancel()
+			if missing {
+				if time.Since(lastDriftHeal) > 2*time.Minute {
+					lastDriftHeal = time.Now()
+					s.store.AddEvent("xray_watch", "warn", "per-user правила отсутствуют в ядре — восстанавливаю из БД", "{}")
+					s.ctrl.SyncRules(context.Background())
+				}
+				continue // дрейф правил — не повод перезапускать inbound
+			}
+		}
 		if !restarted {
 			continue
 		}

@@ -58,7 +58,7 @@ func (s *Server) awgCascadeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if surveyRunning(req.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", 409)
+		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
 		return
 	}
 	switch req.Action {
@@ -193,7 +193,7 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 		"port": awgPort, "subnet": subnet, "iface": "awg-cascade",
 		"params": params, "master_pub": mPub, "master_ip": masterIP,
 	}
-	cfgBytes, _ := json.Marshal(cfg)
+	cfgBytes := marshalJSONLogged(cfg)
 	body := fmt.Sprintf(`{"action":"start","config":%s}`, cfgBytes)
 	token := s.agentToken(nodeID)
 	remote := fmt.Sprintf("curl -s --max-time 20 -X POST -H 'X-Agent-Token: %s' -H 'Content-Type: application/json' -d '%s' http://127.0.0.1:9101/tunnel", token, body)
@@ -202,7 +202,7 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 		return nil, fmt.Errorf("нода AWG start: %v: %s", err, out)
 	}
 	var nodeResp map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(out)), &nodeResp) != nil {
+	if unmarshalJSONLogged([]byte(strings.TrimSpace(out)), &nodeResp) != nil {
 		return nil, fmt.Errorf("нода AWG ответ: %s", out)
 	}
 	if ok, _ := nodeResp["ok"].(bool); !ok {
@@ -248,7 +248,7 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	// 4) firewall ноды: открыть AWG UDP порт
 	s.sshToNode(host, fmt.Sprintf("ufw allow %d/udp comment 'XKIT:awg-cascade' >/dev/null 2>&1; echo OK", awgPort))
 	// 5) персист каскада в БД (переживает рестарт панели). УРОК: мастер-клиент in-memory.
-	paramsJSON, _ := json.Marshal(params)
+	paramsJSON := marshalJSONLogged(params)
 	s.store.UpsertAWGCascade(store.AWGCascade{NodeID: nodeID, Port: awgPort, MasterPriv: mPriv, MasterPub: mPub,
 		NodePub: nodePub, Params: string(paramsJSON), MasterIP: masterIP, Subnet: subnet, Enabled: true})
 	// 6) привязка к балансировщику: outbound мастера tag=nodeID → SOCKS5 AWG-каскада.

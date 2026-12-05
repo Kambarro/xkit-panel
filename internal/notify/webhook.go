@@ -24,7 +24,6 @@ import (
 type Webhook struct {
 	store  *store.Store
 	client *http.Client
-	mu     sync.Mutex
 	queue  chan payload
 	once   sync.Once
 }
@@ -97,7 +96,7 @@ func (w *Webhook) send(p payload) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			time.Sleep(time.Duration(1<<attempt) * time.Second)
+			time.Sleep(time.Duration(1<<(attempt-1)) * time.Second) // M-3: 1s,2s (согласно комментарию)
 		}
 		req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 		if err != nil {

@@ -1,0 +1,22 @@
+[
+  {
+    "gate": "build-cleanup",
+    "cmd": "go build ./internal/balancer ./internal/xray",
+    "exit_code": 0
+  },
+  {
+    "gate": "vet-cleanup",
+    "cmd": "go vet ./internal/balancer ./internal/xray",
+    "exit_code": 0
+  },
+  {
+    "gate": "staticcheck-cleanup",
+    "cmd": "/home/hermes/go/bin/staticcheck ./internal/balancer ./internal/xray",
+    "exit_code": 0
+  },
+  {
+    "gate": "targeted-cleanup",
+    "cmd": "go test ./internal/balancer ./internal/xray -run \"^(TestR09|TestR10|TestAssignIdempotent|TestRulesMissing)\" -count=1",
+    "exit_code": 0
+  }
+]

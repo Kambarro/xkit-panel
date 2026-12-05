@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestStripLegacyCountryRules — миграция упрощения: cs:/cspd:/cspi: правила и
@@ -60,5 +62,50 @@ func TestStripLegacyCountryRules(t *testing.T) {
 	after, _ := os.ReadFile(p)
 	if string(before) != string(after) {
 		t.Fatal("повторный strip переписал файл")
+	}
+}
+
+// TestR06StripLegacyHonorsMasterConfigLock — R-06: миграция обязана идти под
+// общим masterConfigMu, иначе затирает параллельную перестройку outbound'ов.
+func TestR06StripLegacyHonorsMasterConfigLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	seed := `{"routing":{"rules":[{"ruleTag":"cs:NL","outboundTag":"node-nl"},{"ruleTag":"base","outboundTag":"direct"}]}}`
+	if err := os.WriteFile(path, []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := masterConfigPath
+	masterConfigPath = path
+	t.Cleanup(func() { masterConfigPath = old })
+
+	LockMasterConfig()
+	done := make(chan int, 1)
+	go func() { done <- StripLegacyCountryRules() }()
+	select {
+	case n := <-done:
+		UnlockMasterConfig()
+		t.Fatalf("StripLegacyCountryRules записал config.json, держа masterConfigMu (removed=%d)", n)
+	case <-time.After(200 * time.Millisecond):
+		// ожидаемо: миграция ждёт общий lock
+	}
+	UnlockMasterConfig()
+
+	select {
+	case n := <-done:
+		if n != 1 {
+			t.Fatalf("removed=%d, want 1", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("StripLegacyCountryRules не завершился после освобождения lock")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "cs:NL") {
+		t.Fatal("легаси cs-правило осталось в config.json")
+	}
+	if !strings.Contains(string(data), `"base"`) {
+		t.Fatal("нелегаси правило потеряно при миграции")
 	}
 }

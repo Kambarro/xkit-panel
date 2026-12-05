@@ -22,7 +22,9 @@ func (s *Store) AddMetric(m MetricSample) error {
 // MetricsSince — сэмплы за период [since, now]. Для графиков/агрегатов дашборда.
 func (s *Store) MetricsSince(since int64) ([]MetricSample, error) {
 	rows, err := s.db.Query(`SELECT ts,cpu_pct,ram_mb,ram_total,net_rx,net_tx,online FROM metric_samples WHERE ts>=? ORDER BY ts`, since)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	var out []MetricSample
 	for rows.Next() {
@@ -37,5 +39,5 @@ func (s *Store) MetricsSince(since int64) ([]MetricSample, error) {
 // PruneMetrics — удалить сэмплы старше days дней (retention).
 func (s *Store) PruneMetrics(days int) {
 	cutoff := time.Now().Unix() - int64(days)*86400
-	s.db.Exec(`DELETE FROM metric_samples WHERE ts<?`, cutoff)
+	s.execLogged(`DELETE FROM metric_samples WHERE ts<?`, cutoff)
 }

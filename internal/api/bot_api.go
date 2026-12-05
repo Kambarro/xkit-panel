@@ -24,8 +24,10 @@ type BotManager struct {
 	domain string
 	// countryChange — горячее переназначение после смены страны кнопкой бота
 	// (ctrl.PushAssignment из main.go). Пробрасывается в каждый новый bot.Bot.
-	countryChange func(ctx context.Context, email, country string) error
-	rulesSync     func(ctx context.Context, email string) error
+	countryChange   func(ctx context.Context, email, country string) error
+	rulesSync       func(ctx context.Context, email string) error
+	provisionCreate func(ctx context.Context, email string) error
+	provisionDelete func(ctx context.Context, email string) error
 }
 
 func NewBotManager(st *store.Store, domain string) *BotManager {
@@ -51,6 +53,29 @@ func (m *BotManager) SetRulesSync(fn func(ctx context.Context, email string) err
 	m.mu.Unlock()
 	if b != nil {
 		b.SetRulesSync(fn)
+	}
+}
+
+// SetProvisionCreate — выдача runtime-доступа после создания клиента через бот.
+// Пробрасывается в bot.Bot (A-03). nil = только SQLite-строка.
+func (m *BotManager) SetProvisionCreate(fn func(ctx context.Context, email string) error) {
+	m.mu.Lock()
+	m.provisionCreate = fn
+	b := m.bot
+	m.mu.Unlock()
+	if b != nil {
+		b.SetProvisionCreate(fn)
+	}
+}
+
+// SetProvisionDelete — отзыв runtime-доступа при удалении через бот (A-04).
+func (m *BotManager) SetProvisionDelete(fn func(ctx context.Context, email string) error) {
+	m.mu.Lock()
+	m.provisionDelete = fn
+	b := m.bot
+	m.mu.Unlock()
+	if b != nil {
+		b.SetProvisionDelete(fn)
 	}
 }
 
@@ -83,6 +108,12 @@ func (m *BotManager) Restart(ctx context.Context, token, admin string) {
 	}
 	if m.rulesSync != nil {
 		b.SetRulesSync(m.rulesSync)
+	}
+	if m.provisionCreate != nil {
+		b.SetProvisionCreate(m.provisionCreate)
+	}
+	if m.provisionDelete != nil {
+		b.SetProvisionDelete(m.provisionDelete)
 	}
 	bctx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel

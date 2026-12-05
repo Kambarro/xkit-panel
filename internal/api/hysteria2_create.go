@@ -13,7 +13,6 @@ package api
 // но пересоздание надёжнее горячего AddUser без персиста.
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -46,8 +45,8 @@ func (s *Server) createHysteria2Inbound(w http.ResponseWriter, r *http.Request, 
 			}},
 		},
 	}
-	settingsJSON, _ := json.Marshal(settings)
-	streamJSON, _ := json.Marshal(stream)
+	settingsJSON := marshalJSONLogged(settings)
+	streamJSON := marshalJSONLogged(stream)
 	ib := store.Inbound{
 		Tag: tag, Protocol: "hysteria2", Port: port, Listen: "0.0.0.0",
 		Network: "hysteria", Security: "tls",
@@ -62,7 +61,7 @@ func (s *Server) createHysteria2Inbound(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	settings["clients"] = hysteria2Clients(users)
-	settingsJSON, _ = json.Marshal(settings)
+	settingsJSON = marshalJSONLogged(settings)
 	ib.Settings = string(settingsJSON)
 	if s.xray != nil {
 		// xray registry: protocol "hysteria" (version 2 внутри settings)

@@ -36,7 +36,7 @@ func (s *Server) awgStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	running := s.awgMu != nil && s.awgMu.srv != nil
 	var params amnezia.AWGParams
-	json.Unmarshal([]byte(cfg.Params), &params)
+	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	ver := params.Version
 	if ver == "" { ver = "3.1" }
 	writeJSON(w, map[string]any{
@@ -90,7 +90,7 @@ func (s *Server) awgEnable(w http.ResponseWriter, r *http.Request) {
 	// Пиры (ключи/IP) сохраняются — меняются только параметры обфускации сервера.
 	if body.Version == "2.0" || body.Version == "3.1" {
 		var cur amnezia.AWGParams
-		json.Unmarshal([]byte(cfg.Params), &cur)
+		unmarshalJSONLogged([]byte(cfg.Params), &cur)
 		curVer := cur.Version
 		if curVer == "" { curVer = "3.1" }
 		if curVer != body.Version {
@@ -199,7 +199,7 @@ func (s *Server) RestoreAWG() {
 		return
 	}
 	var params amnezia.AWGParams
-	if json.Unmarshal([]byte(cfg.Params), &params) != nil {
+	if unmarshalJSONLogged([]byte(cfg.Params), &params) != nil {
 		return
 	}
 	if err := s.startAWGServer(*cfg, params); err != nil {
@@ -248,7 +248,7 @@ func (s *Server) awgCreatePeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var params amnezia.AWGParams
-	json.Unmarshal([]byte(cfg.Params), &params)
+	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	p := store.AWGPeer{Email: body.Email, Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr, Enabled: true}
 	peer := amnezia.Peer{Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr,
 		ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}
@@ -290,7 +290,7 @@ func (s *Server) ensureAWGPeer(email string) {
 		return
 	}
 	var params amnezia.AWGParams
-	json.Unmarshal([]byte(cfg.Params), &params)
+	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	p := store.AWGPeer{Email: email, Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr, Enabled: true}
 	peer := amnezia.Peer{Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr,
 		ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}
@@ -308,7 +308,7 @@ func (s *Server) EnsureAWGPeerForSub(email string) { s.ensureAWGPeer(email) }
 
 func (s *Server) awgPeerResponse(cfg store.AWGServer, p store.AWGPeer) map[string]any {
 	var params amnezia.AWGParams
-	json.Unmarshal([]byte(cfg.Params), &params)
+	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	// per-client MTU (0 → глобальный дефолт). УРОК владельца: регулировка MTU клиента.
 	if m := s.store.ClientMTU(p.Email); m > 0 { params.MTU = m }
 	peer := amnezia.Peer{Name: p.Name, PrivateKey: p.PrivateKey, PublicKey: p.PublicKey, PresharedKey: p.PresharedKey,
@@ -370,7 +370,7 @@ func (s *Server) AWGPeerBySubID(subID string) (peer amnezia.Peer, ok bool) {
 		return amnezia.Peer{}, false
 	}
 	var params amnezia.AWGParams
-	json.Unmarshal([]byte(cfg.Params), &params)
+	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	if m := s.store.ClientMTU(email); m > 0 { params.MTU = m } // per-client MTU в подписку
 	return amnezia.Peer{Name: p.Name, PrivateKey: p.PrivateKey, PublicKey: p.PublicKey, PresharedKey: p.PresharedKey,
 		Address: p.Address, ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}, true

@@ -3,7 +3,7 @@ package balancer
 import (
 	"context"
 	"fmt"
-	"time"
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 // processNotifications — проактивные уведомления клиенту в TG (P0 #3, panels-research).
@@ -21,7 +21,7 @@ func (c *Controller) processNotifications(ctx context.Context, now int64) {
 	}
 	defer rows.Close()
 	type cl struct {
-		email, name string
+		email, name               string
 		expiry, quota, used, chat int64
 	}
 	var clients []cl
@@ -36,11 +36,16 @@ func (c *Controller) processNotifications(ctx context.Context, now int64) {
 	alertPct := float64(c.store.BalancerSettings().AlertPct)
 	for _, x := range clients {
 		name := x.name
-		if name == "" { name = x.email }
+		if name == "" {
+			name = x.email
+		}
 		// истечение срока: окна -72/-48/-24ч (ref = окно, чтобы слать раз на окно)
 		if x.expiry > 0 {
-			hoursLeft := float64(x.expiry-now) / 3600
-			for _, win := range []struct{ h int; label string }{{72, "72"}, {48, "48"}, {24, "24"}} {
+			hoursLeft := float64(x.expiry-now) / secPerHour
+			for _, win := range []struct {
+				h     int
+				label string
+			}{{72, "72"}, {48, "48"}, {24, "24"}} {
 				// окно: hoursLeft в (win-1, win] — попал в час перед порогом
 				if hoursLeft <= float64(win.h) && hoursLeft > float64(win.h)-1 {
 					ref := fmt.Sprintf("expiry_%s_%d", win.label, x.expiry)
@@ -78,13 +83,4 @@ func (c *Controller) processNotifications(ctx context.Context, now int64) {
 	}
 }
 
-func humanBytes(n int64) string {
-	if n <= 0 { return "0 B" }
-	const unit = 1024
-	if n < unit { return fmt.Sprintf("%d B", n) }
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit { div *= unit; exp++ }
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
-}
-
-var _ = time.Now
+func humanBytes(n int64) string { return util.HumanBytes(n) }

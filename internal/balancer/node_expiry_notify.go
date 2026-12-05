@@ -27,7 +27,7 @@ func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int
 			continue // бессрочная или уже отключена (отключение уведомит disableNode)
 		}
 		key := "node:" + n.ID
-		hoursLeft := float64(n.Expiry-now) / 3600
+		hoursLeft := float64(n.Expiry-now) / secPerHour
 		name := n.Name
 		if name == "" {
 			name = n.ID

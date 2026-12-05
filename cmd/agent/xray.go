@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,7 +29,7 @@ func handleXray(w http.ResponseWriter, r *http.Request) {
 		Action string          `json:"action"`
 		Config json.RawMessage `json:"config"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
@@ -80,11 +81,17 @@ func xrayVersion() string {
 
 // applyXrayConfig — валидация → backup → запись → restart → проверка active → откат при провале.
 // УРОК: пустой REALITY privateKey = crash-loop; валидация `xray run -test` ловит ДО применения.
+// applyMu сериализует применение конфига: temp/backup-файлы общие (A-19),
+// параллельные apply затирали друг друга.
+var applyMu sync.Mutex
+
 func applyXrayConfig(cfg string) error {
+	applyMu.Lock()
+	defer applyMu.Unlock()
 	// 1) валидация JSON + xray config test (ловит empty privateKey и пр. ДО рестарта)
 	var m map[string]any
-	if json.Unmarshal([]byte(cfg), &m) != nil {
-		return fmt.Errorf("невалидный JSON")
+	if uerr := json.Unmarshal([]byte(cfg), &m); uerr != nil {
+		return fmt.Errorf("невалидный JSON: %w", uerr)
 	}
 	tmp := "/tmp/xray-cfg-validate.json"
 	if err := os.WriteFile(tmp, []byte(cfg), 0644); err != nil {
@@ -103,7 +110,14 @@ func applyXrayConfig(cfg string) error {
 	if err := os.WriteFile(xrayCfgPath, []byte(cfg), 0644); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
-	exec.Command("systemctl", "restart", "xray").Run()
+	// A-10: ошибка самого `systemctl restart` — НЕ success. Прежде код игнорировал
+	// ошибку restart: если старый процесс остался active, последующий is-active
+	// принимался за применение НОВОГО конфига, и apply возвращал nil. Теперь
+	// провал restart → откат к backup и честная ошибка.
+	if rerr := exec.Command("systemctl", "restart", "xray").Run(); rerr != nil {
+		rollbackXray(prev)
+		return fmt.Errorf("рестарт xray: %w (откат выполнен)", rerr)
+	}
 	// 4) проверка active (ретрай до 6с — окно activating)
 	for i := 0; i < 6; i++ {
 		time.Sleep(1 * time.Second)
@@ -112,10 +126,17 @@ func applyXrayConfig(cfg string) error {
 		}
 	}
 	// 5) откат к backup
-	if len(prev) > 0 {
-		os.WriteFile(xrayCfgPath, prev, 0644)
-		exec.Command("systemctl", "restart", "xray").Run()
-		time.Sleep(2 * time.Second)
-	}
+	rollbackXray(prev)
 	return fmt.Errorf("xray не поднялся после применения (откат выполнен)")
+}
+
+// rollbackXray — восстановить предыдущий конфиг + рестарт (best-effort).
+// A-10/A-19: единая уборка при провале restart/readiness.
+func rollbackXray(prev []byte) {
+	if len(prev) == 0 {
+		return
+	}
+	os.WriteFile(xrayCfgPath, prev, 0644)
+	exec.Command("systemctl", "restart", "xray").Run()
+	time.Sleep(2 * time.Second)
 }

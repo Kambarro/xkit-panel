@@ -111,10 +111,10 @@ func TestEnsureAntifilterRuleOrder(t *testing.T) {
 	defer restore()
 	c := &Controller{}
 	ar := routing.AlwaysRules{
-		ProxyCategories: []string{"geosite:telegram", "geoip:private"},
-		ProxyDomains:    []string{"custom.io"},
+		ProxyCategories:  []string{"geosite:telegram", "geoip:private"},
+		ProxyDomains:     []string{"custom.io"},
 		DirectCategories: []string{"geoip:private"},
-		DirectDomains:   []string{"bank.ru"},
+		DirectDomains:    []string{"bank.ru"},
 	}
 	user := afUserJSON("x@test.ru", "node-nl-1", "xkit-blocked.dat", ar)
 	c.applyRoutingRules("antifilter", true, "xkit-blocked.dat", ar, []string{"node-nl-1"}, user)

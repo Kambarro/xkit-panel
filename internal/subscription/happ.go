@@ -59,6 +59,8 @@ func HappCryptoLink(subURL string) (string, error) {
 		if end > len(data) {
 			end = len(data)
 		}
+		//lint:ignore SA1019 формат happ://crypt3/ требует именно PKCS#1 v1.5 —
+		// клиент Happ расшифровывает только им; OAEP сломает совместимость.
 		enc, err := rsa.EncryptPKCS1v15(rand.Reader, happPubKey, data[off:end])
 		if err != nil {
 			return "", err

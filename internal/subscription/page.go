@@ -2,12 +2,13 @@ package subscription
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 // PageData — данные для браузерной страницы подписки.
@@ -23,10 +24,10 @@ type PageData struct {
 	Locale     string
 	Domain     string
 	// P2 роутинг: наш дефолт + кастом клиента.
-	RoutingMode    string // default | custom
-	RoutingAllowed bool   // тумблер владельца
+	RoutingMode     string // default | custom
+	RoutingAllowed  bool   // тумблер владельца
 	RoutingDeeplink string // happ://routing/onadd/… (кнопка «Применить в Happ»)
-	SubID          string // для публичного API роутинга
+	SubID           string // для публичного API роутинга
 }
 
 // RenderPage — HTML-страница подписки (УРОК: голый base64 в браузере бесполезен).
@@ -41,11 +42,11 @@ func RenderPage(d PageData) string {
 		return ru
 	}
 	// трафик
-	used := humanBytes(d.UsedBytes)
+	used := util.HumanBytes(d.UsedBytes)
 	quota := t("безлимит", "unlimited")
 	pct := 0
 	if d.QuotaBytes > 0 {
-		quota = humanBytes(d.QuotaBytes)
+		quota = util.HumanBytes(d.QuotaBytes)
 		pct = int(float64(d.UsedBytes) / float64(d.QuotaBytes) * 100)
 		if pct > 100 {
 			pct = 100
@@ -101,8 +102,8 @@ func RenderPage(d PageData) string {
 		}
 		editor := ""
 		if d.RoutingAllowed {
-		// редактор своих правил (клиент управляет сам, поверх нашего дефолта)
-		editor = fmt.Sprintf(`<div style="margin-top:.75rem">
+			// редактор своих правил (клиент управляет сам, поверх нашего дефолта)
+			editor = fmt.Sprintf(`<div style="margin-top:.75rem">
 <button class="copy-btn" style="background:var(--cell);color:var(--acc);border:1px solid var(--border)" onclick="toggleRoutingEditor()">✎ %s</button>
 <div id="routing-editor" style="display:none;margin-top:.75rem">
 <div class="muted" style="font-size:.75rem;margin-bottom:.5rem">%s</div>
@@ -112,13 +113,13 @@ func RenderPage(d PageData) string {
 <div style="display:flex;gap:.5rem"><button class="copy-btn" onclick="saveRouting('custom')">%s</button><button class="copy-btn" style="background:var(--cell);color:var(--muted);border:1px solid var(--border)" onclick="saveRouting('default')">%s</button></div>
 <div id="rt-msg" style="font-size:.75rem;margin-top:.5rem"></div>
 </div></div>`,
-			t("Редактировать мои правила", "Edit my rules"),
-			t("По одному правилу в строке. Наши правила работают всегда, ваши добавляются поверх.", "One rule per line. Our rules always apply, yours are added on top."),
-			t("Напрямую (мимо VPN):", "Direct (bypass VPN):"),
-			t("Блокировать:", "Block:"),
-			t("Через VPN:", "Through VPN:"),
-			t("Сохранить мои", "Save mine"),
-			t("Вернуть ваши", "Reset to yours"))
+				t("Редактировать мои правила", "Edit my rules"),
+				t("По одному правилу в строке. Наши правила работают всегда, ваши добавляются поверх.", "One rule per line. Our rules always apply, yours are added on top."),
+				t("Напрямую (мимо VPN):", "Direct (bypass VPN):"),
+				t("Блокировать:", "Block:"),
+				t("Через VPN:", "Through VPN:"),
+				t("Сохранить мои", "Save mine"),
+				t("Вернуть ваши", "Reset to yours"))
 		}
 		routingBlock = fmt.Sprintf(`<div class="card"><div class="section-title">🧭 %s</div>
 <div class="muted" style="margin-bottom:.5rem">%s</div>
@@ -261,7 +262,7 @@ func linkLabel(link string, idx int, en bool) string {
 		// vmess: base64 JSON → ps (remark со страной) или net
 		if b, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(link, "vmess://")); err == nil {
 			var obj map[string]any
-			if json.Unmarshal(b, &obj) == nil {
+			if jsonUnmarshal(string(b), &obj) == nil {
 				if ps, _ := obj["ps"].(string); ps != "" {
 					if j := strings.Index(ps, " ["); j > 0 {
 						return strings.TrimSpace(ps[j+1:])
@@ -352,20 +353,4 @@ func platformApps(platform string, en bool) []appLink {
 		{"v2rayN (Windows)", "https://github.com/2dust/v2rayN/releases"},
 		{"Hiddify", "https://github.com/hiddify/hiddify-app/releases"},
 	}
-}
-
-func humanBytes(n int64) string {
-	if n <= 0 {
-		return "0 B"
-	}
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
 }

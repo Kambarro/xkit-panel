@@ -4,20 +4,22 @@ import "encoding/json"
 
 // AWGCascade — персист AWG-каскада мастер→нода (переживает рестарт панели).
 type AWGCascade struct {
-	NodeID    string `json:"node_id"`
-	Port      int    `json:"port"`
+	NodeID     string `json:"node_id"`
+	Port       int    `json:"port"`
 	MasterPriv string `json:"master_priv"`
-	MasterPub string `json:"master_pub"`
-	NodePub   string `json:"node_pub"`
-	Params    string `json:"params"` // JSON amnezia.AWGParams
-	MasterIP  string `json:"master_ip"`
-	Subnet    string `json:"subnet"`
-	Enabled   bool   `json:"enabled"`
+	MasterPub  string `json:"master_pub"`
+	NodePub    string `json:"node_pub"`
+	Params     string `json:"params"` // JSON amnezia.AWGParams
+	MasterIP   string `json:"master_ip"`
+	Subnet     string `json:"subnet"`
+	Enabled    bool   `json:"enabled"`
 }
 
 func (s *Store) UpsertAWGCascade(c AWGCascade) error {
 	en := 0
-	if c.Enabled { en = 1 }
+	if c.Enabled {
+		en = 1
+	}
 	_, err := s.db.Exec(`INSERT INTO awg_cascades(node_id,port,master_priv,master_pub,node_pub,params,master_ip,subnet,enabled)
 		VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node_id) DO UPDATE SET port=excluded.port,master_priv=excluded.master_priv,master_pub=excluded.master_pub,
@@ -27,12 +29,14 @@ func (s *Store) UpsertAWGCascade(c AWGCascade) error {
 }
 
 func (s *Store) DeleteAWGCascade(nodeID string) {
-	s.db.Exec(`DELETE FROM awg_cascades WHERE node_id=?`, nodeID)
+	s.execLogged(`DELETE FROM awg_cascades WHERE node_id=?`, nodeID)
 }
 
 func (s *Store) EnabledAWGCascades() []AWGCascade {
 	rows, err := s.db.Query(`SELECT node_id,port,master_priv,master_pub,node_pub,params,master_ip,subnet,enabled FROM awg_cascades WHERE enabled=1`)
-	if err != nil { return nil }
+	if err != nil {
+		return nil
+	}
 	defer rows.Close()
 	var out []AWGCascade
 	for rows.Next() {

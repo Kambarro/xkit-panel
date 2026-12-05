@@ -10,6 +10,19 @@ func (b *Bot) SetRulesSync(fn func(ctx context.Context, email string) error) {
 	b.rulesSync = fn
 }
 
+// SetProvisionCreate — выдача runtime-доступа после создания клиента через бот
+// (syncInboundUsers + AWG peer + PushAssignment). A-03: без этого хука бот
+// создавал только строку в SQLite, не выдавая VLESS/Hysteria credentials.
+func (b *Bot) SetProvisionCreate(fn func(ctx context.Context, email string) error) {
+	b.provisionCreate = fn
+}
+
+// SetProvisionDelete — отзыв runtime-доступа при удалении через бот
+// (RemoveUser из всех inbound + AWG RemovePeer + assignments + SyncRules). A-04.
+func (b *Bot) SetProvisionDelete(fn func(ctx context.Context, email string) error) {
+	b.provisionDelete = fn
+}
+
 func adsBlockLabel(level int) string {
 	return []string{"выкл", "реклама", "реклама+трекеры"}[level]
 }

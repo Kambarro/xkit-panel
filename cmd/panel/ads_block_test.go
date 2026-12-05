@@ -35,3 +35,26 @@ func TestSubscriptionAdsBlockFormats(t *testing.T) {
 		t.Fatal("xray ad-block domains missing")
 	}
 }
+
+func TestSubscriptionAdsBlockZeroAndFirstLevel(t *testing.T) {
+	for _, level := range []int{0, 1} {
+		clashExtra, xrayExtra := adsBlockExtras(level)
+		outputs := map[string]string{
+			"clash":   subscription.ClashYAMLRouting(nil, clashExtra),
+			"singbox": subscription.SingboxJSONAdsBlock(nil, level),
+			"xray":    subscription.XrayJSONRouting(nil, xrayExtra),
+		}
+		for format, raw := range outputs {
+			hasAds := strings.Contains(raw, "category-ads")
+			if level == 0 && hasAds {
+				t.Errorf("%s: ads emitted at level 0", format)
+			}
+			if level == 1 && !hasAds {
+				t.Errorf("%s: ads missing at level 1", format)
+			}
+			if level < 2 && strings.Contains(raw, "win-spy") {
+				t.Errorf("%s: trackers emitted at level %d", format, level)
+			}
+		}
+	}
+}

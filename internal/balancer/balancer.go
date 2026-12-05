@@ -8,6 +8,7 @@ package balancer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -22,6 +23,8 @@ const (
 	StatusSticky   = "sticky"
 	StatusFailover = "failover"
 )
+
+var ErrNoAliveNode = errors.New("no alive node")
 
 type Balancer struct {
 	store *store.Store
@@ -152,7 +155,7 @@ func (b *Balancer) Assign(ctx context.Context, email, country string, loads map[
 			return nil, err
 		}
 		if fb == nil {
-			return nil, fmt.Errorf("no alive node for country %s and no fallback", country)
+			return nil, fmt.Errorf("%w: country %s and no fallback", ErrNoAliveNode, country)
 		}
 		node = fb
 		actualCountry = fbCountry
@@ -161,33 +164,11 @@ func (b *Balancer) Assign(ctx context.Context, email, country string, loads map[
 		b.store.AddEvent("failover", "warn", fmt.Sprintf("все ноды %s мертвы → %s", country, fbCountry), fmt.Sprintf(`{"email":%q,"from":%q,"to":%q}`, email, country, fbCountry))
 	}
 
-	ruleTag := fmt.Sprintf("c:%s:%s", email, country) // ключ по ЗАПРОШЕННОЙ стране
-	rule := xray.UserRule{
-		RuleTag:     ruleTag,
-		Email:       email,
-		OutboundTag: node.ID,
-	}
-	// swap: add нового → remove старого (без микрозазора)
-	old, _ := b.store.GetAssignment(email, country)
-	if old != nil && old.RuleTag != ruleTag {
-		if err := b.xray.SwapUserRule(ctx, old.RuleTag, rule); err != nil {
-			return nil, err
-		}
-	} else {
-		// УРОК (QA BUG-4): тот же ruleTag (повторный assign / та же нода) —
-		// идемпотентный remove+add: параллельный syncAllRules мог уже добавить
-		// правило, голый AddRule падал duplicate ruleTag → 500.
-		_ = b.xray.RemoveUserRule(ctx, ruleTag) // not found = ещё не добавлено, ок
-		if err := b.xray.AddUserRule(ctx, rule); err != nil {
-			return nil, err
-		}
-	}
-
 	a := store.Assignment{
 		Email: email, Country: country, NodeID: node.ID,
-		RuleTag: ruleTag, Status: status, FailoverFrom: failoverFrom,
+		RuleTag: fmt.Sprintf("c:%s:%s", email, country), Status: status, FailoverFrom: failoverFrom,
 	}
-	if err := b.store.SetAssignment(a); err != nil {
+	if err := b.applyAssignment(ctx, a); err != nil {
 		return nil, err
 	}
 	b.store.AddEvent("assign", "info", fmt.Sprintf("%s → %s (%s)", email, node.ID, actualCountry), fmt.Sprintf(`{"email":%q,"node":%q,"country":%q,"status":%q}`, email, node.ID, actualCountry, status))

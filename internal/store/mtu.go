@@ -67,7 +67,7 @@ func (s *Store) SetNodeMTU(id string, n int) {
 	if n != 0 && (n < MTUMin || n > MTUMax) {
 		return
 	}
-	s.db.Exec(`UPDATE nodes SET mtu=? WHERE id=?`, n, id)
+	s.execLogged(`UPDATE nodes SET mtu=? WHERE id=?`, n, id)
 }
 
 // ClientMTU — effective MTU туннеля КЛИЕНТ→МАСТЕР (свой или клиентский дефолт).
@@ -84,7 +84,7 @@ func (s *Store) SetClientMTU(email string, n int) {
 	if n != 0 && (n < MTUMin || n > MTUMax) {
 		return
 	}
-	s.db.Exec(`UPDATE clients SET mtu=? WHERE email=?`, n, email)
+	s.execLogged(`UPDATE clients SET mtu=? WHERE email=?`, n, email)
 }
 
 // LastGoodCfg — последний рабочий конфиг ноды (откат при провале туннеля).
@@ -95,5 +95,5 @@ func (s *Store) NodeLastGoodCfg(id string) string {
 }
 
 func (s *Store) SetNodeLastGoodCfg(id, cfg string) {
-	s.db.Exec(`UPDATE nodes SET last_good_cfg=? WHERE id=?`, cfg, id)
+	s.execLogged(`UPDATE nodes SET last_good_cfg=? WHERE id=?`, cfg, id)
 }

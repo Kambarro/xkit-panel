@@ -25,9 +25,15 @@ func hourNow() int64 { return time.Now().Unix() / 3600 * 3600 }
 // addHourlyTx — прибавить дельту в hour-бакет (внутри транзакции lifetime+бакет:
 // один источник дельты на оба учёта → задвоения нет).
 func addHourlyTx(tx *sql.Tx, kind, id string, hour, up, down int64) error {
-	if up <= 0 && down <= 0 { return nil }
-	if up < 0 { up = 0 }
-	if down < 0 { down = 0 }
+	if up <= 0 && down <= 0 {
+		return nil
+	}
+	if up < 0 {
+		up = 0
+	}
+	if down < 0 {
+		down = 0
+	}
 	_, err := tx.Exec(`INSERT INTO traffic_hourly(kind,id,hour,up,down) VALUES(?,?,?,?,?)
 		ON CONFLICT(kind,id,hour) DO UPDATE SET up=up+excluded.up, down=down+excluded.down`,
 		kind, id, hour, up, down)
@@ -42,26 +48,42 @@ func addHourlyTx(tx *sql.Tx, kind, id string, hour, up, down int64) error {
 // shortcut: сброс+рост выше last между двумя опросами не отличим от обычного
 // роста — теряется только хвост до сброса, апгрейд — если появится event-стрим.
 func (s *Store) AccumulateClientTraffic(email string, curUp, curDown int64) error {
-	if curUp < 0 { curUp = 0 }
-	if curDown < 0 { curDown = 0 }
+	if curUp < 0 {
+		curUp = 0
+	}
+	if curDown < 0 {
+		curDown = 0
+	}
 	tx, err := s.db.Begin()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
 	var lastUp, lastDown int64
 	err = tx.QueryRow(`SELECT last_up,last_down FROM traffic_totals WHERE kind='client' AND id=?`, email).
 		Scan(&lastUp, &lastDown)
-	if err != nil && err != sql.ErrNoRows { return err }
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
 	dUp, dDown := curUp-lastUp, curDown-lastDown
-	if curUp < lastUp { dUp = curUp }   // рестарт-сброс: весь cur — новая дельта
-	if curDown < lastDown { dDown = curDown }
+	if curUp < lastUp {
+		dUp = curUp
+	} // рестарт-сброс: весь cur — новая дельта
+	if curDown < lastDown {
+		dDown = curDown
+	}
 	if _, err := tx.Exec(`INSERT INTO traffic_totals(kind,id,up_bytes,down_bytes,last_up,last_down)
 		VALUES('client',?,?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET
 		up_bytes=up_bytes+excluded.up_bytes, down_bytes=down_bytes+excluded.down_bytes,
 		last_up=excluded.last_up, last_down=excluded.last_down,
 		updated_at=strftime('%s','now')`,
-		email, dUp, dDown, curUp, curDown); err != nil { return err }
-	if err := addHourlyTx(tx, "client", email, hourNow(), dUp, dDown); err != nil { return err }
+		email, dUp, dDown, curUp, curDown); err != nil {
+		return err
+	}
+	if err := addHourlyTx(tx, "client", email, hourNow(), dUp, dDown); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -69,18 +91,30 @@ func (s *Store) AccumulateClientTraffic(email string, curUp, curDown int64) erro
 // stats с reset=true, значение уже дельта за окно — повторно не дифференцируем).
 // Та же дельта идёт в lifetime и в текущий hour-бакет одной транзакцией.
 func (s *Store) AddTrafficDelta(kind, id string, upDelta, downDelta int64) error {
-	if upDelta <= 0 && downDelta <= 0 { return nil }
-	if upDelta < 0 { upDelta = 0 }
-	if downDelta < 0 { downDelta = 0 }
+	if upDelta <= 0 && downDelta <= 0 {
+		return nil
+	}
+	if upDelta < 0 {
+		upDelta = 0
+	}
+	if downDelta < 0 {
+		downDelta = 0
+	}
 	tx, err := s.db.Begin()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO traffic_totals(kind,id,up_bytes,down_bytes)
 		VALUES(?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET up_bytes=up_bytes+excluded.up_bytes,
 		down_bytes=down_bytes+excluded.down_bytes, updated_at=strftime('%s','now')`,
-		kind, id, upDelta, downDelta); err != nil { return err }
-	if err := addHourlyTx(tx, kind, id, hourNow(), upDelta, downDelta); err != nil { return err }
+		kind, id, upDelta, downDelta); err != nil {
+		return err
+	}
+	if err := addHourlyTx(tx, kind, id, hourNow(), upDelta, downDelta); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -89,7 +123,9 @@ func (s *Store) GetTrafficTotal(kind, id string) *TrafficTotal {
 	var t TrafficTotal
 	err := s.db.QueryRow(`SELECT up_bytes,down_bytes,last_up,last_down FROM traffic_totals WHERE kind=? AND id=?`, kind, id).
 		Scan(&t.UpBytes, &t.DownBytes, &t.LastUp, &t.LastDown)
-	if err != nil { return nil }
+	if err != nil {
+		return nil
+	}
 	return &t
 }
 
@@ -97,34 +133,38 @@ func (s *Store) GetTrafficTotal(kind, id string) *TrafficTotal {
 func (s *Store) AllTrafficTotals(kind string) map[string]TrafficTotal {
 	out := map[string]TrafficTotal{}
 	rows, err := s.db.Query(`SELECT id,up_bytes,down_bytes FROM traffic_totals WHERE kind=?`, kind)
-	if err != nil { return out }
+	if err != nil {
+		return out
+	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
 		var t TrafficTotal
-		if rows.Scan(&id, &t.UpBytes, &t.DownBytes) == nil { out[id] = t }
+		if rows.Scan(&id, &t.UpBytes, &t.DownBytes) == nil {
+			out[id] = t
+		}
 	}
 	return out
 }
 
 // DeleteTrafficTotal — убрать lifetime-строку и почасовые бакеты при удалении клиента/ноды.
 func (s *Store) DeleteTrafficTotal(kind, id string) {
-	s.db.Exec(`DELETE FROM traffic_totals WHERE kind=? AND id=?`, kind, id)
-	s.db.Exec(`DELETE FROM traffic_hourly WHERE kind=? AND id=?`, kind, id)
+	s.execLogged(`DELETE FROM traffic_totals WHERE kind=? AND id=?`, kind, id)
+	s.execLogged(`DELETE FROM traffic_hourly WHERE kind=? AND id=?`, kind, id)
 }
 
 // TrafficPeriods — трафик за скользящие окна из hour-бакетов (UTC).
 // JSON: today/week/month = последние 24ч/7д/30д, up+down и раздельно.
 type TrafficPeriods struct {
-	TodayUp    int64 `json:"traffic_today_up_bytes"`
-	TodayDown  int64 `json:"traffic_today_down_bytes"`
-	Today      int64 `json:"traffic_today_bytes"`
-	WeekUp     int64 `json:"traffic_week_up_bytes"`
-	WeekDown   int64 `json:"traffic_week_down_bytes"`
-	Week       int64 `json:"traffic_week_bytes"`
-	MonthUp    int64 `json:"traffic_month_up_bytes"`
-	MonthDown  int64 `json:"traffic_month_down_bytes"`
-	Month      int64 `json:"traffic_month_bytes"`
+	TodayUp   int64 `json:"traffic_today_up_bytes"`
+	TodayDown int64 `json:"traffic_today_down_bytes"`
+	Today     int64 `json:"traffic_today_bytes"`
+	WeekUp    int64 `json:"traffic_week_up_bytes"`
+	WeekDown  int64 `json:"traffic_week_down_bytes"`
+	Week      int64 `json:"traffic_week_bytes"`
+	MonthUp   int64 `json:"traffic_month_up_bytes"`
+	MonthDown int64 `json:"traffic_month_down_bytes"`
+	Month     int64 `json:"traffic_month_bytes"`
 }
 
 // trafficPeriodCutoffs — границы окон: ровно now-24ч/-7д/-30д (скользящие).
@@ -147,7 +187,9 @@ func (s *Store) allTrafficPeriods(kind string, now int64) map[string]TrafficPeri
 		SUM(up), SUM(down)
 		FROM traffic_hourly WHERE kind=? AND hour>=? GROUP BY id`,
 		day, day, week, week, kind, month)
-	if err != nil { return out }
+	if err != nil {
+		return out
+	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string

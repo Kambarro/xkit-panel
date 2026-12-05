@@ -12,36 +12,40 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"html/template"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	qrcode "github.com/skip2/go-qrcode"
-	"github.com/kambarro/xkit-panel/internal/api"
+	"github.com/kambarro/xkit-panel/internal/amnezia"
 	"github.com/kambarro/xkit-panel/internal/antifilter"
+	"github.com/kambarro/xkit-panel/internal/api"
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/notify"
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
-	"github.com/kambarro/xkit-panel/internal/amnezia"
 	"github.com/kambarro/xkit-panel/internal/subscription"
 	"github.com/kambarro/xkit-panel/internal/xray"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.2.2"
+const Version = "1.4.0"
 
 func main() {
+	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
 	// УРОК (владелец): «забыла пароль / панель не открывается» — без паники и SSH-экспедиций.
 	// Подкоманды: reset-password, admin-url, status, restore. Только через SSH на сервер.
@@ -50,6 +54,14 @@ func main() {
 		case "reset-password", "admin-url", "status", "restore", "help", "--help", "-h":
 			runRescueCLI(os.Args[1])
 			return
+		case "--rollback-watchdog":
+			// Detached-сторож авто-отката (задача 1.3.0). Запускается панелью
+			// после install+restart; проверяет health/версию и при неудаче
+			// восстанавливает .prev. Не требует store/flags — только JSON-args.
+			if len(os.Args) < 3 {
+				os.Exit(2)
+			}
+			os.Exit(panelupdate.RunRollbackWatchdogFromJSON(os.Args[2]))
 		}
 	}
 	var (
@@ -74,6 +86,22 @@ func main() {
 		log.Fatalf("routing mode seed: %v", err)
 	}
 
+	// B) Файловый логгер с ротацией (stderr + JSON-файл). Настройки из БД
+	// (log_max_mb, log_keep_days) с дефолтами 20 МБ / 7 дней. Не блокирует старт:
+	// при ошибке открытия файла — fallback на stderr + событие warn.
+	logDir := parentDir(*dbPath) + "/logs"
+	logMaxMB, _ := strconv.Atoi(st.GetSetting("log_max_mb", "20"))
+	logKeepDays, _ := strconv.Atoi(st.GetSetting("log_keep_days", "7"))
+	if err := logx.InitFile(logDir, logMaxMB, logKeepDays, os.Getenv("XKIT_LOG_LEVEL")); err != nil {
+		logx.Component("panel").Warn("файловый логгер недоступен — только stderr", "err", err)
+		st.AddEvent("log_init", "warn", "файловый логгер недоступен, только stderr",
+			fmt.Sprintf(`{"err":%q,"dir":%q}`, err.Error(), logDir))
+	} else {
+		logx.SetLogPath(logDir + "/panel.log")
+		st.AddEvent("log_init", "info", "файловый логгер запущен",
+			fmt.Sprintf(`{"path":%q,"max_mb":%d,"keep_days":%d}`, logDir+"/panel.log", logMaxMB, logKeepDays))
+	}
+
 	// SEC-03: tunnel_uuid каскада — из tunnel.env (install.sh), иначе crypto/rand.
 	// Никаких хардкод-дефолтов: общий предсказуемый UUID = доступ к каскаду.
 	initTunnelUUID(st, parentDir(*dbPath))
@@ -93,6 +121,12 @@ func main() {
 	}
 
 	srv := api.NewServer(st, xc, Version, *domain)
+	srv.SetLogFile(logx.LogPath())
+	// RB-01: watchdog использует фактический listen addr для health-проверки.
+	srv.SetHealthURL("http://" + *listen + panelupdate.PanelHealthPath())
+	// АВТО-ОТКАТ (1.3.0): если предыдущее обновление было откачено watchdog-ом,
+	// он оставил маркер — публикуем событие update/error и удаляем маркер.
+	srv.PublishPendingRollback()
 	// REALITY параметры мастера для подписок (из env)
 	srv.SetMaster(subscription.MasterParams{
 		Address: *domain, Port: 443, SNI: *domain,
@@ -157,6 +191,15 @@ func main() {
 			ctrl.SyncRulesNow(ctx)
 			return nil
 		})
+		// A-03/A-04: бот создаёт/удаляет клиента через общий application-service
+		// панели — runtime-доступ (inbound users + AWG peer + assignment) выдаётся
+		// и отзывается так же, как через API.
+		botMgr.SetProvisionCreate(func(ctx context.Context, email string) error {
+			return srv.ProvisionClientAccess(ctx, email)
+		})
+		botMgr.SetProvisionDelete(func(ctx context.Context, email string) error {
+			return srv.RevokeClientAccess(ctx, email)
+		})
 	}
 
 	// WEBHOOK-уведомления (P1 #14): события панели → внешний URL с HMAC-подписью.
@@ -184,13 +227,19 @@ func main() {
 	// Восстановление inbound'ов из БД (preset-протоколы переживают рестарт xray).
 	// Restore сам ждёт готовности gRPC xray.
 	go srv.RestoreInbounds()
+	// Авто-досинхронизация MTU нод (задача 1.2.4 #2): если в БД mtu>0, а в config.json
+	// мастера у outbound ноды mtu отсутствует — переприменить на оба конца. Лог по одной
+	// ноде, без цикла повторов. node-nl-7039: после MTU-фикса конфиг и БД разошлись.
+	go srv.SyncNodeMTUs()
 	// внешний рестарт xray (systemctl мимо панели) — детект и restore (Ops 2026-11-26)
 	go srv.WatchXrayRestart(context.Background())
 	// R-1: known_hosts каталог для SSH accept-new
 	os.MkdirAll("/var/lib/xkit-panel", 0700)
 	// SEC-12: прореживание истёкших сессий (раз в час)
 	go func() {
-		for range time.Tick(time.Hour) {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
 			st.DB().Exec(`DELETE FROM sessions WHERE expires < ?`, time.Now().Unix())
 		}
 	}()
@@ -318,7 +367,10 @@ func main() {
 		setupPassTmpl.Execute(w, map[string]any{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "Domain": *domain, "Base": prefix, "AdminLogin": au.User(r)})
 	})))
 	mux.HandleFunc(prefix+"/logout", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost { http.Error(w, "POST only", 405); return }
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
 		au.Logout(w, r)
 		http.Redirect(w, r, loginPath, http.StatusFound)
 	})
@@ -340,15 +392,26 @@ func main() {
 	})
 	mux.Handle(prefix+"/", au.Require(loginPath, uiHandler))
 
-	// API под тем же секретным путём (защищён)
+	// API под тем же секретным путём (защищён).
+	// APIKeyAuth — внешний слой: Bearer xk_... → scoped API-ключ (read/full),
+	// без Bearer → обычная cookie-сессия (au.Require). Задача 1.3.0.
 	apiHandler := srv.Router()
-	mux.Handle(prefix+"/api/", au.Require(loginPath, http.StripPrefix(prefix, apiHandler)))
+	inner := http.StripPrefix(prefix, apiHandler)
+	// R-03: сообщаем APIKeyAuth секретный префикс, чтобы блок управления
+	// ключами (/api/apikeys) срабатывал по каноническому пути и под /<secret>/.
+	srv.SetAPIPrefix(prefix)
+	mux.Handle(prefix+"/api/", srv.APIKeyAuth(au.Require(loginPath, inner), inner))
 
 	// health без секрета (для nginx/мониторинга, локальный)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		fmt.Fprint(w, "ok")
 	})
+
+	// RB-01: локальный versioned health для rollback watchdog вне секретного
+	// префикса. LocalHealthHandler отдаёт JSON только с localhost; внешние
+	// запросы получают 404 decoy (версия не утекает).
+	mux.Handle(panelupdate.PanelHealthPath(), srv.LocalHealthHandler())
 
 	// DECOY catch-all (P1 #6): любой путь вне секрета/sub/healthz → заглушка обычного сайта.
 	// Анти-пробинг ТСПУ: корень "/" и мусор не выдают VPN-панель. Регистрируется ПОСЛЕДНИМ
@@ -364,14 +427,16 @@ func main() {
 	mux.HandleFunc("/"+subPrefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		subPath := strings.TrimPrefix(r.URL.Path, "/"+subPrefix+"/")
 		if subPath == "" {
-			decoyResponse(w, r); return
+			decoyResponse(w, r)
+			return
 		}
 		// АНТИ-ПРОБИНГ (P1 #6, Remnawave Response Rules / Marzban): корень /sub/ и
 		// несуществующие subId отдают decoy (не 404 панели — скрываем что это VPN-панель).
 		// Реальный subId (16 hex) проходит; мусор/зонды → camo-заглушка.
 		subID := strings.SplitN(subPath, "/", 2)[0]
 		if !validSubID(subID) {
-			decoyResponse(w, r); return
+			decoyResponse(w, r)
+			return
 		}
 		// /sub/<id>/amnezia — AmneziaWG: vpn:// redirect / conf / QR-страница.
 		// УРОК XKIT main: Amnezia клиент открывает vpn:// ссылку → импорт конфига.
@@ -426,7 +491,8 @@ func main() {
 			Scan(&email, &uuid, &name, &quota, &used, &expiry)
 		if err != nil {
 			// несуществующий/отключённый subId → decoy (не 404 панели — анти-пробинг P1 #6)
-			decoyResponse(w, r); return
+			decoyResponse(w, r)
+			return
 		}
 		// HWID-лимит устройств (P0 #1, стандарт Happ x-hwid). УРОК (panels-research):
 		// без лимита подписку расшаривают бесконечно. Новое устройство сверх лимита →
@@ -436,7 +502,19 @@ func main() {
 			model := r.Header.Get("x-hwid-model")
 			platform := subscription.PlatformByUA(r.UserAgent())
 			allowed, _, derr := st.RegisterDevice(email, hwid, model, platform)
-			if derr == nil && !allowed {
+			// A-30: fail-closed. Прежде условие `derr == nil && !allowed`
+			// пропускало ошибку валидации HWID (слишком длинный/недопустимые
+			// символы) — при derr!=nil подписка отдавалась, обходя
+			// device-limit enforcement. Теперь любая ошибка регистрации
+			// отклоняет запрос; пустой HWID остаётся legacy-исключением
+			// (RegisterDevice возвращает nil-err для hwid="").
+			if derr != nil {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(w, "Недопустимый HWID: %v\nInvalid HWID: %v", derr, derr)
+				return
+			}
+			if !allowed {
 				limit := st.ClientHWIDLimit(email)
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				w.Header().Set("x-hwid-limit", fmt.Sprintf("%d", limit))
@@ -450,7 +528,10 @@ func main() {
 		}
 		// Публичная подписка и админ-превью используют один генератор ссылок.
 		links := srv.SubscriptionLinks(uuid, email, name, subID)
+		// UA-фильтрация: клиенту — только поддерживаемые протоколы (неизвестный UA = всё)
+		links = subscription.FilterLinksByUA(r.UserAgent(), links)
 		subURL := fmt.Sprintf("https://%s/%s/%s", *domain, subPrefix, subID)
+		dnsCfg := st.DNSSettings()
 
 		// УРОК (исследование): реальный Subscription-Userinfo (был захардкожен нулями),
 		// UA-детект формата, браузерная страница с QR вместо голого base64.
@@ -484,12 +565,17 @@ func main() {
 			cr := routing.CustomRules{DirectSites: rr.DirectSites, ProxySites: rr.ProxySites, BlockSites: rr.BlockSites, DirectIP: rr.DirectIP, ProxyIP: rr.ProxyIP, BlockIP: rr.BlockIP}
 			d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
 			b = append(routing.AdsBlockDomains(adsLevel), b...)
-			rDeeplink := routing.HappDeeplink("XKIT "+name, d, p, b, dip, pip, bip)
+			rDeeplink := routing.HappDeeplink("XKIT "+name, d, p, b, dip, pip, bip, dnsCfg)
 			// antifilter: Happ-дефолт инвертируется (GlobalProxy=false), always-правила владельца
 			var nodesN int
 			st.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodesN)
 			if afRules := srv.AntifilterSubscriptionRules(nodesN > 0); afRules != nil {
-				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil)
+				// A-05: blocked-домены antifilter'а обязаны идти через ноду. При
+				// GlobalProxy=false (инверсия) всё не-proxy уходит DIRECT — без
+				// переноса BlockedDomains в ProxySites заблокированные сайты идут
+				// напрямую и не открываются. Несём список в deeplink как domain-токены.
+				afProxy := append(append([]string{}, afRules.ProxySites...), routing.DomainTokens(afRules.BlockedDomains)...)
+				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afProxy, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil, dnsCfg)
 			}
 			page := subscription.RenderPage(subscription.PageData{
 				Name: name, SubURL: subURL, Links: links, QRDataURL: qrDataURL,
@@ -503,16 +589,25 @@ func main() {
 		}
 		// форматы: raw (base64), clash (YAML), singbox (JSON), xray (JSON) — UA-детект.
 		// УРОК: hiddify→raw (YAML ломает Hiddify 4.x), incy→xray, clash/mihomo→YAML.
-		// P2 роутинг: наш дефолт + кастом клиента (если mode=custom и разрешено владельцем).
+		// P2 роутинг: A-24 — единый normalized routing model для всех генераторов.
+		// Прежде owner-default (BaseRules) доходил до Happ всегда, а до Clash/Xray
+		// — только в ветке `custom && allowed`; в режиме default Clash/Xray не
+		// получали серверный дефолт владельца. Теперь merged rules (base + custom
+		// если разрешён) собираются ОДИН раз и кормят Clash/Xray как Happ.
+		// sing-box использует rule-set провайдеры (antifilter) и ads-block; прямой
+		// custom-rule инъекции пока нет. Это осознанное ограничение — матрица
+		// поддержки правила→формат и план работ: docs/routing-format-limitations.md.
 		rMode, rRules, rAllowed := st.ClientRouting(email)
+		mergeMode := "default"
+		if rMode == "custom" && rAllowed {
+			mergeMode = "custom"
+		}
+		cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
+		mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip := routing.MergedRulesBase(mergeMode, cr, routingBase(st))
 		var clashExtra []string
 		var xrayExtra []map[string]any
-		if rMode == "custom" && rAllowed {
-			cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
-			d, p, b, dip, pip, bip := routing.MergedRulesBase("custom", cr, routingBase(st))
-			clashExtra = routing.ClashRules(d, p, b, dip, pip, bip)
-			xrayExtra = routing.XrayRules(d, p, b, dip, pip, bip)
-		}
+		clashExtra = routing.ClashRules(mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip)
+		xrayExtra = routing.XrayRules(mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip)
 		adsLevel := st.AdsBlock(email)
 		adsClash, adsXray := adsBlockExtras(adsLevel)
 		clashExtra = append(adsClash, clashExtra...)
@@ -529,16 +624,16 @@ func main() {
 			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
 			w.Header().Set("Content-Disposition", "inline; filename=xkit.yaml")
 			if afRules != nil {
-				fmt.Fprint(w, subscription.ClashYAMLAntifilter(links, clashExtra, *afRules, afBase))
+				fmt.Fprint(w, subscription.ClashYAMLAntifilter(links, clashExtra, *afRules, afBase, dnsCfg))
 			} else {
-				fmt.Fprint(w, subscription.ClashYAMLRouting(links, clashExtra))
+				fmt.Fprint(w, subscription.ClashYAMLRouting(links, clashExtra, dnsCfg))
 			}
 		case "singbox":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			if afRules != nil {
-				fmt.Fprint(w, subscription.SingboxJSONAntifilterAdsBlock(links, *afRules, afBase, adsLevel))
+				fmt.Fprint(w, subscription.SingboxJSONAntifilterAdsBlock(links, *afRules, afBase, adsLevel, dnsCfg))
 			} else {
-				fmt.Fprint(w, subscription.SingboxJSONAdsBlock(links, adsLevel))
+				fmt.Fprint(w, subscription.SingboxJSONAdsBlock(links, adsLevel, dnsCfg))
 			}
 		case "xray":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -546,34 +641,36 @@ func main() {
 			ua := strings.ToLower(r.UserAgent())
 			if afRules != nil {
 				if strings.Contains(ua, "incy") {
-					fmt.Fprint(w, subscription.XrayJSONAntifilterProfiles(links, xrayExtra, *afRules, afBase))
+					fmt.Fprint(w, subscription.XrayJSONAntifilterProfiles(links, xrayExtra, *afRules, afBase, dnsCfg))
 				} else {
-					fmt.Fprint(w, subscription.XrayJSONAntifilter(links, xrayExtra, *afRules, afBase))
+					fmt.Fprint(w, subscription.XrayJSONAntifilter(links, xrayExtra, *afRules, afBase, dnsCfg))
 				}
 			} else if strings.Contains(ua, "incy") {
-				fmt.Fprint(w, subscription.XrayJSONProfiles(links, xrayExtra))
+				fmt.Fprint(w, subscription.XrayJSONProfiles(links, xrayExtra, dnsCfg))
 			} else {
-				fmt.Fprint(w, subscription.XrayJSONRouting(links, xrayExtra))
+				fmt.Fprint(w, subscription.XrayJSONRouting(links, xrayExtra, dnsCfg))
 			}
 		default:
-				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				body := links
-				// INCY: маршрутизация едет строкой incy://routing/onadd/<base64> ВНУТРИ тела
-				// подписки (3x-ui так и делает для UA 'incy'; full-xray-config показывал 1 профиль).
-				if strings.Contains(strings.ToLower(r.UserAgent()), "incy") {
-					var incyLine string
-					if afRules != nil {
-						incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afRules.ProxySites, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil)
-					} else {
-						cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
-						d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
-						b = append(routing.AdsBlockDomains(adsLevel), b...)
-						incyLine = routing.IncyDeeplink("XKIT "+name, d, p, b, dip, pip, bip)
-					}
-					body = append(append([]string{}, links...), incyLine)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			body := links
+			// INCY: маршрутизация едет строкой incy://routing/onadd/<base64> ВНУТРИ тела
+			// подписки (3x-ui так и делает для UA 'incy'; full-xray-config показывал 1 профиль).
+			if strings.Contains(strings.ToLower(r.UserAgent()), "incy") {
+				var incyLine string
+				if afRules != nil {
+					// A-05: blocked-домены antifilter'а в ProxySites INCY- deeplink'а.
+					afProxy := append(append([]string{}, afRules.ProxySites...), routing.DomainTokens(afRules.BlockedDomains)...)
+					incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afProxy, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil, dnsCfg)
+				} else {
+					cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
+					d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
+					b = append(routing.AdsBlockDomains(adsLevel), b...)
+					incyLine = routing.IncyDeeplink("XKIT "+name, d, p, b, dip, pip, bip, dnsCfg)
 				}
-				fmt.Fprint(w, subscription.Subscription(body))
+				body = append(append([]string{}, links...), incyLine)
 			}
+			fmt.Fprint(w, subscription.Subscription(body))
+		}
 	})
 
 	httpSrv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -641,7 +738,10 @@ func applyBootstrapPass(st *store.Store, au *auth.Auth, adminUser, adminPass str
 // randHex — случайная hex-строка (для случайного логина).
 func randHex(n int) string {
 	b := make([]byte, n)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		// E-1: secret path/login/пароль на слабом RNG = дыра; падаем честно
+		log.Fatalf("crypto/rand: %v", err)
+	}
 	return fmt.Sprintf("%x", b)
 }
 
@@ -689,7 +789,9 @@ func routingBase(st *store.Store) routing.BaseRules {
 
 func adsBlockExtras(level int) (clash []string, xray []map[string]any) {
 	domains := routing.AdsBlockDomains(level)
-	if len(domains) == 0 { return nil, nil }
+	if len(domains) == 0 {
+		return nil, nil
+	}
 	return routing.ClashRules(nil, nil, domains, nil, nil, nil),
 		routing.XrayRules(nil, nil, domains, nil, nil, nil)
 }

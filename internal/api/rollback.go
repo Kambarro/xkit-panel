@@ -27,7 +27,7 @@ type RollbackSnapshot struct {
 // AddEventWithRollback — событие + snapshot для отката.
 func (s *Server) AddEventWithRollback(kind, severity, message string, snap RollbackSnapshot) {
 	meta := map[string]any{"rollback": snap}
-	b, _ := json.Marshal(meta)
+	b := marshalJSONLogged(meta)
 	s.store.AddEvent(kind, severity, message, string(b))
 }
 
@@ -47,7 +47,7 @@ func (s *Server) eventsRollback(w http.ResponseWriter, r *http.Request) {
 		rows.Scan(&id, &ts, &kind, &sev, &msg, &meta)
 		ev := map[string]any{"id": id, "ts": ts, "kind": kind, "severity": sev, "message": msg}
 		var m map[string]any
-		if json.Unmarshal([]byte(meta), &m) == nil {
+		if unmarshalJSONLogged([]byte(meta), &m) == nil {
 			if rb, ok := m["rollback"]; ok {
 				ev["rollback"] = rb
 			}
@@ -78,7 +78,7 @@ func (s *Server) rollbackEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m map[string]any
-	if json.Unmarshal([]byte(meta), &m) != nil {
+	if unmarshalJSONLogged([]byte(meta), &m) != nil {
 		http.Error(w, "нет snapshot для отката", 400)
 		return
 	}
@@ -87,9 +87,9 @@ func (s *Server) rollbackEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нет snapshot для отката", 400)
 		return
 	}
-	rbBytes, _ := json.Marshal(rbRaw)
+	rbBytes := marshalJSONLogged(rbRaw)
 	var snap RollbackSnapshot
-	if json.Unmarshal(rbBytes, &snap) != nil {
+	if unmarshalJSONLogged(rbBytes, &snap) != nil {
 		http.Error(w, "невалидный snapshot", 400)
 		return
 	}
@@ -102,11 +102,11 @@ func (s *Server) rollbackEvent(w http.ResponseWriter, r *http.Request) {
 			var mt string
 			rows.Scan(&mt)
 			var mm map[string]any
-			if json.Unmarshal([]byte(mt), &mm) == nil {
+			if unmarshalJSONLogged([]byte(mt), &mm) == nil {
 				if rb2, ok := mm["rollback"]; ok {
-					b2, _ := json.Marshal(rb2)
+					b2 := marshalJSONLogged(rb2)
 					var s2 RollbackSnapshot
-					if json.Unmarshal(b2, &s2) == nil && s2.Entity == snap.Entity && s2.ID == snap.ID {
+					if unmarshalJSONLogged(b2, &s2) == nil && s2.Entity == snap.Entity && s2.ID == snap.ID {
 						chain = append(chain, s2)
 					}
 				}

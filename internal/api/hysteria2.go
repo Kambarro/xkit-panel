@@ -10,10 +10,15 @@ package api
 // Но пересоздание inbound с clients[] надёжнее (персист в settings, переживает
 // рестарт xray без gRPC-досинхронизации) — syncHysteria2Access делает
 // RemoveInbound+AddInbound при изменении доступа.
+//
+// ВНИМАНИЕ (UP-HY2-01): в закреплённой версии xray-core есть гонка данных в
+// transport/internet/hysteria (clean() читает m.closed без лока). Это НЕ наш код
+// и последствия мягкие; запись, чек-лист проверки при апгрейде ядра и решение
+// отложить — docs/known-upstream-issues.md. Под -race тесты с живым Hysteria2
+// могут показывать WARNING: DATA RACE из модуля.
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -29,8 +34,8 @@ func normalizeHysteria2(ib *store.Inbound, domain string) bool {
 		return false
 	}
 	var settings, stream map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
-	json.Unmarshal([]byte(ib.Stream), &stream)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Stream), &stream)
 	if settings == nil {
 		settings = map[string]any{}
 	}
@@ -88,8 +93,8 @@ func normalizeHysteria2(ib *store.Inbound, domain string) bool {
 	}
 	stream["tlsSettings"] = ts
 	if changed {
-		sj, _ := json.Marshal(settings)
-		stj, _ := json.Marshal(stream)
+		sj := marshalJSONLogged(settings)
+		stj := marshalJSONLogged(stream)
 		ib.Settings = string(sj)
 		ib.Stream = string(stj)
 	}
@@ -116,12 +121,21 @@ func hysteria2Clients(users []hy2User) []any {
 // персистятся в settings БД и переживают рестарт xray. Краткий разрыв UDP
 // приемлем (hy2-клиенты переподключаются). Возвращает added/removed.
 func (s *Server) syncHysteria2Access(ctx context.Context, ib *store.Inbound) (added, removed int, err error) {
+	return s.syncHysteria2AccessOverrides(ctx, ib, nil)
+}
+
+// syncHysteria2AccessOverrides — тот же reconcile, но с явными переопределениями
+// по email. R-01: revoke/disable обгоняют запись БД (строка ещё enabled=1),
+// поэтому overrides[email]=false убирает клиента принудительно; обратный случай
+// (включение: строка ещё enabled=0) — overrides[email]=true добавляет его.
+// nil = чистое состояние БД.
+func (s *Server) syncHysteria2AccessOverrides(ctx context.Context, ib *store.Inbound, overrides map[string]bool) (added, removed int, err error) {
 	if s.xray == nil {
 		return 0, 0, nil
 	}
 	normalizeHysteria2(ib, s.domain)
 	var settings map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
 	if settings == nil {
 		settings = map[string]any{}
 	}
@@ -136,14 +150,29 @@ func (s *Server) syncHysteria2Access(ctx context.Context, ib *store.Inbound) (ad
 			}
 		}
 	}
-	// effective set из БД (источник правды)
+	// effective set из БД (источник правды) с учётом переопределений
 	clients, _ := s.store.EnabledClients()
 	var users []hy2User
 	newEmails := map[string]bool{}
+	addUser := func(email, uuid string) {
+		if s.store.ProtocolAllowed(email, ib.Tag) {
+			users = append(users, hy2User{Email: email, UUID: uuid})
+			newEmails[email] = true
+		}
+	}
 	for _, cl := range clients {
-		if s.store.ProtocolAllowed(cl.Email, ib.Tag) {
-			users = append(users, hy2User{Email: cl.Email, UUID: cl.UUID})
-			newEmails[cl.Email] = true
+		if force, ok := overrides[cl.Email]; ok && !force {
+			continue
+		}
+		addUser(cl.Email, cl.UUID)
+	}
+	// принудительное включение: строка есть, но enabled=0 (toggle enable)
+	for email, force := range overrides {
+		if !force || newEmails[email] {
+			continue
+		}
+		if cl, _ := s.store.GetClient(email); cl != nil {
+			addUser(email, cl.UUID)
 		}
 	}
 	for e := range newEmails {
@@ -157,7 +186,7 @@ func (s *Server) syncHysteria2Access(ctx context.Context, ib *store.Inbound) (ad
 		}
 	}
 	settings["clients"] = hysteria2Clients(users)
-	sj, _ := json.Marshal(settings)
+	sj := marshalJSONLogged(settings)
 	ib.Settings = string(sj)
 	// пересоздание: Remove (идемпотентно) + Add с полным clients[]
 	_ = s.xray.RemoveInbound(ctx, ib.Tag)

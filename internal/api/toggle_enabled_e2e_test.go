@@ -48,6 +48,12 @@ func toggleReq(t *testing.T, srv *Server, tag string, enabled bool) {
 
 // TestToggleHy2EnabledPersistE2E — B-1: OFF→ON → БД enabled=1 И подписка содержит
 // hy2 И реальный auth 233. Повторный цикл тоже держит enabled=1.
+// KNOWN UPSTREAM (UP-HY2-01): под -race этот
+// тест стабильно ловит гонку внутри закреплённого xray-core
+// (transport/internet/hysteria/conn.go:194 clean() читает m.closed без лока vs
+// :234 run() пишет под локом, горутины стартуют в hub.go:99-100). Наших кадров
+// в стеке нет; дефект мягкий и отложен до обновления ядра — подробности и
+// чек-лист проверки после апгрейда: docs/known-upstream-issues.md.
 func TestToggleHy2EnabledPersistE2E(t *testing.T) {
 	s := testStoreAPI(t)
 	xc := startHy2SubServerXray(t)

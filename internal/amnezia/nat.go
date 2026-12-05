@@ -2,6 +2,7 @@ package amnezia
 
 import (
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/firewall"
 	"os/exec"
 	"strings"
 )
@@ -78,15 +79,13 @@ func SetupNAT(iface, subnet string, port int) error {
 	return nil
 }
 
-func ufwActive() bool {
-	return exec.Command("bash", "-c", "command -v ufw >/dev/null && ufw status | grep -q 'Status: active'").Run() == nil
-}
+func ufwActive() bool { return firewall.UFWActive() }
 
 // OpenFirewallPort — открывает UDP порт AWG в INPUT (ufw или iptables).
 // Вызывается из startAWGServer с реальным портом.
 func OpenFirewallPort(port int) error {
 	// ufw активен?
-	if exec.Command("bash", "-c", "command -v ufw >/dev/null && ufw status | grep -q 'Status: active'").Run() == nil {
+	if ufwActive() {
 		out, err := exec.Command("ufw", "allow", fmt.Sprintf("%d/udp", port)).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("ufw allow %d/udp: %v: %s", port, err, out)

@@ -3,18 +3,18 @@ package tgproxy
 // Транспорт каскада для Telegram-прокси: SOCKS5 через SSH-туннель на живую ноду.
 // УРОК (владелец): «нет смысла выбирать страну — пусть ходит через любую ноду,
 // может даже лучшую; нода отвалится — пойдёт через другую». Без выбора страны,
-// авто-failover. Переиспользует паттерн bot/transport, но ВСЕГДА через туннель
-// (Telegram-прокси не должен палить IP мастера даже если Telegram доступен напрямую).
+// авто-failover. ВСЕГДА через туннель: Telegram-прокси не должен палить IP мастера,
+// даже если Telegram доступен напрямую.
+//
+// Сам SSH-процесс живёт в internal/nodecomm — одна реализация на bot и tgproxy.
 
 import (
 	"context"
-	"fmt"
-	"log"
-	"net"
-	"os"
-	"os/exec"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"sync"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/nodecomm"
 )
 
 // Node — нода-кандидат для туннеля.
@@ -25,38 +25,31 @@ type Node struct {
 
 // Tunnel — SSH -D SOCKS5 на живую ноду с авто-failover.
 type Tunnel struct {
-	mu       sync.Mutex
-	sshCmd   *exec.Cmd
-	socksLn  string // 127.0.0.1:port (текущий SOCKS)
-	nodeHost string
-	sshKey   string
+	ssh      *nodecomm.Tunnel
 	nodes    func() []Node // живые ноды (из store, отсортированы по quality)
 	stopCh   chan struct{}
+	stopOnce sync.Once
 	wg       sync.WaitGroup
 	onSwitch func(socksAddr, nodeHost string) // callback при смене туннеля (перезапуск mtg)
 }
 
 // NewTunnel — sshKey путь к ключу нод, nodes — источник живых нод.
 func NewTunnel(sshKey string, nodes func() []Node) *Tunnel {
-	return &Tunnel{sshKey: sshKey, nodes: nodes, stopCh: make(chan struct{})}
+	return &Tunnel{
+		ssh:    nodecomm.NewTunnel(sshKey),
+		nodes:  nodes,
+		stopCh: make(chan struct{}),
+	}
 }
 
 // OnSwitch — callback при подъёме/смене туннеля (mtg перезапускается с новым SOCKS).
 func (t *Tunnel) OnSwitch(fn func(socksAddr, nodeHost string)) { t.onSwitch = fn }
 
 // SocksAddr — текущий SOCKS5 адрес ("" если туннель не поднят).
-func (t *Tunnel) SocksAddr() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.socksLn
-}
+func (t *Tunnel) SocksAddr() string { return t.ssh.SocksAddr() }
 
 // NodeHost — текущая нода туннеля.
-func (t *Tunnel) NodeHost() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.nodeHost
-}
+func (t *Tunnel) NodeHost() string { return t.ssh.Host() }
 
 // Start — монитор: раз в 20с проверяет туннель; при отвале — переподключает на другую ноду.
 func (t *Tunnel) Start(ctx context.Context) {
@@ -79,19 +72,17 @@ func (t *Tunnel) Start(ctx context.Context) {
 	}()
 }
 
-// Stop — гасит туннель и монитор.
+// Stop — гасит туннель и монитор. Повторный вызов безопасен.
 func (t *Tunnel) Stop() {
-	close(t.stopCh)
+	t.stopOnce.Do(func() { close(t.stopCh) })
 	t.wg.Wait()
-	t.kill()
+	t.ssh.Stop()
 }
 
 func (t *Tunnel) check(ctx context.Context) {
-	t.mu.Lock()
-	curHost := t.nodeHost
-	alive := t.sshCmd != nil && t.sshCmd.Process != nil
-	addr := t.socksLn
-	t.mu.Unlock()
+	curHost := t.ssh.Host()
+	alive := t.ssh.Alive()
+	addr := t.ssh.SocksAddr()
 
 	// туннель жив? SOCKS-порт отвечает + TCP через него к Telegram DC
 	if alive && curHost != "" && addr != "" && socksProbe(ctx, addr) {
@@ -110,16 +101,16 @@ func (t *Tunnel) check(ctx context.Context) {
 		pick = &cands[0]
 	}
 	if pick == nil {
-		log.Println("tgproxy-tunnel: живых нод нет — ждём")
+		logx.Component("tgproxy-tunnel").Info("живых нод нет — ждём")
 		return
 	}
-	if err := t.dial(pick.Host); err != nil {
-		log.Printf("tgproxy-tunnel: туннель через %s не поднялся: %v", pick.Host, err)
+	if err := t.ssh.Start(pick.Host); err != nil {
+		logx.Component("tgproxy-tunnel").Warn("туннель не поднялся", "node", pick.Host, "err", err)
 		return
 	}
-	log.Printf("tgproxy-tunnel: SOCKS %s через ноду %s", t.SocksAddr(), pick.Host)
+	logx.Component("tgproxy-tunnel").Info("SOCKS поднят", "socks", t.ssh.SocksAddr(), "node", pick.Host)
 	if t.onSwitch != nil {
-		t.onSwitch(t.SocksAddr(), pick.Host)
+		t.onSwitch(t.ssh.SocksAddr(), pick.Host)
 	}
 }
 
@@ -137,67 +128,4 @@ func socksProbe(ctx context.Context, addr string) bool {
 	}
 	conn.Close()
 	return true
-}
-
-func (t *Tunnel) dial(host string) error {
-	t.kill()
-	if _, err := os.Stat(t.sshKey); err != nil {
-		return fmt.Errorf("SSH-ключ нод не найден: %s", t.sshKey)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-
-	cmd := exec.Command("ssh",
-		"-i", t.sshKey,
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts",
-		"-o", "LogLevel=ERROR",
-		"-o", "ExitOnForwardFailure=yes",
-		"-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=3",
-		"-o", "ConnectTimeout=12",
-		"-N", "-D", addr, "root@"+host)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	up := false
-	for i := 0; i < 30; i++ {
-		c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
-		if err == nil {
-			c.Close()
-			up = true
-			break
-		}
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if !up {
-		cmd.Process.Kill()
-		return fmt.Errorf("SOCKS-порт не поднялся")
-	}
-	t.mu.Lock()
-	t.sshCmd = cmd
-	t.socksLn = addr
-	t.nodeHost = host
-	t.mu.Unlock()
-	return nil
-}
-
-func (t *Tunnel) kill() {
-	t.mu.Lock()
-	cmd := t.sshCmd
-	t.sshCmd = nil
-	t.socksLn = ""
-	t.nodeHost = ""
-	t.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		cmd.Process.Kill()
-		cmd.Wait()
-	}
 }

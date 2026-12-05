@@ -10,11 +10,11 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 
+	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
@@ -64,7 +64,7 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 			continue
 		}
 		var stream map[string]any
-		json.Unmarshal([]byte(ib.Stream), &stream)
+		unmarshalJSONLogged([]byte(ib.Stream), &stream)
 		fb := map[string]any{"dest": ib.Port, "xver": 0}
 		if ws, ok := stream["wsSettings"].(map[string]any); ok {
 			if p, _ := ws["path"].(string); p != "" {
@@ -101,8 +101,8 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 			"alpn": []string{"http/1.1"},
 		},
 	}
-	sj, _ := json.Marshal(settings)
-	stj, _ := json.Marshal(stream)
+	sj := marshalJSONLogged(settings)
+	stj := marshalJSONLogged(stream)
 	disp := store.Inbound{
 		Tag: dispatcherTag, Protocol: "vless", Port: dispatcherPort, Listen: "127.0.0.1",
 		Network: "tcp", Security: "tls", Settings: string(sj), Stream: string(stj), Enabled: true,
@@ -121,13 +121,13 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 	// горячо пересоздаём inbound с клиентами (иначе после рестарта xray dest=старый).
 	if rib, _ := s.store.GetInbound("vless-reality"); rib != nil {
 		var st map[string]any
-		json.Unmarshal([]byte(rib.Stream), &st)
+		unmarshalJSONLogged([]byte(rib.Stream), &st)
 		if rs, ok := st["realitySettings"].(map[string]any); ok {
 			newDest := fmt.Sprintf("127.0.0.1:%d", dispatcherPort)
 			if cur, _ := rs["dest"].(string); cur != newDest {
 				rs["dest"] = newDest
 				st["realitySettings"] = rs
-				stj, _ := json.Marshal(st)
+				stj := marshalJSONLogged(st)
 				rib.Stream = string(stj)
 				s.store.UpsertInbound(*rib)
 				// персист в config.json (источник при рестарте xray)
@@ -153,13 +153,32 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 
 // patchRealityDestInConfig — правит dest vless-reality в config.json мастера (персист).
 func (s *Server) patchRealityDestInConfig(dest string) {
-	data, err := os.ReadFile("/usr/local/etc/xray/config.json")
+	changed, err := s.patchRealityDestLocked(dest)
 	if err != nil {
+		s.store.AddEvent("masking", "error", "config.json не записан: "+err.Error(), "{}")
 		return
 	}
-	var cfg map[string]any
-	if json.Unmarshal(data, &cfg) != nil {
+	if !changed {
 		return
+	}
+	// BUG-фикс: раньше писали файл БЕЗ рестарта → xray крутил старый конфиг
+	// (файл новее процесса). Теперь применяем сразу (вне masterConfigMu —
+	// restart → SyncRulesNow → applyRoutingRules берёт тот же lock).
+	s.restartXrayAndSync()
+}
+
+// patchRealityDestLocked — read-modify-write под masterConfigMu (R-06: прежде
+// писалось мимо общего лока, затирая параллельные правки outbound'ов).
+func (s *Server) patchRealityDestLocked(dest string) (bool, error) {
+	balancer.LockMasterConfig()
+	defer balancer.UnlockMasterConfig()
+	data, err := os.ReadFile(masterConfigPath)
+	if err != nil {
+		return false, err
+	}
+	var cfg map[string]any
+	if unmarshalJSONLogged(data, &cfg) != nil {
+		return false, nil
 	}
 	inbounds, _ := cfg["inbounds"].([]any)
 	changed := false
@@ -179,14 +198,15 @@ func (s *Server) patchRealityDestInConfig(dest string) {
 		}
 	}
 	if !changed {
-		return
+		return false, nil
 	}
 	s.rebuildConfigClients(cfg)
-	out, _ := json.MarshalIndent(cfg, "", "  ")
-	os.WriteFile("/usr/local/etc/xray/config.json", out, 0644)
-	// BUG-фикс: раньше писали файл БЕЗ рестарта → xray крутил старый конфиг
-	// (файл новее процесса). Теперь применяем сразу.
-	s.restartXrayAndSync()
+	out := marshalJSONIndentLogged(cfg)
+	// ЕДИНАЯ атомарная запись config.json мастера (temp→fsync→rename).
+	if err := writeMasterConfigAtomic(out); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // hideInbound — прячет inbound за 443: listen 127.0.0.1, public_port=443,
@@ -194,7 +214,7 @@ func (s *Server) patchRealityDestInConfig(dest string) {
 // (dispatcher уже расшифровал — внутренний inbound принимает plaintext ws/grpc/xhttp).
 func (s *Server) hideInbound(r *http.Request, ib *store.Inbound) error {
 	var stream map[string]any
-	json.Unmarshal([]byte(ib.Stream), &stream)
+	unmarshalJSONLogged([]byte(ib.Stream), &stream)
 	// сохраним sni для подписки в tlsSettings.serverName, но сам inbound — plaintext за dispatcher
 	sni := s.domain
 	if ts, ok := stream["tlsSettings"].(map[string]any); ok {
@@ -211,14 +231,14 @@ func (s *Server) hideInbound(r *http.Request, ib *store.Inbound) error {
 	}
 	// для подписки: клиент видит tls+sni (сохраняем в settings служебно)
 	var settings map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
 	if settings == nil {
 		settings = map[string]any{}
 	}
 	settings["subSni"] = sni
 	settings["subTls"] = true
-	sj, _ := json.Marshal(settings)
-	stj, _ := json.Marshal(newStream)
+	sj := marshalJSONLogged(settings)
+	stj := marshalJSONLogged(newStream)
 	ib.Listen = "127.0.0.1"
 	ib.Hidden = true
 	ib.PublicPort = publicTLS443
@@ -274,7 +294,7 @@ func (s *Server) applyDefaultMasking(r *http.Request) {
 // true = были изменения.
 func sanitizeHiddenStream(ib *store.Inbound) bool {
 	var stream map[string]any
-	json.Unmarshal([]byte(ib.Stream), &stream)
+	unmarshalJSONLogged([]byte(ib.Stream), &stream)
 	if stream == nil {
 		return false
 	}
@@ -285,7 +305,7 @@ func sanitizeHiddenStream(ib *store.Inbound) bool {
 	}
 	// сохраним sni для подписки (если ещё не сохранён)
 	var settings map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
 	if settings == nil {
 		settings = map[string]any{}
 	}
@@ -297,7 +317,7 @@ func sanitizeHiddenStream(ib *store.Inbound) bool {
 		if sni != "" {
 			settings["subSni"] = sni
 			settings["subTls"] = true
-			sj, _ := json.Marshal(settings)
+			sj := marshalJSONLogged(settings)
 			ib.Settings = string(sj)
 		}
 	}
@@ -307,7 +327,7 @@ func sanitizeHiddenStream(ib *store.Inbound) bool {
 			newStream[k] = v
 		}
 	}
-	stj, _ := json.Marshal(newStream)
+	stj := marshalJSONLogged(newStream)
 	ib.Stream = string(stj)
 	return true
 }
@@ -316,7 +336,7 @@ func sanitizeHiddenStream(ib *store.Inbound) bool {
 // маскировка по умолчанию БЕЗ возможности изменить).
 func guardHiddenEdit(w http.ResponseWriter, ib *store.Inbound, newPort int) bool {
 	if ib.Hidden && newPort != ib.Port {
-		http.Error(w, "протокол спрятан за 443 — внутренний порт менять нельзя (маскировка по умолчанию)", 403)
+		http.Error(w, "протокол спрятан за 443 — внутренний порт менять нельзя (маскировка по умолчанию)", http.StatusForbidden)
 		return false
 	}
 	return true

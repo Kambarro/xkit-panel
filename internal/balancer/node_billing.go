@@ -3,8 +3,6 @@ package balancer
 import (
 	"context"
 	"fmt"
-	"log"
-	"time"
 )
 
 // collectNodeTraffic — трафик нод для биллинг-бюджета (P1 #5, Remnawave nodes.md).
@@ -33,19 +31,23 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 				continue // счётчик может отсутствовать (нода не использовалась)
 			}
 			for _, st := range stats {
-				if dir == "uplink" { upDelta += st.GetValue() } else { downDelta += st.GetValue() }
+				if dir == "uplink" {
+					upDelta += st.GetValue()
+				} else {
+					downDelta += st.GetValue()
+				}
 			}
 		}
 		delta := upDelta + downDelta
 		if delta > 0 {
 			if err := c.store.AddNodeTraffic(n.ID, delta); err != nil {
-				log.Printf("collectNodeTraffic %s: %v", n.ID, err)
+				logf("collectNodeTraffic %s: %v", n.ID, err)
 			}
 			// lifetime-накопитель ноды: та же дельта, отдельный учёт за всё время
 			// (биллинг-период сбрасывается, lifetime — нет). Один источник дельты
 			// на оба счётчика → задвоения нет.
 			if err := c.store.AddTrafficDelta("node", n.ID, upDelta, downDelta); err != nil {
-				log.Printf("collectNodeTraffic lifetime %s: %v", n.ID, err)
+				logf("collectNodeTraffic lifetime %s: %v", n.ID, err)
 			}
 		}
 		// алерт 90% админу (раз на период)
@@ -63,5 +65,3 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 		}
 	}
 }
-
-var _ = time.Now

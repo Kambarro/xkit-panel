@@ -152,7 +152,7 @@ func TestSingboxDomainServerTrafficE2E(t *testing.T) {
 
 	// test-only адаптации (механизм bootstrap/detour НЕ трогаем): доверие
 	// self-signed, свободный mixed-порт, loopback-таргет через туннель,
-	// local DNS → тестовый сервер (в проде 77.88.8.8, домен резолвится наружу).
+	// local DNS → тестовый сервер (в проде AdGuard, домен резолвится наружу).
 	for _, o := range cfg["outbounds"].([]any) {
 		if tls, ok := o.(map[string]any)["tls"].(map[string]any); ok {
 			tls["insecure"] = true

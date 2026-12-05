@@ -5,7 +5,9 @@ package store
 import (
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"sort"
 	"strings"
 	"time"
@@ -66,6 +68,16 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// ExecLogged — публичная обёртка для пакетов, которые пишут через store.DB().
+func (s *Store) ExecLogged(query string, args ...any) { s.execLogged(query, args...) }
+
+// execLogged — запись без возврата значения: ошибку не теряем, а логируем с запросом.
+func (s *Store) execLogged(query string, args ...any) {
+	if _, err := s.db.Exec(query, args...); err != nil {
+		logx.Component("store").Error("exec failed", "err", err, "query", query)
+	}
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -158,6 +170,20 @@ func (s *Store) SetNodeHealth(id, health string, fails int) error {
 	return err
 }
 
+// NodeExists — есть ли нода с таким ID (A-09: проверка коллизии при генерации
+// nodeID). До фикса ID = node-<country>-<unix%10000> и UpsertNode перезаписывал
+// существующую ноду при коллизии; теперь генератор циклически проверяет наличие.
+func (s *Store) NodeExists(id string) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE id=?`, id).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ---- Client ----
 
 type Client struct {
@@ -174,6 +200,29 @@ type Client struct {
 	MTU         int // MTU клиентского туннеля (0 → глобальный дефолт)
 }
 
+func (s *Store) InsertClientIfAbsent(c Client) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO clients(email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled)
+		VALUES(?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(email) DO NOTHING`,
+		c.Email, c.UUID, c.SubID, c.Name, c.Country, c.CountryCode, c.Expiry, c.QuotaBytes, c.UsedBytes, b2i(c.Enabled))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// DeleteClientIfCredentials — provision rollback удаляет только ту строку,
+// которую создал этот запрос; чужое последующее состояние не затрагивается.
+func (s *Store) DeleteClientIfCredentials(email, uuid, subID string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM clients WHERE email=? AND uuid=? AND sub_id=?`, email, uuid, subID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) UpsertClient(c Client) error {
 	_, err := s.db.Exec(`INSERT INTO clients(email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled)
 		VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -185,36 +234,29 @@ func (s *Store) UpsertClient(c Client) error {
 }
 
 func (s *Store) GetClient(email string) (*Client, error) {
-	var c Client
-	var en int
-	err := s.db.QueryRow(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled FROM clients WHERE email=?`, email).
-		Scan(&c.Email, &c.UUID, &c.SubID, &c.Name, &c.Country, &c.CountryCode, &c.Expiry, &c.QuotaBytes, &c.UsedBytes, &en)
-	if err == sql.ErrNoRows {
+	c, err := scanClient(s.db.QueryRow(`SELECT `+clientCols+` FROM clients WHERE email=?`, email))
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	c.Enabled = en == 1
 	return &c, nil
 }
 
 // ExpiredClients — клиенты с истёкшим сроком (для enforce тикера).
 func (s *Store) ExpiredClients(now int64) ([]Client, error) {
-	rows, err := s.db.Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled
-		FROM clients WHERE enabled=1 AND expiry>0 AND expiry<?`, now)
+	rows, err := s.db.Query(`SELECT `+clientCols+` FROM clients WHERE enabled=1 AND expiry>0 AND expiry<?`, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Client
 	for rows.Next() {
-		var c Client
-		var en int
-		if err := rows.Scan(&c.Email, &c.UUID, &c.SubID, &c.Name, &c.Country, &c.CountryCode, &c.Expiry, &c.QuotaBytes, &c.UsedBytes, &en); err != nil {
+		c, err := scanClient(rows)
+		if err != nil {
 			return nil, err
 		}
-		c.Enabled = en == 1
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -244,7 +286,7 @@ func (s *Store) GetAssignment(email, country string) (*Assignment, error) {
 	var a Assignment
 	err := s.db.QueryRow(`SELECT email,country,node_id,rule_tag,status,failover_from FROM assignments WHERE email=? AND country=?`, email, country).
 		Scan(&a.Email, &a.Country, &a.NodeID, &a.RuleTag, &a.Status, &a.FailoverFrom)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -302,7 +344,7 @@ func (s *Store) AddEvent(kind, severity, message, meta string) error {
 
 // PruneEvents — удалить события старше days дней (retention журнала, чтобы БД не росла бесконечно).
 func (s *Store) PruneEvents(days int) {
-	s.db.Exec(`DELETE FROM events WHERE ts < strftime('%s','now') - ?*86400`, days)
+	s.execLogged(`DELETE FROM events WHERE ts < strftime('%s','now') - ?*86400`, days)
 }
 
 func (s *Store) RecentEvents(limit int) ([]map[string]any, error) {
@@ -325,8 +367,10 @@ func (s *Store) RecentEvents(limit int) ([]map[string]any, error) {
 
 // ---- Settings ----
 
+const upsertSettingSQL = `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+
 func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	_, err := s.db.Exec(upsertSettingSQL, key, value)
 	return err
 }
 

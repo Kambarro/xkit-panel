@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -102,6 +103,20 @@ func TestFallbackCountry(t *testing.T) {
 		t.Errorf("fallback не должен быть US")
 	}
 	t.Logf("US down → fallback %s (%s)", country, n.ID)
+}
+
+func TestAssignReturnsErrNoAliveNodeWhenNoFallback(t *testing.T) {
+	s := testStore(t)
+	for _, id := range []string{"node-de-1", "node-de-2", "node-nl-1", "node-us-1"} {
+		s.SetNodeHealth(id, "down", FailsToDown)
+	}
+	if err := s.UpsertClient(store.Client{Email: "none@example.test", UUID: "99999999-9999-4999-8999-999999999999", SubID: "none", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := New(s, nil).Assign(context.Background(), "none@example.test", "NL", nil)
+	if !errors.Is(err, ErrNoAliveNode) {
+		t.Fatalf("expected ErrNoAliveNode, got %v", err)
+	}
 }
 
 // TestRecordProbe_FailsToDown проверяет гистерезис: 3 неудачи подряд → down.

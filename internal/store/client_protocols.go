@@ -19,13 +19,14 @@ func (s *Store) ClientProtocols(email string) []string {
 }
 
 // SetClientProtocols — задать свой набор клиента (nil/пусто = наследовать группу/все).
-func (s *Store) SetClientProtocols(email string, tags []string) {
+func (s *Store) SetClientProtocols(email string, tags []string) error {
 	raw := ""
 	if len(tags) > 0 {
 		b, _ := json.Marshal(tags)
 		raw = string(b)
 	}
-	s.db.Exec(`UPDATE clients SET protocols=? WHERE email=?`, raw, email)
+	_, err := s.db.Exec(`UPDATE clients SET protocols=? WHERE email=?`, raw, email)
+	return err
 }
 
 // EffectiveProtocols — эффективный набор tag'ов клиента: override > группа > все включённые.
@@ -94,7 +95,7 @@ func (s *Store) RemoveProtocolEverywhere(tag string) {
 			}
 			if len(kept) != len(q.ibs) {
 				b, _ := json.Marshal(kept)
-				s.db.Exec(`UPDATE squads SET inbounds=? WHERE id=?`, string(b), q.id)
+				s.execLogged(`UPDATE squads SET inbounds=? WHERE id=?`, string(b), q.id)
 			}
 		}
 	}
@@ -127,7 +128,7 @@ func (s *Store) RemoveProtocolEverywhere(tag string) {
 					b, _ := json.Marshal(kept)
 					raw = string(b)
 				}
-				s.db.Exec(`UPDATE clients SET protocols=? WHERE email=?`, raw, c.email)
+				s.execLogged(`UPDATE clients SET protocols=? WHERE email=?`, raw, c.email)
 			}
 		}
 	}
@@ -145,7 +146,7 @@ func (s *Store) SetInboundAutoAdd(tag string, v bool) {
 	if v {
 		n = 1
 	}
-	s.db.Exec(`UPDATE inbounds SET auto_add=? WHERE tag=?`, n, tag)
+	s.execLogged(`UPDATE inbounds SET auto_add=? WHERE tag=?`, n, tag)
 }
 
 // SquadAutoAdd — флаг auto_add группы (новые auto_add-протоколы добавляются в набор).
@@ -184,7 +185,7 @@ func (s *Store) AddProtocolToAutoAddSquads(tag string) {
 		if !found {
 			q.ibs = append(q.ibs, tag)
 			b, _ := json.Marshal(q.ibs)
-			s.db.Exec(`UPDATE squads SET inbounds=? WHERE id=?`, string(b), q.id)
+			s.execLogged(`UPDATE squads SET inbounds=? WHERE id=?`, string(b), q.id)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package tgproxy
 
 import (
-	"context"
 	"net"
 
 	"golang.org/x/net/proxy"
@@ -16,5 +15,4 @@ func socksDialer(addr string) (proxy.ContextDialer, error) {
 	return d.(proxy.ContextDialer), nil
 }
 
-var _ = context.Background
 var _ net.Conn

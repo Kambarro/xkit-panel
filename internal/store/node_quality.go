@@ -14,7 +14,9 @@ type NodeSample struct {
 
 func (s *Store) AddNodeSample(m NodeSample) error {
 	ok := 0
-	if m.OK { ok = 1 }
+	if m.OK {
+		ok = 1
+	}
 	_, err := s.db.Exec(`INSERT INTO node_samples(ts,node_id,ok,latency_ms,load_pct,clients) VALUES(?,?,?,?,?,?)`,
 		m.Ts, m.NodeID, ok, m.LatencyMs, m.LoadPct, m.Clients)
 	return err
@@ -23,7 +25,9 @@ func (s *Store) AddNodeSample(m NodeSample) error {
 // NodeSamplesSince — история ноды за период.
 func (s *Store) NodeSamplesSince(nodeID string, since int64) ([]NodeSample, error) {
 	rows, err := s.db.Query(`SELECT ts,node_id,ok,latency_ms,load_pct,clients FROM node_samples WHERE node_id=? AND ts>=? ORDER BY ts`, nodeID, since)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	var out []NodeSample
 	for rows.Next() {
@@ -68,13 +72,16 @@ func (s *Store) NodeQualityStats(nodeID string, since int64) (uptimePct, avgLat,
 // PruneNodeSamples — чистка истории нод старше days дней.
 func (s *Store) PruneNodeSamples(days int) {
 	cutoff := time.Now().Unix() - int64(days)*86400
-	s.db.Exec(`DELETE FROM node_samples WHERE ts<?`, cutoff)
+	s.execLogged(`DELETE FROM node_samples WHERE ts<?`, cutoff)
 }
+
 // ResetNodeSamples — сброс истории качества ноды (кнопка "Сбросить статистику").
 // После переустановки/долгого офлайна старые down-сэмплы режут score — сбрасываем.
 func (s *Store) ResetNodeSamples(nodeID string) error {
 	_, err := s.db.Exec(`DELETE FROM node_samples WHERE node_id=?`, nodeID)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	_, err = s.db.Exec(`UPDATE nodes SET uptime_pct=100, quality_score=0 WHERE id=?`, nodeID)
 	return err
 }

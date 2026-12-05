@@ -29,32 +29,66 @@ const (
 
 // Params — параметры туннеля (генерируются при provision ноды).
 type Params struct {
-	Transport  Transport
-	Host       string // адрес ноды (IP или домен)
-	Port       int
-	UUID       string // tunnel uuid (общий для каскада)
-	PublicKey  string // REALITY pub (для *-reality)
-	PrivateKey string // REALITY priv (нода inbound)
-	ShortID    string
-	SNI        string // REALITY serverName / TLS SNI
-	TLSCert    string // путь к серту на ноде (для *-tls)
-	TLSKey     string
-	Hy2Pass    string // hysteria2 auth password
-	Hy2Obfs    string // hysteria2 salamander obfs password (опц.)
-	MTU        int    // MTU туннеля (0 = не задавать sockopt; для hysteria2 = udpMTU)
-	Path       string // ws/xhttp path ("" → /tunnel)
+	Transport   Transport
+	Host        string // адрес ноды (IP или домен)
+	Port        int
+	UUID        string // tunnel uuid (общий для каскада)
+	PublicKey   string // REALITY pub (для *-reality)
+	PrivateKey  string // REALITY priv (нода inbound)
+	ShortID     string
+	SNI         string // REALITY serverName / TLS SNI
+	TLSCert     string // путь к серту на ноде (для *-tls)
+	TLSKey      string
+	Hy2Pass     string // hysteria2 auth password
+	Hy2Obfs     string // hysteria2 salamander obfs password (опц.)
+	MTU         int    // MTU туннеля (0 = не задавать sockopt). Для TCP-транспортов
+	// применяется как tcpMaxSeg = MTU-40 (Xray SocketConfig не имеет поля `mtu`;
+	// `mtu` существует только для KCP/mKCP, которого каскад не использует).
+	// Hysteria2 — UDP: pinned HysteriaConfig не имеет udpMTU, поэтому MTU не
+	// применяется (см. MTUSupported). НЕ пишем проигнорированное ядром поле.
+	Path        string // ws/xhttp path ("" → /tunnel)
 	ServiceName string // grpc serviceName ("" → tunnel)
 }
 
-func (p Params) path() string { if p.Path != "" { return p.Path }; return "/tunnel" }
-func (p Params) svc() string  { if p.ServiceName != "" { return p.ServiceName }; return "tunnel" }
+// tcpMSS переводит link MTU в TCP_MAXSEG для IPv4 (проект IPv4-only:
+// ipv4OnlyDNS + freedomIPv4). MSS = MTU − 20(IP) − 20(TCP).
+func (p Params) tcpMSS() int {
+	if p.MTU <= 40 {
+		return 0
+	}
+	return p.MTU - 40
+}
+
+// MTUSupported сообщает, может ли транспорт применить MTU через конфиг Xray.
+// Hysteria2 — UDP; pinned HysteriaConfig (version/auth/udpIdleTimeout/masquerade)
+// поля udpMTU не имеет, поэтому ссылочный MTU форсировать некуда.
+func (t Transport) MTUSupported() bool {
+	return t != Hysteria2
+}
+
+// MTUSupported — то же для набора параметров транспорта.
+func (p Params) MTUSupported() bool {
+	return p.Transport.MTUSupported()
+}
+
+func (p Params) path() string {
+	if p.Path != "" {
+		return p.Path
+	}
+	return "/tunnel"
+}
+func (p Params) svc() string {
+	if p.ServiceName != "" {
+		return p.ServiceName
+	}
+	return "tunnel"
+}
 
 // NodeInbound — JSON inbound ноды (что слушает нода для туннеля мастера).
 func (p Params) NodeInbound() (map[string]any, error) {
 	base := map[string]any{
 		"tag": "vless-tunnel", "listen": "0.0.0.0", "port": p.Port,
 	}
-	if p.MTU > 0 { base["sockopt"] = map[string]any{"mtu": p.MTU} }
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
@@ -90,9 +124,10 @@ func (p Params) NodeInbound() (map[string]any, error) {
 		base["protocol"] = "hysteria"
 		base["settings"] = map[string]any{"version": 2, "clients": []any{map[string]any{"auth": p.Hy2Pass, "email": "master-tunnel"}}}
 		stream := map[string]any{"network": "hysteria", "security": "tls",
-			"tlsSettings": map[string]any{"certificates": []any{map[string]any{"certificateFile": p.TLSCert, "keyFile": p.TLSKey}}, "alpn": []string{"h3"}},
+			"tlsSettings":      map[string]any{"certificates": []any{map[string]any{"certificateFile": p.TLSCert, "keyFile": p.TLSKey}}, "alpn": []string{"h3"}},
 			"hysteriaSettings": map[string]any{"version": 2}}
-		if p.MTU > 0 { stream["hysteriaSettings"].(map[string]any)["udpMTU"] = p.MTU }
+		// A-01: pinned HysteriaConfig не имеет поля udpMTU — не пишем его
+		// (ядро молча игнорировало бы, а readback ложно подтверждал успех).
 		if p.Hy2Obfs != "" {
 			// salamander obfs через finalmask.udp (УРОК: порядок [salamander, udphop])
 			stream["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": map[string]any{"password": p.Hy2Obfs}}}}
@@ -101,13 +136,20 @@ func (p Params) NodeInbound() (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("неизвестный транспорт: %s", p.Transport)
 	}
+	// A-01: TCP-транспорты применяют MTU через tcpMaxSeg (= MTU-40, IPv4).
+	// sockopt.mtu у SocketConfig отсутствует — ядро его игнорирует.
+	// Hysteria2 (UDP) сюда не доходит: tcpMaxSeg к UDP неприменим.
+	if p.MTUSupported() {
+		if mss := p.tcpMSS(); mss > 0 {
+			base["streamSettings"].(map[string]any)["sockopt"] = map[string]any{"tcpMaxSeg": mss}
+		}
+	}
 	return base, nil
 }
 
 // MasterOutbound — JSON outbound мастера (как мастер подключается к ноде).
 func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	ob := map[string]any{"tag": tag}
-	if p.MTU > 0 { ob["sockopt"] = map[string]any{"mtu": p.MTU} }
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
@@ -143,15 +185,21 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 		ob["protocol"] = "hysteria"
 		ob["settings"] = map[string]any{"version": 2, "address": p.Host, "port": p.Port}
 		stream := map[string]any{"network": "hysteria", "security": "tls",
-			"tlsSettings": map[string]any{"serverName": p.SNI, "alpn": []string{"h3"}, "fingerprint": "firefox"},
+			"tlsSettings":      map[string]any{"serverName": p.SNI, "alpn": []string{"h3"}, "fingerprint": "firefox"},
 			"hysteriaSettings": map[string]any{"version": 2, "auth": p.Hy2Pass}}
-		if p.MTU > 0 { stream["hysteriaSettings"].(map[string]any)["udpMTU"] = p.MTU }
+		// A-01: udpMTU не существует в pinned HysteriaConfig — не пишем.
 		if p.Hy2Obfs != "" {
 			stream["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": map[string]any{"password": p.Hy2Obfs}}}}
 		}
 		ob["streamSettings"] = stream
 	default:
 		return nil, fmt.Errorf("неизвестный транспорт: %s", p.Transport)
+	}
+	// A-01: TCP-транспорты → tcpMaxSeg (= MTU-40). Hysteria2 (UDP) сюда не доходит.
+	if p.MTUSupported() {
+		if mss := p.tcpMSS(); mss > 0 {
+			ob["streamSettings"].(map[string]any)["sockopt"] = map[string]any{"tcpMaxSeg": mss}
+		}
 	}
 	return ob, nil
 }

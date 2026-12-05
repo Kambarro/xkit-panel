@@ -1,0 +1,9 @@
+package routing
+import("encoding/json";"strings";"testing")
+func TestReviewXrayRulesRetainExplicitProxyPolicy(t *testing.T){
+ // Happ advertises block-proxy-direct order, so an explicit proxy exception
+ // must exist before a broader owner direct rule in every supported format.
+ rules:=XrayRules([]string{"domain:example.org"},[]string{"full:vip.example.org"},nil,nil,[]string{"203.0.113.1/32"},nil)
+ b,e:=json.Marshal(rules);if e!=nil{t.Fatal(e)}
+ if !strings.Contains(string(b),"vip.example.org")||!strings.Contains(string(b),"203.0.113.1/32"){t.Fatal("XrayRules discards explicit proxy and proxy-IP policy; broader direct rule wins unlike Happ")}
+}

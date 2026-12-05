@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common/net"
@@ -14,28 +15,28 @@ import (
 func TestBestTransport(t *testing.T) {
 	cases := []struct {
 		name string
-		in   []SurveyResult
+		in   []nodesapi.SurveyResult
 		want string
 	}{
 		{"empty", nil, ""},
-		{"all failed", []SurveyResult{{Transport: "tcp-reality", OK: false}, {Transport: "awg", OK: false}}, ""},
-		{"single ok", []SurveyResult{{Transport: "ws-tls", OK: true, DownloadMbps: 50}}, "ws-tls"},
-		{"max speed wins", []SurveyResult{
+		{"all failed", []nodesapi.SurveyResult{{Transport: "tcp-reality", OK: false}, {Transport: "awg", OK: false}}, ""},
+		{"single ok", []nodesapi.SurveyResult{{Transport: "ws-tls", OK: true, DownloadMbps: 50}}, "ws-tls"},
+		{"max speed wins", []nodesapi.SurveyResult{
 			{Transport: "tcp-reality", OK: true, DownloadMbps: 90, RTTMs: 10},
 			{Transport: "xhttp-reality", OK: true, DownloadMbps: 120, RTTMs: 40},
 			{Transport: "hysteria2", OK: true, DownloadMbps: 30, RTTMs: 5},
 		}, "xhttp-reality"},
-		{"failed faster ignored", []SurveyResult{
+		{"failed faster ignored", []nodesapi.SurveyResult{
 			{Transport: "tcp-reality", OK: true, DownloadMbps: 90},
 			{Transport: "hysteria2", OK: false, DownloadMbps: 999},
 		}, "tcp-reality"},
-		{"tie speed lower rtt", []SurveyResult{
+		{"tie speed lower rtt", []nodesapi.SurveyResult{
 			{Transport: "tcp-reality", OK: true, DownloadMbps: 100, RTTMs: 50},
 			{Transport: "awg", OK: true, DownloadMbps: 100, RTTMs: 20},
 		}, "awg"},
 	}
 	for _, c := range cases {
-		if got := bestTransport(c.in); got != c.want {
+		if got := nodesapi.BestTransport(c.in); got != c.want {
 			t.Errorf("%s: bestTransport=%q want %q", c.name, got, c.want)
 		}
 	}
@@ -158,8 +159,8 @@ func TestSurveyCleanupOrdering(t *testing.T) {
 // TestSurveyReportJSON — отчёт сериализуется/десериализуется (settings survey_<nodeID>).
 func TestSurveyReportJSON(t *testing.T) {
 	rep := SurveyReport{NodeID: "node-nl-1", Running: false, Done: true, Original: "tcp-reality", Restored: true,
-		Results: []SurveyResult{{Transport: "xhttp-reality", OK: true, RTTMs: 42.5, DownloadMbps: 123.4}}}
-	rep.Best = bestTransport(rep.Results)
+		Results: []nodesapi.SurveyResult{{Transport: "xhttp-reality", OK: true, RTTMs: 42.5, DownloadMbps: 123.4}}}
+	rep.Best = nodesapi.BestTransport(rep.Results)
 	b, err := json.Marshal(rep)
 	if err != nil {
 		t.Fatal(err)

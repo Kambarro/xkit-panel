@@ -1,9 +1,7 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 )
 
 // Привязка AWG-каскада к балансировщику (принцип проекта: «каскад как транспорт»).
@@ -19,7 +17,10 @@ func (s *Server) setMasterOutboundSOCKS(nodeID string, socksPort int) {
 		"protocol": "socks",
 		"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": socksPort}}},
 	}
-	s.swapMasterOutbound(nodeID, mob)
+	if err := s.swapMasterOutbound(nodeID, mob); err != nil {
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		return
+	}
 	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: outbound мастера → SOCKS5 AWG-каскада :%d (балансировщик)", nodeID, socksPort), fmt.Sprintf(`{"node":%q}`, nodeID))
 }
 
@@ -32,44 +33,28 @@ func (s *Server) restoreMasterOutboundXray(nodeID string) {
 	}
 	if tr == "" || tr == "awg" {
 		// нет xray-транспорта — просто убрать outbound (нода на AWG, xray-outbound не нужен)
-		s.swapMasterOutbound(nodeID, nil)
+		if err := s.swapMasterOutbound(nodeID, nil); err != nil {
+			s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		}
 		return
 	}
 	tp := s.paramsFromCfg(tr, host, port, tunnelCfg)
 	tp.MTU = s.store.NodeMTU(nodeID)
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: outbound config: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
 		return
 	}
-	s.swapMasterOutbound(nodeID, mob)
+	if err := s.swapMasterOutbound(nodeID, mob); err != nil {
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		return
+	}
 	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: outbound мастера → xray %s (каскад остановлен)", nodeID, tr), fmt.Sprintf(`{"node":%q}`, nodeID))
 }
 
-// swapMasterOutbound — заменить outbound tag=nodeID на mob (nil = удалить) + restart + sync rules.
-func (s *Server) swapMasterOutbound(nodeID string, mob map[string]any) {
-	cfgPath := masterConfigPath
-	out, err := os.ReadFile(cfgPath)
-	if err != nil {
-		return
-	}
-	var cfg map[string]any
-	if json.Unmarshal(out, &cfg) != nil {
-		return
-	}
-	ob, _ := cfg["outbounds"].([]any)
-	var filtered []any
-	for _, o := range ob {
-		if m, ok := o.(map[string]any); ok && m["tag"] == nodeID {
-			continue
-		}
-		filtered = append(filtered, o)
-	}
-	if mob != nil {
-		filtered = append(filtered, mob)
-	}
-	cfg["outbounds"] = filtered
-	s.rebuildConfigClients(cfg) // УРОК (QA BUG#23): сохранить клиентов при перезаписи config
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	os.WriteFile(cfgPath, data, 0644)
-	s.restartXrayAndSync()
+// swapMasterOutbound — заменить outbound tag=nodeID на mob (nil = удалить) +
+// restart + sync rules. ЕДИНАЯ запись через rewriteMasterOutbound (атомарная).
+// Возвращает ошибку записи — вызывающий решает, какое событие писать (ok/error).
+func (s *Server) swapMasterOutbound(nodeID string, mob map[string]any) error {
+	return s.rewriteMasterOutbound(nodeID, mob)
 }

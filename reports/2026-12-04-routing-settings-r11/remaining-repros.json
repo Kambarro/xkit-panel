@@ -1,0 +1,68 @@
+{
+  "cmd": "go test -overlay=/home/hermes/projects/xkit-panel/reports/2026-12-04-routing-settings-r11/current-review-overlay.json -json ./internal/api -run '^TestReview(HysteriaDeleteActuallyRevokes|HysteriaDisableActuallyRevokes|DeleteAbortOnRevokeFailure|PrefixedKeyManagement|ExecLoggedDoesNotLeakToken|RoutingInvalidDNSIsAtomic|BotCreateWorksWithCascade|EventsSearchBeforePagination|LogsExtremeOffsetDoesNotPanic|CountryRollbackRestoresUnavailableOldCountry)$' -count=1 -timeout=90s",
+  "exit_code": 1,
+  "tests": [
+    {
+      "test": "TestReviewLogsExtremeOffsetDoesNotPanic",
+      "action": "fail",
+      "elapsed": 0.32
+    },
+    {
+      "test": "TestReviewPrefixedKeyManagement",
+      "action": "fail",
+      "elapsed": 0.52
+    },
+    {
+      "test": "TestReviewDeleteAbortOnRevokeFailure",
+      "action": "fail",
+      "elapsed": 0.5
+    },
+    {
+      "test": "TestReviewHysteriaDeleteActuallyRevokes",
+      "action": "fail",
+      "elapsed": 0.27
+    },
+    {
+      "test": "TestReviewHysteriaDisableActuallyRevokes",
+      "action": "fail",
+      "elapsed": 0.17
+    },
+    {
+      "test": "TestReviewBotCreateWorksWithCascade",
+      "action": "fail",
+      "elapsed": 0.17
+    },
+    {
+      "test": "TestReviewRoutingInvalidDNSIsAtomic",
+      "action": "pass",
+      "elapsed": 0.34
+    },
+    {
+      "test": "TestReviewExecLoggedDoesNotLeakToken",
+      "action": "fail",
+      "elapsed": 0.33
+    },
+    {
+      "test": "TestReviewEventsSearchBeforePagination",
+      "action": "fail",
+      "elapsed": 0.31
+    },
+    {
+      "test": "TestReviewCountryRollbackRestoresUnavailableOldCountry",
+      "action": "fail",
+      "elapsed": 0.16
+    }
+  ],
+  "failure_assertions": [
+    "orchestrator_current_review_test.go:25: valid integer offset panics log handler: runtime error: slice bounds out of range [:-9223372036854775709]",
+    "orchestrator_current_review_test.go:53: Bearer management with real secret prefix: GET status=200 want403",
+    "orchestrator_current_review_test.go:53: Bearer management with real secret prefix: DELETE status=200 want403",
+    "orchestrator_current_review_test.go:77: failed revoke: API=200 DB_client_exists=false live_user_exists=true; deletion must not claim success",
+    "orchestrator_current_review_test.go:94: DELETE returned200 and removed DB client but Hysteria live user STILL EXISTS",
+    "orchestrator_current_review_test.go:100: disable returned200 and enabled=false but Hysteria live user STILL EXISTS",
+    "orchestrator_current_review_test.go:107: bot create fails on cascade master: доступ не выдан: каскад включён (1 нод) — country обязателен для cascade@example.test",
+    "orchestrator_current_review_test.go:138: SQL failure logged plaintext agent token inside msg despite sanitizer",
+    "orchestrator_current_review_test.go:145: search existing event: total=6 page_items=0 want1/1; q is applied AFTER SQL LIMIT",
+    "orchestrator_current_review_test.go:168: response claims rollback country=NL but SQLite country=DE (rollback validation failed and was ignored)"
+  ]
+}

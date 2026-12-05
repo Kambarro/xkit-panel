@@ -9,8 +9,8 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/logx"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,10 +35,10 @@ UUID/subId клиентов сохранены — подписки зарабо
 
 // Manager — планировщик бэкапов + создание/retention.
 type Manager struct {
-	store     *store.Store
-	dir       string // каталог бэкапов
-	dbPath    string
-	tgSend    func(ctx context.Context, file string) error // отправка в бот (опц)
+	store  *store.Store
+	dir    string // каталог бэкапов
+	dbPath string
+	tgSend func(ctx context.Context, file string) error // отправка в бот (опц)
 }
 
 func NewManager(st *store.Store, dir, dbPath string) *Manager {
@@ -80,75 +80,120 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return "", fmt.Errorf("backup dir: %w", err)
 	}
-	// SQLite WAL checkpoint — чтобы .db содержал всё (не только -wal)
-	m.store.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	// имя с наносекундами — быстрые повторные бэкапы не перетирают друг друга
+	// SQLite WAL checkpoint — чтобы .db содержал всё (не только -wal).
+	// A-25: PRAGMA wal_checkpoint(TRUNCATE) возвращает result row с busy/log/
+	// checkpointed. Exec не читает row → contention молча давал «успешный» бэкап
+	// без свежих commits. Читаем row и проверяем busy==0; при busy — retry.
+	if err := m.walCheckpoint(); err != nil {
+		return "", fmt.Errorf("wal checkpoint: %w", err)
+	}
+	// A-32/A-02: имя с наносекундами + эксклюзивное создание — быстрые повторные
+	// бэкапы не перетирают друг друга и concurrent writers не портят архив.
 	name := fmt.Sprintf("xkit-panel-backup-%s.tar.gz", time.Now().Format("20060102-150405.000"))
 	path := filepath.Join(m.dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("backup file (конфликт имён?): %w", err)
 	}
-	defer f.Close()
 	gz := gzip.NewWriter(f)
-	defer gz.Close()
 	tw := tar.NewWriter(gz)
-	defer tw.Close()
-
-	addFile := func(src, name string) error {
-		data, err := os.ReadFile(src)
-		if err != nil {
+	// A-02: архив ОБЯЗАН быть финализирован (tar terminator + gzip CRC/footer +
+	// flush) ДО success event/retention/TG-отправки. Раньше Close был только
+	// deferred → tgSend получал незавершённый архив (unexpected EOF). Теперь
+	// закрываем явно ровно один раз и проверяем каждую ошибку; defer — только
+	// защита на ранних ошибочных выходах.
+	closeErr := func() error {
+		addFile := func(src, name string) error {
+			data, err := os.ReadFile(src)
+			if err != nil {
+				return err
+			}
+			hdr := &tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), ModTime: time.Now()}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			_, err = tw.Write(data)
 			return err
 		}
-		hdr := &tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), ModTime: time.Now()}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
+		// база — главное
+		if err := addFile(m.dbPath, strings.TrimPrefix(m.dbPath, "/")); err != nil {
+			return fmt.Errorf("backup db: %w", err)
 		}
-		_, err = tw.Write(data)
-		return err
-	}
-	// база — главное
-	if err := addFile(m.dbPath, strings.TrimPrefix(m.dbPath, "/")); err != nil {
-		return "", fmt.Errorf("backup db: %w", err)
-	}
-	// конфиг xray (REALITY ключи мастера, outbounds нод)
-	addFile("/usr/local/etc/xray/config.json", "usr/local/etc/xray/config.json")
-	// TLS (LE или self-signed)
-	filepath.WalkDir("/etc/letsencrypt/live", func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		var missing []string
+		// конфиг xray (REALITY ключи мастера, outbounds нод)
+		if err := addFile("/usr/local/etc/xray/config.json", "usr/local/etc/xray/config.json"); err != nil {
+			missing = append(missing, "xray/config.json")
+		}
+		// TLS (LE или self-signed)
+		filepath.WalkDir("/etc/letsencrypt/live", func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if strings.HasSuffix(p, ".pem") {
+				// симлинки LE — читаем реальное содержимое
+				if real, err := filepath.EvalSymlinks(p); err == nil {
+					if aerr := addFile(real, strings.TrimPrefix(p, "/")); aerr != nil {
+						missing = append(missing, p)
+					}
+				}
+			}
 			return nil
+		})
+		filepath.WalkDir("/etc/xkit-panel/tls", func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				if aerr := addFile(p, strings.TrimPrefix(p, "/")); aerr != nil {
+					missing = append(missing, p)
+				}
+			}
+			return nil
+		})
+		// tunnel.env (uuid каскада)
+		if err := addFile(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), strings.TrimPrefix(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), "/")); err != nil {
+			missing = append(missing, "tunnel.env")
 		}
-		if strings.HasSuffix(p, ".pem") {
-			// симлинки LE — читаем реальное содержимое
-			if real, err := filepath.EvalSymlinks(p); err == nil {
-				addFile(real, strings.TrimPrefix(p, "/"))
+		// MANIFEST + RESTORE (урок main: документация внутри архива)
+		manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\ndb: %s\nсостав: panel.db, xray config, TLS, tunnel.env\n", time.Now().UTC().Format(time.RFC3339), m.dbPath)
+		for name, content := range map[string]string{"MANIFEST.txt": manifest, "RESTORE.txt": restoreDoc} {
+			hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content)), ModTime: time.Now()}
+			if werr := tw.WriteHeader(hdr); werr != nil {
+				return fmt.Errorf("backup manifest %s: %w", name, werr)
+			}
+			if _, werr := io.WriteString(tw, content); werr != nil {
+				return fmt.Errorf("backup manifest write %s: %w", name, werr)
 			}
 		}
-		return nil
-	})
-	filepath.WalkDir("/etc/xkit-panel/tls", func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			addFile(p, strings.TrimPrefix(p, "/"))
+		// финализация архива: tar terminator → gzip CRC/footer → file flush.
+		// Каждая ошибка проверяется — иначе TG/retention получают «успех»
+		// на повреждённом архиве (A-02).
+		if err := tw.Close(); err != nil {
+			return fmt.Errorf("tar close: %w", err)
+		}
+		if err := gz.Close(); err != nil {
+			return fmt.Errorf("gzip close: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("file close: %w", err)
+		}
+		// missing-файлы — не фатальны для целостности архива (архив валиден).
+		if len(missing) > 0 {
+			m.store.AddEvent("backup", "warn", "бэкап без части файлов: "+strings.Join(missing, ", "), "{}")
 		}
 		return nil
-	})
-	// tunnel.env (uuid каскада)
-	addFile(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), strings.TrimPrefix(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), "/"))
-	// MANIFEST + RESTORE (урок main: документация внутри архива)
-	manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\ndb: %s\nсостав: panel.db, xray config, TLS, tunnel.env\n", time.Now().UTC().Format(time.RFC3339), m.dbPath)
-	for name, content := range map[string]string{"MANIFEST.txt": manifest, "RESTORE.txt": restoreDoc} {
-		hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content)), ModTime: time.Now()}
-		tw.WriteHeader(hdr)
-		io.WriteString(tw, content)
 	}
-	tw.Close()
-	gz.Close()
-	f.Close()
-
+	if err := closeErr(); err != nil {
+		// аварийный выход: закрываем что осталось (best-effort) и удаляем
+		// повреждённый архив, чтобы retention/TG не раздавали мусор.
+		tw.Close()
+		gz.Close()
+		f.Close()
+		os.Remove(path)
+		return "", err
+	}
+	// архив финализирован — теперь безопасно success/retention/TG.
 	m.store.SetSetting("backup_last", strconv.FormatInt(time.Now().Unix(), 10))
 	m.store.AddEvent("backup", "ok", "бэкап создан: "+name, "{}")
 	m.retention()
-	// отправка в TG (если включена и бот подключён)
+	// отправка в TG (если включена и бот подключён) — только валидный архив.
 	if m.Settings().TGSend && m.tgSend != nil {
 		if err := m.tgSend(ctx, path); err != nil {
 			m.store.AddEvent("backup", "warn", "бэкап создан, но отправка в TG не удалась: "+err.Error(), "{}")
@@ -157,6 +202,26 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		}
 	}
 	return path, nil
+}
+
+// walCheckpoint — TRUNCATE с проверкой busy. A-25: PRAGMA wal_checkpoint
+// возвращает row(busy, log, checkpointed); Exec его не читает. При busy
+// (активная read/write транзакция держит WAL) — повтор с backoff.
+func (m *Manager) walCheckpoint() error {
+	const maxRetries = 5
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		var busy, log, checkpointed int
+		err := m.store.DB().QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
+		if err != nil {
+			return err
+		}
+		if busy == 0 {
+			return nil
+		}
+		// busy: кто-то держит read/write транзакцию — короткий backoff и повтор.
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("WAL занят после %d попыток — свежие commits могут отсутствовать в архиве", maxRetries)
 }
 
 // retention — удалить старые бэкапы: старше KeepDays, но оставить минимум KeepMin.
@@ -227,7 +292,7 @@ func (m *Manager) Start(ctx context.Context) {
 				}
 				if time.Now().Unix()-s.LastBackup >= int64(s.IntervalH)*3600 {
 					if _, err := m.Create(ctx); err != nil {
-						log.Printf("backup auto: %v", err)
+						logx.Component("backup").Warn("автобэкап не удался", "err", err)
 						m.store.AddEvent("backup", "error", "авто-бэкап не удался: "+err.Error(), "{}")
 					}
 				}

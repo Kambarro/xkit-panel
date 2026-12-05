@@ -1,0 +1,341 @@
+package api
+
+// Авто-откат самообновления панели (задача 1.3.0).
+//
+// Поток:
+//  1. panelUpdateInstall (handler) перед подменой бинаря атомарно сохраняет
+//     текущий /usr/local/bin/xkit-panel → /usr/local/bin/xkit-panel.prev
+//     (backupBinary: copy→tmp 0600, проверка размера и exec-bit, chmod 0755, rename).
+//  2. После install+restart стартует detached watchdog (panelUpdateSpawnWatchdog):
+//     отдельный процесс (systemd-run --scope либо setsid+nohup), переживает рестарт
+//     панели. Спит N секунд (rollback_timeout_sec, дефолт 20), затем проверяет
+//     локальный health и версию бинарника. Если панель не поднялась / версия не та —
+//     восстанавливает .prev, рестартит сервис, пишет маркер update-rollback.json.
+//  3. При старте панель читает маркер (PublishPendingRollback) и публикует его
+//     как событие update/error, затем удаляет.
+//
+// Тесты: подменяемые vars (panelUpdateBackup/Restore/RestartService/SpawnWatchdog)
+// + checkPanelHealth против локального httptest-сервера. systemd не требуется.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	panelBinPath        = "/usr/local/bin/xkit-panel"
+	panelPrevPath       = "/usr/local/bin/xkit-panel.prev"
+	panelRollbackMarker = "/home/hermes/projects/xkit-panel/reports/2026-12-04-followup-review/rollback-review/sandbox/update-rollback.json"
+	panelServiceName    = "xkit-panel"
+	// /api/health отдаёт {panel,version}; /healthz — plaintext "ok" без версии.
+	// Watchdog-у нужен version-чек → используем /api/health.
+	panelHealthURL = "http://127.0.0.1:8080/api/health"
+
+	settingAutoRollbackEnabled = "auto_rollback_enabled" // "1"/"" → on (default on), "0"/"off" → off
+	settingRollbackTimeoutSec  = "rollback_timeout_sec"  // default 20, 1..600
+
+	defaultRollbackTimeoutSec = 20
+)
+
+// RollbackMarker — содержимое /var/lib/xkit-panel/update-rollback.json.
+// Watchdog пишет его при откате; панель при старте читает и публикует
+// событие update/error, затем удаляет файл.
+type RollbackMarker struct {
+	Timestamp string `json:"timestamp"`
+	From      string `json:"from_version"`
+	To        string `json:"to_version"`
+	Reason    string `json:"reason"`
+	Restored  bool   `json:"restored"`
+}
+
+// WatchdogOpts — параметры сторожа отката. Передаются как JSON в
+// `xkit-panel --rollback-watchdog <json>` (detached-процесс).
+type WatchdogOpts struct {
+	TimeoutSec  int    `json:"timeout_sec"`
+	WantVersion string `json:"want_version"`
+	PrevPath    string `json:"prev_path"`
+	BinPath     string `json:"bin_path"`
+	HealthURL   string `json:"health_url"`
+	MarkerPath  string `json:"marker_path"`
+	ServiceName string `json:"service_name"`
+}
+
+// rollbackSettings — (enabled, timeoutSec) из settings с дефолтами.
+// auto_rollback_enabled по умолчанию ON (нет записи → "1").
+func (s *Server) rollbackSettings() (bool, int) {
+	enabled := true
+	if s.store != nil {
+		enabled = truthySetting(s.store.GetSetting(settingAutoRollbackEnabled, "1"))
+	}
+	to := defaultRollbackTimeoutSec
+	if s.store != nil {
+		if raw := s.store.GetSetting(settingRollbackTimeoutSec, ""); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 600 {
+				to = n
+			}
+		}
+	}
+	return enabled, to
+}
+
+// --- backup / restore ---
+
+// backupBinary атомарно копирует текущий бинарь в .prev:
+// tmp-файл 0600 → проверка размера и exec-bit исходника → chmod 0755 → rename.
+// Требования задачи: 0600 при создании, 0755 финал, проверка размера/exec-bit.
+func backupBinary(srcPath, prevPath string) error {
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return fmt.Errorf("backup: текущий бинарь %s недоступен: %w", srcPath, err)
+	}
+	if srcInfo.Mode()&0o111 == 0 {
+		return fmt.Errorf("backup: текущий бинарь %s не исполняемый (mode=%s)", srcPath, srcInfo.Mode())
+	}
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	tmp := prevPath + ".tmp"
+	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	tmpInfo, err := os.Stat(tmp)
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if tmpInfo.Size() != srcInfo.Size() {
+		os.Remove(tmp)
+		return fmt.Errorf("backup: размер не совпал (src=%d dst=%d)", srcInfo.Size(), tmpInfo.Size())
+	}
+	// .prev — исполняемый 0755: watchdog/restore подменяет им рабочий бинарь.
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, prevPath); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// restoreBinary подменяет рабочий бинарь сохранённым .prev (install -m755).
+func restoreBinary(prevPath, binPath string) error {
+	if _, err := os.Stat(prevPath); err != nil {
+		return fmt.Errorf("restore: backup %s недоступен: %w", prevPath, err)
+	}
+	out, err := exec.Command("install", "-m755", prevPath, binPath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("restore: %v: %s", err, out)
+	}
+	return nil
+}
+
+// --- подменяемые точки (тесты заменяют своими реализациями) ---
+
+var panelUpdateBackup = backupBinary
+var panelUpdateRestore = restoreBinary
+var panelUpdateRestartService = func(name string) {
+	exec.Command("systemctl", "restart", name).Run()
+}
+var panelUpdateSpawnWatchdog = spawnRollbackWatchdog
+
+// --- health-проверка ---
+
+// checkPanelHealth делает GET health-url и проверяет panel=="ok" + версию.
+// Используется watchdog-процессом; в тестах указываем локальный httptest-URL.
+func checkPanelHealth(url, wantVersion string, timeout time.Duration) error {
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Get(url)
+	if err != nil {
+		return fmt.Errorf("health: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health: HTTP %d", resp.StatusCode)
+	}
+	var h struct {
+		Panel   string `json:"panel"`
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+		return fmt.Errorf("health: decode: %w", err)
+	}
+	if h.Panel != "ok" {
+		return fmt.Errorf("health: panel=%q (не ok)", h.Panel)
+	}
+	if wantVersion != "" {
+		want := strings.TrimPrefix(wantVersion, "v")
+		got := strings.TrimPrefix(h.Version, "v")
+		if got != want {
+			return fmt.Errorf("health: версия %q ≠ ожидаемой %q", h.Version, wantVersion)
+		}
+	}
+	return nil
+}
+
+// RunRollbackWatchdog — точка входа detached-сторожа (вызывается из
+// `xkit-panel --rollback-watchdog <json>`). В тестах вызывается напрямую с
+// подменёнными panelUpdateRestore/RestartService и локальным health-URL.
+// Возвращает exit-код для main.
+func RunRollbackWatchdog(opts WatchdogOpts) int {
+	if opts.TimeoutSec <= 0 {
+		opts.TimeoutSec = defaultRollbackTimeoutSec
+	}
+	if opts.MarkerPath == "" {
+		opts.MarkerPath = panelRollbackMarker
+	}
+	if opts.PrevPath == "" {
+		opts.PrevPath = panelPrevPath
+	}
+	if opts.BinPath == "" {
+		opts.BinPath = panelBinPath
+	}
+	if opts.HealthURL == "" {
+		opts.HealthURL = panelHealthURL
+	}
+	if opts.ServiceName == "" {
+		opts.ServiceName = panelServiceName
+	}
+	time.Sleep(time.Duration(opts.TimeoutSec) * time.Second)
+
+	if err := checkPanelHealth(opts.HealthURL, opts.WantVersion, 5*time.Second); err == nil {
+		// панель поднялась нужной версией — отката нет, маркер не пишем.
+		return 0
+	}
+	// панель не поднялась / версия не та → откат на .prev.
+	marker := RollbackMarker{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		To:        opts.WantVersion,
+		Reason:    "панель не поднялась после обновления (health/version mismatch)",
+	}
+	if err := panelUpdateRestore(opts.PrevPath, opts.BinPath); err != nil {
+		// restore не удался — всё равно пишем маркер, чтобы панель
+		// опубликовала событие ошибки при следующем старте.
+		marker.Reason = "откат не удался: " + err.Error()
+		_ = writeRollbackMarker(opts.MarkerPath, marker)
+		return 1
+	}
+	marker.Restored = true
+	panelUpdateRestartService(opts.ServiceName)
+	_ = writeRollbackMarker(opts.MarkerPath, marker)
+	return 0
+}
+
+// RunRollbackWatchdogFromJSON — обёртка для cmd/panel/main.go: парсит JSON-args.
+func RunRollbackWatchdogFromJSON(jsonArg string) int {
+	var opts WatchdogOpts
+	if err := json.Unmarshal([]byte(jsonArg), &opts); err != nil {
+		return 2
+	}
+	return RunRollbackWatchdog(opts)
+}
+
+// spawnRollbackWatchdog запускает detached-процесс сторожа и сразу возвращается.
+// Предпочитает systemd-run --scope (журнал, отвязка от панели); при отсутствии
+// systemd — setsid+nohup (процесс переживёт рестарт панели).
+func spawnRollbackWatchdog(opts WatchdogOpts) error {
+	args, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
+	if path, err := exec.LookPath("systemd-run"); err == nil {
+		c := exec.Command(path, "--scope", "--unit=xkit-panel-rollback-watchdog",
+			panelBinPath, "--rollback-watchdog", string(args))
+		c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
+		return c.Start()
+	}
+	c := exec.Command(panelBinPath, "--rollback-watchdog", string(args))
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
+	return c.Start()
+}
+
+// --- маркер ---
+
+func writeRollbackMarker(path string, m RollbackMarker) error {
+	if dir := filepath.Dir(path); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// ReadRollbackMarker читает файл-маркер. Возвращает (nil, err) если файла нет.
+func ReadRollbackMarker(path string) (*RollbackMarker, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var m RollbackMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// PublishPendingRollback — вызывается при старте панели: если watchdog оставил
+// маркер отката, публикует событие update/error и удаляет маркер.
+func (s *Server) PublishPendingRollback() {
+	if s.store == nil {
+		return
+	}
+	m, err := ReadRollbackMarker(panelRollbackMarker)
+	if err != nil {
+		return
+	}
+	meta, _ := json.Marshal(m)
+	msg := fmt.Sprintf("авто-откат обновления: восстановлена предыдущая версия (целевая %s) — причина: %s", m.To, m.Reason)
+	_ = s.store.AddEvent("update/error", "error", msg, string(meta))
+	os.Remove(panelRollbackMarker)
+}
+
+// GET /api/system/panel-update/result — итог последнего обновления:
+// applied | rolled_back | failed (для UI-статуса и кнопки «Проверить сейчас»).
+func (s *Server) panelUpdateResult(w http.ResponseWriter, r *http.Request) {
+	if m, err := ReadRollbackMarker(panelRollbackMarker); err == nil && m != nil {
+		writeJSON(w, map[string]any{
+			"status":          "rolled_back",
+			"version":         s.version,
+			"rollback_reason": m.Reason,
+			"rollback_at":     m.Timestamp,
+			"restored":        m.Restored,
+		})
+		return
+	}
+	state := s.panelUpdateSnapshot()
+	if state.Status == "error" {
+		writeJSON(w, map[string]any{"status": "failed", "error": state.Err, "version": s.version})
+		return
+	}
+	writeJSON(w, map[string]any{"status": "applied", "version": s.version})
+}

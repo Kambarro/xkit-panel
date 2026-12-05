@@ -5,8 +5,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,14 +17,19 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/kambarro/xkit-panel/internal/antifilter"
+	"github.com/kambarro/xkit-panel/internal/apikeys"
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/notify"
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/subscription"
+	"github.com/kambarro/xkit-panel/internal/sysinfo"
 	"github.com/kambarro/xkit-panel/internal/tgproxy"
 	"github.com/kambarro/xkit-panel/internal/xray"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 type Server struct {
@@ -45,11 +53,33 @@ type Server struct {
 	ctx           context.Context
 	panelUpdateMu sync.Mutex
 	panelUpdate   panelUpdateState
+	// rate-limit неудачных API-key попыток (per-IP); lazy-init.
+	// R-14: sync.Once делает ленивую инициализацию потокобезопасной —
+	// раньше конкурентные хендлеры гоняли указатель s.apiKeyFails без мьютекса.
+	apiKeyFails     *apikeys.Limiter
+	apiKeyFailsOnce sync.Once
+	// R-03: секретный URL-префикс деплоя (из --secret), под которым смонтирован
+	// API. APIKeyAuth сверяет КАНОНИЧЕСКИЙ (со снятым префиксом) путь, чтобы
+	// защита /api/apikeys срабатывала и при /<secret>/api/apikeys. Пусто →
+	// деплой без префикса (канонический путь = исходный).
+	apiPrefix string
+	// logFile — путь к текущему файлу технических логов (panel.log). Пусто, если
+	// файловое логирование не включено (тогда /api/logs отдаёт пустой список).
+	logFile string
+	// RB-01: health URL с фактическим listen addr (задаётся из main.go).
+	// Пусто → watchdog использует константный panelupdate.PanelHealthURL fallback.
+	healthURL string
+	// RB-06: пути маркера и долговечного результата (перезаписываются в тестах).
+	rollbackMarkerPath string
+	rollbackResultPath string
 }
 
 func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 	return &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
-		master: subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"}}
+		master:             subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"},
+		rollbackMarkerPath: panelupdate.PanelRollbackMarker,
+		rollbackResultPath: panelupdate.PanelRollbackResult,
+	}
 }
 
 func (s *Server) SetController(c *balancer.Controller) {
@@ -60,6 +90,64 @@ func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
 func (s *Server) SetBotManager(m *BotManager)           { s.botMgr = m }
 func (s *Server) SetAuth(a *auth.Auth)                  { s.auth = a }
 func (s *Server) SetWebhook(w *notify.Webhook)          { s.webhook = w }
+
+// SetHealthURL задаёт URL локального health для rollback watchdog (RB-01).
+// Вычисляется из --listen в main.go: "http://<listen>/api/health".
+func (s *Server) SetHealthURL(u string) { s.healthURL = u }
+
+// SetRollbackPaths переопределяет пути маркера/результата (для тестов, RB-06).
+func (s *Server) SetRollbackPaths(marker, result string) {
+	s.rollbackMarkerPath = marker
+	s.rollbackResultPath = result
+}
+
+// HealthURL возвращает URL health для watchdog: field если задан, иначе const.
+func (s *Server) HealthURL() string {
+	if s.healthURL != "" {
+		return s.healthURL
+	}
+	return panelupdate.PanelHealthURL
+}
+
+// LocalHealthHandler — публичный /api/health вне секретного префикса (RB-01).
+// Только localhost получает versioned JSON; внешние запросы → 404 decoy,
+// чтобы не утекала версия панели. Watchdog работает локально — проходит.
+func (s *Server) LocalHealthHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLocalhostRequest(r) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, "<!doctype html><html><head><title>404 Not Found</title></head><body>404</body></html>")
+			return
+		}
+		s.health(w, r)
+	})
+}
+
+// isLocalhostRequest проверяет, что запрос пришёл с 127.0.0.1 / ::1.
+func isLocalhostRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+// SetAPIPrefix задаёт секретный URL-префикс деплоя (R-03). APIKeyAuth снимает
+// его с r.URL.Path перед проверкой /api/apikeys, чтобы Bearer-блок управления
+// ключами срабатывал под /<secret>/api/apikeys. "/" нормализуется в "" (деплой
+// без префикса). Вызывается из cmd/panel/main.go после вычисления prefix.
+func (s *Server) SetAPIPrefix(p string) {
+	if p == "/" {
+		p = ""
+	}
+	s.apiPrefix = p
+}
+
+// SetLogFile запоминает путь к файлу технических логов (panel.log) для
+// эндпоинтов /api/logs и /api/logs/download. Пустая строка — файловое
+// логирование выключено.
+func (s *Server) SetLogFile(path string) { s.logFile = path }
 
 const apiRequestTimeout = 240 * time.Second
 
@@ -92,6 +180,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/panel-update", s.panelUpdateApply)
 	r.Get("/api/system/panel-update/status", s.panelUpdateStatus)
 	r.Post("/api/system/panel-update/install", s.panelUpdateInstall)
+	r.Get("/api/system/panel-update/result", s.panelUpdateResult)
 	r.Get("/api/system/xray-versions", s.xrayVersions)
 	r.Get("/api/fail2ban", s.fail2banStatus)
 	r.Post("/api/fail2ban/unban", s.fail2banUnban)
@@ -114,6 +203,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/mtu", s.getMTU)
 	r.Post("/api/mtu/default", s.setMTUDefault)
 	r.Post("/api/nodes/mtu", s.setNodeMTU)
+	r.Get("/api/nodes/apply-status", s.nodeApplyStatus)
 	r.Post("/api/nodes/mtu-probe", s.probeNodeMTU)
 	r.Post("/api/clients/mtu", s.setClientMTU)
 	r.Post("/api/clients/mtu-probe", s.probeClientMTU)
@@ -217,6 +307,11 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/countries/reference", s.countries)
 	r.Get("/api/events/rollback", s.eventsRollback)
 	r.Post("/api/events/rollback", s.rollbackEvent)
+	// B) технические логи: список с фильтрами + скачивание текущего файла.
+	r.Get("/api/logs", s.logsList)
+	r.Get("/api/logs/download", s.logsDownload)
+	// C) события: список с фильтрами kind/severity/q + пагинация.
+	r.Get("/api/events", s.eventsList)
 	r.Get("/api/camo", s.camoStatus)
 	r.Post("/api/camo/upload", s.camoUpload)
 	r.Post("/api/camo/generate", s.camoGenerate)
@@ -242,13 +337,17 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/webhook", s.webhookStatus)
 	r.Post("/api/webhook", s.webhookConfigure)
 	r.Post("/api/webhook/test", s.webhookTest)
+	// scoped API-ключи (задача 1.3.0): управление через админ-сессию.
+	// Bearer-доступ на эти роуты запрещён в APIKeyAuth (403).
+	r.Get("/api/apikeys", s.listAPIKeys)
+	r.Post("/api/apikeys", s.createAPIKey)
+	r.Delete("/api/apikeys/{id}", s.revokeAPIKey)
 	return r
 }
 
-func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
-}
+// writeJSON — тонкая обёртка над httpx.WriteJSON (единая реализация для api и
+// доменных пакетов, этап 1.4).
+func writeJSON(w http.ResponseWriter, v any) { httpx.WriteJSON(w, v) }
 
 // sysStats — CPU/RAM хоста (лёгкий, без зависимостей).
 func sysStats() (cpuPct float64, ramMB int) {
@@ -256,15 +355,15 @@ func sysStats() (cpuPct float64, ramMB int) {
 	runtime.ReadMemStats(&m)
 	ramMB = int(m.Sys / 1024 / 1024)
 	// CPU: грубо по loadavg через /proc (linux)
-	cpuPct = readCPUPct()
+	cpuPct = sysinfo.ReadCPUPct()
 	return
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	cpu, ram := sysStats()
-	hw := readHardware()
-	nodes, _ := s.store.NodesByCountry("") // все
-	// NodesByCountry("") вернёт пусто — берём все ноды отдельно
+	hw := sysinfo.ReadHardware()
+	// L-1 (аудит): ранее тут был мёртвый NodesByCountry("") → _ = nodes;
+	// список нод для дашборда берём через allNodes() (AllNodesFull) ниже.
 	allNodes := s.allNodes()
 	type nodeView struct {
 		ID         string  `json:"id"`
@@ -275,6 +374,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Tunnel     string  `json:"tunnel"`
 		Health     string  `json:"health"`
 		Clients    int     `json:"clients"`
+		ClientsNA  bool    `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
 		Load       int     `json:"load"`
 		Expiry     int64   `json:"expiry"`
 		Note       string  `json:"note"`
@@ -292,26 +392,32 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			online = len(u)
 		}
 	}
+	// FAIL-CLOSED (задача 1.2.4 #3): раньше ошибка AssignmentsByAllNodes глоталась →
+	// всем нодам показывался 0 клиентов (ложные нули). Теперь при ошибке — событие +
+	// пометка clients_na=true, UI рисует «н/д». Не показываем ложные нули.
+	assignsByNode, assignsErr := s.store.AssignmentsByAllNodes()
+	assignsNA := assignsErr != nil
+	if assignsNA {
+		s.store.AddEvent("dashboard", "error", fmt.Sprintf("назначения не загружены: %v", assignsErr), "{}")
+	}
 	for _, n := range allNodes {
-		cnt := 0
-		if a, err := s.store.AssignmentsByNode(n.ID); err == nil {
-			cnt = len(a)
-		}
 		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
-			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, Clients: cnt,
+			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			Expiry: n.Expiry, Note: n.Note, Price: n.Price, Capacity: n.Capacity, Enabled: n.Enabled}
+		if !assignsNA {
+			v.Clients = len(assignsByNode[n.ID])
+		}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true
 		}
 		nv = append(nv, v)
 	}
-	_ = nodes
 	events, _ := s.store.RecentEvents(8)
-	rxSec, txSec := netRate()
+	rxSec, txSec := sysinfo.NetRate()
 	// реальный трафик за сегодня (дельта счётчиков из истории метрик)
 	trafficToday := int64(0)
 	if ms, err := s.store.MetricsSince(time.Now().Unix() - 86400); err == nil && len(ms) > 1 {
-		trafficToday = counterDelta(ms, func(m store.MetricSample) int64 { return m.NetRx }) + counterDelta(ms, func(m store.MetricSample) int64 { return m.NetTx })
+		trafficToday = systemapi.CounterDelta(ms, func(m store.MetricSample) int64 { return m.NetRx }) + systemapi.CounterDelta(ms, func(m store.MetricSample) int64 { return m.NetTx })
 	}
 	writeJSON(w, map[string]any{
 		"cpu": cpu, "ram": ram, "clients_online": online, "traffic_today": trafficToday,
@@ -330,20 +436,11 @@ func (s *Server) awgCascadeNodeSet() map[string]bool {
 }
 
 func (s *Server) allNodes() []store.Node {
-	rows, err := s.store.DB().Query(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes ORDER BY country,priority`)
+	all, err := s.store.AllNodesFull()
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
-	var out []store.Node
-	for rows.Next() {
-		var n store.Node
-		var en int
-		rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
-		n.Enabled = en == 1
-		out = append(out, n)
-	}
-	return out
+	return all
 }
 
 func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
@@ -438,7 +535,9 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock)
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock); err != nil {
+			continue // E-2
+		}
 		c.Enabled = en == 1
 		c.Online = onlineUsers[c.Email]
 		if t, ok := totals[c.Email]; ok {
@@ -532,7 +631,7 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 	for k, v := range body {
 		// контракт UI — {key,value} (toggleExpert); допускаю и плоский {expert_mode:...}
 		if k == "key" {
-			if ks, ok := v.(string); ok && (ks == "locale" || ks == "theme" || ks == "expert_mode") {
+			if ks, ok := v.(string); ok && (ks == "locale" || ks == "theme" || ks == "expert_mode" || ks == "auto_rollback_enabled" || ks == "rollback_timeout_sec") {
 				k = ks
 				v = body["value"]
 			} else {
@@ -542,11 +641,33 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 		if k == "value" {
 			continue
 		}
-		if k == "locale" || k == "theme" || k == "expert_mode" {
+		if k == "locale" || k == "theme" || k == "expert_mode" || k == "auto_rollback_enabled" || k == "rollback_timeout_sec" {
 			val := ""
 			if k == "expert_mode" {
+				// expert_mode: ON → "1", OFF → "" (канонический off, как прежде)
 				if truthySetting(v) {
 					val = "1"
+				}
+			} else if k == "auto_rollback_enabled" {
+				// RB-07: OFF сохраняется как "0" (не ""), чтобы GET отличал
+				// явное выключение от отсутствия записи (default ON).
+				if truthySetting(v) {
+					val = "1"
+				} else {
+					val = "0"
+				}
+			} else if k == "rollback_timeout_sec" {
+				switch x := v.(type) {
+				case string:
+					val = strings.TrimSpace(x)
+				case float64:
+					val = strconv.Itoa(int(x))
+				default:
+					continue
+				}
+				// SEC: только целое 1..600, иначе отбрасываем.
+				if n, err := strconv.Atoi(val); err != nil || n < 1 || n > 600 {
+					continue
 				}
 			} else if str, ok := v.(string); ok {
 				val = str
@@ -565,7 +686,21 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	writeJSON(w, map[string]string{"key": key, "value": s.store.GetSetting(key, "")})
+	val := s.store.GetSetting(key, "")
+	// RB-07: normalize auto_rollback_enabled — default ON when unset ("").
+	// Backend rollbackSettings() treats unset as ON; GET must return the same
+	// effective value so the UI toggle matches the backend.
+	if key == panelupdate.SettingAutoRollbackEnabled {
+		if val == "" {
+			val = "1" // default ON (no setting stored)
+		}
+		if truthySetting(val) {
+			val = "1"
+		} else {
+			val = "0"
+		}
+	}
+	writeJSON(w, map[string]string{"key": key, "value": val})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

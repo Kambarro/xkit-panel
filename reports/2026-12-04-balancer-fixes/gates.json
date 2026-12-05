@@ -1,0 +1,77 @@
+[
+  {
+    "gate": "build",
+    "cmd": [
+      "go",
+      "build",
+      "./internal/balancer",
+      "./internal/xray"
+    ],
+    "exit_code": 0,
+    "seconds": 0.36,
+    "package_pass": [],
+    "failures": []
+  },
+  {
+    "gate": "vet",
+    "cmd": [
+      "go",
+      "vet",
+      "./internal/balancer",
+      "./internal/xray"
+    ],
+    "exit_code": 0,
+    "seconds": 0.62,
+    "package_pass": [],
+    "failures": []
+  },
+  {
+    "gate": "staticcheck",
+    "cmd": [
+      "/home/hermes/go/bin/staticcheck",
+      "./internal/balancer",
+      "./internal/xray"
+    ],
+    "exit_code": 1,
+    "seconds": 2.44,
+    "package_pass": [],
+    "failures": []
+  },
+  {
+    "gate": "tests",
+    "cmd": [
+      "go",
+      "test",
+      "-json",
+      "./internal/balancer",
+      "./internal/xray",
+      "-count=1"
+    ],
+    "exit_code": 0,
+    "seconds": 64.68,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/xray",
+      "github.com/kambarro/xkit-panel/internal/balancer"
+    ],
+    "failures": []
+  },
+  {
+    "gate": "race",
+    "cmd": [
+      "go",
+      "test",
+      "-race",
+      "-json",
+      "./internal/balancer",
+      "./internal/xray",
+      "-count=1"
+    ],
+    "exit_code": 0,
+    "seconds": 136.03,
+    "package_pass": [
+      "github.com/kambarro/xkit-panel/internal/xray",
+      "github.com/kambarro/xkit-panel/internal/balancer"
+    ],
+    "failures": []
+  }
+]

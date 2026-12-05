@@ -132,7 +132,6 @@ func testCertPEMSub(t *testing.T) (string, string) {
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
 }
 
-func mustJSON(s string) string { b, _ := json.Marshal(s); return string(b) }
 func mustJSONLines(s []string) string { b, _ := json.Marshal(s); return string(b) }
 
 func freePortSub(t *testing.T) int {

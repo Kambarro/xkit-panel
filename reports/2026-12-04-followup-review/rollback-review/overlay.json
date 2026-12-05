@@ -1,0 +1,6 @@
+{
+  "Replace": {
+    "/home/hermes/projects/xkit-panel/internal/api/rollback_watchdog.go": "/home/hermes/projects/xkit-panel/reports/2026-12-04-followup-review/rollback-review/watchdog-sandbox.go.txt",
+    "/home/hermes/projects/xkit-panel/internal/api/orchestrator_rollback_review_test.go": "/home/hermes/projects/xkit-panel/reports/2026-12-04-followup-review/rollback-review/reviewer_test.go.txt"
+  }
+}

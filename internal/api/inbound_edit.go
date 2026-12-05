@@ -17,8 +17,8 @@ func (s *Server) getInbound(w http.ResponseWriter, r *http.Request) {
 	ib, _ := s.store.GetInbound(tag)
 	if ib == nil { http.Error(w, "inbound not found", 404); return }
 	var settings, stream map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
-	json.Unmarshal([]byte(ib.Stream), &stream)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Stream), &stream)
 	dest, sni, path, serviceName := "", "", "", ""
 	if rs, ok := stream["realitySettings"].(map[string]any); ok {
 		dest, _ = rs["dest"].(string)
@@ -65,8 +65,8 @@ func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
 	if !guardHiddenEdit(w, ib, body.Port) { return }
 
 	var settings, stream map[string]any
-	json.Unmarshal([]byte(ib.Settings), &settings)
-	json.Unmarshal([]byte(ib.Stream), &stream)
+	unmarshalJSONLogged([]byte(ib.Settings), &settings)
+	unmarshalJSONLogged([]byte(ib.Stream), &stream)
 	if settings == nil { settings = map[string]any{} }
 	if stream == nil { stream = map[string]any{} }
 
@@ -153,8 +153,8 @@ func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
 		settings["fingerprint"] = body.Fingerprint
 	}
 
-	settingsJSON, _ := json.Marshal(settings)
-	streamJSON, _ := json.Marshal(stream)
+	settingsJSON := marshalJSONLogged(settings)
+	streamJSON := marshalJSONLogged(stream)
 	ib.Settings = string(settingsJSON)
 	ib.Stream = string(streamJSON)
 	// hy2: version=2/hysteriaSettings/network=hysteria обязательны (аудит #2)
@@ -186,7 +186,7 @@ func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		if cls == nil { cls = []any{} }
 		settings["clients"] = cls
-		settingsJSON, _ = json.Marshal(settings)
+		settingsJSON = marshalJSONLogged(settings)
 		ib.Settings = string(settingsJSON)
 	}
 	if s.xray != nil {

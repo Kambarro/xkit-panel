@@ -29,6 +29,7 @@ func TestClashValidInMihomo(t *testing.T) {
 	}
 	out, err := exec.Command(bin, "-t", "-d", dir, "-f", cfgPath).CombinedOutput()
 	if err != nil {
+		skipMihomoMMDBNetworkFailure(t, out)
 		t.Fatalf("mihomo -t: %v\n%s", err, out)
 	}
 }

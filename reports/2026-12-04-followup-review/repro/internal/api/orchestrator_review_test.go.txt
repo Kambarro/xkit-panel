@@ -1,0 +1,169 @@
+package api
+
+import (
+ "context"
+ "encoding/json"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+ "strconv"
+
+ "github.com/kambarro/xkit-panel/internal/balancer"
+ "github.com/kambarro/xkit-panel/internal/bot"
+ "github.com/kambarro/xkit-panel/internal/logx"
+ "github.com/kambarro/xkit-panel/internal/store"
+ "github.com/kambarro/xkit-panel/internal/tunnel"
+)
+
+func TestReviewLogsExtremeOffsetDoesNotPanic(t *testing.T) {
+ st:=testStoreAPI(t);srv:=NewServer(st,nil,"test","example.test")
+ path:=filepath.Join(t.TempDir(),"panel.log");if e:=os.WriteFile(path,[]byte("{\"level\":\"info\",\"msg\":\"one\"}\n"),0600);e!=nil{t.Fatal(e)};srv.SetLogFile(path)
+ defer func(){if r:=recover();r!=nil {t.Fatalf("valid integer offset panics log handler: %v",r)}}()
+ offset:=strconv.FormatUint(uint64(^uint(0)>>1),10)
+ srv.logsList(httptest.NewRecorder(),httptest.NewRequest(http.MethodGet,"/api/logs?offset="+offset+"&limit=100",nil))
+}
+func TestReviewHysteriaStartupMTUDoesNotClaimSuccess(t *testing.T){
+ srv,st,_:=setupMTUApplyTest(t,0)
+ if _,err:=st.DB().Exec(`UPDATE nodes SET tunnel='hysteria2',tunnel_cfg=? WHERE id='node-mtu'`,`{"sni":"node.example.com","hy2Pass":"test-only"}`);err!=nil{t.Fatal(err)}
+ srv.SyncNodeMTUs()
+ evs,e:=st.RecentEvents(100);if e!=nil{t.Fatal(e)}
+ for _,ev:=range evs {if ev["kind"]=="mtu"&&ev["severity"]=="ok"{t.Fatal("startup MTU sync claims verified both ends for unsupported Hysteria2 UDP")}}
+}
+func TestReviewMTUProbeFailsWhenAllPingsFail(t *testing.T){
+ srv,_,_:=setupMTUApplyTest(t,1280);bin:=t.TempDir();if e:=os.WriteFile(filepath.Join(bin,"ping"),[]byte("#!/bin/sh\nexit 1\n"),0700);e!=nil{t.Fatal(e)}
+ t.Setenv("PATH",bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+ w:=httptest.NewRecorder();srv.probeNodeMTU(w,httptest.NewRequest(http.MethodPost,"/api/nodes/mtu-probe",strings.NewReader(`{"id":"node-mtu"}`)))
+ var r struct{OK bool `json:"ok"`;Path int `json:"path_mtu"`};if e:=json.Unmarshal(w.Body.Bytes(),&r);e!=nil{t.Fatal(e)}
+ if r.OK {t.Fatalf("zero successful ping probes, still ok=true path_mtu=%d",r.Path)}
+}
+
+func TestReviewPrefixedKeyManagement(t *testing.T) {
+ srv, admin := newAPITestServer(t)
+ key := createKeyNamed(t,srv,admin,"review-full","full")
+ inner:=http.StripPrefix("/hidden",srv.Router())
+ handler:=srv.APIKeyAuth(srv.auth.Require("/hidden/login",inner),inner)
+ for _, method:=range []string{http.MethodGet,http.MethodDelete} {
+  path:="/hidden/api/apikeys"; if method==http.MethodDelete {path+="/"+keyIDFromKey(key)}
+  req:=httptest.NewRequest(method,path,nil); req.Header.Set("Authorization","Bearer "+key)
+  w:=httptest.NewRecorder(); handler.ServeHTTP(w,req)
+  if w.Code!=http.StatusForbidden {t.Errorf("Bearer management with real secret prefix: %s status=%d want403",method,w.Code)}
+ }
+}
+
+func reviewLiveVless(t *testing.T) (*Server,string) {
+ t.Helper(); st:=testStoreAPI(t); xc:=startTestXray(t); srv:=NewServer(st,xc,"test","test.local")
+ p,err:=freeTCPPort(); if err!=nil {t.Fatal(err)}
+ ib:=store.Inbound{Tag:"review-vless",Protocol:"vless",Port:p,Listen:"127.0.0.1",Network:"tcp",Enabled:true,Settings:`{"clients":[],"decryption":"none"}`,Stream:`{"network":"tcp"}`}
+ if err:=st.UpsertInbound(ib);err!=nil {t.Fatal(err)}
+ if err:=xc.AddInbound(context.Background(),buildInboundJSON(ib));err!=nil {t.Fatal(err)}
+ email:="review@example.test"
+ if err:=st.UpsertClient(store.Client{Email:email,UUID:"11111111-2222-4333-8444-555555555555",SubID:"review-sub",Enabled:true});err!=nil {t.Fatal(err)}
+ if err:=srv.ProvisionClientAccess(context.Background(),email);err!=nil {t.Fatal(err)}
+ if !inboundUserExists(t,srv,ib.Tag,email){t.Fatal("setup user absent")}
+ return srv,email
+}
+
+func TestReviewDeleteAbortOnRevokeFailure(t *testing.T) {
+ srv,email:=reviewLiveVless(t)
+ ctx,cancel:=context.WithCancel(context.Background()); cancel()
+ req:=httptest.NewRequest(http.MethodPost,"/api/clients/delete",strings.NewReader(fmt.Sprintf(`{"email":%q}`,email))).WithContext(ctx)
+ w:=httptest.NewRecorder(); srv.deleteClient(w,req)
+ cl,_:=srv.store.GetClient(email)
+ stillLive:=inboundUserExists(t,srv,"review-vless",email)
+ if w.Code==200 || cl==nil {t.Fatalf("failed revoke: API=%d DB_client_exists=%v live_user_exists=%v; deletion must not claim success",w.Code,cl!=nil,stillLive)}
+}
+
+func reviewLiveHy2(t *testing.T) (*Server,string,string) {
+ t.Helper(); st:=testStoreAPI(t); xc:=startTestXray(t); srv:=NewServer(st,xc,"test","test.local")
+ cert,key:=testCertPEM(t); cj,_:=json.Marshal([]string{cert}); kj,_:=json.Marshal([]string{key}); p,err:=freeTCPPort(); if err!=nil {t.Fatal(err)}
+ ib:=store.Inbound{Tag:"review-hy2",Protocol:"hysteria2",Port:p,Listen:"127.0.0.1",Network:"hysteria",Security:"tls",Enabled:true,Settings:`{"version":2,"clients":[]}`,Stream:fmt.Sprintf(`{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},"tlsSettings":{"serverName":"test.local","alpn":["h3"],"certificates":[{"certificate":%s,"key":%s}]}}`,cj,kj)}
+ if err:=st.UpsertInbound(ib);err!=nil {t.Fatal(err)}
+ email:="review-hy2@example.test"; if err:=st.UpsertClient(store.Client{Email:email,UUID:"22222222-3333-4444-8555-666666666666",SubID:"review-hy2-sub",Enabled:true});err!=nil {t.Fatal(err)}
+ if _,_,err:=srv.syncHysteria2Access(context.Background(),&ib);err!=nil {t.Fatal(err)}
+ if !inboundUserExists(t,srv,ib.Tag,email){t.Fatal("setup user absent")}
+ return srv,email,ib.Tag
+}
+func TestReviewHysteriaDeleteActuallyRevokes(t *testing.T) {
+ srv,email,tag:=reviewLiveHy2(t)
+ w:=httptest.NewRecorder(); srv.deleteClient(w,httptest.NewRequest(http.MethodPost,"/api/clients/delete",strings.NewReader(fmt.Sprintf(`{"email":%q}`,email))))
+ if w.Code!=200 {t.Fatal(w.Code,w.Body.String())}
+ if inboundUserExists(t,srv,tag,email){t.Fatal("DELETE returned200 and removed DB client but Hysteria live user STILL EXISTS")}
+}
+func TestReviewHysteriaDisableActuallyRevokes(t *testing.T) {
+ srv,email,tag:=reviewLiveHy2(t)
+ w:=httptest.NewRecorder(); srv.toggleClient(w,httptest.NewRequest(http.MethodPost,"/api/clients/toggle",strings.NewReader(fmt.Sprintf(`{"email":%q,"enabled":false}`,email))))
+ if w.Code!=200 {t.Fatal(w.Code,w.Body.String())}
+ if inboundUserExists(t,srv,tag,email){t.Fatal("disable returned200 and enabled=false but Hysteria live user STILL EXISTS")}
+}
+
+func TestReviewBotCreateWorksWithCascade(t *testing.T) {
+ st:=testStoreAPI(t); if err:=st.UpsertNode(store.Node{ID:"review-node",Country:"NL",Host:"127.0.0.1",Port:443,Enabled:true,Health:"alive"});err!=nil {t.Fatal(err)}
+ srv:=NewServer(st,nil,"test","example.test")
+ b:=bot.New("unused-synthetic-test",1,st,"example.test"); b.SetProvisionCreate(srv.ProvisionClientAccess)
+ if err:=b.CreateClient("cascade@example.test",0,0);err!=nil {t.Fatalf("bot create fails on cascade master: %v",err)}
+}
+
+func TestReviewTransportRollbackRestoresMaster(t *testing.T) {
+ srv,st,master:=setupMTUApplyTest(t,1280)
+ oldMaster:=`{"inbounds":[],"outbounds":[{"tag":"node-mtu","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":5555}]}}]}`
+ if err:=os.WriteFile(master,[]byte(oldMaster),0600);err!=nil{t.Fatal(err)}
+ // This is an explicitly mocked systemctl, never a real service.
+ bin:=filepath.Join(t.TempDir(),"bin");if err:=os.MkdirAll(bin,0700);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(filepath.Join(bin,"systemctl"),[]byte("#!/bin/sh\nexit 1\n"),0700);err!=nil{t.Fatal(err)}
+ t.Setenv("PATH",bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+ if err:=st.DB().QueryRow(`SELECT 1`).Scan(new(int));err!=nil{t.Fatal(err)}
+ st.SetNodeLastGoodCfg("node-mtu",`{"inbounds":[],"outbounds":[]}`)
+ err:=srv.applyTransport("node-mtu",tunnel.WSTLS)
+ if err==nil{t.Fatal("expected injected restart failure")}
+ after,e:=os.ReadFile(master);if e!=nil{t.Fatal(e)}
+ if string(after)!=oldMaster {t.Fatalf("apply failed (%v), but master outbound remains NEW while node/DB rolled back",err)}
+}
+func TestReviewRoutingInvalidDNSIsAtomic(t *testing.T) {
+ st:=testStoreAPI(t);srv:=NewServer(st,nil,"test","example.test");if e:=st.SetRoutingMode("solo");e!=nil{t.Fatal(e)}
+ w:=httptest.NewRecorder();srv.routingMode(w,httptest.NewRequest(http.MethodPost,"/api/routing/mode",strings.NewReader(`{"mode":"ru-direct","dns":{"domestic":"not-an-address","remote":["1.1.1.1"]}}`)))
+ if w.Code!=400 {t.Fatalf("expected400 got%d",w.Code)}
+ if got:=st.RoutingMode();got!="solo"{t.Fatalf("400 invalidDNS but mode already changed to %s",got)}
+}
+func TestReviewExecLoggedDoesNotLeakToken(t *testing.T) {
+ dir:=t.TempDir();logx.Init("info");if err:=logx.InitFile(dir,20,7,"info");err!=nil{t.Fatal(err)}
+ defer logx.Init("info")
+ st:=testStoreAPI(t);srv:=NewServer(st,nil,"test","example.test");st.Close()
+ sentinel:="SYNTHETIC_REVIEW_AGENT_TOKEN_DO_NOT_USE"
+ if err:=srv.execLogged(`UPDATE nodes SET agent_token=? WHERE id=?`,sentinel,"none");err==nil{t.Fatal("setup expected DB error")}
+ data,err:=os.ReadFile(filepath.Join(dir,"panel.log"));if err!=nil{t.Fatal(err)}
+ if strings.Contains(string(data),sentinel){t.Fatal("SQL failure logged plaintext agent token inside msg despite sanitizer")}
+}
+func TestReviewEventsSearchBeforePagination(t *testing.T) {
+ st:=testStoreAPI(t);srv:=NewServer(st,nil,"test","example.test")
+ st.AddEvent("review","info","needle","{}");for i:=0;i<5;i++ {st.AddEvent("review","info","unrelated","{}")}
+ w:=httptest.NewRecorder();srv.eventsList(w,httptest.NewRequest(http.MethodGet,"/api/events?kind=review&q=needle&limit=2&offset=0",nil))
+ var got struct{Total int `json:"total"`;Events []any `json:"events"`};if err:=json.Unmarshal(w.Body.Bytes(),&got);err!=nil{t.Fatal(err)}
+ if got.Total!=1||len(got.Events)!=1 {t.Fatalf("search existing event: total=%d page_items=%d want1/1; q is applied AFTER SQL LIMIT",got.Total,len(got.Events))}
+}
+func TestReviewMasterDNSWriterHonorsConfigLock(t *testing.T) {
+ // Hold the real global write lock and verify a second real writer waits.
+ // A pipe-based synchronization avoids relying on goroutine launch timing.
+ path:=filepath.Join(t.TempDir(),"config.json");seed:=`{"outbounds":[]}`;if err:=os.WriteFile(path,[]byte(seed),0600);err!=nil{t.Fatal(err)}
+ balancer.LockMasterConfig()
+ _,err:=ensureMasterIPv4DNS(path)
+ balancer.UnlockMasterConfig()
+ if err!=nil{t.Fatal(err)}
+ after,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+ if string(after)!=seed{t.Fatal("ensureMasterIPv4DNS wrote config while global masterConfigMu was held; writer bypasses A-12 lock")}
+}
+func TestReviewCountryRollbackRestoresUnavailableOldCountry(t *testing.T) {
+ st:=testStoreAPI(t);xc:=startTestXray(t);srv:=NewServer(st,xc,"test","example.test");ctrl:=balancer.NewController(st,xc);srv.SetController(ctrl)
+ code,e:=st.CountryCode("NL");if e!=nil{t.Fatal(e)};if _,e=st.CountryCode("DE");e!=nil{t.Fatal(e)}
+ if e:=st.UpsertClient(store.Client{Email:"country@example.test",UUID:"uuid",SubID:"country-review-sub",Country:"NL",CountryCode:code,Enabled:true});e!=nil{t.Fatal(e)}
+ // The former NL node was removed; DE exists but is down, so assignment fails.
+ if e:=st.UpsertNode(store.Node{ID:"review-de",Country:"DE",Host:"127.0.0.1",Port:443,Enabled:true,Health:"down"});e!=nil{t.Fatal(e)}
+ w:=httptest.NewRecorder();srv.PublicClientCountry(w,httptest.NewRequest(http.MethodPost,"/sub/country-review-sub/country",strings.NewReader(`{"country":"DE"}`)),"country-review-sub")
+ cl,e:=st.GetClient("country@example.test");if e!=nil{t.Fatal(e)}
+ var resp struct{OK bool `json:"ok"`;Country string `json:"country"`};if e:=json.Unmarshal(w.Body.Bytes(),&resp);e!=nil{t.Fatal(e)}
+ if resp.OK {t.Fatalf("expected assignment error, got %s",w.Body.String())}
+ if cl.Country!=resp.Country {t.Fatalf("response claims rollback country=%s but SQLite country=%s (rollback validation failed and was ignored)",resp.Country,cl.Country)}
+}

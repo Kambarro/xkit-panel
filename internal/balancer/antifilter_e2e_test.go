@@ -55,7 +55,7 @@ func TestAntifilterModeE2E(t *testing.T) {
 	// blocked IP (9.9.9.0/24 в xkit-blocked.dat) → нода через балансир XKIT_AF
 	resp, err := xc.Routing.TestRoute(t.Context(), &routercmd.TestRouteRequest{RoutingContext: &routercmd.RoutingContext{
 		InboundTag: "vless-reality", User: "client@example.com", TargetPort: 443,
-		TargetIPs: [][]byte{[]byte{9,9,9,9}},
+		TargetIPs: [][]byte{[]byte{9, 9, 9, 9}},
 	}})
 	if err != nil {
 		t.Fatalf("TestRoute blocked ip: %v", err)
@@ -66,7 +66,7 @@ func TestAntifilterModeE2E(t *testing.T) {
 	// незаблокированный IP → direct (инверсия: catch-all direct)
 	resp2, err := xc.Routing.TestRoute(t.Context(), &routercmd.TestRouteRequest{RoutingContext: &routercmd.RoutingContext{
 		InboundTag: "vless-reality", User: "client@example.com", TargetPort: 443,
-		TargetIPs: [][]byte{[]byte{93,184,216,34}},
+		TargetIPs: [][]byte{[]byte{93, 184, 216, 34}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestAntifilterModeE2E(t *testing.T) {
 	// RU IP (10.77.0.0/16 в geoip:ru) → direct даже если per-user назначен на ноду
 	resp3, err := xc.Routing.TestRoute(t.Context(), &routercmd.TestRouteRequest{RoutingContext: &routercmd.RoutingContext{
 		InboundTag: "vless-reality", User: "client@example.com", TargetPort: 443,
-		TargetIPs: [][]byte{[]byte{10,77,1,1}},
+		TargetIPs: [][]byte{[]byte{10, 77, 1, 1}},
 	}})
 	if err != nil {
 		t.Fatal(err)

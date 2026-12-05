@@ -1,0 +1,101 @@
+package api
+
+// Forensic validation of QA claims against the frozen snapshot.
+// These tests assert observed behavior, including bugs; PASS is not a fixed-state gate.
+import (
+ "bufio"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "path/filepath"
+ "runtime"
+ "strconv"
+ "strings"
+ "testing"
+)
+
+func TestQAValidationUnderscoreSecretAccepted(t *testing.T) {
+ srv, admin := newAPITestServer(t)
+ key := createKeyNamed(t, srv, admin, "qa-underscore", "read")
+ id := keyIDFromKey(key)
+ secret := "SYNTHETIC_underscore_secret__for_review"
+ // Reuse the production hash comparison indirectly via a controlled DB row.
+ hash := qaValidationHash(secret)
+ if _, err := srv.store.DB().Exec(`UPDATE api_keys SET key_hash=? WHERE id=?`, hash, id); err != nil { t.Fatal(err) }
+ w := serveWithKey(t, srv, "GET", "/api/health", "xk_"+id+"_"+secret, nil)
+ if w.Code != 200 { t.Fatalf("underscore token unexpectedly rejected: %d", w.Code) }
+ t.Log("SEC-04 rejected: token with several underscores authenticated, HTTP 200")
+}
+
+func TestQAValidationSpoofedIPAndMapGrowth(t *testing.T) {
+ st := testStoreAPI(t); srv := NewServer(st, nil, "test", "example.test")
+ srv.apiKeyFails = newAPIKeyFailLimiter() // exclude independently reported lazy-init race
+ deny := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request){w.WriteHeader(401)})
+ h := srv.APIKeyAuth(deny, deny)
+ send := func(ip string) int {
+  r := httptest.NewRequest("GET", "/api/health", nil)
+  r.RemoteAddr = "192.0.2.23:22222"
+  r.Header.Set("Authorization", "Bearer xk_999_synthetic")
+  if ip!="" {r.Header.Set("X-Real-IP",ip)}
+  w := httptest.NewRecorder(); h.ServeHTTP(w,r); return w.Code
+ }
+ for i:=0;i<apiKeyFailMax;i++ {if c:=send(""); c!=401 {t.Fatalf("initial auth %d",c)}}
+ if c:=send(""); c!=429 {t.Fatalf("same peer expected429 got%d",c)}
+ if c:=send("198.51.100.91"); c!=401 {t.Fatalf("forged header expected bypass got%d",c)}
+ l:=newAPIKeyFailLimiter()
+ for i:=0;i<1200;i++ {l.allow(fmt.Sprintf("198.51.%d.%d",i/256,i%256))}
+ if len(l.m)!=1200 {t.Fatalf("unexpected map length %d",len(l.m))}
+ t.Logf("SEC-01/10 confirmed locally: same peer blocked429, forged header401; 1200 fresh identities retained=%d (cleanup is present but no hard cap)",len(l.m))
+}
+
+func TestQAValidationLogReadAllocation(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"panel.log")
+ f,err:=os.Create(path);if err!=nil{t.Fatal(err)}
+ w:=bufio.NewWriter(f)
+ line:=`{"time":"2026-12-04T13:34:32Z","level":"INFO","component":"qa","msg":"`+strings.Repeat("x",160)+`","request_id":"synthetic-only"}`+"\n"
+ const count=20000
+ for i:=0;i<count;i++ {if _,err=w.WriteString(line);err!=nil{t.Fatal(err)}}
+ if err=w.Flush();err!=nil{t.Fatal(err)};if err=f.Close();err!=nil{t.Fatal(err)}
+ st,err:=os.Stat(path);if err!=nil{t.Fatal(err)}
+ runtime.GC();var before,after runtime.MemStats;runtime.ReadMemStats(&before)
+ lines,err:=readLogLines(path);if err!=nil{t.Fatal(err)}
+ runtime.ReadMemStats(&after)
+ if len(lines)!=count {t.Fatal("wrong line count")}
+ t.Logf("SEC-07: bytes=%d retainedLines=%d allocatedBytes=%d; pagination happens only after full read; NOT a measurement of peak RSS or proof of OOM",st.Size(),len(lines),after.TotalAlloc-before.TotalAlloc)
+ runtime.KeepAlive(lines)
+}
+
+func TestQAValidationCreateHeadersAndNameValidation(t *testing.T) {
+ srv,admin:=newAPITestServer(t)
+ rec:=serveAdmin(t,srv,"POST","/api/apikeys",`{"name":"qa-cache","scope":"read"}`,admin)
+ if rec.Code!=200 {t.Fatal(rec.Code)}
+ if got:=rec.Header().Get("Cache-Control");got!="" {t.Fatalf("unexpected header %q",got)}
+ rec=serveAdmin(t,srv,"POST","/api/apikeys",`{"name":"<img src=x onerror=alert(1)>","scope":"read"}`,admin)
+ if rec.Code!=400 {t.Fatalf("XSS name unexpectedly accepted: %d",rec.Code)}
+ t.Log("SEC-13 confirmed missing no-store (actual caching NOT proved); SEC-25 supplied create-name XSS blocked HTTP400")
+}
+
+func TestQAValidationPartialKeyInsertLeavesOrphan(t *testing.T) {
+ srv,admin:=newAPITestServer(t)
+ if _,err:=srv.store.DB().Exec(`CREATE TRIGGER qa_block_key_finalize BEFORE UPDATE OF key_prefix ON api_keys BEGIN SELECT RAISE(FAIL,'synthetic finalization failure'); END`);err!=nil{t.Fatal(err)}
+ rec:=serveAdmin(t,srv,"POST","/api/apikeys",`{"name":"qa-orphan","scope":"read"}`,admin)
+ if rec.Code!=500 {t.Fatalf("expected injected failure500 got%d",rec.Code)}
+ var n int
+ if err:=srv.store.DB().QueryRow(`SELECT COUNT(*) FROM api_keys WHERE name='qa-orphan' AND key_prefix='xk_pending' AND key_hash='pending' AND revoked_at IS NULL`).Scan(&n);err!=nil{t.Fatal(err)}
+ if n!=1 {t.Fatalf("expected orphan got%d",n)}
+ if _,err:=srv.store.DB().Exec(`DROP TRIGGER qa_block_key_finalize`);err!=nil{t.Fatal(err)}
+ key:=createKeyNamed(t,srv,admin,"qa-after-failure","read")
+ if _,err:=strconv.Atoi(keyIDFromKey(key));err!=nil{t.Fatal(err)}
+ t.Log("SEC-17 confirmed: UPDATE failure after successful INSERT leaves an active placeholder row; subsequent create still succeeds; no secret forgery proved")
+}
+
+func TestQAValidationPostRevokeAudit(t *testing.T) {
+ srv,admin:=newAPITestServer(t);key:=createKeyNamed(t,srv,admin,"qa-revoke","read")
+ if c:=revokeKeyByID(t,srv,admin,keyIDFromKey(key));c!=200 {t.Fatal(c)}
+ if c:=serveWithKey(t,srv,"GET","/api/health",key,nil).Code;c!=401 {t.Fatal(c)}
+ var n int
+ if err:=srv.store.DB().QueryRow(`SELECT COUNT(*) FROM events WHERE kind='api_key_used'`).Scan(&n);err!=nil{t.Fatal(err)}
+ if n!=0 {t.Fatalf("unexpected api_key_used after completed revoke: %d",n)}
+ t.Log("SEC-06 supplied sequential reproduction rejected: completed revoke then use =401, no used event. Concurrent in-flight window remains a separate contract question.")
+}
