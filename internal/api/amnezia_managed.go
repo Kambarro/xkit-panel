@@ -61,15 +61,6 @@ func (s *Server) restoreManagedAWGInboundLocked(ctx context.Context, m *managedA
 	if s.xray == nil || s.ctrl == nil || m == nil {
 		return fmt.Errorf("managed AWG requires Xray control and routing")
 	}
-	accounts := make([]map[string]string, 0, len(users))
-	for _, user := range users {
-		accounts = append(accounts, map[string]string{"user": user, "pass": m.password})
-	}
-	// The SOCKS parser requires at least one account. The empty peer set can
-	// listen with this private, unreachable account (no authenticated AWG peer maps to it).
-	if len(accounts) == 0 {
-		accounts = append(accounts, map[string]string{"user": "!xkit-no-active-peers!", "pass": m.password})
-	}
 	fingerprint := sha256.Sum256([]byte(strings.Join(users, "\x00")))
 	exists, err := s.xray.HasInboundTag(ctx, xray.ManagedAWGInboundTag)
 	if err != nil {
@@ -90,10 +81,7 @@ func (s *Server) restoreManagedAWGInboundLocked(ctx context.Context, m *managedA
 	if err != nil || probe.GetOutboundTag() != "blackhole" {
 		return fmt.Errorf("managed AWG deny not active")
 	}
-	cfg, err := json.Marshal(map[string]any{
-		"tag": xray.ManagedAWGInboundTag, "listen": m.upstream.Addr().String(), "port": m.upstream.Port(), "protocol": "socks",
-		"settings": map[string]any{"auth": "password", "accounts": accounts, "udp": true, "ip": m.upstream.Addr().String()},
-	})
+	cfg, err := json.Marshal(xray.ManagedAWGSOCKSInbound(m.upstream, m.password, users))
 	if err != nil {
 		return err
 	}

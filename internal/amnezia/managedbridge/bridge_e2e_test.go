@@ -2,6 +2,7 @@ package managedbridge
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun/netstack"
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	"github.com/xtls/xray-core/core"
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
@@ -80,6 +82,92 @@ func TestE2E_TCP_UDP_Relay(t *testing.T) {
 	client, _ := newAWGPair(t, masterAddr, auth, peerIP)
 
 	assertExit(t, client, ruTarget, exitIP)
+}
+
+func TestE2E_DomainRoutingRequiresMatchingIP(t *testing.T) {
+	sink, trust := newTLSEcho(t)
+	masterAddr := loopbackPort(t)
+	auth := newFakeAuth()
+	auth.set(peerIP)
+	foreign := netip.MustParseAddrPort("50.0.0.11:8443")
+	startDomainRoutingMaster(t, masterAddr, sink)
+	client, _ := newAWGPair(t, masterAddr, auth, peerIP, fixtureDomainLookup)
+	for _, tc := range []struct {
+		dst        netip.AddrPort
+		host, want string
+	}{
+		{ruTarget, testDomain, exitIP}, {foreign, testDomain, fixtureNodeExit}, {ruTarget, "missing.ru", fixtureNodeExit},
+	} {
+		c, err := client.DialContext(t.Context(), "tcp", tc.dst.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		conf := trust.Clone()
+		conf.ServerName = tc.host
+		cs := tls.Client(c, conf)
+		_, err = cs.Write([]byte("exit?"))
+		var response [15]byte
+		if err == nil {
+			_, err = io.ReadFull(cs, response[:])
+		}
+		c.Close()
+		if got := strings.TrimSpace(string(response[:])); err != nil || got != tc.want {
+			t.Errorf("host=%s destination=%s exit=%q err=%v, want %s", tc.host, tc.dst, got, err, tc.want)
+		}
+	}
+}
+
+const testDomain = "geo-check.ru"
+
+const fixtureNodeExit = "127.0.0.3"
+
+func fixtureDomainLookup(_ context.Context, _, host string) ([]netip.Addr, error) {
+	if host == testDomain+"." {
+		return []netip.Addr{ruTarget.Addr()}, nil
+	}
+	return nil, nil
+}
+
+func startDomainRoutingMaster(t *testing.T, masterAddr, sink netip.AddrPort) {
+	t.Helper()
+	node := exitOutbound(fixtureNodeExit, sink)
+	node["tag"] = "node"
+	startXray(t, map[string]any{
+		"inbounds":  []any{xray.ManagedAWGSOCKSInbound(masterAddr, secret, []string{peerUser})},
+		"outbounds": []any{node, exitOutbound(exitIP, sink)},
+		"routing": map[string]any{"rules": []any{
+			map[string]any{"type": "field", "domain": []string{"domain:ru"}, "sourceIP": []string{xray.ManagedAWGVerifiedSource.String()}, "outboundTag": "direct"},
+			map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "node"},
+		}},
+	})
+}
+
+func newTLSEcho(t *testing.T) (netip.AddrPort, *tls.Config) {
+	t.Helper()
+	server, trust := fixtureTLS(t, []string{testDomain, "missing.ru"}, nil)
+	ln, err := tls.Listen("tcp4", "127.0.0.1:0", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { ln.Close(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.SetDeadline(time.Now().Add(3 * time.Second))
+			var request [5]byte
+			if _, err := io.ReadFull(c, request[:]); err == nil {
+				fmt.Fprintf(c, "%-15s", c.RemoteAddr().(*net.TCPAddr).IP)
+			}
+			c.Close()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).AddrPort(), trust
 }
 
 // TestE2E_FailClosed proves the bridge never lets traffic escape when the path
@@ -412,13 +500,16 @@ func startXray(t *testing.T, cfg map[string]any) *core.Instance {
 // bridge as the server's tun device. The external AWG transport runs over
 // in-memory channel binds; no real UDP listener, host interface or root is
 // needed.
-func newAWGPair(t *testing.T, proxyAddr netip.AddrPort, auth *fakeAuth, ip netip.Addr) (*netstack.Net, *Bridge) {
+func newAWGPair(t *testing.T, proxyAddr netip.AddrPort, auth *fakeAuth, ip netip.Addr, resolve ...lookupIPFunc) (*netstack.Net, *Bridge) {
 	t.Helper()
 	params, err := amnezia.GenParams()
 	if err != nil {
 		t.Fatal(err)
 	}
 	bridge, err := New(proxyAddr, params.MTU, auth.lookup)
+	if len(resolve) != 0 && err == nil {
+		bridge.resolveIP = resolve[0]
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

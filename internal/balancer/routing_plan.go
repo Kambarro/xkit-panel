@@ -6,7 +6,6 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
-	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common/geodata"
 )
@@ -145,9 +144,8 @@ func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.Routin
 			continue
 		}
 		if in.managedAWG {
-			m := ruleToJSON(xray.ManagedAWGRulePrefix+"peer:"+email, email, node.ID, nil, nil)
-			m["inboundTag"] = []string{xray.ManagedAWGInboundTag}
-			awgAssigned = append(awgAssigned, m)
+			m := ruleToJSON("peer:"+email, email, node.ID, nil, nil)
+			awgAssigned = append(awgAssigned, scopeManagedAWG(m))
 		}
 		if in.mode == "solo" {
 			continue

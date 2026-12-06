@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/xray"
 	routercmd "github.com/xtls/xray-core/app/router/command"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -27,6 +28,9 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.SetAssignment(storeAssignment(email, "NL", "node-nl-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAlwaysRules(routing.AlwaysRules{DirectDomains: []string{"owner-direct.example"}}); err != nil {
 		t.Fatal(err)
 	}
 	// Use the reserved guard on disk, ahead of the global fallback, before the
@@ -64,6 +68,37 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 		assertRoute("xkit-awg-managed", "unassigned@example.invalid", "blackhole")
 		assertRoute("unrelated", "", "direct")
 		assertRoute("vless-reality", "", "direct")
+		for _, tc := range []struct{ domain, want string }{
+			{"example-ru.test", "direct"},
+			{"geo-check.ru", "direct"},
+			{"2ip.ru", "direct"},
+			{"2ip.io", "direct"}, // the redirected IP-check page
+			{"myip.ru", "direct"},
+			{"2ip.io.example", "node-nl-1"},
+			{"geo-check.ru.example", "node-nl-1"},
+			{"owner-direct.example", "direct"},
+			{"foreign.example", "node-nl-1"},
+		} {
+			for _, inbound := range []string{"vless-reality", xray.ManagedAWGInboundTag} {
+				got, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
+					InboundTag: inbound, User: email, TargetDomain: tc.domain, TargetIPs: [][]byte{{50, 0, 0, 10}},
+					SourceIPs: [][]byte{xray.ManagedAWGVerifiedSource.AsSlice()}, TargetPort: 443, Network: xnet.Network_TCP,
+				})
+				if err != nil || got.GetOutboundTag() != tc.want {
+					t.Errorf("%s / %s: got %q (%v), want %q", inbound, tc.domain, got.GetOutboundTag(), err, tc.want)
+				}
+			}
+		}
+		// Without verified domain metadata, a .ru label must not force a
+		// foreign destination IP to exit through the master.
+		unverified, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
+			InboundTag: xray.ManagedAWGInboundTag, User: email,
+			TargetDomain: "geo-check.ru", TargetIPs: [][]byte{{50, 0, 0, 10}},
+			SourceIPs: [][]byte{{127, 0, 0, 1}}, TargetPort: 443, Network: xnet.Network_TCP,
+		})
+		if err != nil || unverified.GetOutboundTag() != "node-nl-1" {
+			t.Fatalf("unverified domain selected master: %v, %v", unverified, err)
+		}
 		got, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
 			InboundTag: xray.ManagedAWGInboundTag, User: "unassigned@example.invalid",
 			Network: xnet.Network_UDP, TargetPort: 444,

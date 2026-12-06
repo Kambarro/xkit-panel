@@ -28,7 +28,7 @@ func quicConfig() *quic.Config {
 	return &quic.Config{InitialPacketSize: 1200, DisablePathMTUDiscovery: true}
 }
 
-func newQUICSink(t *testing.T) (netip.AddrPort, *tls.Config) {
+func fixtureTLS(t *testing.T, names, alpn []string) (*tls.Config, *tls.Config) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -36,7 +36,7 @@ func newQUICSink(t *testing.T) (netip.AddrPort, *tls.Config) {
 	}
 	now := time.Now()
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), DNSNames: []string{quicHost},
+		SerialNumber: big.NewInt(1), DNSNames: names,
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -50,10 +50,16 @@ func newQUICSink(t *testing.T) (netip.AddrPort, *tls.Config) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(leaf)
-	l, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-		NextProtos:   []string{quicALPN},
-	}, quicConfig())
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, NextProtos: alpn}, &tls.Config{ServerName: names[0], RootCAs: roots, NextProtos: alpn}
+}
+
+func newQUICSink(t *testing.T, hosts ...string) (netip.AddrPort, *tls.Config) {
+	t.Helper()
+	if len(hosts) == 0 {
+		hosts = []string{quicHost}
+	}
+	server, trust := fixtureTLS(t, hosts, []string{quicALPN})
+	l, err := quic.ListenAddr("127.0.0.1:0", server, quicConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +76,7 @@ func newQUICSink(t *testing.T) (netip.AddrPort, *tls.Config) {
 			serveQUIC(ctx, c)
 		}
 	}()
-	return l.Addr().(*net.UDPAddr).AddrPort(), &tls.Config{
-		ServerName: quicHost, RootCAs: roots, NextProtos: []string{quicALPN},
-	}
+	return l.Addr().(*net.UDPAddr).AddrPort(), trust
 }
 
 func serveQUIC(parent context.Context, c *quic.Conn) {
@@ -138,4 +142,15 @@ func TestE2E_QUICRelay(t *testing.T) {
 	startMasterSOCKS(t, masterAddr, sink, []string{peerUser})
 	client, _ := newAWGPair(t, masterAddr, auth, peerIP)
 	assertQUICExit(t, client, ruTarget, trust, exitIP)
+}
+
+func TestE2E_QUICDomainRoutingRequiresMatchingIP(t *testing.T) {
+	sink, trust := newQUICSink(t, testDomain)
+	addr := loopbackPort(t)
+	auth := newFakeAuth()
+	auth.set(peerIP)
+	startDomainRoutingMaster(t, addr, sink)
+	client, _ := newAWGPair(t, addr, auth, peerIP, fixtureDomainLookup)
+	assertQUICExit(t, client, ruTarget, trust, exitIP)
+	assertQUICExit(t, client, netip.MustParseAddrPort("50.0.0.11:8443"), trust, fixtureNodeExit)
 }

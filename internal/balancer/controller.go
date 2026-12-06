@@ -945,47 +945,10 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 		apiIdx++
 	} // вставляем ПОСЛЕ api
 
-	// Порядок (решение владельца): api → always-direct → [antifilter: RU-исключение |
-	// ru-direct: ru-ip/ru-domain] → per-user (базовые c / afp blocked → ap
-	// always-proxy, ВСЕ адресуют ноду назначения клиента) → af-private → catch-all.
-	// Персист и runtime собирают ОДИН порядок: userRules уже упорядочены вызывающим.
+	// Both regular routing and managed AWG use the same direct policy.
 	var managed []any
-	add := func(tag string, fields map[string]any) {
-		if len(fields) == 0 {
-			return
-		}
-		fields["type"] = "field"
-		fields["ruleTag"] = tag
-		managed = append(managed, fields)
-	}
-	dd, di := ar.DirectTokens()
-	addIP := func(tag string, ips []string, out string) {
-		if len(ips) > 0 {
-			add(tag, map[string]any{"ip": ips, "outboundTag": out})
-		}
-	}
-	addDom := func(tag string, doms []string, out string) {
-		if len(doms) > 0 {
-			add(tag, map[string]any{"domain": doms, "outboundTag": out})
-		}
-	}
-	addIP("always-direct-ip", di, "direct")
-	addDom("always-direct-domain", dd, "direct")
-
-	switch mode {
-	case "antifilter":
-		if hasNodes && datFile != "" {
-			// РФ-исключение: RU-адреса/домены direct даже если в blocked-списке
-			// (решение владельца: geoip:ru direct между always и af).
-			addIP("ru-ip", []string{ruIP}, "direct")
-			addDom("ru-domain", ruDomains, "direct")
-		}
-	case "ru-direct":
-		if hasNodes {
-			// прежнее поведение ensureRUDirectRules (не ломать существующее)
-			addIP("ru-ip", []string{ruIP, "geoip:private"}, "direct")
-			addDom("ru-domain", ruDomains, "direct")
-		}
+	for _, rule := range directPolicy(mode, hasNodes, datFile, ar, false) {
+		managed = append(managed, rule)
 	}
 	// per-user: базовые c (ru-direct) → нода назначения; blocked (afp) и
 	// always-proxy (ap) → та же нода. Общего random-балансира НЕТ — каждый
@@ -1001,7 +964,7 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 		}
 	}
 	if mode == "antifilter" && hasNodes && datFile != "" {
-		addIP("af-private", []string{"geoip:private"}, "direct")
+		managed = append(managed, map[string]any{"type": "field", "ruleTag": "af-private", "outboundTag": "direct", "ip": []string{"geoip:private"}})
 	}
 	newRules := make([]any, 0, len(kept)+len(managed)+len(awgPolicy))
 	newRules = append(newRules, awgPolicy...)

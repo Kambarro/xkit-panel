@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"sync"
@@ -123,6 +124,8 @@ func isProtectedDestination(ip netip.Addr) bool {
 	return false
 }
 
+type lookupIPFunc func(context.Context, string, string) ([]netip.Addr, error)
+
 // Bridge is a tun.Device owned by an AmneziaWG device. Inbound peer packets
 // (decrypted by AWG and delivered via Write) are processed by an in-process
 // gVisor IPv4 stack and relayed, per flow, to a loopback SOCKS5 upstream using
@@ -140,8 +143,9 @@ type Bridge struct {
 	link   *channel.Endpoint
 	mtu    int
 
-	upstream netip.AddrPort
-	lookupFn func(context.Context, netip.Addr) (Credentials, bool)
+	upstream  netip.AddrPort
+	lookupFn  func(context.Context, netip.Addr) (Credentials, bool)
+	resolveIP lookupIPFunc
 
 	slots chan struct{} // bounded concurrent flows
 
@@ -185,16 +189,17 @@ func New(upstream netip.AddrPort, mtu int, lookup func(context.Context, netip.Ad
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 	b := &Bridge{
-		ctx:      ctx,
-		cancel:   cancel,
-		stack:    s,
-		link:     channel.New(channelQSize, uint32(mtu), ""),
-		events:   make(chan tun.Event, 1),
-		slots:    make(chan struct{}, flowLimit),
-		mtu:      mtu,
-		upstream: upstream,
-		lookupFn: lookup,
-		peers:    make(map[netip.Addr]*peerEntry),
+		ctx:       ctx,
+		cancel:    cancel,
+		stack:     s,
+		link:      channel.New(channelQSize, uint32(mtu), ""),
+		events:    make(chan tun.Event, 1),
+		slots:     make(chan struct{}, flowLimit),
+		mtu:       mtu,
+		upstream:  upstream,
+		lookupFn:  lookup,
+		resolveIP: net.DefaultResolver.LookupNetIP,
+		peers:     make(map[netip.Addr]*peerEntry),
 	}
 	for _, setup := range []func() tcpip.Error{
 		func() tcpip.Error { return s.CreateNIC(bridgeNIC, b.link) },

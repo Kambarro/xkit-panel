@@ -1,12 +1,14 @@
 package managedbridge
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
 	"net/netip"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/xray"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/protocol"
@@ -121,7 +123,11 @@ func (b *Bridge) serveTCP(client *gonet.TCPConn, src, dst netip.AddrPort) {
 	if !ok {
 		return
 	}
-	up, _, err := b.openSOCKS(ctx, creds, protocol.RequestCommandTCP, dst)
+	buffered := bufio.NewReaderSize(client, maxTLSRecord)
+	_ = client.SetReadDeadline(time.Now().Add(sniffTimeout))
+	verified := b.verifiedTLSName(ctx, buffered, dst.Addr())
+	_ = client.SetReadDeadline(time.Time{})
+	up, _, err := b.openSOCKS(ctx, creds, protocol.RequestCommandTCP, dst, verified)
 	if err != nil {
 		return
 	}
@@ -132,7 +138,7 @@ func (b *Bridge) serveTCP(client *gonet.TCPConn, src, dst netip.AddrPort) {
 		return
 	}
 
-	b.relayTCP(client, up)
+	b.relayTCP(client, buffered, up)
 }
 
 // serveUDP resolves credentials, opens a SOCKS5 UDP ASSOCIATE, and relays
@@ -153,7 +159,22 @@ func (b *Bridge) serveUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	if !ok {
 		return
 	}
-	ctrl, resp, err := b.openSOCKS(ctx, creds, protocol.RequestCommandUDP, dst)
+	first := make([]byte, b.mtu+1)
+	var n int
+	var err error
+	for {
+		_ = client.SetReadDeadline(time.Now().Add(idleTimeout))
+		n, err = client.Read(first)
+		if err != nil {
+			return
+		}
+		if n <= b.mtu {
+			break
+		}
+	}
+	first = first[:n]
+	initial, verified := b.collectQUICName(ctx, client, first, dst.Addr())
+	ctrl, resp, err := b.openSOCKS(ctx, creds, protocol.RequestCommandUDP, dst, verified)
 	if err != nil {
 		return
 	}
@@ -168,7 +189,11 @@ func (b *Bridge) serveUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	if !resp.Address.Family().IsIPv4() || !resp.Address.IP().IsLoopback() || resp.Port == 0 {
 		return
 	}
-	relay, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: resp.Address.IP(), Port: int(resp.Port)})
+	var local *net.UDPAddr
+	if verified {
+		local = &net.UDPAddr{IP: xray.ManagedAWGVerifiedSource.AsSlice()}
+	}
+	relay, err := net.DialUDP("udp4", local, &net.UDPAddr{IP: resp.Address.IP(), Port: int(resp.Port)})
 	if err != nil {
 		return
 	}
@@ -190,7 +215,7 @@ func (b *Bridge) serveUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
-		b.writeUDP(client, relay, dst)
+		b.writeUDP(client, relay, dst, initial)
 		relay.Close()
 	}()
 
@@ -218,8 +243,12 @@ func (b *Bridge) resolveCredentials(ctx context.Context, addr netip.Addr) (Crede
 // (method negotiation + CONNECT or UDP ASSOCIATE) with the per-peer credentials.
 // The dial is bound to the flow context; a handshake deadline is enforced. The
 // returned connection's deadline is cleared so the caller manages idle deadlines.
-func (b *Bridge) openSOCKS(ctx context.Context, creds Credentials, cmd protocol.RequestCommand, dst netip.AddrPort) (net.Conn, *protocol.RequestHeader, error) {
+func (b *Bridge) openSOCKS(ctx context.Context, creds Credentials, cmd protocol.RequestCommand, dst netip.AddrPort, verified bool) (net.Conn, *protocol.RequestHeader, error) {
 	d := net.Dialer{Timeout: handshakeTimeout}
+	if verified {
+		d.LocalAddr = &net.TCPAddr{IP: xray.ManagedAWGVerifiedSource.AsSlice()}
+	}
+
 	c, err := d.DialContext(ctx, "tcp4", b.upstream.String())
 	if err != nil {
 		return nil, nil, err
@@ -254,16 +283,16 @@ func (b *Bridge) openSOCKS(ctx context.Context, creds Credentials, cmd protocol.
 // remote learns no more data is coming, while the other direction may still
 // drain. The flow context (via AfterFunc in serveTCP) force-closes both sides on
 // Revoke / Close.
-func (b *Bridge) relayTCP(client *gonet.TCPConn, up net.Conn) {
+func (b *Bridge) relayTCP(client *gonet.TCPConn, buffered io.Reader, up net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		copyConn(up, client, idleTimeout)
+		copyConn(up, client, buffered, idleTimeout)
 		if tc, ok := up.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}
 	}()
-	copyConn(client, up, idleTimeout)
+	copyConn(client, up, up, idleTimeout)
 	_ = client.CloseWrite()
 	<-done
 }
@@ -271,11 +300,11 @@ func (b *Bridge) relayTCP(client *gonet.TCPConn, up net.Conn) {
 // copyConn copies src to dst, resetting a per-read idle deadline on each read so
 // active connections survive while idle ones are reaped. It returns on any error
 // (including idle timeout).
-func copyConn(dst, src net.Conn, idle time.Duration) {
+func copyConn(dst, src net.Conn, reader io.Reader, idle time.Duration) {
 	buf := make([]byte, 32*1024)
 	for {
 		_ = src.SetReadDeadline(time.Now().Add(idle))
-		n, err := src.Read(buf)
+		n, err := reader.Read(buf)
 		if n > 0 {
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				return
@@ -290,11 +319,25 @@ func copyConn(dst, src net.Conn, idle time.Duration) {
 // writeUDP reads datagrams from the peer and frames each as a SOCKS UDP request
 // to the loopback relay. Datagrams larger than the MTU are dropped (not
 // fragmented) to preserve boundaries and bound resource use.
-func (b *Bridge) writeUDP(client *gonet.UDPConn, relay net.Conn, dst netip.AddrPort) {
+func (b *Bridge) writeUDP(client *gonet.UDPConn, relay net.Conn, dst netip.AddrPort, initial [][]byte) {
 	data := make([]byte, b.mtu+1)
 	req := &protocol.RequestHeader{
 		Address: xnet.IPAddress(dst.Addr().AsSlice()),
 		Port:    xnet.Port(dst.Port()),
+	}
+	write := func(payload []byte) error {
+		packet, err := socks.EncodeUDPPacket(req, payload)
+		if err != nil {
+			return err
+		}
+		defer packet.Release()
+		_, err = relay.Write(packet.Bytes())
+		return err
+	}
+	for _, packet := range initial {
+		if err := write(packet); err != nil {
+			return
+		}
 	}
 	for {
 		_ = client.SetReadDeadline(time.Now().Add(idleTimeout))
@@ -302,21 +345,10 @@ func (b *Bridge) writeUDP(client *gonet.UDPConn, relay net.Conn, dst netip.AddrP
 		if err != nil {
 			return
 		}
-		if n > b.mtu {
-			continue
-		}
-		packet, err := socks.EncodeUDPPacket(req, data[:n])
-		if err != nil {
-			return
-		}
-		if packet.Len() == 0 {
-			packet.Release()
-			return
-		}
-		_, werr := relay.Write(packet.Bytes())
-		packet.Release()
-		if werr != nil {
-			return
+		if n <= b.mtu {
+			if err := write(data[:n]); err != nil {
+				return
+			}
 		}
 	}
 }
