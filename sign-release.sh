@@ -8,7 +8,7 @@ KEY="${2:-$HOME/.xkit-release/release.key}"
 [[ -f "$KEY" ]] || { echo "ключ подписи не найден: $KEY"; exit 1; }
 cd "$DIST"
 # SHA-256 всех артефактов (бинарники)
-sha256sum xkit-panel-linux-* xkit-agent-linux-* > SHA256SUMS
+sha256sum xkit-panel-linux-* xkit-agent-linux-* 2>/dev/null > SHA256SUMS || sha256sum xkit-panel-linux-* > SHA256SUMS
 # Ed25519 подпись файла SHA256SUMS (ssh-keygen -Y sign, namespace xkit-release)
 ssh-keygen -Y sign -f "$KEY" -n xkit-release SHA256SUMS
 # ssh-keygen создаёт SHA256SUMS.sig
