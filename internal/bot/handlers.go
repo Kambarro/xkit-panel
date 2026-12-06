@@ -45,25 +45,42 @@ func (b *Bot) usersList(ctx context.Context, chat int64) {
 }
 
 func (b *Bot) nodesList(ctx context.Context, chat int64) {
-	rows, err := b.store.DB().Query(`SELECT name,country,host,health FROM nodes WHERE enabled=1 ORDER BY country,priority`)
+	b.nodesListView(ctx, chat, "🖥 <b>Ноды</b>")
+}
+
+// nodesListView — список нод со сроком аренды (expiry). title — заголовок
+// (для /rent другой акцент). Аренда: «до дата (N дн.)», «ИСТЕКЛА», «бессрочно».
+func (b *Bot) nodesListView(ctx context.Context, chat int64, title string) {
+	rows, err := b.store.DB().Query(`SELECT name,country,host,health,COALESCE(expiry,0) FROM nodes WHERE enabled=1 ORDER BY country,priority`)
 	if err != nil {
 		b.sendMessage(ctx, chat, "Ошибка чтения нод: "+esc(err.Error()), mainMenu())
 		return
 	}
 	defer rows.Close()
 	var sb strings.Builder
-	sb.WriteString("🖥 <b>Ноды</b>\n\n")
+	sb.WriteString(title + "\n\n")
 	n := 0
+	now := time.Now().Unix()
 	for rows.Next() {
 		var name, country, host, health string
-		rows.Scan(&name, &country, &host, &health)
+		var exp int64
+		rows.Scan(&name, &country, &host, &health, &exp)
 		icon := "🟢"
 		if health == "down" {
 			icon = "🔴"
 		} else if health != "alive" {
 			icon = "🟡"
 		}
-		sb.WriteString(fmt.Sprintf("%s %s [%s] %s\n", icon, esc(name), esc(country), esc(host)))
+		rent := "бессрочно"
+		if exp > 0 {
+			days := (exp - now) / 86400
+			if days < 0 {
+				rent = "⚠️ ИСТЕКЛА " + time.Unix(exp, 0).Format("02.01.2006")
+			} else {
+				rent = fmt.Sprintf("до %s (%d дн.)", time.Unix(exp, 0).Format("02.01.2006"), days)
+			}
+		}
+		sb.WriteString(fmt.Sprintf("%s %s [%s] %s\n   аренда: %s\n", icon, esc(name), esc(country), esc(host), rent))
 		n++
 	}
 	if n == 0 {
@@ -79,8 +96,10 @@ func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
 		return
 	}
 	status := "🟢 активен"
+	toggleLabel := "⏸ Отключить"
 	if !cl.Enabled {
 		status = "🔴 отключён"
+		toggleLabel = "▶️ Включить"
 	}
 	used := humanBytes(cl.UsedBytes)
 	quota := "безлимит"
@@ -91,13 +110,26 @@ func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
 	if cl.Expiry > 0 {
 		expiry = time.Unix(cl.Expiry, 0).Format("02.01.2006")
 	}
-	msg := fmt.Sprintf("👤 <b>%s</b>\n\nСтатус: %s\nТрафик: %s / %s\nСрок: %s\nСтрана: %s",
-		esc(cl.Email), status, used, quota, expiry, esc(cl.Country))
-	b.sendMessage(ctx, chat, msg, kb([][][2]string{
+	var tgChat int64
+	b.store.DB().QueryRow(`SELECT tg_chat_id FROM clients WHERE email=?`, email).Scan(&tgChat)
+	tgState := "— не привязан"
+	if tgChat != 0 {
+		tgState = "✅ привязан"
+	}
+	msg := fmt.Sprintf("👤 <b>%s</b>\n\nСтатус: %s\nTelegram: %s\nТрафик: %s / %s\nСрок: %s\nСтрана: %s",
+		esc(cl.Email), status, tgState, used, quota, expiry, esc(cl.Country))
+	rows := [][][2]string{
 		{{"🔗 Подписка", "sub:" + cl.Email}},
-		{{"🗑 Удалить", "del:" + cl.Email}},
-		{{"🏠 Меню", "m:main"}},
-	}))
+		{{toggleLabel, "t:" + cl.Email}, {"📅 Срок", "e:" + cl.Email}},
+		{{"📊 Лимит", "q:" + cl.Email}, {"🗑 Удалить", "del:" + cl.Email}},
+	}
+	if tgChat == 0 {
+		rows = append(rows, [][2]string{{"📲 Пригласить в бот", "i:" + cl.Email}})
+	} else {
+		rows = append(rows, [][2]string{{"🔓 Отвязать TG", "un:" + cl.Email}})
+	}
+	rows = append(rows, [][2]string{{"⬅️ Пользователи", "m:users"}, {"🏠 Меню", "m:main"}})
+	b.sendMessage(ctx, chat, msg, kb(rows))
 }
 
 // userSubscription — УРОК XKIT: ОДНО HTML-сообщение, ссылки в <pre> блоках

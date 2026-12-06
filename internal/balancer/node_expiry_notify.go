@@ -49,6 +49,30 @@ func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int
 			}
 		}
 	}
+	// мастер-сервер: та же схема 7/3/1 (settings master_expiry — единый источник,
+	// пишет веб-панель и бот; напоминание здесь — раз на окно).
+	if raw := c.store.GetSetting("master_expiry", ""); raw != "" {
+		var exp int64
+		fmt.Sscanf(raw, "%d", &exp)
+		if exp > 0 {
+			hoursLeft := float64(exp-now) / secPerHour
+			date := time.Unix(exp, 0).Format("02.01.2006")
+			for _, win := range []struct {
+				h     int
+				label string
+			}{{168, "7 дней"}, {72, "3 дня"}, {24, "1 день"}} {
+				if hoursLeft <= float64(win.h) && hoursLeft > float64(win.h)-1 {
+					ref := fmt.Sprintf("rent_%d_%d", win.h, exp)
+					if !c.store.NodeNotificationSent("master", "master_rent", ref) {
+						msg := fmt.Sprintf("⏰ <b>Аренда МАСТЕРА</b> истекает через %s (%s).\nПродлите у хостера — иначе остановится вся панель.", win.label, date)
+						if c.NotifyAdmin(ctx, msg) == nil {
+							c.store.MarkNodeNotification("master", "master_rent", ref)
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 // notifyNodeDisabled — уведомление админу при отключении ноды (аренда/ручное).

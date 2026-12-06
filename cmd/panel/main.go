@@ -392,6 +392,7 @@ func main() {
 		p := strings.TrimPrefix(r.URL.Path, prefix)
 		if p == "" || p == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
 			tmpl.Execute(w, map[string]string{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "XrayVersion": xrayVer, "Domain": *domain, "Base": prefix})
 			return
 		}

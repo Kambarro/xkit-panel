@@ -12,13 +12,17 @@
 tailwind.config = {
   darkMode: ['selector', '[data-theme="dark"]'],
   theme: { extend: {
-    colors: { base:{900:'#0a0e1a',800:'#11162a',700:'#1a2138',600:'#1e2745'}, acc:{DEFAULT:'#00E5FF',dim:'#0aa8cc'}, ok:'#00ffa3', warn:'#ffb020', bad:'#ff3b6b' },
+    colors: { base:{900:'#0a0e1a',800:'#11162a',700:'#1a2138',600:'#1e2745'}, acc:{DEFAULT:'#00E5FF',dim:'#0b6478'}, ok:'#00ffa3', warn:'#ffb020', bad:'#ff3b6b' },
     fontFamily: { mono:['ui-monospace','SFMono-Regular','Menlo','monospace'] }
   }}
 }
 </script>
 <style>
-  :root{--bg:#0a0e1a;--card:#11162a;--cell:#0d1220;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b;--glow:0 0 10px rgba(0,229,255,.35);--glow2:0 0 10px rgba(176,38,255,.35)}
+  :root{--bg:#0a0e1a;--card:#11162a;--cell:#0d1220;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b;--glow:0 0 10px rgba(0,229,255,.35);--glow2:0 0 10px rgba(176,38,255,.35);
+    --ok-line:rgba(0,255,163,.30);--ok-fill:rgba(0,255,163,.045);--ok-glow:rgba(0,255,163,.95);--ok-halo:rgba(0,255,163,.35);
+    --warn-line:rgba(255,176,32,.30);--warn-fill:rgba(255,176,32,.035);--warn-glow:rgba(255,176,32,.9);--warn-halo:rgba(255,176,32,.3);
+    --bad-line:rgba(255,59,107,.30);--bad-fill:rgba(255,59,107,.045);--bad-glow:rgba(255,59,107,.9);--bad-halo:rgba(255,59,107,.3);
+    --acc-line:rgba(0,229,255,.38);--acc-fill:rgba(0,229,255,.075);--acc-glow:rgba(0,229,255,1);--acc-halo:rgba(0,229,255,.6)}
   [data-theme="light"]{--bg:#f6f8fa;--card:#fff;--cell:#f6f8fa;--border:#d0d7de;--text:#1f2328;--muted:#656d76;--acc:#0969da}
   body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden;background-image:radial-gradient(circle at 12% 0%,rgba(0,229,255,.05),transparent 42%),radial-gradient(circle at 88% 100%,rgba(176,38,255,.05),transparent 42%);background-attachment:fixed}
   [data-theme="light"] body{background-image:none}
@@ -28,6 +32,15 @@ tailwind.config = {
   .cell{background:var(--cell)}
   .client-enabled{border-left:3px solid var(--ok)!important;background:rgba(0,255,163,.035)}
   .client-disabled{border-left:3px solid var(--bad)!important;background:rgba(255,59,107,.035);opacity:.68}
+  /* Статусная подсветка карточек/строк: цвет и свечение берутся из токенов выше */
+  .sbar{border-radius:10px}
+  .sbar-ok{border-color:var(--ok-line)!important;background:var(--ok-fill);box-shadow:inset 14px 0 24px -20px var(--ok-glow),0 0 12px -6px var(--ok-halo)}
+  .sbar-warn{border-color:var(--warn-line)!important;background:var(--warn-fill);box-shadow:inset 14px 0 24px -20px var(--warn-glow),0 0 12px -6px var(--warn-halo)}
+  .sbar-bad{border-color:var(--bad-line)!important;background:var(--bad-fill);box-shadow:inset 14px 0 24px -20px var(--bad-glow),0 0 12px -6px var(--bad-halo)}
+  .sbar-off{opacity:.68}
+  /* Переключатели: выключен — красный, включён — зелёный */
+  .switch{background:rgba(255,59,107,.32);box-shadow:inset 0 0 8px rgba(255,59,107,.2);transition:background .25s,box-shadow .25s}
+  .peer:checked~.switch{background:rgba(0,255,163,.38);box-shadow:inset 0 0 8px rgba(0,255,163,.25)}
   .muted{color:var(--muted)}
   .bd{border-color:var(--border)}
 
@@ -42,7 +55,7 @@ tailwind.config = {
   .sidebar-toggle:hover{color:var(--acc);border-color:var(--acc)}
   .nav-item{transition:.2s;border:1px solid transparent}
   .nav-item:hover{color:var(--text);background:var(--cell)}
-  .nav-item.active{background:rgba(0,229,255,.08);color:var(--acc);border-color:rgba(0,229,255,.3);box-shadow:var(--glow)}
+  .nav-item.active{background:rgba(0,229,255,.075);color:var(--acc);border-color:rgba(0,229,255,.38);border-radius:10px;box-shadow:inset 16px 0 28px -18px rgba(0,229,255,1),0 0 20px -4px rgba(0,229,255,.6),0 0 6px rgba(0,229,255,.4)}
   .nav-item.active svg{filter:drop-shadow(0 0 4px var(--acc))}
   .nav-item svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
   .neon-grad{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -82,9 +95,9 @@ tailwind.config = {
   .dash-doctor{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:11px;background:var(--card);border:1px solid var(--border);margin-bottom:10px}
   .dash-chips{display:flex;gap:5px;flex-wrap:wrap;min-width:0}
   .dash-chip{font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid var(--border);background:var(--cell);color:var(--muted);display:inline-flex;align-items:center;gap:4px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .dash-chip.ok{color:var(--ok);border-color:rgba(0,255,163,.28)}
-  .dash-chip.warn{color:var(--warn);border-color:rgba(255,176,32,.28)}
-  .dash-chip.bad{color:var(--bad);border-color:rgba(255,59,107,.28)}
+  .dash-chip.ok{color:rgba(0,255,163,.62);border-color:rgba(0,255,163,.16);background:rgba(0,255,163,.03)}
+  .dash-chip.warn{color:rgba(255,176,32,.68);border-color:rgba(255,176,32,.16);background:rgba(255,176,32,.03)}
+  .dash-chip.bad{color:rgba(255,59,107,.72);border-color:rgba(255,59,107,.18);background:rgba(255,59,107,.035)}
   .dash-cols{display:grid;grid-template-columns:1.45fr 1fr;gap:10px;margin-bottom:10px}
   .dash-cols>.card{min-width:0}
   .dash-card-h{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--border)}
@@ -206,7 +219,7 @@ tailwind.config = {
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="clients"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> <span data-i18n="clients" class="nav-label flex-1">Клиенты</span><span class="nav-badge" id="nav-clients-total">—</span><span class="nav-badge" id="nav-clients-online">—</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="protocols"><svg viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/></svg> <span data-i18n="protocols" class="nav-label flex-1">Протоколы</span><span class="nav-badge" id="nav-protocols">—</span></a>
       <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="nodes"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg> <span data-i18n="nodes" class="nav-label flex-1">Ноды</span><span class="nav-badge" id="nav-nodes">—</span></a>
-      <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> <span data-i18n="settings" class="nav-label flex-1">Настройки</span><span class="nav-badge" id="nav-version" style="color:var(--acc);border-color:rgba(0,229,255,.35);background:rgba(0,229,255,.07)">{{.Version}}</span></a>
+      <a class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> <span data-i18n="settings" class="nav-label flex-1">Настройки</span><span class="nav-badge" id="nav-version" style="display:none;color:var(--ok);border-color:rgba(0,255,163,.35);background:rgba(0,255,163,.08)"></span></a>
       <a data-expert style="display:none" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer" data-screen="logs"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg> <span data-i18n="logs" class="nav-label">Логи</span></a>
     </nav>
     <div class="side-res">
@@ -464,7 +477,7 @@ tailwind.config = {
         <div class="flex items-center justify-between"><span><svg class="icon"><use href="#ic-save"/></svg> <span data-i18n="backups">Бэкапы</span> <span id="backup-status" class="text-xs muted"></span></span><button onclick="openBackupConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div>
         <details class="text-sm"><summary class="muted cursor-pointer text-xs" style="color:var(--muted)" data-i18n="webhook_adv">Для продвинутых: webhook для интеграций</summary><div class="flex items-center justify-between mt-2"><span><svg class="icon"><use href="#ic-globe"/></svg> Webhook <span id="webhook-status" class="text-xs muted"></span></span><button onclick="openWebhookConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div></details>
         <div class="flex items-center justify-between"><span data-i18n="logout">Выход</span><form method="POST" action="{{.Base}}/logout" class="inline"><button type="submit" class="px-3 py-1.5 rounded-lg cell text-sm text-bad"><svg class="icon"><use href="#ic-power"/></svg></button></form></div>
-        <div class="muted text-sm">XKIT Panel {{.Version}} · Xray {{.XrayVersion}} · {{.Domain}}</div>
+        <div class="muted text-sm">xray {{.XrayVersion}}<br>XKIT {{.Version}}</div>
       </div>
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between gap-3">
@@ -472,7 +485,7 @@ tailwind.config = {
             <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки)</h2>
             <p class="muted text-xs mt-1">Система / сеть · fq, BBR, IPv4 forwarding и буферы rmem/wmem</p>
           </div>
-          <label class="relative inline-flex items-center cursor-pointer shrink-0"><input id="bbr-enabled" type="checkbox" onchange="setBBR(this.checked)" class="sr-only peer"><div class="w-10 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label>
+          <label class="relative inline-flex items-center cursor-pointer shrink-0"><input id="bbr-enabled" type="checkbox" onchange="setBBR(this.checked)" class="sr-only peer"><div class="w-10 h-6 rounded-full switch"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label>
         </div>
         <p id="bbr-msg" class="text-xs muted mt-2"></p>
       </div>
@@ -1016,6 +1029,13 @@ function nodeStatusBadge(n){
   const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'text-muted';
   return `<span class="${cls} text-xs">● ${NODE_LABELS[s]}</span>`;
 }
+function nodeBarClass(n){
+  const s=nodeDashState(n);
+  if(s==='alive')return 'sbar sbar-ok';
+  if(s==='degraded')return 'sbar sbar-warn';
+  if(s==='down')return 'sbar sbar-bad';
+  return 'sbar sbar-off';
+}
 function renderDashNodes(nodes){
   const el=document.getElementById('dash-nodes');if(!el)return;
   const expanded=new Set([...el.querySelectorAll('details[open]')].map(e=>e.closest('[data-dash-node]').dataset.dashNode));
@@ -1066,13 +1086,31 @@ function setClientActivityBadge(el,activity){
   el.title=last?tr('Последний рост счётчика: ','Last observed traffic: ')+new Date(last*1000).toLocaleString(locale):'';
 }
 function clientActivityBadge(c){return `<small class="client-activity" data-client-activity="${escHtml(c.email)}" data-client-enabled="${c.enabled?1:0}"></small>`;}
+function clientBarClass(c){
+  if(!c.enabled)return 'sbar sbar-bad sbar-off';
+  const s=c.activity?.state;
+  if(s==='active')return 'sbar sbar-ok';
+  if(s==='recent')return 'sbar sbar-warn';
+  return 'sbar';
+}
 let clientActivityTimer=null,clientActivityRun=0,clientActivityRequest=null;
 const clientsVisible=()=>!document.getElementById('clients').classList.contains('hidden');
 function paintClientActivity(statuses){
   document.querySelectorAll('[data-client-activity]').forEach(el=>{
     const email=el.dataset.clientActivity;
-    setClientActivityBadge(el,Object.hasOwn(statuses,email)?statuses[email]:el.dataset.clientEnabled==='0'?{state:'disabled'}:undefined);
+    const st=Object.hasOwn(statuses,email)?statuses[email]:el.dataset.clientEnabled==='0'?{state:'disabled'}:undefined;
+    setClientActivityBadge(el,st);
+    const row=el.closest('tr')||el.closest('[data-client-card]');
+    if(row)setClientBar(row,el.dataset.clientEnabled!=='0',st?.state);
   });
+}
+function setClientBar(row,enabled,state){
+  if(!row)return;
+  row.classList.remove('sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off');
+  row.classList.add('sbar');
+  if(!enabled){row.classList.add('sbar-bad','sbar-off');return;}
+  if(state==='active')row.classList.add('sbar-ok');
+  else if(state==='recent')row.classList.add('sbar-warn');
 }
 function stopClientActivity(){
   if(clientActivityTimer!==null){clearInterval(clientActivityTimer);clientActivityTimer=null;}
@@ -1152,11 +1190,11 @@ async function loadScreen(id){
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
     document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){stopClientActivity();const run=clientActivityRun;const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
-    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad blocking':'Блокировка рекламы'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${c.enabled?'client-enabled':'client-disabled'}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
-    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${c.enabled?'client-enabled':'client-disabled'}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
+    document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad blocking':'Блокировка рекламы'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${clientBarClass(c)}" data-client-row="${escHtml(c.email)}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${c.country||'—'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
+    document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${clientBarClass(c)}" data-client-card="${escHtml(c.email)}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${c.country||'Авто'} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
-    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr><td class="py-2.5 pr-4">${n.name}<div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td></tr>`).join('')}</tbody></table>`;
-    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name">${n.name}</span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}</span><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
+    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4">${n.name}<div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td></tr>`).join('')}</tbody></table>`;
+    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name">${n.name}</span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}</span><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
   if(id==='protocols'){loadProtocols();loadAWG();}
   if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
@@ -1645,12 +1683,13 @@ async function loadProtocols(){
           <div class="text-[11px] mt-0.5" style="color:${maskColor}">${maskIcon} ${en?p.mask_en:p.mask_ru}</div>
           <div class="text-xs muted mt-0.5 break-all">${p.clients} ${en?'clients':'клиентов'} · ${p.tag}</div>
         </div>
+        ${p.tag==='vless-reality'?`<span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,200,120,.12);color:var(--ok)">${en?'required':'обязательный'}</span>`:''}
         <label class="relative inline-flex items-center cursor-pointer shrink-0" title="${p.tag==='vless-reality'?(en?'Show/hide in subscriptions; required inbound always stays active':'Показывать/скрыть в подписках; обязательный протокол всегда работает'):(en?'Enable/disable this protocol':'Включить/выключить протокол')}">
           <input type="checkbox" ${(p.tag==='vless-reality'?p.in_sub:p.enabled)?'checked':''} onchange="toggleProtocol('${p.tag}',this.checked)" class="sr-only peer">
-          <div class="w-11 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div>
+          <div class="w-11 h-6 rounded-full switch"></div>
           <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
         </label>
-        ${p.tag==='vless-reality'?`<span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,200,120,.12);color:var(--ok)">${en?'required':'обязательный'}</span>`:''}${p.tag!=='api-in'&&p.tag!=='api'?`<button data-expert style="display:none" onclick="openEditProtocol('${p.tag}')" class="text-xs px-1.5 shrink-0" style="color:var(--acc)" title="${en?'Edit (advanced)':'Редактировать'}"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button data-expert style="display:none" onclick="deleteProtocol('${p.tag}')" class="text-xs text-bad px-2 shrink-0">✕</button>`:''}
+        ${p.tag!=='api-in'&&p.tag!=='api'?`<button data-expert style="display:none" onclick="openEditProtocol('${p.tag}')" class="text-xs px-1.5 shrink-0" style="color:var(--acc)" title="${en?'Edit (advanced)':'Редактировать'}"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button data-expert style="display:none" onclick="deleteProtocol('${p.tag}')" class="text-xs text-bad px-2 shrink-0">✕</button>`:''}
       </div>`;}).join('')+awgRow(awg)+tgRows(tg)||`<div class="muted text-sm">${en?'No protocols':'Протоколов нет'}</div>`;
   applyExpert();
   }catch(e){}
@@ -1678,7 +1717,7 @@ function awgRow(a){
     </div>
     <label class="relative inline-flex items-center cursor-pointer shrink-0" title="${en?'Toggle AWG server':'Вкл/выкл AWG-сервер'}">
       <input type="checkbox" id="awg-toggle" ${on?'checked':''} onchange="toggleAWG(this.checked)" class="sr-only peer">
-      <div class="w-11 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div>
+      <div class="w-11 h-6 rounded-full switch"></div>
       <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
     </label>
   </div>`;
@@ -1704,7 +1743,7 @@ function tgRows(t){
     </div>
     <label class="relative inline-flex items-center cursor-pointer shrink-0">
       <input type="checkbox" ${m.enabled?'checked':''} onchange="toggleTGProto('mtproto',this.checked)" class="sr-only peer">
-      <div class="w-11 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div>
+      <div class="w-11 h-6 rounded-full switch"></div>
       <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
     </label>
   </div>`;
@@ -1722,7 +1761,7 @@ function tgRows(t){
     </div>
     <label class="relative inline-flex items-center cursor-pointer shrink-0">
       <input type="checkbox" ${w.enabled?'checked':''} onchange="toggleTGProto('web',this.checked)" class="sr-only peer">
-      <div class="w-11 h-6 rounded-full peer-checked:bg-acc-dim transition-colors" style="background:var(--border)"></div>
+      <div class="w-11 h-6 rounded-full switch"></div>
       <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
     </label>
   </div>`;
@@ -2613,6 +2652,11 @@ async function checkPanelUpdate(){
     const badge=document.getElementById('panel-update-badge');
     if(badge&&d.update_available){badge.innerHTML='<a onclick="applyPanelUpdate()" class="text-[10px] px-1.5 py-0.5 rounded cursor-pointer" style="background:rgba(0,229,255,.15);color:var(--acc)" title="Доступно обновление '+d.latest+'">⬆ '+d.latest+'</a>';}
     else if(badge){badge.innerHTML='';}
+    const navVer=document.getElementById('nav-version');
+    if(navVer){
+      if(d.update_available){navVer.style.display='';navVer.innerHTML='<a onclick="applyPanelUpdate()" class="cursor-pointer" title="Доступно обновление '+d.latest+' — нажмите для установки">⬆️</a>';}
+      else{navVer.style.display='none';navVer.innerHTML='';}
+    }
   }catch(e){}
 }
 // --- Авто-откат: настройки + результат обновления (1.3.0) ---

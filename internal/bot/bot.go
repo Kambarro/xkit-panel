@@ -55,11 +55,13 @@ type Bot struct {
 	provisionDelete func(ctx context.Context, email string) error
 }
 
-// addState — состояние мастера создания пользователя (шаги email→days→gb).
+// addState — состояние мастера создания пользователя (шаги email→days→gb)
+// и ввода числа дней для аренды (Step=rent_days, RentTarget: node:<id> | master).
 type addState struct {
-	Step  string // email / days / gb
-	Email string
-	Days  int
+	Step       string // email / days / gb / rent_days
+	Email      string
+	Days       int
+	RentTarget string
 }
 
 // New создаёт бота. token пуст → бот не запускается (опционален).
@@ -99,6 +101,8 @@ func (b *Bot) Start(ctx context.Context) {
 	}
 	// автоопределение username бота (getMe) → settings tg_bot_username (для invite-link P0 #4)
 	go b.detectUsername(ctx)
+	// команды в меню Telegram (слева от ввода) — единый актуальный набор вместо старых
+	go b.setCommands(ctx)
 	// транспорт-монитор: direct → SSH-туннель через ноду при блокировке TG (авто-восстановление)
 	b.tr.start(ctx)
 	b.wg.Add(1)
@@ -128,6 +132,45 @@ func (b *Bot) detectUsername(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// setCommands — регистрирует актуальный набор команд в меню Telegram (слева
+// от поля ввода). Без этого там остаются старые/несуществующие команды.
+// Ретраи как у detectUsername: TG может быть заблокирован, ждём туннель.
+func (b *Bot) setCommands(ctx context.Context) {
+	// ВАЖНО: параметр commands — МАССИВ BotCommand, не объект {"commands":[...]}
+	// (иначе Telegram: "expected an Array of BotCommand").
+	defaultCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Трафик и срок"},{"command":"sub","description":"Ссылка подписки"},{"command":"help","description":"Как подключиться"}]`
+	adminCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Статус панели"},{"command":"users","description":"Пользователи"},{"command":"nodes","description":"Ноды"},{"command":"expiry","description":"Сроки аренды"}]`
+	// Перезаписываем ВСЕ scope: старые команды (/nodes, /tg, …) могли быть
+	// заданы ботом вручную и жить в all_private_chats, перекрывая default.
+	scopes := []string{
+		`{"type":"default"}`,
+		`{"type":"all_private_chats"}`,
+		`{"type":"all_group_chats"}`,
+		fmt.Sprintf(`{"type":"chat","chat_id":%d}`, b.adminID),
+	}
+	for i := 0; i < 30; i++ {
+		if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {defaultCmds}, "scope": {scopes[0]}}); err == nil {
+			logx.Component("bot").Info("команды бота обновлены")
+			break
+		}
+		select {
+		case <-b.stopCh:
+			return
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+	if b.adminID == 0 {
+		return
+	}
+	for _, sc := range scopes[1:] {
+		if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {adminCmds}, "scope": {sc}}); err != nil {
+			logx.Component("bot").Warn("setMyCommands scope", "scope", sc, "err", err)
 		}
 	}
 }
@@ -358,7 +401,7 @@ func kb(rows [][][2]string) string {
 func mainMenu() string {
 	return kb([][][2]string{
 		{{"👥 Пользователи", "m:users"}, {"🖥 Ноды", "m:nodes"}},
-		{{"📊 Статус", "m:status"}, {"🔗 Подписки", "m:subs"}},
+		{{"📊 Статус", "m:status"}},
 	})
 }
 
@@ -366,6 +409,8 @@ func mainMenu() string {
 
 func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int64, data string) {
 	b.answerCallback(ctx, cbID)
+	// Диагностика маршрутизации кнопок: видно, что реально пришло и кому.
+	logx.Component("bot").Info("callback", "data", data, "from", fromID, "chat", chat, "admin", b.adminID)
 	// клиентские кнопки (cl:*) — для привязанных клиентов (P0 #4), не только админ.
 	if strings.HasPrefix(data, "cl:") {
 		defer func() {
@@ -423,6 +468,35 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 		b.handleAddUser(ctx, chat, rest)
 	case "del":
 		b.confirmDelete(ctx, chat, rest)
+	case "t":
+		b.toggleClientAdmin(ctx, chat, rest)
+	case "e":
+		b.clientExpiryMenu(ctx, chat, rest)
+	case "ed":
+		em, d := splitCallback(rest)
+		b.clientExpirySet(ctx, chat, em, d)
+	case "q":
+		b.clientQuotaMenu(ctx, chat, rest)
+	case "qd":
+		em, g := splitCallback(rest)
+		b.clientQuotaSet(ctx, chat, em, g)
+	case "i":
+		b.inviteToBot(ctx, chat, rest)
+	case "un":
+		b.unlinkTG(ctx, chat, rest)
+	case "nx":
+		b.nodeExpiryCardOrList(ctx, chat, rest)
+	case "mx":
+		b.masterExpiryCard(ctx, chat)
+	case "me":
+		b.masterExpirySet(ctx, chat, rest)
+	case "ni":
+		b.beginRentInput(ctx, chat, "node:"+rest)
+	case "mi":
+		b.beginRentInput(ctx, chat, "master")
+	case "ne":
+		nid, d := splitCallback(rest)
+		b.nodeExpirySet(ctx, chat, nid, d)
 	case "yes":
 		b.doDelete(ctx, chat, rest)
 	case "no":
@@ -451,8 +525,6 @@ func (b *Bot) handleMenu(ctx context.Context, chat int64, action string) {
 		b.nodesList(ctx, chat)
 	case "status":
 		b.status(ctx, chat)
-	case "subs":
-		b.usersList(ctx, chat)
 	default:
 		b.sendMessage(ctx, chat, "🏠 Главное меню:", mainMenu())
 	}
@@ -486,6 +558,17 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 	b.mu.Lock()
 	st := b.states[chat]
 	b.mu.Unlock()
+	// Режим ввода числа дней аренды: любое сообщение = число (команда — отмена).
+	if st != nil && st.Step == "rent_days" {
+		if strings.HasPrefix(text, "/") {
+			b.mu.Lock()
+			delete(b.states, chat)
+			b.mu.Unlock()
+		} else {
+			b.applyRentDays(ctx, chat, text)
+			return
+		}
+	}
 	if st != nil && st.Step == "email" && !strings.HasPrefix(text, "/") {
 		b.addUserEmail(ctx, chat, text)
 		return
@@ -497,9 +580,21 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 		b.status(ctx, chat)
 	case text == "/users":
 		b.usersList(ctx, chat)
+	case text == "/nodes":
+		b.nodesList(ctx, chat)
+	case text == "/rent":
+		b.nodesListView(ctx, chat, "📅 <b>Сроки аренды нод</b>")
+	case text == "/expiry":
+		b.nodeExpiryList(ctx, chat)
+	case text == "/subs":
+		b.usersList(ctx, chat)
 	case text == "/adduser":
 		b.addUserStart(ctx, chat)
 	default:
-		b.sendMessage(ctx, chat, "🏠 Главное меню XKIT Panel:", mainMenu())
+		if strings.HasPrefix(text, "/") {
+			b.sendMessage(ctx, chat, "Неизвестная команда. Откройте /menu.", mainMenu())
+		} else {
+			b.sendMessage(ctx, chat, "🏠 Главное меню XKIT Panel:", mainMenu())
+		}
 	}
 }
