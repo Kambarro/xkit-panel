@@ -160,6 +160,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.Timeout(apiRequestTimeout))
 	r.Use(limitBody) // SEC-06: лимит тела запроса (MaxBytesReader) для JSON-декодеров
 	r.Get("/api/dashboard", s.dashboard)
+	r.Get("/api/sysstats", s.sysstatsHandler)
 	r.Get("/api/balancer", s.balancerView)
 	r.Get("/api/balancer/settings", s.balancerSettings)
 	r.Post("/api/balancer/settings", s.balancerSettings)
@@ -366,8 +367,18 @@ func sysStats() (cpuPct float64, ramMB int) {
 	return
 }
 
+// sysstatsHandler — лёгкий эндпоинт для сайдбара: только CPU+RAM, без запросов к БД.
+func (s *Server) sysstatsHandler(w http.ResponseWriter, r *http.Request) {
+	cpu, _ := sysStats()
+	hw := sysinfo.ReadHardware()
+	writeJSON(w, map[string]any{
+		"cpu": cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
+		"disk_total_gb": hw.DiskTotalGB, "disk_free_gb": hw.DiskFreeGB,
+	})
+}
+
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
-	cpu, ram := sysStats()
+	cpu, _ := sysStats()
 	hw := sysinfo.ReadHardware()
 	// L-1 (аудит): ранее тут был мёртвый NodesByCountry("") → _ = nodes;
 	// список нод для дашборда берём через allNodes() (AllNodesFull) ниже.
@@ -509,7 +520,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		backupLast = s.backupMgr.Settings().LastBackup
 	}
 	writeJSON(w, map[string]any{
-		"cpu": cpu, "ram": ram, "clients_online": online, "traffic_today": trafficToday,
+		"cpu": cpu, "ram": hw.RAMUsedMB, "clients_online": online, "traffic_today": trafficToday,
 		"net_rx_sec": rxSec, "net_tx_sec": txSec,
 		"clients_total": clientsTotal, "clients_expiring_7d": clientsExpiring,
 		"clients_active": activityCounts.Active, "clients_activity_known": activityCounts.Known, "clients_activity_unknown": activityCounts.Unknown,
