@@ -243,6 +243,9 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/routing/default", s.defaultRouting)
 	r.Post("/api/routing/default", s.defaultRouting)
 	r.Post("/api/routing/default/reset", s.resetDefaultRouting)
+	r.Get("/api/routing/exclude-apps", s.excludeApps)
+	r.Post("/api/routing/exclude-apps", s.excludeApps)
+	r.Post("/api/routing/exclude-apps/reset", s.resetExcludeApps)
 	// режим маршрутизации мастера (solo/ru-direct/antifilter) + always-правила владельца
 	r.Get("/api/routing/mode", s.routingMode)
 	r.Post("/api/routing/mode", s.routingMode)

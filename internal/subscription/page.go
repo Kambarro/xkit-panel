@@ -26,9 +26,12 @@ type PageData struct {
 	// P2 роутинг: Happ-кнопка применяет наши правила (deeplink строится всегда).
 	// Видимый редактор кастомного роутинга убран с публичной страницы (владелец);
 	// клиент управляет только пресетом блокировки рекламы — AdsBlock, рядом со страной.
-	RoutingDeeplink string // happ://routing/onadd/… (кнопка «Применить в Happ» в карточке Apps)
-	AdsBlock        int    // 0=выкл, 1=реклама, 2=реклама+трекеры — публичный селектор
-	SubID           string // для публичного API (страна/ads-block)
+	RoutingDeeplink  string   // happ://routing/onadd/… (кнопка «Применить в Happ» в карточке Apps)
+	AdsBlock         int      // 0=выкл, 1=реклама, 2=реклама+трекеры — публичный селектор
+	SubID            string   // для публичного API (страна/ads-block)
+	AppPackages      []string // canonical Android package list; never domain/IP rules
+	AppBypassEnabled bool
+	HappAppBypass    bool // delivery requires the owner's configured Happ ProviderID
 }
 
 // RenderPage — HTML-страница подписки (УРОК: голый base64 в браузере бесполезен).
@@ -79,6 +82,7 @@ func RenderPage(d PageData) string {
 	for _, a := range apps {
 		appsHTML += fmt.Sprintf(`<a class="app-btn" href="%s" target="_blank" rel="noopener">%s</a>`, a.URL, a.Name)
 	}
+	appsHTML += appBypassInstructions(d, en)
 	qrBlock := ""
 	if d.QRDataURL != "" {
 		qrBlock = fmt.Sprintf(`<div class="qr-wrap"><img src="%s" alt="QR" width="200" height="200"><div class="qr-hint">%s</div></div>`,
@@ -294,40 +298,13 @@ func protocolName(scheme string) string {
 type appLink struct{ Name, URL string }
 
 func platformApps(platform string, en bool) []appLink {
-	switch platform {
-	case "ios":
-		return []appLink{
-			{"Streisand", "https://apps.apple.com/app/streisand/id6450534064"},
-			{"Shadowrocket", "https://apps.apple.com/app/shadowrocket/id932747118"},
-			{"Hiddify", "https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532"},
-			{"V2Box", "https://apps.apple.com/app/v2box-v2ray-client/id6446814690"},
-		}
-	case "android":
-		return []appLink{
-			{"v2rayNG", "https://play.google.com/store/apps/details?id=com.v2ray.ang"},
-			{"Hiddify", "https://play.google.com/store/apps/details?id=app.hiddify.com"},
-			{"NekoBox", "https://github.com/MatsuriDayo/NekoBoxForAndroid/releases"},
-			{"Clash Meta", "https://github.com/MetaCubeX/ClashMetaForAndroid/releases"},
-		}
-	case "windows":
-		return []appLink{
-			{"v2rayN", "https://github.com/2dust/v2rayN/releases"},
-			{"Hiddify", "https://github.com/hiddify/hiddify-app/releases"},
-			{"Clash Verge", "https://github.com/clash-verge-rev/clash-verge-rev/releases"},
-			{"NekoRay", "https://github.com/MatsuriDayo/nekoray/releases"},
-		}
-	case "mac":
-		return []appLink{
-			{"Hiddify", "https://github.com/hiddify/hiddify-app/releases"},
-			{"Clash Verge", "https://github.com/clash-verge-rev/clash-verge-rev/releases"},
-			{"V2Box", "https://apps.apple.com/app/v2box-v2ray-client/id6446814690"},
-		}
+	// Only advertise clients with a documented Android delivery path here. Other
+	// clients remain compatible with proxy links, not with this package policy.
+	if platform != "android" && platform != "unknown" {
+		return nil
 	}
-	// unknown — все платформы
 	return []appLink{
-		{"v2rayNG (Android)", "https://play.google.com/store/apps/details?id=com.v2ray.ang"},
-		{"Streisand (iOS)", "https://apps.apple.com/app/streisand/id6450534064"},
-		{"v2rayN (Windows)", "https://github.com/2dust/v2rayN/releases"},
-		{"Hiddify", "https://github.com/hiddify/hiddify-app/releases"},
+		{"INCY (Android)", "https://github.com/INCY-DEV/incy-platforms/releases/latest"},
+		{"Happ (Android · ProviderID)", "https://happ.info/"},
 	}
 }

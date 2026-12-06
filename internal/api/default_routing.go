@@ -19,3 +19,11 @@ func (s *Server) defaultRouting(w http.ResponseWriter, r *http.Request) {
 func (s *Server) resetDefaultRouting(w http.ResponseWriter, r *http.Request) {
 	routingapi.New(s.store).ResetDefaultRouting(w, r)
 }
+
+func (s *Server) excludeApps(w http.ResponseWriter, r *http.Request) {
+	routingapi.New(s.store).ExcludeApps(w, r)
+}
+
+func (s *Server) resetExcludeApps(w http.ResponseWriter, r *http.Request) {
+	routingapi.New(s.store).ResetExcludeApps(w, r)
+}

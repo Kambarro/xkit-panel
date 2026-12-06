@@ -27,6 +27,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/amnezia"
 	"github.com/kambarro/xkit-panel/internal/antifilter"
 	"github.com/kambarro/xkit-panel/internal/api"
+	"github.com/kambarro/xkit-panel/internal/appexclude"
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
@@ -449,6 +450,12 @@ func main() {
 			decoyResponse(w, r)
 			return
 		}
+		// Read-only manual app list: authorize before exposing the shared policy,
+		// and do not create an AWG peer or register a device merely to download it.
+		if subPath == subID && strings.EqualFold(r.URL.Query().Get("format"), "android-apps") {
+			serveAndroidAppsList(w, r, st, subID)
+			return
+		}
 		// /sub/<id>/amnezia — AmneziaWG: vpn:// redirect / conf / QR-страница.
 		// УРОК XKIT main: Amnezia клиент открывает vpn:// ссылку → импорт конфига.
 		if len(strings.SplitN(subPath, "/", 2)) > 1 && strings.SplitN(subPath, "/", 2)[1] == "amnezia" {
@@ -545,6 +552,13 @@ func main() {
 			w.Header().Set("x-hwid-count", fmt.Sprintf("%d", st.DeviceCount(email)))
 		}
 		// Публичная подписка и админ-превью используют один генератор ссылок.
+		appPolicy, appErr := st.GetExcludeApps()
+		if appErr != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "application policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		appPackages := appexclude.Packages(appPolicy)
 		links := srv.SubscriptionLinks(uuid, email, name, subID)
 		// UA-фильтрация: клиенту — только поддерживаемые протоколы (неизвестный UA = всё)
 		links = subscription.FilterLinksByUA(r.UserAgent(), links)
@@ -556,7 +570,7 @@ func main() {
 		format, wantsPage := subscription.DetectFormat(r.UserAgent(), r.Header.Get("Accept"), r.URL.Query().Get("format"))
 		if format == "invalid" {
 			// QA BUG-12: неизвестный ?format= — честный 400, не молчаливый raw
-			http.Error(w, "unknown format (raw|clash|singbox|xray|page)", http.StatusBadRequest)
+			http.Error(w, "unknown format (raw|clash|singbox|xray|page|android-apps)", http.StatusBadRequest)
 			return
 		}
 		ui := subscription.Userinfo{Upload: 0, Download: used, Total: quota, Expire: expiry}
@@ -567,6 +581,7 @@ func main() {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		applyAppPolicyHeaders(w, r, appPolicy, wantsPage)
 
 		if wantsPage {
 			// браузерная страница: QR (go-qrcode в процесс) + трафик/срок + приложения
@@ -600,6 +615,8 @@ func main() {
 				UsedBytes: used, QuotaBytes: quota, Expiry: expiry,
 				Platform: subscription.PlatformByUA(r.UserAgent()), Locale: locale, Domain: *domain,
 				RoutingDeeplink: rDeeplink, AdsBlock: adsLevel, SubID: subID,
+				AppPackages: appPackages, AppBypassEnabled: appPolicy.Enabled,
+				HappAppBypass: appPolicy.HappProviderID != "",
 			})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, page)

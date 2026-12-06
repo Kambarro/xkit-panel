@@ -38,6 +38,8 @@ func DetectFormat(userAgent, accept, queryFormat string) (format string, wantsPa
 		return "singbox", false
 	case "xray", "xray-json":
 		return "xray", false
+	case "android-apps":
+		return "android-apps", false
 	case "page", "html":
 		return "raw", true
 	default:
