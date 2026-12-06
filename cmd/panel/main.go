@@ -43,7 +43,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.5.0"
+const Version = "1.5.1"
 
 func main() {
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
