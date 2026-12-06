@@ -57,14 +57,11 @@ func (s *Server) clientsAPI() *clientsapi.API {
 		FailoverFn: func(ctx context.Context, nodeID string, loads map[string]balancer.NodeLoad) (int, error) {
 			return s.bal.FailoverNode(ctx, nodeID, loads)
 		},
-		NewUUID:       newUUID,
-		GetNode:       s.getNode,
-		EnsureAWGPeer: s.ensureAWGPeer,
-		RemoveAWGPeer: func(publicKey string) {
-			if s.awgMu != nil && s.awgMu.srv != nil {
-				s.awgMu.srv.RemovePeer(publicKey)
-			}
-		},
+		NewUUID:        newUUID,
+		GetNode:        s.getNode,
+		EnsureAWGPeer:  s.ensureAWGPeer,
+		RemoveAWGPeer:  s.removeAWGPeer,
+		RevokeAWGFlows: s.revokeAWGFlows,
 	})
 }
 

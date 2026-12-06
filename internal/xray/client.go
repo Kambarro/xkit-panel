@@ -142,6 +142,24 @@ func (c *Client) InboundExists(ctx context.Context, tag string) bool {
 	return err == nil
 }
 
+// HasInboundTag works also for inbounds without a dynamic user manager.
+func (c *Client) HasInboundTag(ctx context.Context, tag string) (bool, error) {
+	h := c.hd()
+	if h == nil {
+		return false, fmt.Errorf("Xray HandlerService unavailable")
+	}
+	resp, err := h.ListInbounds(ctx, &proxycmd.ListInboundsRequest{IsOnlyTags: true})
+	if err != nil {
+		return false, err
+	}
+	for _, inbound := range resp.GetInbounds() {
+		if inbound.GetTag() == tag {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (c *Client) hd() proxycmd.HandlerServiceClient {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -274,15 +292,19 @@ func (c *Client) ListRules(ctx context.Context) ([]*routercmd.ListRuleItem, erro
 // TestRoute проверяет какой outbound выберет ядро для клиента БЕЗ трафика.
 // email + inboundTag → OutboundTag/RuleTag (базовый UUID, без страновых профилей).
 func (c *Client) TestRoute(ctx context.Context, inboundTag, email string) (*routercmd.RoutingContext, error) {
-	rc := &routercmd.RoutingContext{
+	return c.TestRoutingContext(ctx, &routercmd.RoutingContext{
 		InboundTag: inboundTag,
 		User:       email,
 		TargetPort: 443,
 		Network:    xnet.Network_TCP,
-	}
+	})
+}
+
+// TestRoutingContext checks a specific route without opening a connection.
+func (c *Client) TestRoutingContext(ctx context.Context, rc *routercmd.RoutingContext) (*routercmd.RoutingContext, error) {
 	resp, err := c.rt().TestRoute(ctx, &routercmd.TestRouteRequest{RoutingContext: rc})
 	if err != nil {
-		return nil, fmt.Errorf("TestRoute %s: %w", email, err)
+		return nil, fmt.Errorf("TestRoute %s: %w", rc.GetUser(), err)
 	}
 	return resp, nil
 }

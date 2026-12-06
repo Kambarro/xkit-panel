@@ -6,6 +6,7 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common/geodata"
 )
@@ -21,6 +22,7 @@ type routingInputs struct {
 	mode        string
 	hasNodes    bool
 	datFile     string
+	managedAWG  bool
 }
 
 func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
@@ -35,6 +37,11 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 	if in.assignments, err = st.AllAssignments(); err != nil {
 		return nil, fmt.Errorf("load routing assignments: %w", err)
 	}
+	awg, err := st.GetAWGServer()
+	if err != nil {
+		return nil, fmt.Errorf("load AWG routing mode: %w", err)
+	}
+	in.managedAWG = awg.Managed
 	for _, n := range in.nodes {
 		if n.Enabled {
 			in.hasNodes = true
@@ -62,9 +69,10 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 // A proposed assignment is evaluated without first changing the database.
 func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.RoutingRule, []any, error) {
 	pb, jsonRules := adsBlockUserRules(in.clients, in.levels)
-	if in.mode == "solo" {
+	if in.mode == "solo" && !in.managedAWG {
 		return pb, jsonRules, nil
 	}
+	var awgAssigned []any
 	assigns := in.assignments
 	if proposed != nil {
 		assigns = append([]store.Assignment(nil), assigns...)
@@ -136,6 +144,14 @@ func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.Routin
 		if !ok || !node.Enabled || node.Health == "down" {
 			continue
 		}
+		if in.managedAWG {
+			m := ruleToJSON(xray.ManagedAWGRulePrefix+"peer:"+email, email, node.ID, nil, nil)
+			m["inboundTag"] = []string{xray.ManagedAWGInboundTag}
+			awgAssigned = append(awgAssigned, m)
+		}
+		if in.mode == "solo" {
+			continue
+		}
 		if in.mode != "antifilter" {
 			if err := add(fmt.Sprintf("c:%s:%s", email, cl.Country), email, base.NodeID, nil, nil); err != nil {
 				return nil, nil, err
@@ -156,6 +172,9 @@ func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.Routin
 				return nil, nil, err
 			}
 		}
+	}
+	if in.managedAWG {
+		return in.withManagedAWGPolicy(pb, jsonRules, awgAssigned)
 	}
 	return pb, jsonRules, nil
 }

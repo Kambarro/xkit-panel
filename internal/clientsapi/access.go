@@ -25,10 +25,11 @@ func (a *API) ensureAWGPeer(email string) {
 	}
 }
 
-func (a *API) removeAWGPeer(publicKey string) {
+func (a *API) removeAWGPeer(email string) error {
 	if a.RemoveAWGPeer != nil {
-		a.RemoveAWGPeer(publicKey)
+		return a.RemoveAWGPeer(email)
 	}
+	return a.Store.DeleteAWGPeer(email)
 }
 
 func (a *API) ProvisionClientAccess(ctx context.Context, email string) error {
@@ -116,9 +117,8 @@ func (a *API) RevokeClientAccess(ctx context.Context, email string) error {
 			// частичный провал: доступ мог остаться в части inbound — сообщаем.
 			// Но assignments и AWG тоже нужно очистить (best-effort).
 			_ = a.execQuery(`DELETE FROM assignments WHERE email=?`, email)
-			if p, _ := a.Store.GetAWGPeer(email); p != nil {
-				a.removeAWGPeer(p.PublicKey)
-				a.Store.DeleteAWGPeer(email)
+			if err := a.removeAWGPeer(email); err != nil {
+				revokeErrs = append(revokeErrs, "AWG: "+err.Error())
 			}
 			return fmt.Errorf("revoke частично провален: %s", strings.Join(revokeErrs, "; "))
 		}
@@ -128,11 +128,7 @@ func (a *API) RevokeClientAccess(ctx context.Context, email string) error {
 		return fmt.Errorf("revoke: assignments: %w", err)
 	}
 	// AWG-пир: убираем из сервера и БД (иначе пир остаётся осиротевшим)
-	if p, _ := a.Store.GetAWGPeer(email); p != nil {
-		a.removeAWGPeer(p.PublicKey)
-		a.Store.DeleteAWGPeer(email)
-	}
-	return nil
+	return a.removeAWGPeer(email)
 }
 
 func (a *API) defaultCascadeCountry() (string, error) {

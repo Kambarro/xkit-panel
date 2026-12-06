@@ -2,6 +2,12 @@ package xray
 
 import router "github.com/xtls/xray-core/app/router"
 
+const (
+	ManagedAWGInboundTag = "xkit-awg-managed"
+	ManagedAWGRulePrefix = "xkit-awg-"
+	ManagedAWGDenyTag    = ManagedAWGRulePrefix + "deny"
+)
+
 // IsCatchAllRule identifies broad port/network fallbacks before which managed
 // user and survey rules must be inserted. Restricted policy rules keep priority.
 func IsCatchAllRule(r *router.RoutingRule) bool {

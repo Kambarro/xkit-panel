@@ -64,6 +64,12 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 		_, err := s.xray.OnlineUsers(pctx)
 		cancel()
 		failed := err != nil
+		if !failed {
+			actx, cancel := context.WithTimeout(ctx, managedAWGTimeout)
+			s.restoreAWG(actx, true)
+			cancel()
+			s.reconcileManagedAWG(ctx)
+		}
 		// триггер: был даун → ожил, ИЛИ соединение оборвалось (рестарт процесса
 		// рвёт gRPC даже если API уже снова слушает — missed-downtime окно),
 		// ИЛИ горячий preset-inbound из БД пропал (сверхбыстрый рестарт, который

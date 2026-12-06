@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
+	"net/netip"
+	"sync"
 
 	"github.com/kambarro/xkit-panel/internal/amnezia"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -14,17 +16,16 @@ import (
 // SQLite = источник правды: при старте панели сервер поднимается если enabled,
 // пиры восстанавливаются из БД. Ошибки не глотаются (урок XKIT).
 
-// SetAWGManager — wiring из main.go.
-func (s *Server) SetAWGManager() {
-	s.awgMu = &awgState{}
-}
-
 type awgState struct {
-	srv *amnezia.Server // nil = не запущен
+	sync.Mutex
+	srv     *amnezia.Server
+	managed *managedAWG
 }
 
 // awgStatus — GET /api/amnezia: статус сервера + пиры.
 func (s *Server) awgStatus(w http.ResponseWriter, r *http.Request) {
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
 	cfg, err := s.store.GetAWGServer()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -34,275 +35,302 @@ func (s *Server) awgStatus(w http.ResponseWriter, r *http.Request) {
 	if peers == nil {
 		peers = []store.AWGPeer{}
 	}
-	running := s.awgMu != nil && s.awgMu.srv != nil
+	running := s.awgMu.srv != nil
 	var params amnezia.AWGParams
 	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	ver := params.Version
-	if ver == "" { ver = "3.1" }
+	if ver == "" {
+		ver = "3.1"
+	}
 	writeJSON(w, map[string]any{
-		"enabled": cfg.Enabled, "running": running,
+		"enabled": cfg.Enabled, "running": running, "managed": cfg.Managed,
 		"port": cfg.Port, "iface": cfg.Iface, "subnet": cfg.Subnet,
 		"public_key": cfg.PublicKey, "dns": cfg.DNS, "version": ver,
 		"peers": peers, "peer_count": len(peers),
 	})
 }
 
-// awgEnable — POST /api/amnezia/enable {enabled, port?}: вкл/выкл AWG-сервер.
-// Вкл: генерим ключи/параметры если первый раз → TUN+bind+NAT → пиры из БД.
+// awgEnable changes the listener mode only when managed is explicitly provided.
 func (s *Server) awgEnable(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled bool   `json:"enabled"`
 		Port    int    `json:"port"`
-		Version string `json:"version"` // "3.1" | "2.0" (роутеры)
+		Version string `json:"version"`
+		Managed *bool  `json:"managed"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), 400)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		http.Error(w, "invalid AWG request", 400)
 		return
 	}
-	cfg, err := s.store.GetAWGServer()
+	if body.Port < 0 || body.Port > 65535 || (body.Version != "" && body.Version != "3.1" && body.Version != "2.0") {
+		http.Error(w, "invalid AWG port or version", 400)
+		return
+	}
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
+	old, err := s.store.GetAWGServer()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	if body.Port > 0 && body.Port < 65536 {
+	cfg := *old
+	if body.Managed != nil {
+		cfg.Managed = *body.Managed
+	}
+	if body.Port != 0 {
 		cfg.Port = body.Port
 	}
-
-	if !body.Enabled {
-		// выключить
-		if s.awgMu != nil && s.awgMu.srv != nil {
-			s.awgMu.srv.Stop()
-			s.awgMu.srv = nil
-		}
-		amnezia.TeardownNAT(cfg.Iface, cfg.Subnet, cfg.Port)
-		cfg.Enabled = false
-		if err := s.store.SaveAWGServer(*cfg); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		s.store.AddEvent("amnezia", "ok", "AmneziaWG сервер выключен", "{}")
-		s.syncFirewall() // автоматика UFW: закрыли UDP порт AWG
-		writeJSON(w, map[string]any{"ok": true, "enabled": false})
+	cfg.Enabled = body.Enabled
+	var params amnezia.AWGParams
+	if err := json.Unmarshal([]byte(old.Params), &params); err != nil {
+		http.Error(w, "invalid saved AWG parameters", 500)
 		return
 	}
-
-	// смена версии AWG (3.1 ↔ 2.0): параметры несовместимы → регенерация + рестарт.
-	// Пиры (ключи/IP) сохраняются — меняются только параметры обфускации сервера.
-	if body.Version == "2.0" || body.Version == "3.1" {
-		var cur amnezia.AWGParams
-		unmarshalJSONLogged([]byte(cfg.Params), &cur)
-		curVer := cur.Version
-		if curVer == "" { curVer = "3.1" }
-		if curVer != body.Version {
-			params, err := amnezia.GenParamsVersion(body.Version)
-			if err != nil {
-				http.Error(w, "params: "+err.Error(), 500)
-				return
-			}
-			cfg.Params = store.AWGParamsJSON(params)
-			if s.awgMu != nil && s.awgMu.srv != nil {
-				s.awgMu.srv.Stop()
-				s.awgMu.srv = nil
-			}
-			if body.Enabled {
-				if err := s.startAWGServer(*cfg, params); err != nil {
-					http.Error(w, err.Error(), 500)
-					return
-				}
-				cfg.Enabled = true
-			}
-			s.store.SaveAWGServer(*cfg)
-			s.syncFirewall()
-			s.store.AddEvent("amnezia", "ok", "AmneziaWG переключён на версию "+body.Version+" (параметры регенерированы, пиры сохранены)", "{}")
-			writeJSON(w, map[string]any{"ok": true, "enabled": cfg.Enabled, "version": body.Version, "port": cfg.Port})
-			return
-		}
+	version := params.Version
+	if version == "" {
+		version = "3.1"
 	}
-
-	// включить: ключи/параметры если первый раз
-	if cfg.PrivateKey == "" {
-		priv, pub, err := amnezia.GenKeyPair()
+	if body.Version != "" {
+		version = body.Version
+	}
+	if cfg.Enabled && cfg.Managed && version != "3.1" {
+		http.Error(w, "managed AWG requires version 3.1", 400)
+		return
+	}
+	if cfg.Enabled && cfg.Managed && (s.ctrl == nil || s.xray == nil) {
+		http.Error(w, "managed AWG requires Xray control and routing", 503)
+		return
+	}
+	if (cfg.Enabled && cfg.PrivateKey == "") || (body.Version != "" && body.Version != params.Version) {
+		params, err = amnezia.GenParamsVersion(version)
 		if err != nil {
-			http.Error(w, "keygen: "+err.Error(), 500)
-			return
-		}
-		cfg.PrivateKey, cfg.PublicKey = priv, pub
-		ver := body.Version
-		if ver != "2.0" { ver = "3.1" }
-		params, err := amnezia.GenParamsVersion(ver)
-		if err != nil {
-			http.Error(w, "params: "+err.Error(), 500)
+			http.Error(w, "AWG parameter generation failed", 500)
 			return
 		}
 		cfg.Params = store.AWGParamsJSON(params)
 	}
-	var params amnezia.AWGParams
-	if err := json.Unmarshal([]byte(cfg.Params), &params); err != nil {
-		http.Error(w, "params decode: "+err.Error(), 500)
+	if cfg.Enabled && cfg.PrivateKey == "" {
+		cfg.PrivateKey, cfg.PublicKey, err = amnezia.GenKeyPair()
+		if err != nil {
+			http.Error(w, "AWG key generation failed", 500)
+			return
+		}
+	}
+	if cfg == *old && ((cfg.Enabled && s.awgMu.srv != nil) || !cfg.Enabled) {
+		writeJSON(w, map[string]any{"ok": true, "enabled": cfg.Enabled, "running": s.awgMu.srv != nil, "managed": cfg.Managed, "version": version, "port": cfg.Port, "public_key": cfg.PublicKey})
 		return
 	}
-	if err := s.startAWGServer(*cfg, params); err != nil {
+	// A managed listener must be down before we allow the controller to remove its guard.
+	s.stopAWGServerLocked(*old)
+	// Persist the desired mode before starting it: on failure/restart we never silently switch to legacy NAT.
+	if err = s.store.SaveAWGServer(cfg); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	cfg.Enabled = true
-	if err := s.store.SaveAWGServer(*cfg); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+	if cfg.Enabled {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), managedAWGTimeout)
+		defer cancel()
+		if err = s.startAWGServerLocked(ctx, cfg, params); err != nil {
+			_ = s.store.AddEvent("amnezia", "error", "AWG не запущен: "+err.Error(), "{}")
+			http.Error(w, err.Error(), 503)
+			return
+		}
 	}
-	s.store.AddEvent("amnezia", "ok", fmt.Sprintf("AmneziaWG сервер запущен (:%d UDP, %s)", cfg.Port, cfg.Subnet), "{}")
-	s.syncFirewall() // автоматика UFW: открыли UDP порт AWG
-	writeJSON(w, map[string]any{"ok": true, "enabled": true, "port": cfg.Port, "public_key": cfg.PublicKey})
+	s.syncFirewall()
+	_ = s.store.AddEvent("amnezia", "ok", fmt.Sprintf("AWG: enabled=%t managed=%t", cfg.Enabled, cfg.Managed), "{}")
+	writeJSON(w, map[string]any{"ok": true, "enabled": cfg.Enabled, "running": s.awgMu.srv != nil, "managed": cfg.Managed, "version": version, "port": cfg.Port, "public_key": cfg.PublicKey})
 }
 
-// startAWGServer — TUN+bind+device+NAT+пиры из БД. Возвращает РЕАЛЬНУЮ ошибку.
-func (s *Server) startAWGServer(cfg store.AWGServer, params amnezia.AWGParams) error {
-	if s.awgMu == nil {
-		s.awgMu = &awgState{}
+func (s *Server) stopAWGServerLocked(cfg store.AWGServer) {
+	if s.awgMu.srv == nil {
+		return
 	}
-	if s.awgMu.srv != nil {
-		s.awgMu.srv.Stop()
-		s.awgMu.srv = nil
+	s.awgMu.srv.Stop()
+	s.awgMu.srv = nil
+	if s.awgMu.managed != nil {
+		s.awgMu.managed = nil
+		s.stopManagedAWGInbound()
+		amnezia.CloseFirewallPort(cfg.Port)
+	} else {
+		amnezia.TeardownNAT(cfg.Iface, cfg.Subnet, cfg.Port)
 	}
-	srv, err := amnezia.NewServer(amnezia.ServerConfig{
-		Iface: cfg.Iface, Port: cfg.Port, PrivKey: cfg.PrivateKey, Params: params,
-	})
+}
+
+func (s *Server) startAWGServerLocked(ctx context.Context, cfg store.AWGServer, params amnezia.AWGParams) error {
+	peers, err := s.store.AllAWGPeers()
 	if err != nil {
 		return err
 	}
-	if err := srv.Start(); err != nil {
-		return fmt.Errorf("AWG start: %w", err)
+	srv, err := amnezia.NewServer(amnezia.ServerConfig{Iface: cfg.Iface, Port: cfg.Port, PrivKey: cfg.PrivateKey, Params: params})
+	if err != nil {
+		return err
 	}
-	if err := amnezia.SetupNAT(cfg.Iface, cfg.Subnet, cfg.Port); err != nil {
-		srv.Stop()
-		return fmt.Errorf("NAT: %w", err)
+	if cfg.Managed {
+		m, err := s.startManagedAWGLocked(ctx, srv, cfg, params, peers)
+		if err != nil {
+			return err
+		}
+		s.awgMu.managed = m
+	} else {
+		if err := srv.Start(); err != nil {
+			return fmt.Errorf("AWG start: %w", err)
+		}
+		if err := amnezia.SetupNAT(cfg.Iface, cfg.Subnet, cfg.Port); err != nil {
+			srv.Stop()
+			return fmt.Errorf("NAT: %w", err)
+		}
+		for _, p := range peers {
+			if !p.Enabled {
+				continue
+			}
+			if err := srv.AddPeer(amnezia.Peer{PublicKey: p.PublicKey, PresharedKey: p.PresharedKey, Address: p.Address}); err != nil {
+				_ = s.store.AddEvent("amnezia", "warn", fmt.Sprintf("пир %s не восстановлен: %v", p.Email, err), "{}")
+			}
+		}
 	}
 	s.awgMu.srv = srv
-	// восстановим пиры из БД (источник правды)
-	peers, _ := s.store.AllAWGPeers()
-	for _, p := range peers {
-		if !p.Enabled {
-			continue
-		}
-		peer := amnezia.Peer{PublicKey: p.PublicKey, PresharedKey: p.PresharedKey, Address: p.Address}
-		if err := srv.AddPeer(peer); err != nil {
-			s.store.AddEvent("amnezia", "warn", fmt.Sprintf("пир %s не восстановлен: %v", p.Email, err), "{}")
-		}
-	}
 	return nil
 }
 
-// RestoreAWG — вызывается из main.go при старте панели (если enabled в БД).
+// RestoreAWG restores persisted state without falling back from managed mode to NAT.
 func (s *Server) RestoreAWG() {
+	ctx, cancel := context.WithTimeout(context.Background(), managedAWGTimeout)
+	defer cancel()
+	s.restoreAWG(ctx, false)
+}
+
+func (s *Server) restoreAWG(ctx context.Context, managedOnly bool) {
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
+	if s.awgMu.srv != nil {
+		return
+	}
 	cfg, err := s.store.GetAWGServer()
-	if err != nil || !cfg.Enabled || cfg.PrivateKey == "" {
+	if err != nil || !cfg.Enabled || cfg.PrivateKey == "" || (managedOnly && !cfg.Managed) {
 		return
 	}
 	var params amnezia.AWGParams
-	if unmarshalJSONLogged([]byte(cfg.Params), &params) != nil {
+	if err = json.Unmarshal([]byte(cfg.Params), &params); err == nil {
+		err = s.startAWGServerLocked(ctx, *cfg, params)
+	}
+	if err != nil {
+		_ = s.store.AddEvent("amnezia", "warn", "AWG не восстановлен: "+err.Error(), "{}")
 		return
 	}
-	if err := s.startAWGServer(*cfg, params); err != nil {
-		s.store.AddEvent("amnezia", "error", "AWG не восстановлен при старте: "+err.Error(), "{}")
-		return
-	}
-	s.store.AddEvent("amnezia", "ok", "AmneziaWG сервер восстановлен при старте панели", "{}")
+	_ = s.store.AddEvent("amnezia", "ok", "AmneziaWG сервер восстановлен", "{}")
 }
 
-// awgCreatePeer — POST /api/amnezia/peer {email}: создать пир для клиента панели.
-// Генерим ключи, назначаем IP, AddPeer горячо, сохраняем в БД. Возвращаем conf/vpn://.
 func (s *Server) awgCreatePeer(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Email string `json:"email"` }
+	var body struct {
+		Email string `json:"email"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
 		http.Error(w, "email required", 400)
 		return
 	}
-	cl, _ := s.store.GetClient(body.Email)
-	if cl == nil {
-		http.Error(w, "client not found", 404)
-		return
-	}
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
 	cfg, err := s.store.GetAWGServer()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	if !cfg.Enabled || s.awgMu == nil || s.awgMu.srv == nil {
-		http.Error(w, "AWG сервер не запущен (включите на экране Протоколы)", 400)
+	if !cfg.Enabled || s.awgMu.srv == nil {
+		http.Error(w, "AWG сервер не запущен", 409)
 		return
 	}
-	// уже есть пир? вернём существующий conf
-	if existing, _ := s.store.GetAWGPeer(body.Email); existing != nil {
-		writeJSON(w, s.awgPeerResponse(*cfg, *existing))
-		return
-	}
-	priv, pub, err := amnezia.GenKeyPair()
+	cl, err := s.store.GetClient(body.Email)
 	if err != nil {
-		http.Error(w, "keygen: "+err.Error(), 500)
-		return
-	}
-	psk, _ := amnezia.GenPresharedKey()
-	addr, err := amnezia.AssignIP(cfg.Subnet, s.store.AWGUsedAddresses())
-	if err != nil {
-		http.Error(w, "IP assign: "+err.Error(), 500)
-		return
-	}
-	var params amnezia.AWGParams
-	unmarshalJSONLogged([]byte(cfg.Params), &params)
-	p := store.AWGPeer{Email: body.Email, Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr, Enabled: true}
-	peer := amnezia.Peer{Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr,
-		ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}
-	if err := s.awgMu.srv.AddPeer(peer); err != nil {
-		http.Error(w, "AddPeer: "+err.Error(), 500)
-		return
-	}
-	if err := s.store.UpsertAWGPeer(p); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.store.AddEvent("amnezia", "ok", fmt.Sprintf("AWG пир %s создан (%s)", body.Email, addr), "{}")
-	writeJSON(w, s.awgPeerResponse(*cfg, p))
+	if cl == nil || !cl.Enabled {
+		http.Error(w, "enabled client required", 404)
+		return
+	}
+	p, err := s.ensureAWGPeerLocked(r.Context(), *cfg, *cl)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, s.awgPeerResponse(*cfg, *p))
+}
+
+func (s *Server) ensureAWGPeer(email string) {
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
+	cfg, err := s.store.GetAWGServer()
+	if err != nil || !cfg.Enabled || s.awgMu.srv == nil {
+		return
+	}
+	cl, err := s.store.GetClient(email)
+	if err != nil || cl == nil || !cl.Enabled {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), managedAWGTimeout)
+	defer cancel()
+	if _, err := s.ensureAWGPeerLocked(ctx, *cfg, *cl); err != nil {
+		_ = s.store.AddEvent("amnezia", "warn", "AWG peer: "+err.Error(), "{}")
+	}
+}
+
+func (s *Server) ensureAWGPeerLocked(ctx context.Context, cfg store.AWGServer, cl store.Client) (*store.AWGPeer, error) {
+	p, err := s.store.GetAWGPeer(cl.Email)
+	if err != nil || p != nil {
+		return p, err
+	}
+	peers, err := s.store.AllAWGPeers()
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[string]bool, len(peers))
+	for _, p := range peers {
+		used[p.Address] = true
+	}
+	addr, err := amnezia.AssignIP(cfg.Subnet, used)
+	if err != nil {
+		return nil, err
+	}
+	priv, pub, err := amnezia.GenKeyPair()
+	if err != nil {
+		return nil, err
+	}
+	psk, err := amnezia.GenPresharedKey()
+	if err != nil {
+		return nil, err
+	}
+	p = &store.AWGPeer{Email: cl.Email, Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr, Enabled: true}
+	if cfg.Managed {
+		subnet, err := netip.ParsePrefix(cfg.Subnet)
+		if err != nil {
+			return nil, err
+		}
+		_, users, err := managedAWGPeerSet(append(peers, *p), subnet)
+		if err != nil {
+			return nil, err
+		}
+		pctx, cancel := context.WithTimeout(ctx, managedAWGTimeout)
+		defer cancel()
+		if err = s.restoreManagedAWGInboundLocked(pctx, s.awgMu.managed, users); err != nil {
+			return nil, err
+		}
+	}
+	// Publish the DB mapping after the device accepted the key. Until then
+	// a managed packet from the new peer has no authorized identity.
+	if err := s.awgMu.srv.AddPeer(amnezia.Peer{PublicKey: pub, PresharedKey: psk, Address: addr}); err != nil {
+		return nil, err
+	}
+	if err := s.store.UpsertAWGPeer(*p); err != nil {
+		if cleanup := s.awgMu.srv.RemovePeer(pub); cleanup != nil {
+			return nil, fmt.Errorf("save peer: %w; cleanup: %v", err, cleanup)
+		}
+		return nil, err
+	}
+	_ = s.store.AddEvent("amnezia", "ok", fmt.Sprintf("AWG пир %s создан (%s)", cl.Email, addr), "{}")
+	return p, nil
 }
 
 // awgPeerResponse — conf + vpn:// + QR chunks для клиента.
-// ensureAWGPeer — идемпотентно создаёт AWG-пир клиенту (если сервер включён и пира нет).
-// УРОК (владелец): «не вижу амнезии в подписках» — пир создавался только вручную кнопкой.
-// Теперь: при создании клиента и при запросе подписки пир создаётся автоматически.
-func (s *Server) ensureAWGPeer(email string) {
-	cfg, err := s.store.GetAWGServer()
-	if err != nil || !cfg.Enabled || s.awgMu == nil || s.awgMu.srv == nil {
-		return
-	}
-	if existing, _ := s.store.GetAWGPeer(email); existing != nil {
-		return
-	}
-	cl, _ := s.store.GetClient(email)
-	if cl == nil || !cl.Enabled {
-		return
-	}
-	priv, pub, err := amnezia.GenKeyPair()
-	if err != nil {
-		return
-	}
-	psk, _ := amnezia.GenPresharedKey()
-	addr, err := amnezia.AssignIP(cfg.Subnet, s.store.AWGUsedAddresses())
-	if err != nil {
-		return
-	}
-	var params amnezia.AWGParams
-	unmarshalJSONLogged([]byte(cfg.Params), &params)
-	p := store.AWGPeer{Email: email, Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr, Enabled: true}
-	peer := amnezia.Peer{Name: cl.Name, PrivateKey: priv, PublicKey: pub, PresharedKey: psk, Address: addr,
-		ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}
-	if err := s.awgMu.srv.AddPeer(peer); err != nil {
-		return
-	}
-	if err := s.store.UpsertAWGPeer(p); err != nil {
-		return
-	}
-	s.store.AddEvent("amnezia", "ok", fmt.Sprintf("AWG пир %s создан автоматически (%s)", email, addr), "{}")
-}
-
 // EnsureAWGPeerForSub — публичная обёртка ensureAWGPeer (для sub handler в main.go).
 func (s *Server) EnsureAWGPeerForSub(email string) { s.ensureAWGPeer(email) }
 
@@ -310,7 +338,9 @@ func (s *Server) awgPeerResponse(cfg store.AWGServer, p store.AWGPeer) map[strin
 	var params amnezia.AWGParams
 	unmarshalJSONLogged([]byte(cfg.Params), &params)
 	// per-client MTU (0 → глобальный дефолт). УРОК владельца: регулировка MTU клиента.
-	if m := s.store.ClientMTU(p.Email); m > 0 { params.MTU = m }
+	if m := s.store.ClientMTU(p.Email); m > 0 {
+		params.MTU = m
+	}
 	peer := amnezia.Peer{Name: p.Name, PrivateKey: p.PrivateKey, PublicKey: p.PublicKey, PresharedKey: p.PresharedKey,
 		Address: p.Address, ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}
 	qrChunks, _ := amnezia.AWGQRPayload(peer, "XKIT "+p.Name)
@@ -320,26 +350,56 @@ func (s *Server) awgPeerResponse(cfg store.AWGServer, p store.AWGPeer) map[strin
 	}
 }
 
-// awgDeletePeer — POST /api/amnezia/peer/delete {email}.
 func (s *Server) awgDeletePeer(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Email string `json:"email"` }
+	var body struct {
+		Email string `json:"email"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
 		http.Error(w, "email required", 400)
 		return
 	}
-	p, _ := s.store.GetAWGPeer(body.Email)
-	if p == nil {
-		http.Error(w, "peer not found", 404)
+	if err := s.removeAWGPeer(body.Email); err != nil {
+		http.Error(w, err.Error(), 500)
 		return
 	}
-	if s.awgMu != nil && s.awgMu.srv != nil {
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// removeAWGPeer is shared by the API and client revocation (including the bot).
+func (s *Server) removeAWGPeer(email string) error {
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
+	p, err := s.store.GetAWGPeer(email)
+	if err != nil || p == nil {
+		return err
+	}
+	if s.awgMu.srv != nil {
 		if err := s.awgMu.srv.RemovePeer(p.PublicKey); err != nil {
-			s.store.AddEvent("amnezia", "warn", "RemovePeer: "+err.Error(), "{}")
+			return err
 		}
 	}
-	s.store.DeleteAWGPeer(body.Email)
-	s.store.AddEvent("amnezia", "ok", "AWG пир "+body.Email+" удалён", "{}")
-	writeJSON(w, map[string]any{"ok": true})
+	err = s.store.DeleteAWGPeer(p.Email)
+	s.revokeAWGFlowsLocked(p.Address)
+	return err
+}
+
+func (s *Server) revokeAWGFlows(email string) {
+	s.awgMu.Lock()
+	defer s.awgMu.Unlock()
+	if s.awgMu.managed == nil {
+		return
+	}
+	if p, err := s.store.GetAWGPeer(email); err == nil && p != nil {
+		s.revokeAWGFlowsLocked(p.Address)
+	}
+}
+
+func (s *Server) revokeAWGFlowsLocked(address string) {
+	if m := s.awgMu.managed; m != nil {
+		if p, err := netip.ParsePrefix(address); err == nil {
+			m.bridge.Revoke(p.Addr())
+		}
+	}
 }
 
 // awgPeerConf — GET /api/amnezia/peer?email=... : conf/vpn:// существующего пира.
@@ -371,11 +431,9 @@ func (s *Server) AWGPeerBySubID(subID string) (peer amnezia.Peer, ok bool) {
 	}
 	var params amnezia.AWGParams
 	unmarshalJSONLogged([]byte(cfg.Params), &params)
-	if m := s.store.ClientMTU(email); m > 0 { params.MTU = m } // per-client MTU в подписку
+	if m := s.store.ClientMTU(email); m > 0 {
+		params.MTU = m
+	} // per-client MTU в подписку
 	return amnezia.Peer{Name: p.Name, PrivateKey: p.PrivateKey, PublicKey: p.PublicKey, PresharedKey: p.PresharedKey,
 		Address: p.Address, ServerPub: cfg.PublicKey, Endpoint: fmt.Sprintf("%s:%d", s.domain, cfg.Port), Params: params, DNS: cfg.DNS}, true
 }
-
-// domain — публичный домен мастера (задаётся из main.go).
-// (поле добавляется в Server struct через patch)
-var _ = strings.TrimSpace

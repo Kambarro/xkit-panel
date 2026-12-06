@@ -48,6 +48,8 @@ type Controller struct {
 	InboundTag      string        // inbound мастера для TestRoute (vless-reality)
 	// ProbeAWG проверяет локальный SOCKS активного каскада; задаётся api.SetController.
 	ProbeAWG func(nodeID string) (bool, float64)
+	// RevokeAWGFlows cancels managed AWG streams on account expiry or quota.
+	RevokeAWGFlows func(email string)
 
 	// NotifyClient — отправка уведомления клиенту в TG (P0 #3). Задаётся из main.go
 	// (botMgr.SendText). nil = уведомления выключены (бот не настроен).
@@ -379,12 +381,16 @@ func (c *Controller) enforce(ctx context.Context) {
 	// quota: used >= quota (quota>0)
 	rows, err := c.store.DB().Query(`SELECT email FROM clients WHERE enabled=1 AND quota_bytes>0 AND used_bytes>=quota_bytes`)
 	if err == nil {
-		defer rows.Close()
+		var overQuota []string
 		for rows.Next() {
 			var email string
 			if err := rows.Scan(&email); err != nil || email == "" {
 				continue // E-3: битая строка не должна отключать пустой email
 			}
+			overQuota = append(overQuota, email)
+		}
+		_ = rows.Close() // Release the single SQLite connection before updating it.
+		for _, email := range overQuota {
 			c.disableClient(ctx, email, "превышена квота")
 		}
 	}
@@ -510,6 +516,8 @@ func (c *Controller) disableClient(ctx context.Context, email, reason string) {
 	// BUG-04 fix: удалить ВСЕ assignment клиента + пересобрать правила (не мёртвый GetAssignment(email,""))
 	if _, err := c.store.DB().Exec(`UPDATE clients SET enabled=0, updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
 		logf("disableClient %s: %v", email, err)
+	} else if c.RevokeAWGFlows != nil {
+		c.RevokeAWGFlows(email)
 	}
 	c.store.ExecLogged(`DELETE FROM assignments WHERE email=?`, email)
 	c.syncAllRules(ctx)
@@ -578,50 +586,51 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 	if c == nil || c.xray == nil {
 		return
 	}
-	c.xray.LockRules()
-	defer c.xray.UnlockRules()
-	c.syncAllRulesInner(ctx)
+	if err := c.SyncRulesChecked(ctx); err != nil {
+		_ = c.store.AddEvent("routing", "error", err.Error(), "{}")
+		logf("syncAllRules: %v", err)
+	}
 }
 
-func (c *Controller) syncAllRulesInner(ctx context.Context) {
-	if c.xray == nil {
-		return
+// SyncRulesChecked confirms both disk and runtime routing before a managed inbound is admitted.
+func (c *Controller) SyncRulesChecked(ctx context.Context) error {
+	if c == nil || c.xray == nil {
+		return fmt.Errorf("routing: Xray недоступен")
 	}
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	return c.syncAllRulesInner(ctx)
+}
+
+func (c *Controller) syncAllRulesInner(ctx context.Context) error {
 	in, err := loadRoutingInputs(c.store)
 	if err != nil {
-		_ = c.store.AddEvent("routing", "error", "чтение routing из БД не удалось — синхронизация остановлена: "+err.Error(), "{}")
-		logf("syncAllRules: abort — %v", err)
-		return
+		return err
 	}
 	userPB, userJSON, err := in.userRules(nil)
 	if err != nil {
-		_ = c.store.AddEvent("routing", "error", "построение routing не удалось: "+err.Error(), "{}")
-		logf("syncAllRules: abort — %v", err)
-		return
+		return err
 	}
-	// Same checked inputs/selection as Assign and RulesMissing; no Controller.mu across gRPC.
-	c.applyRoutingRules(in.mode, in.hasNodes, in.datFile, in.always, nil, userJSON)
+	// Same checked inputs/selection as Assign and RulesMissing.
+	if err := c.applyRoutingRules(in.mode, in.hasNodes, in.datFile, in.always, nil, userJSON); err != nil {
+		return err
+	}
 	snapshot, err := c.routingSnapshot()
 	if err != nil {
-		_ = c.store.AddEvent("routing", "error", "синхронизация правил пропущена: снапшот routing недоступен ("+err.Error()+") — live-набор сохранён без деструктивного fallback", "{}")
-		logf("syncAllRules: снапшот routing недоступен (%v) — live-набор сохранён, fallback append отключён (A-07)", err)
-		return
+		return fmt.Errorf("снапшот routing недоступен, live-набор сохранён: %w", err)
 	}
 	newRules := MergeSurveyRules(rebuildRules(snapshot.Rule, userPB))
 	if err := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err != nil {
 		logf("syncAllRules: %v (пробую reconnect)", err)
 		if rerr := c.xray.Reconnect(); rerr != nil {
-			logf("reconnect failed: %v", rerr)
-			return
+			return fmt.Errorf("%w; reconnect: %v", err, rerr)
 		}
-		if err2 := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err2 != nil {
-			logf("syncAllRules retry: %v", err2)
-			return
+		if err := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err != nil {
+			return err
 		}
-		logf("syncAllRules: reconnect OK, правила применены")
-		return
 	}
-	logf("syncAllRules: %d per-user правил ПЕРЕД catch-all (ReplaceRules, RU-direct сохранён)", len(userPB))
+	logf("syncAllRules: %d правил панели применено", len(userPB))
+	return nil
 }
 
 // masterConfigPath — путь config.json мастера (var для подмены в тестах).
@@ -780,16 +789,22 @@ func readRoutingSnapshot() (*router.Config, error) {
 }
 
 // rebuildRules — полный набор для ReplaceRules: из снапшота убираем ВСЕ старые
-// per-user (c:/afp:/ap: + легаси cs:/cspd:/cspi:), вставляем свежие ПЕРЕД первым
-// catch-all. api/RU-direct/af-private/always-direct/survey/чужие правила и порядок
-// сохраняются. applyRoutingRules персистит тот же порядок — снапшот и runtime не расходятся.
+// per-user. Изолированная AWG-политика стоит первой; её условия не
+// затрагивают другие входы. Прочие назначения — до общего catch-all.
 func rebuildRules(snapshot, perUser []*router.RoutingRule) []*router.RoutingRule {
-	var kept []*router.RoutingRule
+	var kept, managed, ordinary []*router.RoutingRule
 	for _, r := range snapshot {
-		if isUserRuleTag(r.GetRuleTag()) {
+		if isUserRuleTag(r.GetRuleTag()) || isManagedAWGRule(r.GetRuleTag()) {
 			continue
 		}
 		kept = append(kept, r)
+	}
+	for _, r := range perUser {
+		if isManagedAWGRule(r.GetRuleTag()) {
+			managed = append(managed, r)
+		} else {
+			ordinary = append(ordinary, r)
+		}
 	}
 	idx := len(kept)
 	for i, r := range kept {
@@ -799,8 +814,9 @@ func rebuildRules(snapshot, perUser []*router.RoutingRule) []*router.RoutingRule
 		}
 	}
 	out := make([]*router.RoutingRule, 0, len(kept)+len(perUser))
+	out = append(out, managed...)
 	out = append(out, kept[:idx]...)
-	out = append(out, perUser...)
+	out = append(out, ordinary...)
 	out = append(out, kept[idx:]...)
 	return out
 }
@@ -884,7 +900,7 @@ func isManagedRuleTag(tag string) bool {
 // af-domain → af-ip → af-private | ru-direct: ru-ip/ru-domain] → (per-user gRPC) →
 // catch-all direct. Все ВЫШЕ catch-all (урок CRITICAL #1). Идемпотентно: managed
 // правила вырезаются и вставляются заново после api; чужие (survey/…) сохраняются.
-func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile string, ar routing.AlwaysRules, alive []string, userRules []any) {
+func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile string, ar routing.AlwaysRules, _ []string, userRules []any) error {
 	// A-12: единая сериализация писателей config.json. Прежде applyRoutingRules
 	// и rewriteMasterOutbound независимо читали-меняли-писали config.json —
 	// последний atomic rename затирал изменение первого (терялись outbound ноды
@@ -894,16 +910,15 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	cfgPath := masterConfigPath
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
-		return
+		return fmt.Errorf("read routing config: %w", err)
 	}
 	var cfg map[string]any
 	if uerr := json.Unmarshal(data, &cfg); uerr != nil {
-		logf("applyRoutingRules: %s не парсится: %v", cfgPath, uerr)
-		return
+		return fmt.Errorf("parse routing config: %w", uerr)
 	}
 	r, _ := cfg["routing"].(map[string]any)
 	if r == nil {
-		return
+		return fmt.Errorf("master config без routing-секции")
 	}
 	rules, _ := r["rules"].([]any)
 	// вырезаем managed + запоминаем api-позицию
@@ -916,7 +931,7 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 			continue
 		}
 		tag, _ := rm["ruleTag"].(string)
-		if isManagedRuleTag(tag) || isUserRuleTag(tag) {
+		if isManagedRuleTag(tag) || isUserRuleTag(tag) || isManagedAWGRule(tag) {
 			continue
 		}
 		if tag == "api" {
@@ -962,24 +977,34 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 		if hasNodes && datFile != "" {
 			// РФ-исключение: RU-адреса/домены direct даже если в blocked-списке
 			// (решение владельца: geoip:ru direct между always и af).
-			addIP("ru-ip", []string{"geoip:ru"}, "direct")
-			addDom("ru-domain", []string{"geosite:category-ru", "domain:.ru", "domain:.su", "domain:.xn--p1ai"}, "direct")
+			addIP("ru-ip", []string{ruIP}, "direct")
+			addDom("ru-domain", ruDomains, "direct")
 		}
 	case "ru-direct":
 		if hasNodes {
 			// прежнее поведение ensureRUDirectRules (не ломать существующее)
-			addIP("ru-ip", []string{"geoip:ru", "geoip:private"}, "direct")
-			addDom("ru-domain", []string{"geosite:category-ru", "domain:.ru", "domain:.su", "domain:.xn--p1ai"}, "direct")
+			addIP("ru-ip", []string{ruIP, "geoip:private"}, "direct")
+			addDom("ru-domain", ruDomains, "direct")
 		}
 	}
 	// per-user: базовые c (ru-direct) → нода назначения; blocked (afp) и
 	// always-proxy (ap) → та же нода. Общего random-балансира НЕТ — каждый
 	// клиент на СВОЕЙ sticky-ноде (страна = clients.country).
-	managed = append(managed, userRules...)
+	var awgPolicy []any
+	for _, r := range userRules {
+		m, _ := r.(map[string]any)
+		tag, _ := m["ruleTag"].(string)
+		if isManagedAWGRule(tag) {
+			awgPolicy = append(awgPolicy, r)
+		} else {
+			managed = append(managed, r)
+		}
+	}
 	if mode == "antifilter" && hasNodes && datFile != "" {
 		addIP("af-private", []string{"geoip:private"}, "direct")
 	}
-	newRules := make([]any, 0, len(kept)+len(managed))
+	newRules := make([]any, 0, len(kept)+len(managed)+len(awgPolicy))
+	newRules = append(newRules, awgPolicy...)
 	newRules = append(newRules, kept[:apiIdx]...)
 	newRules = append(newRules, managed...)
 	newRules = append(newRules, kept[apiIdx:]...)
@@ -992,14 +1017,18 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	// XKIT_AF больше не создаётся; легаси-балансир из прежних версий убираем.
 	stripAFBalancerIn(r)
 	cfg["routing"] = r
-	out, _ := json.MarshalIndent(cfg, "", " ")
+	out, err := json.MarshalIndent(cfg, "", " ")
+	if err != nil {
+		return err
+	}
 	if string(out) != strings.TrimSuffix(string(data), "\n") {
 		// A-12: atomic replace (temp→fsync→rename) вместо os.WriteFile —
 		// единый механизм записи с rewriteMasterOutbound.
 		if werr := WriteConfigAtomic(cfgPath, out); werr != nil {
-			logf("applyRoutingRules write %s: %v", cfgPath, werr)
+			return fmt.Errorf("applyRoutingRules write %s: %w", cfgPath, werr)
 		}
 	}
+	return nil
 }
 
 // isUserRuleTag — per-user правила балансировщика: c: (назначение),

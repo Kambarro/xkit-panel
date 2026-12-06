@@ -1,10 +1,23 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 )
+
+// ManagedAWGUser ties a WireGuard source (/32 enforced by the device) to a
+// currently permitted panel account. An ambiguous address is never authorized.
+func (s *Store) ManagedAWGUser(ctx context.Context, address string) (string, error) {
+	var user string
+	err := s.db.QueryRowContext(ctx, `SELECT c.email FROM awg_peers p JOIN clients c ON c.email=p.email
+  WHERE p.address=? AND p.enabled=1 AND c.enabled=1
+  AND (c.expiry<=0 OR c.expiry>strftime('%s','now'))
+  AND (c.quota_bytes<=0 OR c.used_bytes<c.quota_bytes)
+  AND (SELECT count(*) FROM awg_peers WHERE address=p.address AND enabled=1)=1`, address).Scan(&user)
+	return user, err
+}
 
 // AWGServer — единственный AWG-сервер мастера (id=1).
 type AWGServer struct {
@@ -16,17 +29,16 @@ type AWGServer struct {
 	PublicKey  string
 	Params     string // AWGParams JSON
 	DNS        string
+	Managed    bool // route the client ingress through Xray, never via kernel NAT
 }
 
 func (s *Store) GetAWGServer() (*AWGServer, error) {
 	var a AWGServer
-	var en int
-	err := s.db.QueryRow(`SELECT enabled,port,iface,subnet,private_key,public_key,params,dns FROM awg_server WHERE id=1`).
-		Scan(&en, &a.Port, &a.Iface, &a.Subnet, &a.PrivateKey, &a.PublicKey, &a.Params, &a.DNS)
+	err := s.db.QueryRow(`SELECT enabled,port,iface,subnet,private_key,public_key,params,dns,managed FROM awg_server WHERE id=1`).
+		Scan(&a.Enabled, &a.Port, &a.Iface, &a.Subnet, &a.PrivateKey, &a.PublicKey, &a.Params, &a.DNS, &a.Managed)
 	if err != nil {
 		return nil, err
 	}
-	a.Enabled = en == 1
 	return &a, nil
 }
 
@@ -35,8 +47,8 @@ func (s *Store) SaveAWGServer(a AWGServer) error {
 	if a.Enabled {
 		en = 1
 	}
-	_, err := s.db.Exec(`UPDATE awg_server SET enabled=?,port=?,iface=?,subnet=?,private_key=?,public_key=?,params=?,dns=?,updated_at=strftime('%s','now') WHERE id=1`,
-		en, a.Port, a.Iface, a.Subnet, a.PrivateKey, a.PublicKey, a.Params, a.DNS)
+	_, err := s.db.Exec(`UPDATE awg_server SET enabled=?,port=?,iface=?,subnet=?,private_key=?,public_key=?,params=?,dns=?,managed=?,updated_at=strftime('%s','now') WHERE id=1`,
+		en, a.Port, a.Iface, a.Subnet, a.PrivateKey, a.PublicKey, a.Params, a.DNS, b2i(a.Managed))
 	return err
 }
 

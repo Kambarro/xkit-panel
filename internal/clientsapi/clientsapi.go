@@ -38,7 +38,8 @@ type API struct {
 	Exec                func(query string, args ...any) error
 	XraySyncHysteria2   func(ctx context.Context, ib *store.Inbound) (int, int, error)
 	EnsureAWGPeer       func(email string)
-	RemoveAWGPeer       func(publicKey string)
+	RemoveAWGPeer       func(email string) error
+	RevokeAWGFlows      func(email string)
 	Domain              func() string
 	MasterParams        func() subscription.MasterParams
 	EnsureAWGPeerForSub func(email string)
@@ -58,7 +59,7 @@ func NewDeps(d Deps) *API {
 		SyncHy2Overrides: d.SyncHy2Overrides, XrayAvailable: d.XrayAvailable,
 		XrayAddUserProto: d.XrayAddUserProto, XrayRemoveUser: d.XrayRemoveUser,
 		UserProto: d.UserProto, AddRollback: d.AddRollback, Exec: d.Exec,
-		XraySyncHysteria2: d.XraySyncHysteria2, EnsureAWGPeer: d.EnsureAWGPeer, RemoveAWGPeer: d.RemoveAWGPeer,
+		XraySyncHysteria2: d.XraySyncHysteria2, EnsureAWGPeer: d.EnsureAWGPeer, RemoveAWGPeer: d.RemoveAWGPeer, RevokeAWGFlows: d.RevokeAWGFlows,
 		Domain: d.Domain, MasterParams: d.MasterParams, EnsureAWGPeerForSub: d.EnsureAWGPeerForSub,
 		AWGPeerLink: d.AWGPeerLink, TGProxyLinks: d.TGProxyLinks,
 		FailoverFn: d.FailoverFn, NewUUID: d.NewUUID, GetNode: d.GetNode}
@@ -80,7 +81,8 @@ type Deps struct {
 
 	XraySyncHysteria2   func(ctx context.Context, ib *store.Inbound) (int, int, error)
 	EnsureAWGPeer       func(email string)
-	RemoveAWGPeer       func(publicKey string)
+	RemoveAWGPeer       func(email string) error
+	RevokeAWGFlows      func(email string)
 	Domain              func() string
 	MasterParams        func() subscription.MasterParams
 	EnsureAWGPeerForSub func(email string)

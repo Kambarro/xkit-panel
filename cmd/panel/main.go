@@ -43,7 +43,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.4.0"
+const Version = "1.5.0"
 
 func main() {
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
@@ -153,10 +153,10 @@ func main() {
 		ctrl.InboundTag = env("XKIT_INBOUND_TAG", "vless-reality")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		srv.SetController(ctrl)
 		ctrl.Start(ctx)
 		ctrl.StartMetrics(ctx, ctrl.DefaultSampler())
 		defer ctrl.Stop()
-		srv.SetController(ctrl)
 	}
 	// ANTIFILTER: фоновое обновление blocked-списков (ETag 30м, кеш/fallback §5.2).
 	// AssetDir — каталог geo-файлов Xray (install.sh кладёт geoip/geosite сюда же).
@@ -230,7 +230,6 @@ func main() {
 
 	// AMNEZIAWG сервер в процессе (amneziawg-go библиотека): восстановление из БД.
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.
-	srv.SetAWGManager()
 	defer srv.StartClientActivity(context.Background())()
 	// УРОК (QA): все restore в горутинах — HTTP должен слушать СРАЗУ (nginx 502 при блокировке).
 	go srv.RestoreAWG()

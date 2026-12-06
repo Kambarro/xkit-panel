@@ -162,6 +162,8 @@ func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
 	state := "отключён"
 	if body.Enabled {
 		state = "включён"
+	} else if a.RevokeAWGFlows != nil {
+		a.RevokeAWGFlows(body.Email)
 	}
 	a.Store.AddEvent("client_toggle", "ok", fmt.Sprintf("клиент %s %s", body.Email, state), "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "enabled": body.Enabled})

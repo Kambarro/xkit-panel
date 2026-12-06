@@ -1,0 +1,113 @@
+package balancer
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kambarro/xkit-panel/internal/xray"
+	routercmd "github.com/xtls/xray-core/app/router/command"
+	xnet "github.com/xtls/xray-core/common/net"
+)
+
+func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
+	writeTestGeoFiles(t)
+	s := testStore(t)
+	cfg, err := s.GetAWGServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Managed = true
+	if err := s.SaveAWGServer(*cfg); err != nil {
+		t.Fatal(err)
+	}
+	const email = "awg-routing@example.invalid"
+	if err := s.UpsertClient(testClient(email, "NL", 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAssignment(storeAssignment(email, "NL", "node-nl-1")); err != nil {
+		t.Fatal(err)
+	}
+	// Use the reserved guard on disk, ahead of the global fallback, before the
+	// panel rebuilds the assignments. Unrelated inbound rules must not move.
+	const routing = `{"domainStrategy":"AsIs","rules":[
+		{"type":"field","inboundTag":["test-api"],"ruleTag":"api","outboundTag":"api"},
+		{"type":"field","inboundTag":["unrelated"],"ruleTag":"unrelated","outboundTag":"direct"},
+		{"type":"field","port":444,"ruleTag":"manual-direct","outboundTag":"direct"},
+		{"type":"field","inboundTag":["xkit-awg-managed"],"ruleTag":"xkit-awg-deny","outboundTag":"blackhole"},
+		{"type":"field","network":"tcp,udp","ruleTag":"fallback","outboundTag":"direct"}
+	]}`
+	xc := startXrayAPI(t, routing)
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"routing":`+routing+`}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := masterConfigPath
+	masterConfigPath = cfgPath
+	t.Cleanup(func() { masterConfigPath = oldPath })
+	c := NewController(s, xc)
+
+	assertRoute := func(inbound, user, want string) {
+		t.Helper()
+		got, err := xc.TestRoute(t.Context(), inbound, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GetOutboundTag() != want {
+			t.Fatalf("%s / %s: route %s, want %s", inbound, user, got.GetOutboundTag(), want)
+		}
+	}
+	for range 2 {
+		c.SyncRulesNow(t.Context())
+		assertRoute("xkit-awg-managed", email, "node-nl-1")
+		assertRoute("xkit-awg-managed", "unassigned@example.invalid", "blackhole")
+		assertRoute("unrelated", "", "direct")
+		assertRoute("vless-reality", "", "direct")
+		got, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
+			InboundTag: xray.ManagedAWGInboundTag, User: "unassigned@example.invalid",
+			Network: xnet.Network_UDP, TargetPort: 444,
+		})
+		if err != nil || got.GetOutboundTag() != "blackhole" {
+			t.Fatalf("manual direct rule bypasses AWG guard: %v, %v", got, err)
+		}
+	}
+	if _, err := s.DB().Exec(`UPDATE nodes SET enabled=0`); err != nil {
+		t.Fatal(err)
+	}
+	c.SyncRulesNow(t.Context())
+	assertRoute("xkit-awg-managed", email, "blackhole")
+	assertRoute("vless-reality", email, "direct")
+	ru, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
+		InboundTag: xray.ManagedAWGInboundTag, User: email,
+		TargetIPs: [][]byte{{10, 77, 0, 8}}, Network: xnet.Network_TCP, TargetPort: 443,
+	})
+	if err != nil || ru.GetOutboundTag() != "direct" {
+		t.Fatalf("RU-direct disappeared with all nodes disabled: %v, %v", ru, err)
+	}
+
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk struct{ Routing json.RawMessage }
+	if err := json.Unmarshal(data, &disk); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := xray.ParseRoutingConfig(string(disk.Routing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guards int
+	for _, r := range snapshot.Rule {
+		if r.GetRuleTag() == "xkit-awg-deny" {
+			guards++
+			if r.GetTag() != "blackhole" || len(r.GetInboundTag()) != 1 || r.GetInboundTag()[0] != "xkit-awg-managed" {
+				t.Fatalf("invalid persisted guard: %v", r)
+			}
+		}
+	}
+	if guards != 1 {
+		t.Fatalf("got %d persisted guards, want 1", guards)
+	}
+}

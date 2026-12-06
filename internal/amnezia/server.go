@@ -54,15 +54,33 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 
 // Start запускает AWG-сервер: TUN + UDP bind + device + UAPI-конфиг.
 func (s *Server) Start() error {
+	return s.start(nil, nil)
+}
+
+// StartUserspace uses an in-process TUN, which the AWG device owns and closes.
+func (s *Server) StartUserspace(dev awgtun.Device, peers []Peer) error {
+	if dev == nil {
+		return fmt.Errorf("AWG userspace: missing device")
+	}
+	return s.start(dev, peers)
+}
+
+func (s *Server) start(tunDev awgtun.Device, peers []Peer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
+		if tunDev != nil {
+			_ = tunDev.Close()
+			return fmt.Errorf("AWG server already running")
+		}
 		return nil
 	}
-	// TUN-интерфейс
-	tunDev, err := awgtun.CreateTUN(s.iface, s.params.MTU)
-	if err != nil {
-		return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err)
+	if tunDev == nil {
+		var err error
+		tunDev, err = awgtun.CreateTUN(s.iface, s.params.MTU)
+		if err != nil {
+			return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err)
+		}
 	}
 	s.tun = tunDev
 	// UDP bind: НЕ открываем вручную! device.Up()→BindUpdate() сам откроет bind
@@ -79,6 +97,9 @@ func (s *Server) Start() error {
 	s.dev = dev
 	// UAPI-конфиг сервера (private_key + listen_port + AWG-параметры)
 	uapi := s.serverUAPI()
+	for _, peer := range peers {
+		uapi += devicePeerConfig(peer)
+	}
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
 		return fmt.Errorf("AWG IpcSet: %w", err)
@@ -135,46 +156,14 @@ func (s *Server) serverUAPI() string {
 // StartWithPeer — как Start, но пир добавляется В ТОМ ЖЕ IpcSet что params (ДО Up).
 // УРОК (AWG каскад): раздельный AddPeer после Up может не инициализировать per-peer
 // obfuscation state правильно. Loopback тест с peer в初始 IpcSet работал.
-func (s *Server) StartWithPeer(p Peer) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.running {
-		return nil
-	}
-	tunDev, err := awgtun.CreateTUN(s.iface, s.params.MTU)
-	if err != nil {
-		return fmt.Errorf("AWG CreateTUN %s: %w", s.iface, err)
-	}
-	s.tun = tunDev
-	bind := awgconn.NewStdNetBind()
-	s.bind = bind
-	logger := awgdevice.NewLogger(awgdevice.LogLevelError, fmt.Sprintf("(%s) ", s.iface))
-	dev := awgdevice.NewDevice(tunDev, bind, logger)
-	s.dev = dev
-	// params + peer В ОДНОМ IpcSet
-	uapi := s.serverUAPI()
-	uapi += "public_key=" + hexKey(p.PublicKey) + "\n"
+func (s *Server) StartWithPeer(p Peer) error { return s.start(nil, []Peer{p}) }
+
+func devicePeerConfig(p Peer) string {
+	p.PublicKey = hexKey(p.PublicKey)
 	if p.PresharedKey != "" {
-		uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n"
+		p.PresharedKey = hexKey(p.PresharedKey)
 	}
-	uapi += "allowed_ip=" + strings.TrimSuffix(p.Address, "/32") + "/32\n"
-	if err := dev.IpcSet(uapi); err != nil {
-		dev.Close()
-		return fmt.Errorf("AWG IpcSet: %w", err)
-	}
-	if err := dev.Up(); err != nil {
-		dev.Close()
-		return fmt.Errorf("AWG Up: %w", err)
-	}
-	s.running = true
-	if raw, err := base64.StdEncoding.DecodeString(s.privKey); err == nil && len(raw) == 32 {
-		var sk [32]byte
-		copy(sk[:], raw)
-		if pub, err := curve25519.X25519(sk[:], curve25519.Basepoint); err == nil {
-			s.pubKey = base64.StdEncoding.EncodeToString(pub)
-		}
-	}
-	return nil
+	return p.ServerPeerConfig()
 }
 
 // AddPeer добавляет клиентский пир (горячо, UAPI).
@@ -184,12 +173,7 @@ func (s *Server) AddPeer(p Peer) error {
 	if !s.running {
 		return fmt.Errorf("AWG сервер не запущен")
 	}
-	uapi := "public_key=" + hexKey(p.PublicKey) + "\n"
-	if p.PresharedKey != "" {
-		uapi += "preshared_key=" + hexKey(p.PresharedKey) + "\n"
-	}
-	uapi += "allowed_ip=" + strings.TrimSuffix(p.Address, "/32") + "/32\n"
-	if err := s.dev.IpcSet(uapi); err != nil {
+	if err := s.dev.IpcSet(devicePeerConfig(p)); err != nil {
 		return fmt.Errorf("AWG AddPeer: %w", err)
 	}
 	return nil

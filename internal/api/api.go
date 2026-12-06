@@ -46,7 +46,7 @@ type Server struct {
 	version   string
 	domain    string
 	master    subscription.MasterParams
-	awgMu     *awgState
+	awgMu     awgState
 	webhook   *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
 	tgTunnel      *tgproxy.Tunnel
@@ -87,6 +87,7 @@ func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 func (s *Server) SetController(c *balancer.Controller) {
 	s.ctrl = c
 	c.ProbeAWG = s.probeAWGCascade
+	c.RevokeAWGFlows = s.revokeAWGFlows
 }
 func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
 func (s *Server) SetBotManager(m *BotManager)           { s.botMgr = m }
