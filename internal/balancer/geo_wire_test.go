@@ -32,6 +32,7 @@ func writeTestGeoFiles(t *testing.T) string {
 	geoSite := &geodata.GeoSiteList{Entry: []*geodata.GeoSite{
 		{Code: "RU", Domain: []*geodata.Domain{{Type: geodata.Domain_Domain, Value: "example-ru.test"}}},
 		{Code: "CATEGORY-RU", Domain: []*geodata.Domain{{Type: geodata.Domain_Domain, Value: "example-ru.test"}}},
+		{Code: "CATEGORY-ADS-ALL", Domain: []*geodata.Domain{{Type: geodata.Domain_Domain, Value: "ads.example.invalid"}}},
 		{Code: "TELEGRAM", Domain: []*geodata.Domain{{Type: geodata.Domain_Domain, Value: "t.me"}}},
 	}}
 	for name, msg := range map[string]proto.Message{"geoip.dat": geoIP, "geosite.dat": geoSite} {

@@ -33,6 +33,9 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 	if err := s.SetAlwaysRules(routing.AlwaysRules{DirectDomains: []string{"owner-direct.example"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetAdsBlock(email, 1); err != nil {
+		t.Fatal(err)
+	}
 	// Use the reserved guard on disk, ahead of the global fallback, before the
 	// panel rebuilds the assignments. Unrelated inbound rules must not move.
 	const routing = `{"domainStrategy":"AsIs","rules":[
@@ -63,11 +66,27 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 		}
 	}
 	for range 2 {
-		c.SyncRulesNow(t.Context())
+		if err := c.SyncRulesChecked(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		assertRoute("xkit-awg-managed", email, "node-nl-1")
 		assertRoute("xkit-awg-managed", "unassigned@example.invalid", "blackhole")
 		assertRoute("unrelated", "", "direct")
 		assertRoute("vless-reality", "", "direct")
+		// This user has an assigned node, so a blackhole result for the ad
+		// domain is not the fallback deny for unassigned users.
+		for _, inbound := range []string{"vless-reality", xray.ManagedAWGInboundTag} {
+			for _, network := range []xnet.Network{xnet.Network_TCP, xnet.Network_UDP} {
+				ad, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{
+					InboundTag: inbound, User: email,
+					TargetDomain: "ads.example.invalid", TargetIPs: [][]byte{{50, 0, 0, 10}},
+					SourceIPs: [][]byte{{127, 0, 0, 1}}, TargetPort: 443, Network: network,
+				})
+				if err != nil || ad.GetOutboundTag() != "blackhole" {
+					t.Errorf("%s/%s: recognized ad with unverified DNS must be blocked: %v, %v", inbound, network, ad, err)
+				}
+			}
+		}
 		for _, tc := range []struct{ domain, want string }{
 			{"example-ru.test", "direct"},
 			{"geo-check.ru", "direct"},
