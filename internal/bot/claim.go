@@ -122,13 +122,22 @@ func (b *Bot) clientSub(ctx context.Context, chat int64) {
 		name = "клиент"
 	}
 	subURL := fmt.Sprintf("https://%s/%s/%s", b.domain, b.store.SubPrefix(), subID)
-	msg := fmt.Sprintf("🔗 <b>%s</b>, ваша подписка:\n\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\nНажмите на ссылку → скопируйте → вставьте в приложение (v2rayNG/Hiddify/Streisand). Или откройте в браузере — там QR.", name, subURL)
+	msg := fmt.Sprintf("🔗 <b>%s</b>, ваша подписка:\n\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\nНажмите на ссылку → скопируйте → вставьте в приложение (INCY/Happ, iOS — Streisand). Или откройте в браузере — там QR.", name, subURL)
 	b.sendMessage(ctx, chat, msg, clientMenuKB())
 }
 
 // clientHelpCallback — инструкция подключения (callback cl:help).
+// Актуальный набор — как на странице подписки: INCY/Happ (Android), QR на
+// странице, отдельная карточка AmneziaWG если настроена.
 func (b *Bot) clientHelp(ctx context.Context, chat int64) {
-	msg := "📲 <b>Как подключиться:</b>\n\n1. Установите приложение: v2rayNG (Android), Streisand/Hiddify (iOS), v2rayN (Windows).\n2. Нажмите «🔗 Подписка» — скопируйте ссылку.\n3. В приложении: импорт из буфера / добавить подписку.\n4. Включите соединение.\n\nИли откройте ссылку подписки в браузере — там QR-код для сканирования."
+	msg := "📲 <b>Как подключиться:</b>\n\n" +
+		"1. Нажмите «🔗 Подписка» и скопируйте ссылку.\n" +
+		"2. Установите приложение:\n" +
+		"   • Android — <b>INCY</b> или <b>Happ</b>\n" +
+		"   • iOS — <b>Streisand</b> (или другое с поддержкой VLESS и подписок)\n" +
+		"3. В приложении: «Добавить подписку» → вставьте ссылку.\n" +
+		"4. Включите подключение.\n\n" +
+		"🌐 Или откройте ссылку подписки в браузере — там QR-код, кнопки приложений и (если настроено) QR для <b>AmneziaWG</b>."
 	b.sendMessage(ctx, chat, msg, clientMenuKB())
 }
 

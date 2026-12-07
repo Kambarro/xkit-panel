@@ -156,7 +156,7 @@ func (b *Bot) userSubscription(ctx context.Context, chat int64, email string) {
 		return
 	}
 	subURL := fmt.Sprintf("https://%s/%s/%s", b.domain, b.store.SubPrefix(), cl.SubID)
-	msg := fmt.Sprintf("🔗 <b>Подписка %s</b>\n\n📲 Импорт в приложение (v2rayNG/Streisand/Hiddify):\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\n💡 Нажмите на ссылку → скопируйте → вставьте в приложение.",
+	msg := fmt.Sprintf("🔗 <b>Подписка %s</b>\n\n📲 Импорт в приложение (INCY/Happ, iOS — Streisand):\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\n💡 Нажмите на ссылку → скопируйте → вставьте в приложение.",
 		esc(clientDisplayName(*cl)), esc(subURL))
 	b.sendMessage(ctx, chat, msg, kb([][][2]string{
 		{{"👤 Карточка", "u:" + cl.Email}},

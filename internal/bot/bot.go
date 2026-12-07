@@ -137,9 +137,11 @@ func (b *Bot) detectUsername(ctx context.Context) {
 	}
 }
 
-// setCommands — регистрирует актуальный набор команд в меню Telegram (слева
-// от поля ввода). Без этого там остаются старые/несуществующие команды.
-// Ретраи как у detectUsername: TG может быть заблокирован, ждём туннель.
+// setCommands — меню команд слева от строки ввода.
+// ВАЖНО (владелец): общие scope (default/all_private_chats/all_group_chats)
+// получают ТОЛЬКО клиентские команды — иначе клиенты видят /users, /nodes,
+// /expiry. Админский набор ставится точечно на chat_id владельца (перекрывает
+// общий scope). Ретраи как у detectUsername: TG может быть заблокирован.
 func (b *Bot) setCommands(ctx context.Context) {
 	// ВАЖНО: параметр commands — МАССИВ BotCommand, не объект {"commands":[...]}
 	// (иначе Telegram: "expected an Array of BotCommand").
@@ -147,33 +149,34 @@ func (b *Bot) setCommands(ctx context.Context) {
 	adminCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Статус панели"},{"command":"users","description":"Пользователи"},{"command":"nodes","description":"Ноды"},{"command":"expiry","description":"Сроки аренды"}]`
 	// Перезаписываем ВСЕ scope: старые команды (/nodes, /tg, …) могли быть
 	// заданы ботом вручную и жить в all_private_chats, перекрывая default.
-	scopes := []string{
+	commonScopes := []string{
 		`{"type":"default"}`,
 		`{"type":"all_private_chats"}`,
 		`{"type":"all_group_chats"}`,
-		fmt.Sprintf(`{"type":"chat","chat_id":%d}`, b.adminID),
 	}
-	for i := 0; i < 30; i++ {
-		if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {defaultCmds}, "scope": {scopes[0]}}); err == nil {
-			logx.Component("bot").Info("команды бота обновлены")
-			break
-		}
-		select {
-		case <-b.stopCh:
-			return
-		case <-ctx.Done():
-			return
-		case <-time.After(5 * time.Second):
+	for _, sc := range commonScopes {
+		for i := 0; i < 5; i++ {
+			if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {defaultCmds}, "scope": {sc}}); err == nil {
+				break
+			}
+			select {
+			case <-b.stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
 		}
 	}
 	if b.adminID == 0 {
 		return
 	}
-	for _, sc := range scopes[1:] {
-		if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {adminCmds}, "scope": {sc}}); err != nil {
-			logx.Component("bot").Warn("setMyCommands scope", "scope", sc, "err", err)
-		}
+	// Админский набор — только на личный чат владельца.
+	sc := fmt.Sprintf(`{"type":"chat","chat_id":%d}`, b.adminID)
+	if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {adminCmds}, "scope": {sc}}); err != nil {
+		logx.Component("bot").Warn("setMyCommands admin scope", "err", err)
 	}
+	logx.Component("bot").Info("команды бота обновлены")
 }
 
 func (b *Bot) Stop() {
