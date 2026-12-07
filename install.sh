@@ -222,6 +222,34 @@ else
   LE_WEBROOT=/var/www/xkit-acme
   mkdir -p "$LE_WEBROOT"
 
+  # --- preflight DNS: до certbot понять, что домен вообще смотрит на этот сервер ---
+  # УРОК (реальный кейс reg-teh.ru): certbot трижды падал с невнятными ошибками,
+  # а причина была в NXDOMAIN — домен не делегирован. Проверяем публичный DNS
+  # (Cloudflare DoH) и сравниваем A-запись с внешним IP сервера.
+  PUBIP=""
+  for src in https://ifconfig.me https://api.ipify.org https://icanhazip.com; do
+    PUBIP=$(curl -s4 --max-time 6 "$src" 2>/dev/null | tr -d '[:space:]')
+    [[ "$PUBIP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
+    PUBIP=""
+  done
+  DNS_IPS=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=A" 2>/dev/null | grep -o '"data":"[0-9.]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
+  DNS_AAAA=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=AAAA" 2>/dev/null | grep -o '"data":"[0-9a-fA-F:]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
+  if [[ -z "${DNS_IPS// /}" ]]; then
+    echo "ОШИБКА: домен $DOMAIN не резолвится в публичном DNS (NXDOMAIN или нет A-записи)."
+    echo "  Проверьте у регистратора: домен активен, NS прописаны, A-запись указывает на IP сервера."
+    echo "  Проверка: dig +short A $DOMAIN @8.8.8.8"
+    exit 1
+  fi
+  if [[ -n "$PUBIP" ]] && ! echo " $DNS_IPS " | grep -q " $PUBIP "; then
+    echo "ОШИБКА: A-запись $DOMAIN = ${DNS_IPS% }, а внешний IP этого сервера = $PUBIP."
+    echo "  Исправьте A-запись на $PUBIP (или подождите распространения DNS) и повторите установку."
+    exit 1
+  fi
+  if [[ -n "${DNS_AAAA// /}" ]] && ! ip -6 addr show scope global 2>/dev/null | grep -q 'inet6'; then
+    echo "  ⚠️  У домена есть AAAA-запись (${DNS_AAAA% }), но у сервера нет глобального IPv6."
+    echo "     Let's Encrypt пойдёт по IPv6 и не сможет достучаться — удалите AAAA-запись у регистратора."
+  fi
+
   port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
   port80_holder() {
     ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | head -1
