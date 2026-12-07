@@ -212,35 +212,66 @@ if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   CERT_DIR="/etc/xkit-panel/tls"
 else
   # домен — Let's Encrypt (единственный доверенный вариант; self-signed для домена ЗАПРЕЩЁН)
-  # УРОК (реальный кейс reg-teh.ru): nginx уже слушает :80, поэтому --standalone
-  # не может забиндить порт, а --nginx падает, если в конфиге ещё нет server_name.
-  # Правильный путь — webroot: временный server-блок на :80 + certbot --webroot.
-  # renew потом работает через тот же webroot (location есть в xkit-panel.conf).
+  # Гонка за :80 (реальный кейс reg-teh.ru): nginx держит порт, --standalone не
+  # биндится, --nginx падает без server_name, webroot — если nginx не отдаёт
+  # challenge. Поэтому: (1) webroot только при живом nginx с рабочей локацией,
+  # (2) иначе ГАРАНТИРОВАННО останавливаем nginx, ждём освобождения :80 и
+  # выпускаем standalone, (3) если порт держит чужой процесс — честно говорим кто.
   LE_LOG=/var/log/xkit-install-le.log
-  mkdir -p /var/www/xkit-acme
-  cat > /etc/nginx/conf.d/xkit-acme.conf <<NEOF
+  LE_OK=0
+  LE_WEBROOT=/var/www/xkit-acme
+  mkdir -p "$LE_WEBROOT"
+
+  port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
+  port80_holder() {
+    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | head -1
+  }
+
+  # 1) webroot — только если nginx реально активен и отдаёт нашу пробу
+  if systemctl is-active --quiet nginx; then
+    cat > /etc/nginx/conf.d/xkit-acme.conf <<NEOF
 server {
     listen 80;
     server_name $DOMAIN;
-    location /.well-known/acme-challenge/ { root /var/www/xkit-acme; }
+    location /.well-known/acme-challenge/ { root $LE_WEBROOT; }
 }
 NEOF
-  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
-  LE_OK=0
-  if certbot certonly --webroot -w /var/www/xkit-acme -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >"$LE_LOG" 2>&1; then
-    LE_OK=1
-  elif certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >>"$LE_LOG" 2>&1; then
-    LE_OK=1
-  else
-    # последний шанс: остановить nginx и выпустить standalone
+    if nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1; then
+      echo probe > "$LE_WEBROOT/__probe"
+      PROBE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $DOMAIN" "http://127.0.0.1/.well-known/acme-challenge/__probe" || true)
+      rm -f "$LE_WEBROOT/__probe"
+      if [[ "$PROBE" == "200" ]]; then
+        if certbot certonly --webroot -w "$LE_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >"$LE_LOG" 2>&1; then
+          LE_OK=1
+        fi
+      fi
+    fi
+    rm -f /etc/nginx/conf.d/xkit-acme.conf
+    systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
+  fi
+
+  # 2) standalone — освобождаем :80 принудительно и ждём
+  if [[ $LE_OK -eq 0 ]]; then
     NGINX_WAS=0
-    systemctl is-active --quiet nginx && { NGINX_WAS=1; systemctl stop nginx; }
+    systemctl is-active --quiet nginx && NGINX_WAS=1
+    systemctl stop nginx >/dev/null 2>&1 || true
+    pkill -x nginx >/dev/null 2>&1 || true
+    for i in $(seq 1 20); do
+      port80_busy || break
+      sleep 0.5
+    done
+    if port80_busy; then
+      HOLDER=$(port80_holder)
+      echo "ОШИБКА: порт 80 занят процессом ${HOLDER:-неизвестно} (не nginx)."
+      echo "  Остановите его и повторите установку: ss -ltnp 'sport = :80'"
+      exit 1
+    fi
     if certbot certonly --standalone -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >>"$LE_LOG" 2>&1; then
       LE_OK=1
     fi
-    [[ $NGINX_WAS -eq 1 ]] && systemctl start nginx
+    [[ $NGINX_WAS -eq 1 ]] && systemctl start nginx >/dev/null 2>&1 || true
   fi
-  rm -f /etc/nginx/conf.d/xkit-acme.conf
+
   if [[ $LE_OK -eq 0 ]]; then
     echo "ОШИБКА: не удалось выпустить Let's Encrypt для $DOMAIN."
     echo "  Последние строки лога certbot:"
