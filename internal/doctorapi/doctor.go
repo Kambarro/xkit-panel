@@ -194,22 +194,40 @@ func (a *API) Checks() []Check {
 	// но inbound без users отвечает 404 на любой auth.
 	checks = append(checks, a.hy2Smoke()...)
 
-	// 6. Subscription alive
+	// 6. Subscription alive — РЕАЛЬНАЯ проверка выдачи, не корня.
+	// УРОК (владелец): запрос "/<prefix>/" без subId всегда отдаёт 404, поэтому
+	// старая проверка была фиктивной. Берём sub_id реального клиента и проверяем
+	// 200 + непустое тело; при отсутствии клиентов честно говорим, что проверить
+	// нечего.
 	subPrefix := a.Store.SubPrefix()
+	var subID string
 	if subPrefix != "" {
-		testURL := "https://" + a.domain() + "/" + subPrefix + "/"
-		if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", testURL).Output(); err == nil {
-			code := strings.TrimSpace(string(out))
-			if code == "200" || code == "404" {
-				add("sub", "Подписки", "ok", "Endpoint отвечает ("+code+")", false, "")
+		_ = a.Store.DB().QueryRow(`SELECT sub_id FROM clients WHERE enabled=1 AND sub_id<>'' ORDER BY created_at LIMIT 1`).Scan(&subID)
+	}
+	switch {
+	case subPrefix == "":
+		add("sub", "Подписки", "warn", "Префикс не задан", false, "")
+	case subID == "":
+		add("sub", "Подписки", "ok", "Префикс задан; активных клиентов нет — выдача не проверялась", false, "")
+	default:
+		testURL := "https://" + a.domain() + "/" + subPrefix + "/" + subID
+		if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", "--max-time", "5", testURL).Output(); err == nil {
+			parts := strings.Fields(strings.TrimSpace(string(out)))
+			code, size := "", "0"
+			if len(parts) > 0 {
+				code = parts[0]
+			}
+			if len(parts) > 1 {
+				size = parts[1]
+			}
+			if code == "200" && size != "0" {
+				add("sub", "Подписки", "ok", "Выдача подписки OK ("+size+" байт)", false, "")
 			} else {
-				add("sub", "Подписки", "warn", "HTTP "+code, true, "Перезапустить панель")
+				add("sub", "Подписки", "warn", "HTTP "+code+" · "+size+" байт", true, "Перезапустить панель")
 			}
 		} else {
 			add("sub", "Подписки", "error", "Не отвечает", true, "Перезапустить панель")
 		}
-	} else {
-		add("sub", "Подписки", "warn", "Префикс не задан", false, "")
 	}
 
 	// 7. BBR
