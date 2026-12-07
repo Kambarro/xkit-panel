@@ -26,6 +26,14 @@ func (b *Bot) status(ctx context.Context, chat int64) {
 	b.sendMessage(ctx, chat, msg, mainMenu())
 }
 
+// clientDisplayName — человекочитаемое имя: Name, иначе email без техсуффикса.
+func clientDisplayName(c store.Client) string {
+	if strings.TrimSpace(c.Name) != "" {
+		return c.Name
+	}
+	return strings.TrimSuffix(c.Email, "@xkit.local")
+}
+
 func (b *Bot) usersList(ctx context.Context, chat int64) {
 	clients, err := b.store.EnabledClients()
 	if err != nil || len(clients) == 0 {
@@ -37,7 +45,7 @@ func (b *Bot) usersList(ctx context.Context, chat int64) {
 	}
 	var rows [][][2]string
 	for _, cl := range clients {
-		rows = append(rows, [][2]string{{"👤 " + cl.Email, "u:" + cl.Email}})
+		rows = append(rows, [][2]string{{"👤 " + clientDisplayName(cl), "u:" + cl.Email}})
 	}
 	rows = append(rows, [][2]string{{"➕ Создать", "au:start"}})
 	rows = append(rows, [][2]string{{"🏠 Меню", "m:main"}})
@@ -116,12 +124,19 @@ func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
 	if tgChat != 0 {
 		tgState = "✅ привязан"
 	}
-	msg := fmt.Sprintf("👤 <b>%s</b>\n\nСтатус: %s\nTelegram: %s\nТрафик: %s / %s\nСрок: %s\nСтрана: %s",
-		esc(cl.Email), status, tgState, used, quota, expiry, esc(cl.Country))
+	devCount := b.store.DeviceCount(email)
+	lim := b.store.ClientHWIDLimit(email)
+	limStr := "∞"
+	if lim > 0 {
+		limStr = fmt.Sprintf("%d", lim)
+	}
+	msg := fmt.Sprintf("👤 <b>%s</b>\n\nСтатус: %s\nTelegram: %s\nТрафик: %s / %s\nСрок: %s\nСтрана: %s\nУстройства: %d из %s",
+		esc(clientDisplayName(*cl)), status, tgState, used, quota, expiry, esc(cl.Country), devCount, limStr)
 	rows := [][][2]string{
 		{{"🔗 Подписка", "sub:" + cl.Email}},
 		{{toggleLabel, "t:" + cl.Email}, {"📅 Срок", "e:" + cl.Email}},
-		{{"📊 Лимит", "q:" + cl.Email}, {"🗑 Удалить", "del:" + cl.Email}},
+		{{"📊 Лимит", "q:" + cl.Email}, {"📱 Устройства", "dvc:" + cl.Email}},
+		{{"🗑 Удалить", "del:" + cl.Email}},
 	}
 	if tgChat == 0 {
 		rows = append(rows, [][2]string{{"📲 Пригласить в бот", "i:" + cl.Email}})
@@ -142,7 +157,7 @@ func (b *Bot) userSubscription(ctx context.Context, chat int64, email string) {
 	}
 	subURL := fmt.Sprintf("https://%s/%s/%s", b.domain, b.store.SubPrefix(), cl.SubID)
 	msg := fmt.Sprintf("🔗 <b>Подписка %s</b>\n\n📲 Импорт в приложение (v2rayNG/Streisand/Hiddify):\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\n💡 Нажмите на ссылку → скопируйте → вставьте в приложение.",
-		esc(cl.Email), esc(subURL))
+		esc(clientDisplayName(*cl)), esc(subURL))
 	b.sendMessage(ctx, chat, msg, kb([][][2]string{
 		{{"👤 Карточка", "u:" + cl.Email}},
 		{{"🏠 Меню", "m:main"}},
@@ -161,6 +176,8 @@ func (b *Bot) handleAddUser(ctx context.Context, chat int64, rest string) {
 		b.addUserDays(ctx, chat, val)
 	case "gb":
 		b.addUserGB(ctx, chat, val)
+	case "hw":
+		b.addUserHwid(ctx, chat, val)
 	case "cancel":
 		b.mu.Lock()
 		delete(b.states, chat)
@@ -175,14 +192,14 @@ func (b *Bot) addUserStart(ctx context.Context, chat int64) {
 	b.mu.Lock()
 	b.states[chat] = &addState{Step: "email"}
 	b.mu.Unlock()
-	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nШаг 1/3: введите имя (email), например <code>ivan@mail.ru</code>\n(только латиница, цифры и . _ @ + -)",
+	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nШаг 1/3: введите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
 		kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
 }
 
 func (b *Bot) addUserEmail(ctx context.Context, chat int64, text string) {
 	email := strings.TrimSpace(text)
 	if !validEmail(email) {
-		b.sendMessage(ctx, chat, "⚠️ Имя содержит недопустимые символы. Только латиница, цифры и . _ @ + -\nВведите ещё раз (например ivan@mail.ru):",
+		b.sendMessage(ctx, chat, "⚠️ Имя содержит недопустимые символы. Только латиница, цифры и . _ @ + -\nВведите ещё раз (например ion):",
 			kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
 		return
 	}
@@ -225,16 +242,49 @@ func (b *Bot) addUserDays(ctx context.Context, chat int64, val string) {
 func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 	b.mu.Lock()
 	st := b.states[chat]
-	delete(b.states, chat)
 	b.mu.Unlock()
 	if st == nil || st.Email == "" {
 		b.addUserStart(ctx, chat)
 		return
 	}
 	gb := atoiSafe(val)
+	b.mu.Lock()
+	st.Step = "hwid"
+	b.mu.Unlock()
+	label := fmt.Sprintf("%d ГБ", gb)
+	if gb == 0 {
+		label = "безлимит"
+	}
+	// Шаг 4/4: лимит устройств (HWID). 0 = безлимит.
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · трафик: %s\n\nШаг 4/4: лимит устройств (одновременные подключения):", esc(st.Email), label),
+		kb([][][2]string{
+			{{"1 устройство", "au:hw:1"}, {"2 устройства", "au:hw:2"}},
+			{{"3 устройства", "au:hw:3"}, {"♾ Безлимит", "au:hw:0"}},
+			{{"❌ Отмена", "au:cancel"}},
+		}))
+	// сохраняем выбранный gb в состоянии через отдельное поле Days? Используем Days для дней,
+	// gb передадим через RentTarget (переиспользуем как строковый слот).
+	b.mu.Lock()
+	if st2 := b.states[chat]; st2 != nil {
+		st2.RentTarget = fmt.Sprintf("%d", gb)
+	}
+	b.mu.Unlock()
+}
+
+// addUserHwid — финальный шаг мастера: лимит устройств и создание клиента.
+func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
+	b.mu.Lock()
+	st := b.states[chat]
+	delete(b.states, chat)
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	hwid := atoiSafe(val)
+	gb := atoiSafe(st.RentTarget) // слот, куда addUserGB положил ГБ
 	b.sendMessage(ctx, chat, fmt.Sprintf("⏳ Создаю %s…", esc(st.Email)), "")
-	// УРОК: ошибки НЕ глушим — показываем причину.
-	if err := b.createClient(st.Email, st.Days, gb); err != nil {
+	if err := b.createClient(st.Email, st.Days, gb, hwid); err != nil {
 		b.sendMessage(ctx, chat, fmt.Sprintf("⚠️ Не удалось создать %s.\nПричина: <pre>%s</pre>\nПопробуйте снова: 👥 Пользователи → Создать.", esc(st.Email), esc(err.Error())), mainMenu())
 		return
 	}
@@ -246,7 +296,11 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 	if gb == 0 {
 		glabel = "безлимит"
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Пользователь <b>%s</b> создан.\nСрок: %s · Трафик: %s\nПодписка и QR — в карточке.", esc(st.Email), dlabel, glabel),
+	hlabel := fmt.Sprintf("%d", hwid)
+	if hwid == 0 {
+		hlabel = "∞"
+	}
+	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Пользователь <b>%s</b> создан.\nСрок: %s · Трафик: %s · Устройств: %s\nПодписка и QR — в карточке.", esc(st.Email), dlabel, glabel, hlabel),
 		kb([][][2]string{
 			{{"🔗 Подписка", "sub:" + st.Email}},
 			{{"🏠 Меню", "m:main"}},
@@ -257,9 +311,15 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 // runtime-доступ через provisionCreate-хук (тот же application-service, что у API).
 // УРОК: валидация на границе доверия, ошибка возвращается (не глотается).
 // A-03: раньше только UpsertClient — подписка не работала до постороннего restart.
-func (b *Bot) createClient(email string, days, gb int) error {
+func (b *Bot) createClient(email string, days, gb, hwidLimit int) error {
 	if !validEmail(email) {
-		return fmt.Errorf("недопустимый email")
+		return fmt.Errorf("недопустимое имя")
+	}
+	// Имя — не email: как веб-панель, добавляем технический суффикс @xkit.local
+	// (Xray user требует email-формат). Отображаемое имя остаётся исходным.
+	name := email
+	if !strings.Contains(email, "@") {
+		email = email + "@xkit.local"
 	}
 	var expiry int64
 	if days > 0 {
@@ -273,7 +333,7 @@ func (b *Bot) createClient(email string, days, gb int) error {
 		Email:      email,
 		UUID:       newUUID(),
 		SubID:      randHex(8),
-		Name:       email,
+		Name:       name,
 		Expiry:     expiry,
 		QuotaBytes: quota,
 		Enabled:    true,
@@ -284,6 +344,12 @@ func (b *Bot) createClient(email string, days, gb int) error {
 	}
 	if !created {
 		return fmt.Errorf("пользователь уже существует")
+	}
+	// лимит устройств (0 = безлимит)
+	if hwidLimit > 0 {
+		if err := b.store.SetClientHWIDLimit(email, hwidLimit); err != nil {
+			return err
+		}
 	}
 	// A-03: выдаём live-доступ (AddUser во все inbound + AWG peer + assignment).
 	if b.provisionCreate != nil {
@@ -299,7 +365,7 @@ func (b *Bot) createClient(email string, days, gb int) error {
 }
 
 // CreateClient — публичная обёртка createClient для application-service/тестов.
-func (b *Bot) CreateClient(email string, days, gb int) error { return b.createClient(email, days, gb) }
+func (b *Bot) CreateClient(email string, days, gb int) error { return b.createClient(email, days, gb, 0) }
 
 // DoDelete — публичная обёртка doDelete для application-service/тестов.
 func (b *Bot) DoDelete(ctx context.Context, chat int64, email string) { b.doDelete(ctx, chat, email) }
@@ -337,9 +403,11 @@ func (b *Bot) doDelete(ctx context.Context, chat int64, email string) {
 // --- helpers ---
 
 func validEmail(s string) bool {
-	if len(s) == 0 || len(s) > 64 || !strings.Contains(s, "@") {
+	if len(s) == 0 || len(s) > 64 {
 		return false
 	}
+	// '@' НЕ обязателен: имя клиента — просто логин (ion, alex, phone1);
+	// email — лишь допустимый символ для совместимости.
 	for _, r := range s {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
 			r == '.' || r == '_' || r == '@' || r == '+' || r == '-') {

@@ -44,7 +44,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.7.0"
+const Version = "1.7.1"
 
 func main() {
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
@@ -611,14 +611,23 @@ func main() {
 				afProxy := append(append([]string{}, afRules.ProxySites...), routing.DomainTokens(afRules.BlockedDomains)...)
 				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afProxy, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil, dnsCfg)
 			}
-			page := subscription.RenderPage(subscription.PageData{
+			pd := subscription.PageData{
 				Name: name, SubURL: subURL, Links: links, QRDataURL: qrDataURL,
 				UsedBytes: used, QuotaBytes: quota, Expiry: expiry,
 				Platform: subscription.PlatformByUA(r.UserAgent()), Locale: locale, Domain: *domain,
 				RoutingDeeplink: rDeeplink, AdsBlock: adsLevel, SubID: subID,
 				AppPackages: appPackages, AppBypassEnabled: appPolicy.Enabled,
 				HappAppBypass: appPolicy.HappProviderID != "",
-			})
+			}
+			// AmneziaWG в подписке: если у клиента есть пир — карточка с QR.
+			// Тот же peer и тот же генератор кадров, что /amnezia (один источник).
+			if peer, ok := srv.AWGPeerBySubID(subID); ok {
+				vpn := peer.VPNLink()
+				chunks, _ := amnezia.AWGQRPayload(peer, "XKIT "+peer.Name)
+				pd.AmneziaVPNLink = vpn
+				pd.AmneziaFrames = awgQRFrames(vpn, chunks)
+			}
+			page := subscription.RenderPage(pd)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, page)
 			return

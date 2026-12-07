@@ -15,20 +15,26 @@ import (
 // QR (каждый чанк = отдельный кадр, цикл 700мс). Простой vpn:// QR Amnezia НЕ
 // распознаёт сканером — поэтому рендерим все чанки как кадры анимации.
 // QR генерится в процессе (go-qrcode), внешний API запрещён.
-func amneziaSubPage(conf, vpnLink string, chunks []string) string {
-	// multi-frame QR: каждый чанк → PNG data URL, JS циклит кадры (700мс).
+// awgQRFrames — PNG data URL кадры multi-frame QR Amnezia (общий источник для
+// /amnezia страницы и основной страницы подписки). Пусто → fallback vpn://.
+func awgQRFrames(vpnLink string, chunks []string) []string {
 	var frames []string
 	for _, c := range chunks {
 		if png, err := qrcode.Encode(c, qrcode.Medium, 256); err == nil {
 			frames = append(frames, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png))
 		}
 	}
-	// fallback: если чанков нет — простой vpn:// QR (клик по кнопке всё равно импортирует)
-	if len(frames) == 0 {
+	if len(frames) == 0 && vpnLink != "" {
 		if png, err := qrcode.Encode(vpnLink, qrcode.Medium, 256); err == nil {
 			frames = append(frames, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png))
 		}
 	}
+	return frames
+}
+
+func amneziaSubPage(conf, vpnLink string, chunks []string) string {
+	// multi-frame QR: каждый чанк → PNG data URL, JS циклит кадры (700мс).
+	frames := awgQRFrames(vpnLink, chunks)
 	var quoted []string
 	for _, f := range frames {
 		quoted = append(quoted, `"`+f+`"`)

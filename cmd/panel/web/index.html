@@ -233,7 +233,8 @@ tailwind.config = {
     </div>
     <div class="mt-auto px-2 text-xs muted sidebar-footer">
       <div class="flex items-center gap-2 mb-2"><span class="w-2 h-2 rounded-full bg-ok"></span> <span data-i18n="master_online">Мастер онлайн</span></div>
-      <div><span id="panel-update-badge"></span><a data-expert style="display:none" onclick="openXrayVersions()" class="cursor-pointer btn-neon" style="color:var(--acc)" title="Сменить версию Xray (экспертный режим)">xray <span id="xray-ver-side">{{.XrayVersion}}</span> ↗</a><span data-noexpert class="muted">xray {{.XrayVersion}}</span></div>
+      <div><span class="muted">XKIT {{.Version}}</span> <span id="panel-update-badge"></span></div>
+      <div class="mt-0.5"><a data-expert style="display:none" onclick="openXrayVersions()" class="cursor-pointer btn-neon" style="color:var(--acc)" title="Сменить версию Xray (экспертный режим)">xray <span id="xray-ver-side">{{.XrayVersion}}</span> ↗</a><span data-noexpert class="muted">xray {{.XrayVersion}}</span></div>
       <label class="flex items-center gap-2 mt-2 cursor-pointer text-[11px] muted" title="Экспертный режим: тонкая настройка протоколов, MTU, BBR, маршрутизации"><input type="checkbox" id="expert-toggle" onchange="toggleExpert(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="expert_mode">Экспертный режим</span></label>
     </div>
   </aside>

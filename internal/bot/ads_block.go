@@ -43,7 +43,7 @@ func (b *Bot) clientAdsBlockMenu(ctx context.Context, chat int64) {
 		rows = append(rows, [][2]string{{fmt.Sprintf("🛡 %s%s", adsBlockLabel(level), mark), fmt.Sprintf("cl:ads:%d", level)}})
 	}
 	rows = append(rows, [][2]string{{"⬅️ Меню", "cl:menu"}})
-	b.sendMessage(ctx, chat, "🛡 Блокировка рекламы на сервере и в подписке.\nВыберите пресет — правила применятся автоматически.", kb(rows))
+	b.sendMessage(ctx, chat, "🛡 <b>Блокировка рекламы на сайтах</b>\n\n⚠️ Работает только в браузере: реклама и трекеры на сайтах. В YouTube и мобильных приложениях реклама не блокируется.\n\nВыберите пресет — правила применятся автоматически:", kb(rows))
 }
 
 func (b *Bot) clientAdsBlockSet(ctx context.Context, chat int64, level int) {

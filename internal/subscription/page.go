@@ -32,6 +32,10 @@ type PageData struct {
 	AppPackages      []string // canonical Android package list; never domain/IP rules
 	AppBypassEnabled bool
 	HappAppBypass    bool // delivery requires the owner's configured Happ ProviderID
+	// AmneziaWG: если у клиента есть пир — карточка с multi-frame QR (тот же
+	// генератор, что /amnezia). Пусто → карточка скрыта.
+	AmneziaVPNLink string
+	AmneziaFrames  []string // data:image/png;base64 кадры
 }
 
 // RenderPage — HTML-страница подписки (УРОК: голый base64 в браузере бесполезен).
@@ -122,6 +126,29 @@ func RenderPage(d PageData) string {
 		appsHTML = fmt.Sprintf(`<a class="app-btn" href="%s">📲 %s</a>`, html.EscapeString(d.RoutingDeeplink), t("Применить в Happ", "Apply in Happ")) + appsHTML
 	}
 
+	// Карточка AmneziaWG: multi-frame QR (Amnezia сканирует только анимацию),
+	// кнопки vpn:// и .conf. Тот же генератор кадров, что /amnezia.
+	amneziaCard := ""
+	if d.AmneziaVPNLink != "" && len(d.AmneziaFrames) > 0 {
+		var quoted []string
+		for _, f := range d.AmneziaFrames {
+			quoted = append(quoted, `"`+f+`"`)
+		}
+		framesJSON := "[" + strings.Join(quoted, ",") + "]"
+		note := t("Сканируйте QR в приложении Amnezia", "Scan the QR in the Amnezia app")
+		if len(d.AmneziaFrames) > 1 {
+			note = t("Анимированный QR — держите камеру, пока приложение не считает все кадры", "Animated QR — hold the camera until the app captures every frame")
+		}
+		amneziaCard = fmt.Sprintf(`<div class="card"><div class="section-title">🛡 AmneziaWG</div>
+<a class="app-btn" href="%s">📲 %s</a>
+<a class="app-btn" href="%s/amnezia?format=conf">⬇ .conf</a>
+<div class="qr-wrap"><img id="awg-qr" width="216" height="216" alt="QR"><div class="qr-hint" id="awg-qr-note">%s</div><div class="qr-hint" id="awg-qr-count"></div></div>
+</div>
+<script>(function(){var f=%s;var im=document.getElementById('awg-qr');var c=document.getElementById('awg-qr-count');if(!f.length)return;var i=0;function s(){im.src=f[i];if(f.length>1&&c){c.textContent=(i+1)+' / '+f.length;}i=(i+1)%%f.length;}s();if(f.length>1){setInterval(s,700);}})();</script>`,
+			html.EscapeString(d.AmneziaVPNLink), t("Открыть в Amnezia", "Open in Amnezia"),
+			d.SubURL, html.EscapeString(note), framesJSON)
+	}
+
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>%s — XKIT</title>
@@ -159,6 +186,7 @@ h1{font-size:1.25rem;margin-bottom:.25rem}.muted{color:var(--muted);font-size:.8
 <div class="card"><div class="section-title">🌍 %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
 <select id="country-sel" onchange="saveCountry(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem"><option>…</option></select>
 <div id="country-msg" class="muted" style="margin-top:.4rem;font-size:.8rem"></div></div>
+%s
 %s
 <div class="card"><div class="section-title">%s</div>%s</div>
 <div class="card"><div class="section-title">%s</div><div class="muted" style="margin-bottom:.5rem">%s</div>%s</div>
@@ -211,6 +239,7 @@ function saveAdsBlock(level){
 		qrBlock,
 		t("Страна выхода", "Exit country"), t("Any — лучшая нода автоматически. Смена страны применяется сразу; обновите подписку в приложении.", "Any — best node automatically. Country change applies instantly; refresh the subscription in your app."),
 		adsCard,
+		amneziaCard,
 		t("Ссылки для импорта", "Import links"), linksHTML,
 		t("Приложения", "Apps"), t("Установите приложение и импортируйте ссылку или сканируйте QR:", "Install an app and import the link or scan the QR:"), appsHTML,
 		t("URL подписки (автообновление)", "Subscription URL (auto-update)"), html.EscapeString(d.SubURL), d.SubURL, t("копировать URL", "copy URL"),

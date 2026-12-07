@@ -27,10 +27,10 @@ func TestSplitCallback(t *testing.T) {
 	}
 }
 
-// УРОК: валидация email на границе доверия (кириллица/спецсимволы отклоняются).
+// УРОК: имя клиента — просто логин; '@' не обязателен (ion, alex, phone1).
 func TestValidEmail(t *testing.T) {
-	good := []string{"ivan@mail.ru", "user+tag@example.com", "a.b_c@d.e", "u1@x.y"}
-	bad := []string{"", "иван@почта.рф", "no-at-sign", "a b@c.d", "a<b>@c.d", "a@b.c\"", strings64()}
+	good := []string{"ion", "alex", "phone1", "user+tag@example.com", "a.b_c@d.e", "u1@x.y"}
+	bad := []string{"", "иван@почта.рф", "a b@c.d", "a<b>@c.d", "a@b.c\"", strings64()}
 	for _, e := range good {
 		if !validEmail(e) {
 			t.Errorf("validEmail(%q) = false, want true", e)

@@ -62,9 +62,10 @@ func (b *Bot) clientByChat(chat int64) (email, name, subID string, ok bool) {
 	return email, name, subID, err == nil
 }
 
-// clientMenuKB — клиентское меню (трафик/срок/подписка/страна).
+// clientMenuKB — клиентское меню (дублирует карточку подписки: трафик/срок,
+// подписка, страна, реклама на сайтах, устройства, инструкция).
 func clientMenuKB() string {
-	return `{"inline_keyboard":[[{"text":"📊 Трафик и срок","callback_data":"cl:status"},{"text":"🔗 Подписка","callback_data":"cl:sub"}],[{"text":"🌍 Страна","callback_data":"cl:country"},{"text":"🛡 Реклама","callback_data":"cl:ads"}],[{"text":"📲 Как подключиться","callback_data":"cl:help"}]]}`
+	return `{"inline_keyboard":[[{"text":"📊 Трафик и срок","callback_data":"cl:status"},{"text":"🔗 Подписка","callback_data":"cl:sub"}],[{"text":"🌍 Страна","callback_data":"cl:country"},{"text":"🛡 Реклама","callback_data":"cl:ads"}],[{"text":"📱 Устройства","callback_data":"cl:dev"},{"text":"📲 Как подключиться","callback_data":"cl:help"}]]}`
 }
 
 // clientMenu — обработка сообщений привязанного клиента.

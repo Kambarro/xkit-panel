@@ -58,10 +58,11 @@ type Bot struct {
 // addState — состояние мастера создания пользователя (шаги email→days→gb)
 // и ввода числа дней для аренды (Step=rent_days, RentTarget: node:<id> | master).
 type addState struct {
-	Step       string // email / days / gb / rent_days
+	Step       string // email / days / gb / rent_days / hwid / devlist
 	Email      string
 	Days       int
 	RentTarget string
+	Devices    []string // hwid-список для отвязки по индексу
 }
 
 // New создаёт бота. token пуст → бот не запускается (опционален).
@@ -435,6 +436,10 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 			b.clientAdsBlockMenu(ctx, chat)
 		case rest == "menu":
 			b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
+		case rest == "dev":
+			b.clientDevices(ctx, chat)
+		case strings.HasPrefix(rest, "dv:"):
+			b.clientUnlinkDevice(ctx, chat, strings.TrimPrefix(rest, "dv:"))
 		case strings.HasPrefix(rest, "cc:"):
 			b.clientCountrySet(ctx, chat, strings.TrimPrefix(rest, "cc:"))
 		case strings.HasPrefix(rest, "ads:"):
@@ -490,6 +495,16 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 		b.masterExpiryCard(ctx, chat)
 	case "me":
 		b.masterExpirySet(ctx, chat, rest)
+	case "dvc":
+		b.adminDevices(ctx, chat, rest)
+	case "dv":
+		b.adminDeviceUnlink(ctx, chat, rest)
+	case "dvl":
+		b.adminDevices(ctx, chat, rest)
+	case "hl":
+		b.adminHWIDMenu(ctx, chat, rest)
+	case "hls":
+		b.adminHWIDSet(ctx, chat, rest)
 	case "ni":
 		b.beginRentInput(ctx, chat, "node:"+rest)
 	case "mi":
