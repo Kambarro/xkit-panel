@@ -211,6 +211,11 @@ if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     -days 3650 -subj "/CN=$DOMAIN" 2>/dev/null || { echo "ОШИБКА: не удалось создать self-signed сертификат"; exit 1; }
   CERT_DIR="/etc/xkit-panel/tls"
 else
+  # Домен — Let's Encrypt. Если валидный сертификат уже есть (апгрейд/повторная
+  # установка) — НЕ трогаем: не останавливаем nginx и не зависим от DNS.
+  if [[ -f "$CERT_DIR/fullchain.pem" ]] && openssl x509 -checkend 2592000 -noout -in "$CERT_DIR/fullchain.pem" >/dev/null 2>&1; then
+    echo "  ✓ Сертификат для $DOMAIN уже выпущен и действителен — выпуск пропущен"
+  else
   # домен — Let's Encrypt (единственный доверенный вариант; self-signed для домена ЗАПРЕЩЁН)
   # Гонка за :80 (реальный кейс reg-teh.ru): nginx держит порт, --standalone не
   # биндится, --nginx падает без server_name, webroot — если nginx не отдаёт
@@ -311,6 +316,7 @@ NEOF
     echo "  Без доверенного сертификата TLS-подписки не работают — установка прервана."
     exit 1
   fi
+  fi  # конец блока выпуска (пропуск при валидном серте)
   # проверка что серт реально создан (не доверяем exit-коду certbot)
   if [[ ! -f "$CERT_DIR/fullchain.pem" || ! -f "$CERT_DIR/privkey.pem" ]]; then
     echo "ОШИБКА: certbot отчитался OK, но файлы сертификата не найдены в $CERT_DIR"
