@@ -212,13 +212,45 @@ if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   CERT_DIR="/etc/xkit-panel/tls"
 else
   # домен — Let's Encrypt (единственный доверенный вариант; self-signed для домена ЗАПРЕЩЁН)
-  if ! certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >/dev/null 2>&1; then
-    if ! certbot certonly --standalone -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >/dev/null 2>&1; then
-      echo "ОШИБКА: не удалось выпустить Let's Encrypt для $DOMAIN."
-      echo "  Проверьте: A-запись домена указывает на этот IP, порт 80 открыт, домен валиден."
-      echo "  Без доверенного сертификата TLS-подписки не работают — установка прервана."
-      exit 1
+  # УРОК (реальный кейс reg-teh.ru): nginx уже слушает :80, поэтому --standalone
+  # не может забиндить порт, а --nginx падает, если в конфиге ещё нет server_name.
+  # Правильный путь — webroot: временный server-блок на :80 + certbot --webroot.
+  # renew потом работает через тот же webroot (location есть в xkit-panel.conf).
+  LE_LOG=/var/log/xkit-install-le.log
+  mkdir -p /var/www/xkit-acme
+  cat > /etc/nginx/conf.d/xkit-acme.conf <<NEOF
+server {
+    listen 80;
+    server_name $DOMAIN;
+    location /.well-known/acme-challenge/ { root /var/www/xkit-acme; }
+}
+NEOF
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+  LE_OK=0
+  if certbot certonly --webroot -w /var/www/xkit-acme -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >"$LE_LOG" 2>&1; then
+    LE_OK=1
+  elif certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >>"$LE_LOG" 2>&1; then
+    LE_OK=1
+  else
+    # последний шанс: остановить nginx и выпустить standalone
+    NGINX_WAS=0
+    systemctl is-active --quiet nginx && { NGINX_WAS=1; systemctl stop nginx; }
+    if certbot certonly --standalone -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >>"$LE_LOG" 2>&1; then
+      LE_OK=1
     fi
+    [[ $NGINX_WAS -eq 1 ]] && systemctl start nginx
+  fi
+  rm -f /etc/nginx/conf.d/xkit-acme.conf
+  if [[ $LE_OK -eq 0 ]]; then
+    echo "ОШИБКА: не удалось выпустить Let's Encrypt для $DOMAIN."
+    echo "  Последние строки лога certbot:"
+    tail -n 20 "$LE_LOG" 2>/dev/null | sed 's/^/    /'
+    echo "  Полный лог: $LE_LOG"
+    echo "  Проверьте: A-запись домена указывает на этот IP, AAAA-запись отсутствует"
+    echo "  или тоже указывает на этот IP, порт 80 открыт снаружи (не только UFW),"
+    echo "  домен не за Cloudflare-прокси (оранжевое облако)."
+    echo "  Без доверенного сертификата TLS-подписки не работают — установка прервана."
+    exit 1
   fi
   # проверка что серт реально создан (не доверяем exit-коду certbot)
   if [[ ! -f "$CERT_DIR/fullchain.pem" || ! -f "$CERT_DIR/privkey.pem" ]]; then
@@ -372,6 +404,8 @@ server {
     listen 80;
     server_name $DOMAIN;
     root $CAMO_DIR;
+    # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files
+    location /.well-known/acme-challenge/ { root /var/www/xkit-acme; default_type text/plain; }
     location / { try_files \$uri \$uri/ /index.html; }
 }
 # plaintext fallback для xray TLS-dispatcher (TLS уже снят, :8443 ssl не примет)
