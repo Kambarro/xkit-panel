@@ -4,6 +4,10 @@
 # Спрашивает ТОЛЬКО домен (или IP) — остальное дефолты. Маскировка по умолчанию.
 # Ставит: xray + panel + nginx camo + TLS + systemd. Печатает URL+логин+пароль.
 set -euo pipefail
+# Аварийный trap: при set -e любой необработанный сбой раньше завершал скрипт
+# МОЛЧА (реальный кейс: SIGPIPE 141 в `xray version | head -1`). Теперь видно
+# строку и код.
+trap 'rc=$?; echo; echo "ОШИБКА: установка прервана (код $rc), строка $LINENO."; echo "  Повторите запуск; если повторяется — пришлите этот вывод."' ERR
 
 REPO="kambarro/xkit-panel"
 BRANCH="main"
@@ -109,13 +113,17 @@ curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -C - --max-time 600 \
   || { echo "ОШИБКА: не удалось скачать Xray с GitHub (сеть/троттлинг). Повторите позже."; exit 1; }
 unzip -o -q "$TMP/xray.zip" xray -d "$TMP" || { echo "ОШИБКА: архив Xray повреждён"; exit 1; }
 install -m755 "$TMP/xray" "$INSTALL_DIR/xray"
-XRAY_VER=$("$INSTALL_DIR/xray" version | head -1 | awk '{print $2}')
+XRAY_VER=$("$INSTALL_DIR/xray" version 2>/dev/null | awk 'NR==1{print $2}')
 echo "  Xray $XRAY_VER"
 
 # === REALITY ключи мастера ===
 KEYS=$("$INSTALL_DIR/xray" x25519)
-PRIV=$(echo "$KEYS" | grep PrivateKey | awk '{print $2}')
-PUB=$(echo "$KEYS" | grep -E 'Password|PublicKey' | sed 's/.*: //')
+PRIV=$(printf '%s\n' "$KEYS" | awk '/PrivateKey/{print $2; exit}')
+PUB=$(printf '%s\n' "$KEYS" | awk '/Password|PublicKey/{sub(/.*: /,""); print; exit}')
+if [[ -z "$PRIV" || -z "$PUB" ]]; then
+  echo "ОШИБКА: не удалось извлечь REALITY-ключи из 'xray x25519' (неожиданный формат вывода)."
+  exit 1
+fi
 SID=$(openssl rand -hex 4)
 TUNNEL_UUID=$(cat /proc/sys/kernel/random/uuid)
 
@@ -192,7 +200,7 @@ fi
 
 # === секретный путь + пароль ===
 SECRET=$(openssl rand -hex 8)
-ADMIN_PASS=$(openssl rand -base64 12 | tr -d '/+=' | head -c 16)
+ADMIN_PASS=$(openssl rand -base64 12 | tr -d '/+=' | cut -c1-16)
 
 # === TLS сертификат ===
 # УРОК XKIT 9.3.2 (баг друга): молчаливый провал LE → nginx ссылается на несуществующий
@@ -257,7 +265,7 @@ else
 
   port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
   port80_holder() {
-    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | head -1
+    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | awk 'NR==1'
   }
 
   # 1) webroot — только если nginx реально активен и отдаёт нашу пробу
