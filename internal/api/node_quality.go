@@ -129,6 +129,7 @@ func (s *Server) nodesAPI() *nodesapi.API {
 		GenKeys:               genRealityKeys,
 		ValidTunnelField:      validTunnelField,
 		SyncFirewall:          s.syncFirewall,
+		MasterPublicIP:        s.publicIP,
 	})
 }
 

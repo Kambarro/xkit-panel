@@ -108,6 +108,13 @@ func main() {
 	// Никаких хардкод-дефолтов: общий предсказуемый UUID = доступ к каскаду.
 	initTunnelUUID(st, parentDir(*dbPath))
 
+	// SEC: SSH-порт мастера из /var/lib/xkit-panel/ssh_port (install.sh) → settings.
+	// Только отображение (/api/server/info, бот /server) — sshd автоматически НЕ
+	// меняем (смена порта только через install.sh / явную команду владельца).
+	if p := systemapi.SSHPortFromFile(); p != "" {
+		st.SetSetting("ssh_port", p)
+	}
+
 	// Xray gRPC (может быть недоступен при первом старте — не фатально)
 	var xc *xray.Client
 	if c, err := xray.Dial(*xrayAddr); err != nil {
@@ -184,6 +191,7 @@ func main() {
 	// подписка одним сообщением, ошибки не глушатся. Меню добавления бота в UI (настройки).
 	// BotManager: токен из settings (форма в UI) или env при первом старте, перезапуск без рестарта панели.
 	botMgr := api.NewBotManager(st, *domain)
+	botMgr.SetVersion(Version)
 	srv.SetBotManager(botMgr)
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()

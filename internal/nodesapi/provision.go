@@ -176,6 +176,11 @@ func (a *API) ProvisionNode(nodeID, name, country, host string, sshPort, port in
 	}
 	// УРОК (владелец): первое подключение по паролю → панель ставит СВОЙ SSH-ключ на ноду,
 	// дальше работает по ключу (пароль не хранится/не используется повторно).
+	// masterIP — публичный IP мастера (для restrict authorized_keys ноды).
+	masterIP := ""
+	if a.MasterPublicIP != nil {
+		masterIP = a.MasterPublicIP()
+	}
 	if sshPass != "" && sshKey == "" {
 		keyPath := "/var/lib/xkit-panel/node_key"
 		if _, err := os.Stat(keyPath); os.IsNotExist(err) {
@@ -186,16 +191,57 @@ func (a *API) ProvisionNode(nodeID, name, country, host string, sshPort, port in
 		}
 		if pub, err := os.ReadFile(keyPath + ".pub"); err == nil {
 			pubStr := strings.TrimSpace(string(pub))
-			// положим pubkey на ноду (идемпотентно: grep -q || echo)
-			installKey := fmt.Sprintf("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && grep -qF '%s' ~/.ssh/authorized_keys || echo '%s' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys", pubStr, pubStr)
+			// SEC: restrict ключа мастера — from="<IP мастера>",restrict (без command=,
+			// shell для диагностики агентом). Идемпотентно. Если IP мастера неизвестен —
+			// ставим голый pubkey (прежнее поведение), подключение не ломаем.
+			var installKey string
+			if masterIP != "" {
+				installKey = InstallRestrictedKeyScript(masterIP, pubStr)
+			} else {
+				installKey = fmt.Sprintf("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && grep -qF '%s' ~/.ssh/authorized_keys || echo '%s' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys", pubStr, pubStr)
+			}
 			if out, err := sshCmd(installKey); err != nil {
 				logEvent("warn", "SSH-ключ не установлен (продолжаю по паролю): "+out)
 			} else {
 				// переключаемся на ключ для всех последующих команд
 				sshKey = keyPath
 				sshPass = ""
-				logEvent("info", "SSH-ключ панели установлен на ноде — дальше по ключу")
+				if masterIP != "" {
+					logEvent("info", "SSH-ключ панели установлен на ноде (restrict from="+masterIP+") — дальше по ключу")
+				} else {
+					logEvent("info", "SSH-ключ панели установлен на ноде — дальше по ключу")
+				}
 			}
+		}
+	}
+	// === SECURITY HARDENING ноды (MPTCP/DSA + смена SSH-порта) ===
+	// Контракт общий с install.sh мастера. Смена порта безопасна:
+	// allow новый → сменить Port → проверить подключение → (ok) удалить 22 + БД;
+	// провал → откат на 22 (не отрезать себя).
+	if out, err := sshCmd(HardenNodeScript()); err != nil || !strings.Contains(out, "HARDEN_OK") {
+		logEvent("warn", "hardening ноды (MPTCP/DSA): "+out)
+	}
+	if sshPort == 22 {
+		newPort := GenSSHPort(func(p int) bool {
+			out, _ := sshCmd(fmt.Sprintf("ss -tln 2>/dev/null | grep -q ':%d ' && echo BUSY || echo FREE", p))
+			return strings.Contains(out, "BUSY")
+		})
+		if newPort != 0 {
+			sshCmd(UFWAllowPortScript(newPort))                        // 1. открыть новый (22 ещё открыт)
+			sshCmd(ChangeSSHPortScript(newPort))                       // 2. Port в sshd_config + restart sshd
+			if probeSSHPort(sshUser, host, newPort, sshKey, sshPass) { // 3. проверка
+				sshPort = newPort           //    замыкание sshCmd видит новый порт
+				sshCmd(UFWDelete22Script()) // 4. удалить ufw allow 22
+				if _, err := a.Store.DB().Exec(`UPDATE nodes SET ssh_port=? WHERE id=?`, newPort, nodeID); err != nil {
+					logEvent("warn", "ssh_port в БД не сохранён: "+err.Error())
+				}
+				logEvent("ok", fmt.Sprintf("SSH-порт ноды: %d (22 закрыт в ufw)", newPort))
+			} else {
+				sshCmd(RestoreSSHPortScript()) // откат на 22
+				logEvent("warn", fmt.Sprintf("смена SSH-порта на %d не удалась (проверка подключения) — откат на 22", newPort))
+			}
+		} else {
+			logEvent("warn", "не удалось подобрать свободный SSH-порт ноды — оставлен 22")
 		}
 	}
 	// копируем xray бинарь (с мастера /usr/local/bin/xray).
@@ -457,4 +503,26 @@ func (a *API) newUUID() string {
 		return util.RandomHex(16)
 	}
 	return a.NewUUID()
+}
+
+// probeSSHPort — проверка подключения мастера к ноде по конкретному SSH-порту.
+// Для безопасной смены порта: если новый порт не отвечает — откат на 22.
+// BatchMode=yes только при ключе (при пароле мешал бы password-auth).
+func probeSSHPort(user, host string, port int, sshKey, sshPass string) bool {
+	args := []string{"-p", strconv.Itoa(port), "-o", "StrictHostKeyChecking=accept-new",
+		"-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR",
+		"-o", "ConnectTimeout=10"}
+	if sshKey != "" {
+		args = append(args, "-o", "BatchMode=yes", "-i", sshKey)
+	}
+	args = append(args, fmt.Sprintf("%s@%s", user, host), "echo PROBE_OK")
+	var cmd *exec.Cmd
+	if sshPass != "" && sshKey == "" {
+		cmd = exec.Command("sshpass", append([]string{"-e", "ssh"}, args...)...)
+		cmd.Env = append(os.Environ(), "SSHPASS="+sshPass)
+	} else {
+		cmd = exec.Command("ssh", args...)
+	}
+	out, err := cmd.CombinedOutput()
+	return err == nil && strings.Contains(string(out), "PROBE_OK")
 }

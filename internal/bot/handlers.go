@@ -13,11 +13,65 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 func esc(s string) string { return html.EscapeString(s) }
 
 // --- статус / списки ---
+
+// serverInfo — /server (админ): сводка «О сервере» текстом. Та же сводка, что
+// /api/server/info: SSH-порт (с командой), домен, IP, версия панели/ОС, ядро,
+// дата установки. SSH-порт из settings (main.go читает /var/lib/xkit-panel/ssh_port)
+// или из файла; пусто → «22 (по умолчанию)».
+func (b *Bot) serverInfo(ctx context.Context, chat int64) {
+	b.sendMessage(ctx, chat, b.serverInfoText(), mainMenu())
+}
+
+// serverInfoText — формирование текста сводки «О сервере» (чистая, тестируемая
+// без сети/Telegram). Значения — те же источники, что у /api/server/info.
+func (b *Bot) serverInfoText() string {
+	sshPort := b.store.GetSetting("ssh_port", "")
+	if sshPort == "" {
+		sshPort = systemapi.SSHPortFromFile()
+	}
+	sshLabel := sshPort
+	if sshPort == "" {
+		sshLabel = "22 (по умолчанию)"
+	}
+	ip := b.store.GetSetting("public_ip", "")
+	if ip == "" {
+		ip = systemapi.FetchPublicIP()
+	}
+	if ip == "" {
+		ip = "—"
+	}
+	os := systemapi.OSRelease()
+	if os == "" {
+		os = "—"
+	}
+	kernel := systemapi.KernelVersion()
+	if kernel == "" {
+		kernel = "—"
+	}
+	install := systemapi.InstallDate()
+	if install == "" {
+		install = "—"
+	}
+	version := b.version
+	if version == "" {
+		version = "—"
+	}
+	return fmt.Sprintf("🖥 <b>О сервере</b>\n\n"+
+		"SSH: <code>ssh -p %s root@%s</code>\n"+
+		"Домен: %s\n"+
+		"IP: %s\n"+
+		"Версия панели: %s\n"+
+		"ОС: %s\n"+
+		"Ядро: %s\n"+
+		"Установлена: %s",
+		esc(sshLabel), esc(b.domain), esc(b.domain), esc(ip), esc(version), esc(os), esc(kernel), esc(install))
+}
 
 func (b *Bot) status(ctx context.Context, chat int64) {
 	var clients, nodes, alive int

@@ -36,6 +36,7 @@ type Bot struct {
 	adminID int64 // разрешённый админ (chat id)
 	store   *store.Store
 	domain  string
+	version string
 	client  *http.Client
 	tr      *transport // direct / SSH-туннель через ноду (авто)
 
@@ -95,6 +96,9 @@ func New(token string, adminID int64, st *store.Store, domain string) *Bot {
 	return b
 }
 
+// SetVersion — версия панели для /server (inject из BotManager).
+func (b *Bot) SetVersion(v string) { b.version = v }
+
 // Start запускает polling-цикл (если токен задан).
 func (b *Bot) Start(ctx context.Context) {
 	if b.token == "" {
@@ -147,7 +151,7 @@ func (b *Bot) setCommands(ctx context.Context) {
 	// ВАЖНО: параметр commands — МАССИВ BotCommand, не объект {"commands":[...]}
 	// (иначе Telegram: "expected an Array of BotCommand").
 	defaultCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Трафик и срок"},{"command":"sub","description":"Ссылка подписки"},{"command":"help","description":"Как подключиться"}]`
-	adminCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Статус панели"},{"command":"users","description":"Пользователи"},{"command":"nodes","description":"Ноды"},{"command":"expiry","description":"Сроки аренды"}]`
+	adminCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Статус панели"},{"command":"server","description":"О сервере"},{"command":"users","description":"Пользователи"},{"command":"nodes","description":"Ноды"},{"command":"expiry","description":"Сроки аренды"}]`
 	// Перезаписываем ВСЕ scope: старые команды (/nodes, /tg, …) могли быть
 	// заданы ботом вручную и жить в all_private_chats, перекрывая default.
 	commonScopes := []string{
@@ -630,6 +634,8 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 		b.sendMessage(ctx, chat, "🏠 Главное меню XKIT Panel:", mainMenu())
 	case text == "/status":
 		b.status(ctx, chat)
+	case text == "/server":
+		b.serverInfo(ctx, chat)
 	case text == "/users":
 		b.usersList(ctx, chat)
 	case text == "/nodes":

@@ -74,6 +74,9 @@ type API struct {
 	ProvisionDone         func(id string)
 	TotalSteps            int
 	NewUUID               func() string
+	// MasterPublicIP — внешний IP мастера (кешированный): для restrict
+	// authorized_keys ноды (from="<ip>",restrict). nil → restrict не ставится.
+	MasterPublicIP func() string
 }
 
 // New — конструктор для хендлеров, которым нужен только Store.
@@ -127,6 +130,9 @@ type Deps struct {
 	ProvisionDone         func(id string)
 	TotalSteps            int
 	NewUUID               func() string
+	// MasterPublicIP — внешний IP мастера (кешированный): для restrict
+	// authorized_keys ноды (from="<ip>",restrict). nil → restrict не ставится.
+	MasterPublicIP func() string
 }
 
 // NewDeps — конструктор с зависимостями.
@@ -146,7 +152,7 @@ func NewDeps(d Deps) *API {
 		XrayUnlockRules: d.XrayUnlockRules, XrayRemoveUserRule: d.XrayRemoveUserRule,
 		InsertSurveyRule: d.InsertSurveyRule, UnregisterSurveyRule: d.UnregisterSurveyRule,
 		ProvisionStep: d.ProvisionStep, ProvisionError: d.ProvisionError, ProvisionDone: d.ProvisionDone,
-		TotalSteps: d.TotalSteps, NewUUID: d.NewUUID}
+		TotalSteps: d.TotalSteps, NewUUID: d.NewUUID, MasterPublicIP: d.MasterPublicIP}
 }
 
 func (a *API) exec(query string, args ...any) error {

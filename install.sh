@@ -532,6 +532,73 @@ XEOF
 # уберём Ubuntu-стиль симлинки если остались (nginx.org их не читает)
 rm -f /etc/nginx/sites-enabled/xkit-panel.conf /etc/nginx/sites-enabled/default 2>/dev/null || true
 
+# === SSH HARDENING (мастер) ===
+# ВЫСОКИЙ СЛУЧАЙНЫЙ SSH-порт + MPTCP disable + удаление DSA hostkey.
+# Парольный вход и PermitRootLogin НЕ трогаем (владелец не умеет ключами).
+# genSSHPort: случайный 10000–65535, исключая системные/панель и занятые (ss/ufw).
+# Список исключений совпадает с nodesapi.ReservedSSHPorts (контракт общий).
+genSSHPort() {
+  local port ex busy
+  local reserved="22 80 443 2222 2200 8022 8443 8444 10250 62789"
+  for _ in $(seq 1 100); do
+    port=$(( (RANDOM % 55535) + 10000 ))
+    busy=""
+    for ex in $reserved; do [[ "$port" == "$ex" ]] && busy=1 && break; done
+    [[ -n "$busy" ]] && continue
+    ss -tln 2>/dev/null | grep -q ":$port " && continue
+    command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "$port/tcp" && continue
+    echo "$port"; return
+  done
+  echo ""
+}
+
+SSH_PORT_FILE="$DATA_DIR/ssh_port"
+SSH_PORT=""
+if [[ -f "$SSH_PORT_FILE" ]]; then
+  SSH_PORT=$(tr -d '[:cntrl:][:space:]' < "$SSH_PORT_FILE" 2>/dev/null || echo "")
+  if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]] || [[ "$SSH_PORT" -lt 10000 || "$SSH_PORT" -gt 65535 ]]; then
+    SSH_PORT=""
+  fi
+fi
+if [[ -z "$SSH_PORT" ]]; then
+  SSH_PORT=$(genSSHPort)
+  if [[ -z "$SSH_PORT" ]]; then
+    SSH_PORT=22
+    echo "⚠️ Не удалось подобрать свободный SSH-порт — оставлен 22"
+  fi
+fi
+mkdir -p "$DATA_DIR"
+echo "$SSH_PORT" > "$SSH_PORT_FILE"
+chmod 600 "$SSH_PORT_FILE"
+
+# MPTCP disable (runtime + персистент в sysctl.d)
+sysctl -w net.mptcp.enabled=0 >/dev/null 2>&1 || true
+cat > /etc/sysctl.d/99-xkit-mptcp.conf << 'MPTCPEOF'
+net.mptcp.enabled=0
+MPTCPEOF
+
+# DSA hostkey removal + вырезаем HostKey dsa из sshd_config(ов)
+rm -f /etc/ssh/ssh_host_dsa_key /etc/ssh/ssh_host_dsa_key.pub
+sed -i '/^HostKey .*ssh_host_dsa_key/d' /etc/ssh/sshd_config 2>/dev/null || true
+for d in /etc/ssh/sshd_config.d/*.conf; do
+  [ -f "$d" ] || continue
+  sed -i '/^HostKey .*ssh_host_dsa_key/d' "$d"
+done
+
+# Смена SSH-порта: добавить Port в sshd_config, перезапустить sshd.
+# НОВАЯ установка: новый порт, 22 НЕ открываем в ufw (ниже).
+# ПЕРЕУСТАНОВКА (ssh_port файл уже был): используем тот порт; 22 оставляем
+# открытым в ufw как страховку (владелец закроет вручную после проверки доступа).
+if [[ "$SSH_PORT" != "22" ]]; then
+  if grep -qE '^Port ' /etc/ssh/sshd_config; then
+    sed -i "s/^Port .*/Port $SSH_PORT/" /etc/ssh/sshd_config
+  else
+    sed -i "1i Port $SSH_PORT" /etc/ssh/sshd_config
+  fi
+  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  echo "→ SSH-порт: $SSH_PORT (sshd перезапущен)"
+fi
+
 # === FIREWALL (автоматика панели, директива «домохозяйка») ===
 # Панель сама управляет UFW при старте (InitFirewall): default deny incoming,
 # ssh/http/https + порты активных протоколов. Здесь — базовая страховка до старта панели.
@@ -543,11 +610,11 @@ if ! command -v ufw >/dev/null 2>&1; then
 fi
 ufw default deny incoming >/dev/null 2>&1
 ufw default allow outgoing >/dev/null 2>&1
-ufw allow 22/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # SSH НЕ закрываем никогда
+ufw allow ${SSH_PORT}/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # новый SSH-порт (22 не открываем)
 ufw allow 80/tcp comment 'XKIT:http' >/dev/null 2>&1
 ufw allow 443/tcp comment 'XKIT:https' >/dev/null 2>&1
 ufw --force enable >/dev/null 2>&1
-echo "→ UFW: deny incoming, открыты 22/80/443 (порты протоколов панель откроет сама)"
+echo "→ UFW: deny incoming, открыты SSH ${SSH_PORT}/80/443 (порты протоколов панель откроет сама)"
 
 # === запуск ===
 # УРОК (MSK reinstall, 27.11.2026): `nginx -t` ≠ «nginx встанет». Юнит
@@ -625,6 +692,7 @@ echo "║         XKIT Panel установлен!               ║"
 echo "╚══════════════════════════════════════════════╝"
 echo ""
 echo "  Панель:  https://$DOMAIN/$SECRET/"
+echo "  SSH:     root@$DOMAIN -p $SSH_PORT"
 # Печатаем реквизиты ТОЛЬКО после подтверждения bootstrap — иначе здесь окажется
 # старый пароль прошлой установки (гонка first-login.txt).
 if [[ "$CREDS_READY" == "1" ]]; then

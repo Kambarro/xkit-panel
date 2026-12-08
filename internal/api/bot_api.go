@@ -17,11 +17,12 @@ import (
 // УРОК XKIT (для не-технарей): бот добавляется через форму в настройках (токен+admin),
 // без терминала. Токен хранится в settings, бот перезапускается при смене без рестарта панели.
 type BotManager struct {
-	mu     sync.Mutex
-	bot    *bot.Bot
-	cancel context.CancelFunc
-	store  *store.Store
-	domain string
+	mu      sync.Mutex
+	bot     *bot.Bot
+	cancel  context.CancelFunc
+	store   *store.Store
+	domain  string
+	version string
 	// countryChange — горячее переназначение после смены страны кнопкой бота
 	// (ctrl.PushAssignment из main.go). Пробрасывается в каждый новый bot.Bot.
 	countryChange   func(ctx context.Context, email, country string) error
@@ -32,6 +33,17 @@ type BotManager struct {
 
 func NewBotManager(st *store.Store, domain string) *BotManager {
 	return &BotManager{store: st, domain: domain}
+}
+
+// SetVersion — версия панели для /server бота (inject из main.go).
+func (m *BotManager) SetVersion(v string) {
+	m.mu.Lock()
+	m.version = v
+	b := m.bot
+	m.mu.Unlock()
+	if b != nil {
+		b.SetVersion(v)
+	}
 }
 
 // SetCountryChange — колбэк горячего переназначения (🌍 Страна в клиентском меню).
@@ -103,6 +115,7 @@ func (m *BotManager) Restart(ctx context.Context, token, admin string) {
 	}
 	adminID, _ := strconv.ParseInt(admin, 10, 64)
 	b := bot.New(token, adminID, m.store, m.domain)
+	b.SetVersion(m.version)
 	if m.countryChange != nil {
 		b.SetCountryChange(m.countryChange)
 	}
