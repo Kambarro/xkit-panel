@@ -172,6 +172,12 @@ func extractCamoArchive(files []*zip.File, root string) error {
 			return fmt.Errorf("write %s: %w", f.Name, errors.Join(copyErr, outErr, inErr))
 		}
 	}
+	// MkdirTemp (вызывающая сторона) создаёт root с 0700 — nginx worker
+	// (user nginx) не traverse корень camo-custom после rename → 403 Forbidden.
+	// Явно ставим 0755, чтобы nginx мог читать сайт.
+	if err := os.Chmod(root, 0755); err != nil {
+		return fmt.Errorf("chmod site root: %w", err)
+	}
 	return nil
 }
 

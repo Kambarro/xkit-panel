@@ -181,3 +181,49 @@ func TestExtractCamoArchiveRejectsZipSlip(t *testing.T) {
 		t.Fatalf("archive wrote outside stage: err=%v", err)
 	}
 }
+
+// TestExtractCamoArchiveSetsRootMode0755 — regression: MkdirTemp создаёт root
+// с 0700, nginx worker (user nginx) не traverse → 403 Forbidden. extract обязан
+// ставить 0755 на корень сайта.
+func TestExtractCamoArchiveSetsRootMode0755(t *testing.T) {
+	parent := t.TempDir()
+	zipPath := filepath.Join(parent, "site.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("<html></html>")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	// root как в реальном коде — через MkdirTemp (0700)
+	root, err := os.MkdirTemp(parent, ".camo-upload-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := extractCamoArchive(zr.File, root); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0755 {
+		t.Fatalf("site root mode = %o, want 0755 (nginx worker must traverse)", info.Mode().Perm())
+	}
+}
