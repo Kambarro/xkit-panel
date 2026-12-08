@@ -50,7 +50,7 @@ func amneziaSubPage(conf, vpnLink string, chunks []string) string {
 <meta name="robots" content="noindex,nofollow"><title>AmneziaWG — XKIT</title>
 <style>
 :root{--bg:#0a0e17;--card:#111726;--border:#1e2a45;--text:#e8f6ff;--muted:#7d8db0;--acc:#00f0ff;--acc2:#ff2ec4}
-@media(prefers-color-scheme:light){:root{--bg:#f4f7fc;--card:#fff;--border:#d4deee;--text:#101828;--muted:#5b6b8c;--acc:#0aa8cc;--acc2:#8b2fd9}}
+@media(prefers-color-scheme:light){:root{--bg:#f7f9fc;--card:#fff;--border:#d8e0ea;--text:#0f172a;--muted:#5b6b80;--acc:#0b6e99;--acc2:#6d28d9;--ok:#0a7d4f;--warn:#a15c00;--bad:#c81e3a}.btn{color:#fff}}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);padding:1rem;min-height:100vh}
 .wrap{max-width:560px;margin:0 auto}

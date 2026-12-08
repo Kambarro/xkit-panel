@@ -154,7 +154,7 @@ func RenderPage(d PageData) string {
 <meta name="robots" content="noindex,nofollow"><title>%s — XKIT</title>
 <style>
 :root{--bg:#0a0e1a;--card:#11162a;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b}
-@media(prefers-color-scheme:light){:root{--bg:#f6f8fa;--card:#fff;--border:#d0d7de;--text:#1f2328;--muted:#656d76;--acc:#0aa8cc;--acc2:#8B2FD9}}
+@media(prefers-color-scheme:light){:root{--bg:#f7f9fc;--card:#fff;--border:#d8e0ea;--text:#0f172a;--muted:#5b6b80;--acc:#0b6e99;--acc2:#6d28d9;--ok:#0a7d4f;--warn:#a15c00;--bad:#c81e3a}.btn{color:#fff}}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;padding:1rem;background-image:radial-gradient(circle at 12%% 0%%,rgba(0,229,255,.05),transparent 42%%),radial-gradient(circle at 88%% 100%%,rgba(176,38,255,.05),transparent 42%%);background-attachment:fixed}
 @media(prefers-color-scheme:light){body{background-image:none}}

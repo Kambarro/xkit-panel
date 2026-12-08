@@ -23,7 +23,18 @@ tailwind.config = {
     --warn-line:rgba(255,176,32,.30);--warn-fill:rgba(255,176,32,.035);--warn-glow:rgba(255,176,32,.9);--warn-halo:rgba(255,176,32,.3);
     --bad-line:rgba(255,59,107,.30);--bad-fill:rgba(255,59,107,.045);--bad-glow:rgba(255,59,107,.9);--bad-halo:rgba(255,59,107,.3);
     --acc-line:rgba(0,229,255,.38);--acc-fill:rgba(0,229,255,.075);--acc-glow:rgba(0,229,255,1);--acc-halo:rgba(0,229,255,.6)}
-  [data-theme="light"]{--bg:#f6f8fa;--card:#fff;--cell:#f6f8fa;--border:#d0d7de;--text:#1f2328;--muted:#656d76;--acc:#0969da}
+  [data-theme="light"]{--bg:#f7f9fc;--card:#fff;--cell:#f1f5f9;--border:#d8e0ea;--text:#0f172a;--muted:#5b6b80;
+    --acc:#0b6e99;--acc2:#6d28d9;--ok:#0a7d4f;--warn:#a15c00;--bad:#c81e3a;--glow:none;--glow2:none;
+    --ok-line:rgba(10,125,79,.30);--ok-fill:rgba(10,125,79,.06);--ok-glow:rgba(10,125,79,.45);--ok-halo:rgba(10,125,79,.12);
+    --warn-line:rgba(161,92,0,.30);--warn-fill:rgba(161,92,0,.06);--warn-glow:rgba(161,92,0,.45);--warn-halo:rgba(161,92,0,.12);
+    --bad-line:rgba(200,30,58,.30);--bad-fill:rgba(200,30,58,.06);--bad-glow:rgba(200,30,58,.45);--bad-halo:rgba(200,30,58,.12);
+    --acc-line:rgba(11,110,153,.32);--acc-fill:rgba(11,110,153,.07);--acc-glow:rgba(11,110,153,.65);--acc-halo:rgba(11,110,153,.22)}
+  [data-theme="light"] *{text-shadow:none!important}
+  [data-theme="light"] .neon-grad{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;color:var(--acc2)!important}
+  [data-theme="light"] .client-enabled{background:rgba(10,125,79,.05)}
+  [data-theme="light"] .client-disabled{background:rgba(200,30,58,.05)}
+  [data-theme="light"] .switch{background:rgba(200,30,58,.18);box-shadow:inset 0 0 8px rgba(200,30,58,.12)}
+  [data-theme="light"] .peer:checked~.switch{background:rgba(10,125,79,.22);box-shadow:inset 0 0 8px rgba(10,125,79,.16)}
   body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden;background-image:radial-gradient(circle at 12% 0%,rgba(0,229,255,.05),transparent 42%),radial-gradient(circle at 88% 100%,rgba(176,38,255,.05),transparent 42%);background-attachment:fixed}
   [data-theme="light"] body{background-image:none}
   main{min-width:0;max-width:100vw}
