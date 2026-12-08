@@ -2,7 +2,7 @@ package balancer
 
 import "github.com/kambarro/xkit-panel/internal/routing"
 
-const ruIP = "geoip:ru"
+
 
 var ruDomains = []string{
 	"geosite:category-ru", "domain:.ru", "domain:.su", "domain:.xn--p1ai",
@@ -22,9 +22,10 @@ func directPolicy(mode string, hasNodes bool, datFile string, always routing.Alw
 	add("always-direct-ip", "ip", ips)
 	add("always-direct-domain", "domain", domains)
 	if strict || (hasNodes && (mode == "ru-direct" || (mode == "antifilter" && datFile != ""))) {
-		ips := []string{ruIP}
-		if mode == "ru-direct" {
-			ips = append(ips, "geoip:private")
+		ips := routing.RUDirectIPs()
+		if mode != "ru-direct" {
+			// антифильтр: private не нужен, но RU-пробелы geoip — обязательны
+			ips = append([]string{"geoip:ru"}, routing.RUAdditionalCIDRs...)
 		}
 		add("ru-ip", "ip", ips)
 		add("ru-domain", "domain", ruDomains)

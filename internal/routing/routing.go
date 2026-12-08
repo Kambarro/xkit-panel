@@ -48,7 +48,20 @@ var DefaultBlockSites = []string{
 	"domain:stun3.l.google.com", "domain:stun4.l.google.com",
 	"domain:stun.services.mozilla.com", "domain:stun.stunprotocol.org",
 }
-var DefaultDirectIP = []string{"geoip:private", "geoip:ru"}
+// RUAdditionalCIDRs — подсети РФ, которых нет в geoip.dat (проверено по базе
+// 2026-12-08: geoip:ru содержит 13 244 сети, но не содержит Yandex Telecom
+// 188.72.96.0/19 — из-за этого RU-трафик уходил в NL-ноду). Держим здесь,
+// чтобы список переживал регенерацию конфига и обновления geoip (дубли безвредны).
+var RUAdditionalCIDRs = []string{"188.72.96.0/19"}
+
+// RUDirectIPs — единый список RU-direct IP для мастера и клиентских профилей.
+func RUDirectIPs() []string {
+	out := make([]string, 0, len(RUAdditionalCIDRs)+2)
+	out = append(out, "geoip:ru", "geoip:private")
+	return append(out, RUAdditionalCIDRs...)
+}
+
+var DefaultDirectIP = RUDirectIPs()
 var DefaultProxyIP = []string{}
 var DefaultBlockIP = []string{}
 
@@ -93,6 +106,8 @@ func MergedRulesBase(mode string, custom CustomRules, base BaseRules) (direct, p
 	dip = append(dip, bdip...)
 	pip = append(pip, bpip...)
 	bip = append(bip, bbip...)
+	// RU-пробелы geoip обязательны в любом профиле (иначе RU уходит в прокси).
+	dip = appendUniq(dip, RUAdditionalCIDRs)
 	if mode == "custom" {
 		direct = appendUniq(direct, custom.DirectSites)
 		proxy = appendUniq(proxy, custom.ProxySites)

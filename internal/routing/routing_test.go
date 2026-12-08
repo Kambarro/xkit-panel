@@ -60,3 +60,41 @@ func TestIncyDeeplink(t *testing.T){
 	if cfg["GlobalProxy"]!="true"{t.Error("GlobalProxy")}
 	if _,ok:=cfg["DirectSites"];!ok{t.Error("DirectSites missing")}
 }
+
+func TestRUDirectIPsIncludeGeoIPGaps(t *testing.T) {
+	ips := RUDirectIPs()
+	has := func(s string) bool {
+		for _, v := range ips {
+			if v == s {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range []string{"geoip:ru", "geoip:private", "188.72.96.0/19"} {
+		if !has(want) {
+			t.Errorf("RUDirectIPs missing %s: %v", want, ips)
+		}
+	}
+	d, _, _, dip, _, _ := MergedRulesBase("default", CustomRules{}, BaseRules{})
+	_ = d
+	found := false
+	for _, v := range dip {
+		if v == "188.72.96.0/19" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("MergedRulesBase direct_ip missing RU supplement: %v", dip)
+	}
+}
+
+func TestDefaultDNSYandexDomestic(t *testing.T) {
+	d := DefaultDNS()
+	if d.Domestic != "https://common.dot.dns.yandex.net/dns-query" {
+		t.Fatalf("domestic=%q", d.Domestic)
+	}
+	if got := DNSBootstrapIP(d.Domestic); got != "77.88.8.8" {
+		t.Fatalf("bootstrap=%q", got)
+	}
+}

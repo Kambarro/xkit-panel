@@ -314,7 +314,7 @@ func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar Ant
 	// РФ-исключение
 	newRules = append(newRules,
 		map[string]any{"type": "field", "domain": []string{"geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"}, "outboundTag": "direct"},
-		map[string]any{"type": "field", "ip": []string{"geoip:ru", "geoip:private"}, "outboundTag": "direct"},
+		map[string]any{"type": "field", "ip": routing.RUDirectIPs(), "outboundTag": "direct"},
 	)
 	// blocked-домены inline (набор панели, суффиксы)
 	if len(ar.BlockedDomains) > 0 {

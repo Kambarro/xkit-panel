@@ -518,6 +518,7 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 	// R-13: маркер proxy-правил из routing.XrayRules. Пакет routing ниже
 	// shadow'ится локальной переменной routing, поэтому значение фиксируем здесь.
 	proxyMarker := routing.XrayProxyTag
+	ruIPs := routing.RUDirectIPs()
 	routing := map[string]any{"domainStrategy": "IPIfNonMatch", "rules": []any{}}
 	// кастомные правила клиента (P2) — первыми (приоритет над дефолтом)
 	for _, r := range extraRules {
@@ -558,7 +559,7 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 	}
 	routing["rules"] = append(routing["rules"].([]any),
 		map[string]any{"type": "field", "domain": ruDirectDomains, "outboundTag": "direct"},
-		map[string]any{"type": "field", "ip": []string{"geoip:ru", "geoip:private"}, "outboundTag": "direct"},
+		map[string]any{"type": "field", "ip": ruIPs, "outboundTag": "direct"},
 		map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "direct"},
 		map[string]any{"type": "field", "port": "22", "outboundTag": "direct"},
 	)

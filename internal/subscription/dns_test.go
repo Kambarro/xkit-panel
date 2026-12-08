@@ -16,11 +16,13 @@ func TestDefaultDNSAllFormats(t *testing.T) {
 		"antifilter-xray": XrayJSONAntifilter(nil, nil, AntifilterRules{}, ""),
 	}
 	for format, raw := range outputs {
-		if !strings.Contains(raw, "https://dns.adguard-dns.com/dns-query") {
-			t.Errorf("%s: AdGuard domestic DNS missing", format)
+		// 2026-12-08 (решение владельца): domestic DNS — Yandex DoH, чтобы
+		// RU-домены резолвились в RU-IP (AdGuard отдавал зарубежные CDN).
+		if !strings.Contains(raw, "https://common.dot.dns.yandex.net/dns-query") {
+			t.Errorf("%s: Yandex domestic DNS missing", format)
 		}
-		if strings.Contains(raw, "dns.yandex") || strings.Contains(raw, "77.88.8.8") {
-			t.Errorf("%s: old Yandex DNS remains", format)
+		if strings.Contains(raw, "dns.adguard-dns.com") {
+			t.Errorf("%s: old AdGuard DNS remains", format)
 		}
 	}
 }

@@ -15,7 +15,7 @@ type DNSConfig struct {
 
 func DefaultDNS() DNSConfig {
 	return DNSConfig{
-		Domestic: "https://dns.adguard-dns.com/dns-query",
+		Domestic: "https://common.dot.dns.yandex.net/dns-query",
 		Remote: []string{
 			"https://one.one.one.one/dns-query",
 			"https://dns.google/dns-query",
@@ -90,6 +90,8 @@ func DNSBootstrapIP(address string) string {
 	switch strings.ToLower(host) {
 	case "dns.adguard-dns.com":
 		return "94.140.14.14"
+	case "common.dot.dns.yandex.net", "dns.yandex.ru":
+		return "77.88.8.8"
 	case "one.one.one.one", "cloudflare-dns.com":
 		return "1.1.1.1"
 	case "dns.google":

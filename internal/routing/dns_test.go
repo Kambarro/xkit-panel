@@ -4,7 +4,7 @@ import "testing"
 
 func TestDefaultDNS(t *testing.T) {
 	cfg := DefaultDNS()
-	if cfg.Domestic != "https://dns.adguard-dns.com/dns-query" {
+	if cfg.Domestic != "https://common.dot.dns.yandex.net/dns-query" {
 		t.Fatalf("domestic default = %q", cfg.Domestic)
 	}
 	if len(cfg.Remote) != 2 || cfg.Remote[0] != "https://one.one.one.one/dns-query" || cfg.Remote[1] != "https://dns.google/dns-query" {
@@ -18,8 +18,8 @@ func TestValidateDNS(t *testing.T) {
 	if err != nil || got.Domestic != "94.140.14.14" {
 		t.Fatalf("valid DNS rejected: %#v, %v", got, err)
 	}
-	if ip := DNSBootstrapIP(DefaultDNS().Domestic); ip != "94.140.14.14" {
-		t.Errorf("AdGuard bootstrap = %q", ip)
+	if ip := DNSBootstrapIP(DefaultDNS().Domestic); ip != "77.88.8.8" {
+		t.Errorf("Yandex bootstrap = %q", ip)
 	}
 	for _, bad := range []DNSConfig{
 		{Domestic: "ftp://dns.example", Remote: []string{"8.8.8.8"}},
@@ -42,7 +42,7 @@ func TestDeeplinkDNS(t *testing.T) {
 		"happ": HappRoutingJSON("XKIT", nil, nil, nil, nil, nil, nil),
 		"incy": IncyRoutingJSON("XKIT", nil, nil, nil, nil, nil, nil),
 	} {
-		if cfg["DomesticDNSDomain"] != DefaultDNS().Domestic || cfg["DomesticDNSIP"] != "94.140.14.14" {
+		if cfg["DomesticDNSDomain"] != DefaultDNS().Domestic || cfg["DomesticDNSIP"] != "77.88.8.8" {
 			t.Errorf("%s domestic DNS = %#v", name, cfg)
 		}
 		if cfg["RemoteDNSDomain"] != DefaultDNS().Remote[0] || cfg["RemoteDNSIP"] != "1.1.1.1" {

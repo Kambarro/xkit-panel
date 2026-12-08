@@ -47,7 +47,7 @@ func TestRoutingModeAPI(t *testing.T) {
 		t.Fatalf("default: %v", g)
 	}
 	dns := g["dns"].(map[string]any)
-	if dns["domestic"] != "https://dns.adguard-dns.com/dns-query" {
+	if dns["domestic"] != "https://common.dot.dns.yandex.net/dns-query" {
 		t.Fatalf("default DNS missing: %#v", dns)
 	}
 	// битый режим → 400

@@ -47,6 +47,12 @@ func (s *Server) RestoreInbounds() {
 	if changed, err := ensureMasterIPv4DNS(masterConfigPath); err == nil && changed {
 		s.store.AddEvent("inbound_restore", "ok", "мастер: dns/freedom UseIPv4 записан в config.json (аудит #8, применится при рестарте xray)", "{}")
 	}
+	// sniffing (routeOnly) на vless-inbound'ах: без него доменные правила
+	// (geosite:category-ru, реклама) не работают — только по IP. Применится
+	// при следующем рестарте xray.
+	if changed, err := ensureMasterSniffing(masterConfigPath); err == nil && changed {
+		s.store.AddEvent("inbound_restore", "ok", "мастер: sniffing (routeOnly) записан в config.json (применится при рестарте xray)", "{}")
+	}
 	// bug 3 (отчёт 2026-12-05): установочный REALITY-якорь живёт в постоянном
 	// config.json (install.sh), но строки в БД может не быть до запуска доктора.
 	// Подхватываем якорь в БД из конфига ДО цикла восстановления — переиспользуя

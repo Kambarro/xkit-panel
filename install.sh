@@ -390,7 +390,7 @@ cat > "$XRAY_DIR/config.json" << XEOF
   "stats":{},
   "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}},
   "inbounds":[
-    {"tag":"vless-reality","listen":"0.0.0.0","port":443,"protocol":"vless","settings":{"clients":[],"decryption":"none"},
+    {"tag":"vless-reality","listen":"0.0.0.0","port":443,"protocol":"vless","sniffing":{"enabled":true,"destOverride":["tls","quic","http"],"routeOnly":true},"settings":{"clients":[],"decryption":"none"},
      "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"show":false,"dest":"127.0.0.1:8443","xver":0,"serverNames":["$DOMAIN"],"privateKey":"$PRIV","shortIds":["$SID"]}}},
     {"tag":"api-in","listen":"127.0.0.1","port":62789,"protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}}
   ],
