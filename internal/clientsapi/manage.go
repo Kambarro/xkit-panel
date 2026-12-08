@@ -172,21 +172,67 @@ func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
 func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email      string `json:"email"`
-		ExpiryDays int    `json:"expiry_days"` // добавить дней (0 = бессрочно)
-		QuotaGB    int    `json:"quota_gb"`    // новая квота ГБ (0 = безлимит)
+		ExpiryDays *int   `json:"expiry_days"` // ДОБАВИТЬ дней к текущему сроку (0 = бессрочно)
+		DaysLeft   *int   `json:"days_left"`   // УСТАНОВИТЬ остаток: expiry = сегодня + N (0 = бессрочно)
+		ExpiryDate string `json:"expiry_date"` // точная дата YYYY-MM-DD
+		NoExpiry   bool   `json:"no_expiry"`   // сделать бессрочным
+		QuotaGB    *int   `json:"quota_gb"`    // nil = не менять; 0 = безлимит
 		ResetUsed  bool   `json:"reset_used"`  // сбросить использованный трафик
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
 		http.Error(w, "email required", 400)
 		return
 	}
-	var expiry int64
-	if body.ExpiryDays > 0 {
-		expiry = time.Now().AddDate(0, 0, body.ExpiryDays).Unix()
+	if body.ExpiryDays != nil && (*body.ExpiryDays < 0 || *body.ExpiryDays > 3650) {
+		http.Error(w, "expiry_days: допустимо 0–3650", 400)
+		return
 	}
-	var quota int64
-	if body.QuotaGB > 0 {
-		quota = int64(body.QuotaGB) * 1024 * 1024 * 1024
+	if body.DaysLeft != nil && (*body.DaysLeft < 0 || *body.DaysLeft > 3650) {
+		http.Error(w, "days_left: допустимо 0–3650", 400)
+		return
+	}
+	if body.QuotaGB != nil && (*body.QuotaGB < 0 || *body.QuotaGB > 102400) {
+		http.Error(w, "quota_gb: допустимо 0–102400", 400)
+		return
+	}
+	var curExpiry, curQuota int64
+	if err := a.Store.DB().QueryRow(`SELECT expiry, quota_bytes FROM clients WHERE email=?`, body.Email).Scan(&curExpiry, &curQuota); err != nil {
+		http.Error(w, "клиент не найден", 404)
+		return
+	}
+	expiry := curExpiry
+	quota := curQuota
+	switch {
+	case body.NoExpiry:
+		expiry = 0
+	case body.ExpiryDate != "":
+		t, err := time.ParseInLocation("2006-01-02", body.ExpiryDate, time.Local)
+		if err != nil {
+			http.Error(w, "expiry_date: ожидается YYYY-MM-DD", 400)
+			return
+		}
+		expiry = t.Add(24*time.Hour - time.Second).Unix() // конец выбранного дня
+	case body.DaysLeft != nil:
+		if *body.DaysLeft == 0 {
+			expiry = 0
+		} else {
+			expiry = time.Now().AddDate(0, 0, *body.DaysLeft).Unix()
+		}
+	case body.ExpiryDays != nil:
+		if *body.ExpiryDays == 0 {
+			expiry = 0
+		} else {
+			// ВАЖНО: добавляем к текущему сроку, а не считаем от сегодня —
+			// иначе продление «съедало» уже оплаченные дни.
+			base := curExpiry
+			if base < time.Now().Unix() {
+				base = time.Now().Unix()
+			}
+			expiry = time.Unix(base, 0).AddDate(0, 0, *body.ExpiryDays).Unix()
+		}
+	}
+	if body.QuotaGB != nil {
+		quota = int64(*body.QuotaGB) * 1024 * 1024 * 1024
 	}
 	if body.ResetUsed {
 		if err := a.execQuery(`UPDATE clients SET expiry=?, quota_bytes=?, used_bytes=0, enabled=1, updated_at=strftime('%s','now') WHERE email=?`, expiry, quota, body.Email); err != nil {
@@ -207,6 +253,33 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Store.AddEvent("client_renew", "ok", "клиент "+body.Email+" продлён", "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "expiry": expiry, "quota_bytes": quota})
+}
+
+// SetNote — POST /api/clients/note {email, note}: комментарий к клиенту (как note у нод).
+func (a *API) SetNote(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+		Note  string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
+		http.Error(w, "email required", 400)
+		return
+	}
+	body.Note = strings.TrimSpace(body.Note)
+	if len([]rune(body.Note)) > 500 {
+		http.Error(w, "note: максимум 500 символов", 400)
+		return
+	}
+	res, err := a.Store.DB().Exec(`UPDATE clients SET note=?, updated_at=strftime('%s','now') WHERE email=?`, body.Note, body.Email)
+	if err != nil {
+		http.Error(w, "note: "+err.Error(), 500)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		http.Error(w, "клиент не найден", 404)
+		return
+	}
+	httpx.WriteJSON(w, map[string]any{"ok": true, "note": body.Note})
 }
 
 func (a *API) execQuery(query string, args ...any) error {

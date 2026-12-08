@@ -226,6 +226,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/clients/delete", s.deleteClient)
 	r.Post("/api/clients/toggle", s.toggleClient)
 	r.Post("/api/clients/renew", s.renewClient)
+	r.Post("/api/clients/note", s.clientNote)
 	r.Post("/api/assign", s.assignClient)
 	r.Post("/api/failover", s.failoverNode)
 	r.Post("/api/sync", s.syncRules)
@@ -614,7 +615,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	}
 	totals := s.store.AllTrafficTotals("client") // ДО Query: MaxOpenConns=1, вложенный query при открытых rows = дедлок
 	periods := s.store.AllTrafficPeriods("client")
-	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block FROM clients ORDER BY email`)
+	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note FROM clients ORDER BY email`)
 	if err != nil {
 		writeJSON(w, []any{})
 		return
@@ -631,6 +632,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Quota           int64                 `json:"quota_bytes"`
 		Used            int64                 `json:"used_bytes"`
 		AdsBlock        int                   `json:"ads_block"`
+		Note            string                `json:"note"`
 		TrafficTotal    int64                 `json:"traffic_total_bytes"` // lifetime up+down
 		TrafficUp       int64                 `json:"traffic_up_bytes"`
 		TrafficDown     int64                 `json:"traffic_down_bytes"`
@@ -642,7 +644,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock); err != nil {
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note); err != nil {
 			continue // E-2
 		}
 		c.Enabled = en == 1

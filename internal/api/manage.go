@@ -311,6 +311,10 @@ func (s *Server) createClient(w http.ResponseWriter, r *http.Request) {
 	s.clientsAPI().CreateClient(w, r)
 }
 
+func (s *Server) clientNote(w http.ResponseWriter, r *http.Request) {
+	s.clientsAPI().SetNote(w, r)
+}
+
 func (s *Server) assignClient(w http.ResponseWriter, r *http.Request) {
 	s.clientsAPI().AssignClient(w, r)
 }
