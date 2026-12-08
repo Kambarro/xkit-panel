@@ -108,6 +108,14 @@ func TestSyncCamoNginxAtChecksReloadAndWritesRoot(t *testing.T) {
 	if !strings.Contains(string(got), "root /var/www/camo-custom") {
 		t.Fatalf("nginx root not updated: %s", got)
 	}
+	// regression: root-строка обязана заканчиваться ';' — иначе nginx падает
+	// "invalid number of arguments in root" (замена fields[1] съедала ';').
+	for _, line := range strings.Split(string(got), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "root ") && !strings.HasSuffix(trimmed, ";") {
+			t.Fatalf("root directive lost trailing ';': %q", line)
+		}
+	}
 }
 
 func TestSyncCamoNginxAtRollsBackOnReloadFailure(t *testing.T) {

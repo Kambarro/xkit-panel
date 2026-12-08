@@ -253,10 +253,11 @@ func syncCamoNginxAt(confPath, root string, run func(args ...string) error) erro
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "root /var/www/camo") {
-			fields := strings.Fields(trimmed)
-			if len(fields) >= 2 {
-				lines[i] = strings.Replace(line, fields[1], root, 1)
-			}
+			// Пересобираем строку целиком: fields[1] содержит ';', и наивный
+			// Replace(fields[1], root) съедал ';' → nginx: invalid number of
+			// arguments in root. Сохраняем отступ, ставим root <path>;.
+			indent := line[:len(line)-len(strings.TrimLeft(line, " 	"))]
+			lines[i] = indent + "root " + root + ";"
 		}
 	}
 	updated := []byte(strings.Join(lines, "\n"))
