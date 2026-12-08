@@ -466,6 +466,13 @@ tailwind.config = {
         </div>
         <div id="camo-upload-msg" class="text-xs mt-2"></div>
       </div>
+      <div class="card p-5 mb-4">
+        <div class="flex items-center gap-3 mb-2">
+          <button onclick="syncCamoNodes()" class="px-4 py-2 text-sm rounded-lg cell border bd btn-neon" style="color:var(--acc)"><svg class="icon" style="width:14px;height:14px"><use href="#ic-globe"/></svg> <span data-i18n="camo_sync">Синхронизировать на ноды</span></button>
+          <span class="muted text-xs" data-i18n="camo_sync_hint">Полная копия custom-сайта на все ноды (инвариант кластера: мастер+ноды = один камуфляж). Работает только при загруженном custom-сайте.</span>
+        </div>
+        <div id="camo-sync-msg" class="text-xs mt-2"></div>
+      </div>
       <div class="card p-5">
         <h2 class="font-semibold mb-2"><svg class="icon"><use href="#ic-alert"/></svg> <span data-i18n="camo_rules">Требования</span></h2>
         <ul class="text-xs muted space-y-1 list-disc pl-4">
@@ -1318,9 +1325,20 @@ async function renderWizard(s){
   }
 }
 function wizPick(btn,field){
-  btn.parentElement.querySelectorAll('.wiz-pick').forEach(b=>{b.style.border='';b.style.color='';});
+  const group=btn.closest('[data-field]')||btn.parentElement;
+  group.querySelectorAll('.wiz-pick').forEach(b=>{b.style.border='';b.style.color='';});
+  const custom=group.querySelector('input[type="number"]');if(custom)custom.value='';
   btn.style.border='1px solid var(--acc)';btn.style.color='var(--acc)';
   btn.closest('form').querySelector(`input[name="${field}"]`).value=btn.dataset.v;
+}
+// wizCustom — ручной ввод числа в поле «своё»: снимает выбор пресета и пишет hidden.
+function wizCustom(el,field){
+  const group=el.closest('[data-field]');
+  group.querySelectorAll('.wiz-pick').forEach(b=>{b.style.border='';b.style.color='';});
+  let n=parseInt(String(el.value).replace(/[^0-9]/g,''),10);if(isNaN(n))n=0;
+  const max=parseInt(el.max,10)||9999;if(n>max)n=max;if(n<0)n=0;
+  el.value=String(n);
+  el.closest('form').querySelector(`input[name="${field}"]`).value=String(n);
 }
 async function wizSaveProtocols(e){
   e.preventDefault();
@@ -1370,11 +1388,12 @@ async function clientFormHTML(){
   const cList=Array.isArray(countries)?countries:(countries.countries||[]);
   const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const countryField=cList.length?`<div><label class="block text-sm mb-1">${en?'Exit country':'Страна выхода'} ${hint(en?'Where the user exits to the internet. The user sees only the master address; the panel routes to this country.':'Откуда пользователь выходит в интернет. Он видит только адрес мастера; панель направит в эту страну.')}</label><select name="country" class="w-full px-3 py-2 text-sm rounded-lg" ${sty}>${cList.map(c=>`<option value="${c.country}">${flag(c.country)} ${c.country}</option>`).join('')}</select></div>`:`<div class="p-2.5 rounded-lg cell text-xs muted">${en?'Solo mode: the user exits from this server. Countries appear when you add nodes.':'Соло-режим: пользователь выходит с этого сервера. Страны появятся, когда добавите ноды.'}</div>`;
-  const pick=(field,vals,def,fmt)=>`<div class="grid grid-cols-4 gap-2">${vals.map(v=>`<button type="button" onclick="wizPick(this,'${field}')" data-v="${v}" class="wiz-pick py-2 rounded-lg cell text-xs" style="${v===def?'border:1px solid var(--acc);color:var(--acc)':''}">${fmt(v)}</button>`).join('')}</div><input type="hidden" name="${field}" value="${def}">`;
+  // pick: кнопки-пресеты + необязательное поле «своё число» (max>0).
+  const pick=(field,vals,def,fmt,max,customPh)=>`<div data-field="${field}"><div class="grid grid-cols-4 gap-2">${vals.map(v=>`<button type="button" onclick="wizPick(this,'${field}')" data-v="${v}" class="wiz-pick py-2 rounded-lg cell text-xs" style="${v===def?'border:1px solid var(--acc);color:var(--acc)':''}">${fmt(v)}</button>`).join('')}</div>${max?`<div class="flex items-center gap-2 mt-2"><input type="number" min="0" max="${max}" oninput="wizCustom(this,'${field}')" class="px-2 py-1.5 rounded-lg text-xs" style="width:7rem;background:var(--bg);border:1px solid var(--border);color:var(--text)" placeholder="${customPh}"><span class="muted text-xs">${customPh}</span></div>`:''}<input type="hidden" name="${field}" value="${def}"></div>`;
   return `<div><label class="block text-sm mb-1">${en?'Name':'Имя'} ${hint(en?'Any name in latin letters/digits, e.g. alex or phone1. No email needed.':'Любое имя латиницей/цифрами, например alex или phone1. Email не нужен.')}</label><input name="name" required class="w-full px-3 py-2 text-sm rounded-lg" ${sty} placeholder="alex"></div>
   ${countryField}
-  <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint(en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n)}</div>
-  <div><label class="block text-sm mb-1">${en?'Duration':'Срок'}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'))}</div>
+  <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint(en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n,100,en?'custom':'своё число')}</div>
+  <div><label class="block text-sm mb-1">${en?'Duration':'Срок'}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'),3650,en?'custom':'своё число')}</div>
   <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+' ГБ')}</div>`;
 }
 // общий сбор тела запроса из формы (мастер + ручное добавление)
@@ -2850,6 +2869,17 @@ async function uploadCamo(file){
   const r=await fetch(BASE+'/api/camo/upload',{method:'POST',body:fd});
   if(r.ok){if(msg){msg.style.color='var(--ok)';msg.textContent=en?'Site uploaded! Preview updated.':'Сайт загружен! Превью обновлено.';}loadCamo();}
   else{if(msg){msg.style.color='var(--bad)';msg.textContent=(en?'Error: ':'Ошибка: ')+(await r.text());}}
+}
+async function syncCamoNodes(){
+  const en=locale==='en';const msg=document.getElementById('camo-sync-msg');
+  if(!confirm(en?'Push the custom cover site to all nodes?':'Разлить custom сайт-прикрытие на все ноды?'))return;
+  if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Syncing…':'Синхронизация…';}
+  const r=await fetch(BASE+'/api/camo/sync-nodes',{method:'POST'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){if(msg){msg.style.color='var(--bad)';msg.textContent=(en?'Error: ':'Ошибка: ')+(d.error||await r.text());}return;}
+  if(d.ok===false&&d.reason){if(msg){msg.style.color='var(--warn)';msg.textContent=d.reason;}return;}
+  const lines=(d.results||[]).map(x=>(x.ok?'✓ ':'✗ ')+x.node+(x.error?' — '+x.error:''));
+  if(msg){msg.style.color=d.ok?'var(--ok)':'var(--warn)';msg.innerHTML=(en?'Synced ':'Синхронизировано ')+(d.synced||0)+'/'+(d.total||0)+(lines.length?'<br>'+lines.join('<br>'):'');}
 }
 
 async function loadFail2ban(){

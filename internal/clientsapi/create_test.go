@@ -80,3 +80,25 @@ func TestCreateClientSucceedsForNewEmail(t *testing.T) {
 		t.Fatal("client not created")
 	}
 }
+
+// Диапазоны кастомного ввода: срок 0–3650 дней, устройств 0–100.
+func TestCreateClientRangeValidation(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := NewDeps(Deps{Store: st, XrayAvailable: func() bool { return false }})
+	for _, body := range []string{
+		`{"email":"r1","expiry_days":9999}`,
+		`{"email":"r2","expiry_days":-5}`,
+		`{"email":"r3","hwid_limit":101}`,
+		`{"email":"r4","hwid_limit":-1}`,
+	} {
+		w := httptest.NewRecorder()
+		a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body=%s: got %d, want 400", body, w.Code)
+		}
+	}
+}

@@ -58,6 +58,15 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	// @xkit.local чтобы Xray routing по email работал (email-формат обязателен в ядре).
 	body.Email = strings.TrimSpace(body.Email)
 	body.Country = strings.TrimSpace(body.Country)
+	// Диапазоны: кастомный ввод из UI/бота не должен создавать абсурдные сроки/лимиты.
+	if body.ExpiryDays < 0 || body.ExpiryDays > 3650 {
+		http.Error(w, "expiry_days: допустимо 0–3650 (0 = бессрочно)", 400)
+		return
+	}
+	if body.HWIDLimit < 0 || body.HWIDLimit > 100 {
+		http.Error(w, "hwid_limit: допустимо 0–100 (0 = безлимит)", 400)
+		return
+	}
 	if body.Email != "" && !strings.Contains(body.Email, "@") {
 		// простое имя → технический email-идентификатор (имя остаётся именем в UI)
 		if body.Name == "" {
