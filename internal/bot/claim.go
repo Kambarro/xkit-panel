@@ -44,7 +44,7 @@ func (b *Bot) handleClaim(ctx context.Context, chat int64, token string) {
 	}
 	b.store.AddEvent("tg_claim", "ok", fmt.Sprintf("клиент %s привязал Telegram", email), "{}")
 	if name == "" {
-		name = email
+		name = displayFromEmail(email)
 	}
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ <b>%s</b>, вы привязаны к подписке XKIT!\n\nТеперь вы можете смотреть трафик, срок и получать ссылку подключения прямо здесь.", name), clientMenuKB())
 }
@@ -92,7 +92,7 @@ func (b *Bot) clientStatus(ctx context.Context, chat int64) {
 	var quota, used, expiry int64
 	b.store.DB().QueryRow(`SELECT quota_bytes,used_bytes,expiry FROM clients WHERE email=?`, email).Scan(&quota, &used, &expiry)
 	if name == "" {
-		name = email
+		name = displayFromEmail(email)
 	}
 	quotaStr := "безлимит"
 	if quota > 0 {

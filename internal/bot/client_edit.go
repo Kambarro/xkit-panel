@@ -61,7 +61,7 @@ func (b *Bot) clientExpiryMenu(ctx context.Context, chat int64, email string) {
 		return
 	}
 	cur, _ := daysLeftStr(exp)
-	b.sendMessage(ctx, chat, fmt.Sprintf("📅 <b>%s</b>\nСрок: %s\n\nПоставьте, сколько дней осталось, и нажмите «Применить» (0 — бессрочно).", esc(email), esc(cur)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("📅 <b>%s</b>\nСрок: %s\n\nПоставьте, сколько дней осталось, и нажмите «Применить» (0 — бессрочно).", esc(b.displayNameByEmail(email)), esc(cur)),
 		kb([][][2]string{
 			{{"✏️ Изменить", "ei:" + email}, {"♾ Бессрочно", "ed:" + email + ":0"}},
 			{{"⬅️ Карточка", "u:" + email}},
@@ -79,7 +79,7 @@ func (b *Bot) clientQuotaMenu(ctx context.Context, chat int64, email string) {
 	if qb > 0 {
 		cur = humanBytes(qb)
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("📊 <b>%s</b>\nЛимит: %s · использовано: %s\n\nВведите новый лимит в ГБ и нажмите «Применить» (0 — безлимит).", esc(email), cur, humanBytes(used)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("📊 <b>%s</b>\nЛимит: %s · использовано: %s\n\nВведите новый лимит в ГБ и нажмите «Применить» (0 — безлимит).", esc(b.displayNameByEmail(email)), cur, humanBytes(used)),
 		kb([][][2]string{
 			{{"✏️ Изменить", "qi:" + email}, {"♾ Безлимит", "qd:" + email + ":0"}},
 			{{"⬅️ Карточка", "u:" + email}},
@@ -93,7 +93,7 @@ func (b *Bot) clientHWIDMenuAdmin(ctx context.Context, chat int64, email string)
 	if limit > 0 {
 		cur = fmt.Sprintf("%d", limit)
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("📱 <b>%s</b>\nЛимит устройств: %s\n\nВведите новый лимит и нажмите «Применить» (0 — безлимит).", esc(email), cur),
+	b.sendMessage(ctx, chat, fmt.Sprintf("📱 <b>%s</b>\nЛимит устройств: %s\n\nВведите новый лимит и нажмите «Применить» (0 — безлимит).", esc(b.displayNameByEmail(email)), cur),
 		kb([][][2]string{
 			{{"✏️ Изменить", "hi:" + email}, {"♾ Безлимит", "hls:" + email + ":0"}},
 			{{"⬅️ Карточка", "u:" + email}},
@@ -122,7 +122,7 @@ func (b *Bot) adminCountryMenu(ctx context.Context, chat int64, email string) {
 	}
 	rows = append(rows, [][2]string{{"🌐 Авто (лучшая нода)", "csd:" + email + ":any"}})
 	rows = append(rows, [][2]string{{"⬅️ Карточка", "u:" + email}})
-	b.sendMessage(ctx, chat, fmt.Sprintf("🌍 <b>%s</b>\nТекущая страна: %s\n\nВыберите страну выхода:", esc(email), esc(cur)), kb(rows))
+	b.sendMessage(ctx, chat, fmt.Sprintf("🌍 <b>%s</b>\nТекущая страна: %s\n\nВыберите страну выхода:", esc(b.displayNameByEmail(email)), esc(cur)), kb(rows))
 }
 
 // adminCountrySet — применить страну (csd:<email>:<C>).

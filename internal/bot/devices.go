@@ -56,7 +56,7 @@ func (b *Bot) adminDevices(ctx context.Context, chat int64, email string) {
 		limStr = fmt.Sprintf("%d", limit)
 	}
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("📱 <b>Устройства %s</b>\n%d из %s\n\n", esc(email), len(devs), limStr))
+	sb.WriteString(fmt.Sprintf("📱 <b>Устройства %s</b>\n%d из %s\n\n", esc(b.displayNameByEmail(email)), len(devs), limStr))
 	hwids := make([]string, 0, len(devs))
 	var rows [][][2]string
 	for i, d := range devs {

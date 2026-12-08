@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,5 +116,22 @@ func TestCreateClientWithCountry(t *testing.T) {
 	st.DB().QueryRow(`SELECT country, country_code FROM clients WHERE name='countryuser'`).Scan(&country, &code)
 	if country != "NL" || code == 0 {
 		t.Fatalf("country=%q code=%d, want NL + code", country, code)
+	}
+}
+
+// Технический email (@xkit.local) не должен попадать в отображаемое имя.
+func TestClientDisplayNameHidesTechnicalEmail(t *testing.T) {
+	cases := []store.Client{
+		{Email: "ivan@xkit.local", Name: "Иван"},
+		{Email: "ivan@xkit.local", Name: "ivan@xkit.local"},
+		{Email: "ivan@xkit.local", Name: ""},
+	}
+	for _, c := range cases {
+		if got := clientDisplayName(c); got != "Иван" && got != "ivan" {
+			t.Errorf("display=%q for %+v", got, c)
+		}
+		if strings.Contains(clientDisplayName(c), "@xkit.local") {
+			t.Errorf("technical email leaked: %q", clientDisplayName(c))
+		}
 	}
 }

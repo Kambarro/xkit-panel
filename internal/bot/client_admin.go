@@ -123,7 +123,7 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 	}
 	link := fmt.Sprintf("https://t.me/%s?start=%s", botUsername, token)
 	b.store.AddEvent("tg_claim", "ok", "invite-link создан через бот для "+email, "{}")
-	b.sendMessage(ctx, chat, fmt.Sprintf("📲 <b>Приглашение в бот для %s</b>\n\nОтправьте клиенту ссылку:\n<tg-spoiler>%s</tg-spoiler>\n\nКлиент нажмёт «Start» — привяжется к подписке и увидит трафик, срок и ссылку подключения. Ссылка одноразовая.", esc(email), esc(link)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("📲 <b>Приглашение в бот для %s</b>\n\nОтправьте клиенту ссылку:\n<tg-spoiler>%s</tg-spoiler>\n\nКлиент нажмёт «Start» — привяжется к подписке и увидит трафик, срок и ссылку подключения. Ссылка одноразовая.", esc(b.displayNameByEmail(email)), esc(link)),
 		kb([][][2]string{
 			{{"⬅️ Карточка", "u:" + email}},
 		}))

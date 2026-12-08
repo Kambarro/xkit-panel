@@ -30,10 +30,25 @@ func (b *Bot) status(ctx context.Context, chat int64) {
 
 // clientDisplayName — человекочитаемое имя: Name, иначе email без техсуффикса.
 func clientDisplayName(c store.Client) string {
-	if strings.TrimSpace(c.Name) != "" {
-		return c.Name
+	if name := strings.TrimSpace(c.Name); name != "" {
+		// страховка от старых записей, где Name = технический email
+		return displayFromEmail(name)
 	}
-	return strings.TrimSuffix(c.Email, "@xkit.local")
+	return displayFromEmail(c.Email)
+}
+
+// displayFromEmail — имя без технического суффикса @xkit.local.
+func displayFromEmail(email string) string {
+	return strings.TrimSuffix(email, "@xkit.local")
+}
+
+// displayNameByEmail — имя клиента из БД, иначе email без техсуффикса.
+// ЕДИНАЯ точка отображения: технический email (@xkit.local) клиенту не показываем.
+func (b *Bot) displayNameByEmail(email string) string {
+	if cl, err := b.store.GetClient(email); err == nil && cl != nil {
+		return clientDisplayName(*cl)
+	}
+	return displayFromEmail(email)
 }
 
 func (b *Bot) usersList(ctx context.Context, chat int64) {
@@ -280,7 +295,7 @@ func (b *Bot) askUserCountryOrDays(ctx context.Context, chat int64, email string
 	rows = append(rows, [][2]string{{"⬜ Авто (по умолчанию)", "au:country:"}})
 	rows = append(rows, [][2]string{{"🌐 Any — лучшая из всех", "au:country:any"}})
 	rows = append(rows, [][2]string{{"❌ Отмена", "au:cancel"}})
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nСтрана выхода — куда направить трафик:", esc(email)), kb(rows))
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nСтрана выхода — куда направить трафик:", esc(displayFromEmail(email))), kb(rows))
 }
 
 // addUserCountryPicked — выбрана страна (au:country:<C>), переходим к сроку.
@@ -536,7 +551,7 @@ func (b *Bot) DoDelete(ctx context.Context, chat int64, email string) { b.doDele
 // --- удаление (confirm) ---
 
 func (b *Bot) confirmDelete(ctx context.Context, chat int64, email string) {
-	b.sendMessage(ctx, chat, fmt.Sprintf("🗑 Удалить пользователя <b>%s</b>? Это действие необратимо.", esc(email)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("🗑 Удалить пользователя <b>%s</b>? Это действие необратимо.", esc(b.displayNameByEmail(email))),
 		kb([][][2]string{
 			{{"✅ Да, удалить", "yes:" + email}, {"❌ Нет", "no:" + email}},
 		}))
@@ -560,7 +575,7 @@ func (b *Bot) doDelete(ctx context.Context, chat int64, email string) {
 		return
 	}
 	b.store.AddEvent("client_deleted", "warn", "клиент "+email+" удалён через бот", "{}")
-	b.sendMessage(ctx, chat, fmt.Sprintf("🗑 Пользователь %s удалён.", esc(email)), mainMenu())
+	b.sendMessage(ctx, chat, fmt.Sprintf("🗑 Пользователь %s удалён.", esc(b.displayNameByEmail(email))), mainMenu())
 }
 
 // --- helpers ---
