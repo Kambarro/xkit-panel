@@ -102,17 +102,18 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	var nodeCount int
 	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount)
 	if nodeCount > 0 {
-		if body.Country == "" {
-			http.Error(w, "country required (есть ноды — выберите страну выхода)", 400)
-			return
-		}
-		// канон country_codes (QA BUG-1/7: nodes.country_code рассинхронизирован)
-		code, _ = a.Store.LookupCountryCode(body.Country)
-		var nc int
-		a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE country=? AND enabled=1`, body.Country).Scan(&nc)
-		if code == 0 || nc == 0 {
-			http.Error(w, "unknown country (нет нод в стране "+body.Country+")", 400)
-			return
+		// "any"/пусто = без привязки: балансировщик выберет лучшую ноду из всех стран.
+		if body.Country == "" || strings.EqualFold(body.Country, "any") {
+			body.Country = "any"
+		} else {
+			// канон country_codes (QA BUG-1/7: nodes.country_code рассинхронизирован)
+			code, _ = a.Store.LookupCountryCode(body.Country)
+			var nc int
+			a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE country=? AND enabled=1`, body.Country).Scan(&nc)
+			if code == 0 || nc == 0 {
+				http.Error(w, "unknown country (нет нод в стране "+body.Country+")", 400)
+				return
+			}
 		}
 	}
 

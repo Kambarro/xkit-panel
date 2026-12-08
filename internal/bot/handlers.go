@@ -292,7 +292,7 @@ func (b *Bot) addUserCountryPicked(ctx context.Context, chat int64, country stri
 		return
 	}
 	if strings.EqualFold(country, "any") {
-		country = ""
+		country = "any"
 	}
 	b.mu.Lock()
 	st.Country = country
@@ -485,7 +485,7 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string
 		// CountryCode выдаёт код для новой страны (канон), Lookup вернул бы 0.
 		code, _ = b.store.CountryCode(country)
 	} else {
-		country = ""
+		country = "any" // без привязки: балансировщик выберет лучшую из всех
 	}
 	cl := store.Client{
 		Email:       email,

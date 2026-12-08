@@ -133,3 +133,29 @@ func TestCreateClientWithNote(t *testing.T) {
 		t.Fatalf("длинный note: code=%d, want 400", w.Code)
 	}
 }
+
+// "any" разрешён при наличии нод: балансировщик выберет лучшую из всех.
+func TestCreateClientCountryAny(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertNode(store.Node{ID: "n1", Name: "nl-1", Country: "NL", Host: "nl.example.com", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	a := NewDeps(Deps{Store: st, XrayAvailable: func() bool { return false },
+		NewUUID: func() string { return "44444444-4444-4444-8444-444444444444" }})
+	for _, body := range []string{`{"email":"anyuser","country":"any"}`, `{"email":"anyuser2"}`} {
+		w := httptest.NewRecorder()
+		a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients", strings.NewReader(body)))
+		if w.Code != http.StatusOK && w.Code != http.StatusCreated {
+			t.Fatalf("body=%s: code=%d resp=%s", body, w.Code, w.Body.String())
+		}
+	}
+	var country string
+	st.DB().QueryRow(`SELECT country FROM clients WHERE name='anyuser'`).Scan(&country)
+	if country != "any" {
+		t.Fatalf("country=%q, want any", country)
+	}
+}
