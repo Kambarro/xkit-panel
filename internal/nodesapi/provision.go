@@ -371,14 +371,21 @@ sysctl --system >/dev/null 2>&1`
 	}
 
 	step(6, "Маскировка и агент")
-	// CAMO на ноде: sitegen с master_seed + node name (лёгкая вариация того же бренда).
+	// CAMO на ноде: если на мастере загружен custom-сайт — полная копия на ноду
+	// (инвариант кластера: мастер+ноды = один камуфляж). Иначе — sitegen с
+	// master_seed + node name (лёгкая вариация того же бренда).
 	masterSeed := a.Store.GetSetting("camo_seed", "")
 	if masterSeed == "" {
 		masterSeed = util.RandomHex(32)
 		a.Store.SetSetting("camo_seed", masterSeed)
 	}
-	// копирую генератор на ноду
-	if scpCmd("/usr/local/lib/xkit-panel/sitegen.py", "/tmp/xkit-sitegen.py") == nil {
+	if src := camoSourceDir(); src == camoCustomDirSync {
+		if err := a.pushCamoToNode(host, src); err != nil {
+			logEvent("warn", "camo custom на ноду: "+err.Error())
+		} else {
+			logEvent("ok", "Camo custom-сайт скопирован на ноду (полная копия мастера)")
+		}
+	} else if scpCmd("/usr/local/lib/xkit-panel/sitegen.py", "/tmp/xkit-sitegen.py") == nil {
 		scpCmd("/usr/local/lib/xkit-panel/camo_sitegen.py", "/tmp/xkit-camo-sitegen.py")
 		camoDomain := host // если host=домен — используем; если IP — sitegen сам сгенерит бренд-домен
 		camoCmd := fmt.Sprintf(`mkdir -p /usr/local/lib/xkit-panel /var/www/camo

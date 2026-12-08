@@ -323,6 +323,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/camo", s.camoStatus)
 	r.Post("/api/camo/upload", s.camoUpload)
 	r.Post("/api/camo/generate", s.camoGenerate)
+	r.Post("/api/camo/sync-nodes", s.camoSyncNodes)
 	r.Get("/api/tgproxy", s.tgproxyStatus)
 	r.Post("/api/tgproxy/mtproto", s.tgproxyMTProto)
 	r.Post("/api/tgproxy/web", s.tgproxyWeb)

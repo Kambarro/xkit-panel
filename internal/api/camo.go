@@ -23,3 +23,7 @@ func (s *Server) camoUpload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) camoGenerate(w http.ResponseWriter, r *http.Request) {
 	s.securityAPI().CamoGenerate(w, r)
 }
+
+func (s *Server) camoSyncNodes(w http.ResponseWriter, r *http.Request) {
+	s.nodesAPI().SyncCamoNodesHandler(w, r)
+}
