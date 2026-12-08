@@ -245,8 +245,9 @@ else
     [[ "$PUBIP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
     PUBIP=""
   done
-  DNS_IPS=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=A" 2>/dev/null | grep -o '"data":"[0-9.]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
-  DNS_AAAA=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=AAAA" 2>/dev/null | grep -o '"data":"[0-9a-fA-F:]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
+  # || true: пустой ответ (нет A/AAAA) — это НОРМА для grep, а не ошибка скрипта
+  DNS_IPS=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=A" 2>/dev/null | grep -o '"data":"[0-9.]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ' || true)
+  DNS_AAAA=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=AAAA" 2>/dev/null | grep -o '"data":"[0-9a-fA-F:]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ' || true)
   if [[ -z "${DNS_IPS// /}" ]]; then
     echo "ОШИБКА: домен $DOMAIN не резолвится в публичном DNS (NXDOMAIN или нет A-записи)."
     echo "  Проверьте у регистратора: домен активен, NS прописаны, A-запись указывает на IP сервера."
@@ -265,7 +266,7 @@ else
 
   port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
   port80_holder() {
-    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | awk 'NR==1'
+    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | awk 'NR==1' || true
   }
 
   # 1) webroot — только если nginx реально активен и отдаёт нашу пробу
@@ -607,8 +608,8 @@ echo "  Панель:  https://$DOMAIN/$SECRET/"
 # Печатаем реквизиты ТОЛЬКО после подтверждения bootstrap — иначе здесь окажется
 # старый пароль прошлой установки (гонка first-login.txt).
 if [[ "$CREDS_READY" == "1" ]]; then
-  echo "  Логин:   $(grep '^login=' "$DATA_DIR/first-login.txt" | cut -d= -f2)"
-  echo "  Пароль:  $(grep '^password=' "$DATA_DIR/first-login.txt" | cut -d= -f2) (одноразовый — сменить при входе)"
+  echo "  Логин:   $(grep '^login=' "$DATA_DIR/first-login.txt" 2>/dev/null | cut -d= -f2 || true)"
+  echo "  Пароль:  $(grep '^password=' "$DATA_DIR/first-login.txt" 2>/dev/null | cut -d= -f2 || true) (одноразовый — сменить при входе)"
 else
   echo "  ✗ Реквизиты не печатаю: панель не подтвердила пароль установщика."
   echo "    Диагностика: journalctl -u xkit-panel -n 50; cat $DATA_DIR/first-login.txt"
