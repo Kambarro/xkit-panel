@@ -150,8 +150,14 @@ func ChangeSSHPortScript(newPort int) string {
 else
   sed -i '1i Port %d' /etc/ssh/sshd_config
 fi
-systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-echo PORT_CHANGED`, newPort, newPort)
+if sshd -t 2>/dev/null; then
+  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  echo PORT_CHANGED
+else
+  sed -i 's/^Port .*/Port 22/' /etc/ssh/sshd_config 2>/dev/null || true
+  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  echo PORT_INVALID
+fi`, newPort, newPort)
 }
 
 // RestoreSSHPortScript — откат смены порта: вернуть Port 22 и перезапустить sshd.
@@ -162,7 +168,9 @@ func RestoreSSHPortScript() string {
 else
   sed -i '1i Port 22' /etc/ssh/sshd_config
 fi
-systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+if sshd -t 2>/dev/null; then
+  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+fi
 echo PORT_RESTORED`
 }
 

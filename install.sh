@@ -595,8 +595,16 @@ if [[ "$SSH_PORT" != "22" ]]; then
   else
     sed -i "1i Port $SSH_PORT" /etc/ssh/sshd_config
   fi
-  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-  echo "→ SSH-порт: $SSH_PORT (sshd перезапущен)"
+  # sshd -t перед рестартом: если sed сломал конфиг — не перезапускаем, откатываем Port.
+  if sshd -t 2>/dev/null; then
+    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+    echo "→ SSH-порт: $SSH_PORT (sshd перезапущен)"
+  else
+    echo "⚠️ sshd -t провален после смены Port — откатываю к 22"
+    sed -i "s/^Port .*/Port 22/" /etc/ssh/sshd_config 2>/dev/null || true
+    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+    SSH_PORT=22
+  fi
 fi
 
 # === FIREWALL (автоматика панели, директива «домохозяйка») ===
