@@ -259,9 +259,29 @@ else
     echo "  Исправьте A-запись на $PUBIP (или подождите распространения DNS) и повторите установку."
     exit 1
   fi
-  if [[ -n "${DNS_AAAA// /}" ]] && ! ip -6 addr show scope global 2>/dev/null | grep -q 'inet6'; then
-    echo "  ⚠️  У домена есть AAAA-запись (${DNS_AAAA% }), но у сервера нет глобального IPv6."
-    echo "     Let's Encrypt пойдёт по IPv6 и не сможет достучаться — удалите AAAA-запись у регистратора."
+  # AAAA: LE пойдёт по IPv6, если запись есть. Сверяем с глобальными IPv6 сервера
+  # (нормализуем через python ipaddress — "::1" и "0:0:0:0:0:0:0:1" одно и то же).
+  if [[ -n "${DNS_AAAA// /}" ]]; then
+    SRV_IPV6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/{print $2}' | cut -d/ -f1 | sort -u | tr '\n' ' ')
+    norm6() { python3 -c 'import ipaddress,sys;print(ipaddress.IPv6Address(sys.argv[1]))' "$1" 2>/dev/null || printf '%s' "$1"; }
+    if [[ -z "${SRV_IPV6// /}" ]]; then
+      echo "ОШИБКА: у домена есть AAAA-запись (${DNS_AAAA% }), но у сервера нет глобального IPv6."
+      echo "  Let's Encrypt пойдёт по IPv6 и не сможет достучаться — удалите AAAA-запись у регистратора."
+      exit 1
+    fi
+    AAAA_MATCH=0
+    for a in $DNS_AAAA; do
+      na=$(norm6 "$a")
+      for s in $SRV_IPV6; do
+        ns=$(norm6 "$s")
+        [[ "$na" == "$ns" ]] && AAAA_MATCH=1
+      done
+    done
+    if [[ $AAAA_MATCH -eq 0 ]]; then
+      echo "ОШИБКА: AAAA-запись $DOMAIN = ${DNS_AAAA% }, а IPv6 этого сервера = ${SRV_IPV6% } — не совпадает."
+      echo "  Исправьте AAAA-запись на IPv6 сервера или удалите её и повторите установку."
+      exit 1
+    fi
   fi
 
   port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
