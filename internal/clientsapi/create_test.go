@@ -102,3 +102,34 @@ func TestCreateClientRangeValidation(t *testing.T) {
 		}
 	}
 }
+
+// Комментарий при создании клиента (необязательное поле).
+func TestCreateClientWithNote(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := NewDeps(Deps{Store: st, XrayAvailable: func() bool { return false },
+		NewUUID: func() string { return "33333333-3333-4333-8333-333333333333" }})
+
+	w := httptest.NewRecorder()
+	a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients",
+		strings.NewReader(`{"email":"noted","note":"  платит до марта  "}`)))
+	if w.Code != http.StatusOK && w.Code != http.StatusCreated {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var note string
+	st.DB().QueryRow(`SELECT note FROM clients WHERE email='noted@xkit.local'`).Scan(&note)
+	if note != "платит до марта" {
+		t.Fatalf("note=%q", note)
+	}
+
+	w = httptest.NewRecorder()
+	long := strings.Repeat("x", 501)
+	a.CreateClient(w, httptest.NewRequest(http.MethodPost, "/api/clients",
+		strings.NewReader(`{"email":"noted2","note":"`+long+`"}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("длинный note: code=%d, want 400", w.Code)
+	}
+}

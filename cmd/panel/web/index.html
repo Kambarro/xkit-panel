@@ -1394,11 +1394,13 @@ async function clientFormHTML(){
   ${countryField}
   <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint(en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n,100,en?'custom':'своё число')}</div>
   <div><label class="block text-sm mb-1">${en?'Duration':'Срок'}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'),3650,en?'custom':'своё число')}</div>
-  <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+' ГБ')}</div>`;
+  <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+' ГБ')}</div>
+  <div><label class="block text-sm mb-1">${en?'Comment (optional)':'Комментарий (необязательно)'} ${hint(en?'Internal note, client does not see it.':'Внутренняя заметка, клиент её не видит.')}</label><input name="note" maxlength="500" class="w-full px-3 py-2 text-sm rounded-lg" ${sty} placeholder="${en?'e.g. pays until March':'например: платит до марта'}"></div>`;
 }
 // общий сбор тела запроса из формы (мастер + ручное добавление)
 function clientFormBody(f){
   const body={email:f.get('name'),name:f.get('name'),expiry_days:+f.get('days')||0,quota_gb:+f.get('gb')||0,hwid_limit:+f.get('hwid')||0};
+  const note=(f.get('note')||'').trim();if(note)body.note=note;
   if(f.get('country'))body.country=f.get('country');
   return body;
 }

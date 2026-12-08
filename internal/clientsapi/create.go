@@ -40,6 +40,7 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 		ExpiryDays int    `json:"expiry_days"`
 		QuotaGB    int    `json:"quota_gb"`
 		HWIDLimit  int    `json:"hwid_limit"`
+		Note       string `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), 400)
@@ -65,6 +66,11 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.HWIDLimit < 0 || body.HWIDLimit > 100 {
 		http.Error(w, "hwid_limit: допустимо 0–100 (0 = безлимит)", 400)
+		return
+	}
+	body.Note = strings.TrimSpace(body.Note)
+	if len([]rune(body.Note)) > 500 {
+		http.Error(w, "note: максимум 500 символов", 400)
 		return
 	}
 	if body.Email != "" && !strings.Contains(body.Email, "@") {
@@ -125,6 +131,12 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.HWIDLimit > 0 {
 		a.Store.SetClientHWIDLimit(body.Email, body.HWIDLimit)
+	}
+	if body.Note != "" {
+		if _, err := a.Store.DB().Exec(`UPDATE clients SET note=? WHERE email=?`, body.Note, body.Email); err != nil {
+			http.Error(w, "note: "+err.Error(), 500)
+			return
+		}
 	}
 	// A-03: единый application-service provisioning'а (тот же путь, что у бота).
 	// AddUser во все inbound + AWG peer + PushAssignment (каскад).
