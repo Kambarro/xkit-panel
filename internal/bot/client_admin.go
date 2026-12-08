@@ -51,25 +51,6 @@ func (b *Bot) toggleClientAdmin(ctx context.Context, chat int64, email string) {
 	b.userCard(ctx, chat, email)
 }
 
-// clientExpiryMenu — меню изменения срока (callback e:<email>).
-func (b *Bot) clientExpiryMenu(ctx context.Context, chat int64, email string) {
-	var exp int64
-	if err := b.store.DB().QueryRow(`SELECT expiry FROM clients WHERE email=?`, email).Scan(&exp); err != nil {
-		b.sendMessage(ctx, chat, "Пользователь не найден.", mainMenu())
-		return
-	}
-	cur := "бессрочно"
-	if exp > 0 {
-		cur = time.Unix(exp, 0).Format("02.01.2006")
-	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("📅 <b>%s</b>\nТекущий срок: %s\n\nПродлить от текущей даты окончания:", esc(email), cur),
-		kb([][][2]string{
-			{{"+30 дней", "ed:" + email + ":30"}, {"+90 дней", "ed:" + email + ":90"}},
-			{{"+365 дней", "ed:" + email + ":365"}, {"♾ Бессрочно", "ed:" + email + ":0"}},
-			{{"⬅️ Карточка", "u:" + email}},
-		}))
-}
-
 // clientExpirySet — применить срок (callback ed:<email>:<days>). days=0 → бессрочно,
 // иначе продление от max(now, текущий expiry).
 func (b *Bot) clientExpirySet(ctx context.Context, chat int64, email, days string) {
@@ -97,26 +78,6 @@ func (b *Bot) clientExpirySet(ctx context.Context, chat int64, email, days strin
 	}
 	b.store.AddEvent("client_expiry", "ok", "срок "+email+" → "+label+" (бот)", "{}")
 	b.userCard(ctx, chat, email)
-}
-
-// clientQuotaMenu — меню лимита трафика (callback q:<email>).
-func (b *Bot) clientQuotaMenu(ctx context.Context, chat int64, email string) {
-	var qb int64
-	if err := b.store.DB().QueryRow(`SELECT quota_bytes FROM clients WHERE email=?`, email).Scan(&qb); err != nil {
-		b.sendMessage(ctx, chat, "Пользователь не найден.", mainMenu())
-		return
-	}
-	cur := "безлимит"
-	if qb > 0 {
-		cur = humanBytes(qb)
-	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("📊 <b>%s</b>\nТекущий лимит: %s\n\nВыберите новый лимит (счётчик использованного не сбрасывается):", esc(email), cur),
-		kb([][][2]string{
-			{{"50 ГБ", "qd:" + email + ":50"}, {"100 ГБ", "qd:" + email + ":100"}},
-			{{"200 ГБ", "qd:" + email + ":200"}, {"500 ГБ", "qd:" + email + ":500"}},
-			{{"♾ Безлимит", "qd:" + email + ":0"}},
-			{{"⬅️ Карточка", "u:" + email}},
-		}))
 }
 
 // clientQuotaSet — применить лимит (callback qd:<email>:<gb>). 0 → безлимит.

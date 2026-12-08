@@ -58,9 +58,10 @@ type Bot struct {
 // addState — состояние мастера создания пользователя (шаги email→days→gb)
 // и ввода числа дней для аренды (Step=rent_days, RentTarget: node:<id> | master).
 type addState struct {
-	Step       string // email / days / gb / rent_days / hwid / devlist
+	Step       string // email / country / days / gb / hwid / rent_days / devlist / client_*
 	Email      string
 	Days       int
+	Country    string   // выбранная страна при создании (если есть ноды)
 	RentTarget string
 	Devices    []string // hwid-список для отвязки по индексу
 }
@@ -505,7 +506,19 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 	case "dvl":
 		b.adminDevices(ctx, chat, rest)
 	case "hl":
-		b.adminHWIDMenu(ctx, chat, rest)
+		b.clientHWIDMenuAdmin(ctx, chat, rest)
+	case "ei":
+		b.clientExpiryPrompt(ctx, chat, rest)
+	case "qi":
+		b.clientQuotaPrompt(ctx, chat, rest)
+	case "hi":
+		b.clientHWIDPrompt(ctx, chat, rest)
+	case "nt":
+		b.clientNotePrompt(ctx, chat, rest)
+	case "cs":
+		b.adminCountryMenu(ctx, chat, rest)
+	case "csd":
+		b.adminCountrySet(ctx, chat, rest)
 	case "hls":
 		b.adminHWIDSet(ctx, chat, rest)
 	case "ni":
@@ -597,6 +610,19 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 	}
 	if st != nil && st.Step == "hwid_custom" && !strings.HasPrefix(text, "/") {
 		b.addUserHwid(ctx, chat, text)
+		return
+	}
+	if st != nil && strings.HasPrefix(st.Step, "client_") && !strings.HasPrefix(text, "/") {
+		switch st.Step {
+		case "client_expiry":
+			b.applyClientExpiry(ctx, chat, st.Email, text)
+		case "client_quota":
+			b.applyClientQuota(ctx, chat, st.Email, text)
+		case "client_hwid":
+			b.applyClientHWID(ctx, chat, st.Email, text)
+		case "client_note":
+			b.applyClientNote(ctx, chat, st.Email, text)
+		}
 		return
 	}
 	switch {

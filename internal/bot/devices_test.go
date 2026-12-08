@@ -10,7 +10,7 @@ import (
 // Создание через бот: имя без '@' + лимит устройств.
 func TestCreateClientHWIDLimit(t *testing.T) {
 	b, st := newTestBot(t, "")
-	if err := b.createClient("ion", 30, 0, 2); err != nil {
+	if err := b.createClient("ion", 30, 0, 2, ""); err != nil {
 		t.Fatal(err)
 	}
 	var email string

@@ -97,17 +97,6 @@ func (b *Bot) adminDeviceUnlink(ctx context.Context, chat int64, idx string) {
 	b.adminDevices(ctx, chat, st.Email)
 }
 
-// adminHWIDMenu — выбор лимита устройств (hl:<email>).
-func (b *Bot) adminHWIDMenu(ctx context.Context, chat int64, email string) {
-	limit := b.store.ClientHWIDLimit(email)
-	b.sendMessage(ctx, chat, fmt.Sprintf("📱 <b>Лимит устройств</b> для %s\nСейчас: %d (0 = безлимит)\n\nВыберите:", esc(email), limit),
-		kb([][][2]string{
-			{{"1", "hls:" + email + ":1"}, {"2", "hls:" + email + ":2"}, {"3", "hls:" + email + ":3"}},
-			{{"5", "hls:" + email + ":5"}, {"♾ Безлимит", "hls:" + email + ":0"}},
-			{{"⬅️ Устройства", "dv:list"}},
-		}))
-}
-
 // adminHWIDSet — установить лимит (hls:<email>:<n>).
 func (b *Bot) adminHWIDSet(ctx context.Context, chat int64, rest string) {
 	email, val := splitCallback(rest)
@@ -120,7 +109,7 @@ func (b *Bot) adminHWIDSet(ctx context.Context, chat int64, rest string) {
 		return
 	}
 	b.store.AddEvent("hwid_limit", "ok", fmt.Sprintf("лимит устройств %s → %d (бот)", email, n), "{}")
-	b.adminHWIDMenu(ctx, chat, email)
+	b.clientHWIDMenuAdmin(ctx, chat, email)
 }
 
 // clientDevices — клиент: свои устройства + отвязка (раз в сутки).

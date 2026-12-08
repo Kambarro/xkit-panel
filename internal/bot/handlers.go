@@ -134,10 +134,14 @@ func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
 	}
 	msg := fmt.Sprintf("👤 <b>%s</b>\n\nСтатус: %s\nTelegram: %s\nТрафик: %s / %s\nСрок: %s\nСтрана: %s\nУстройства: %d из %s",
 		esc(clientDisplayName(*cl)), status, tgState, used, quota, expiry, esc(cl.Country), devCount, limStr)
+	if note := strings.TrimSpace(b.clientNote(email)); note != "" {
+		msg += "\n📝 " + esc(note)
+	}
 	rows := [][][2]string{
 		{{"🔗 Подписка", "sub:" + cl.Email}},
 		{{toggleLabel, "t:" + cl.Email}, {"📅 Срок", "e:" + cl.Email}},
 		{{"📊 Лимит", "q:" + cl.Email}, {"📱 Устройства", "dvc:" + cl.Email}},
+		{{"🌍 Страна", "cs:" + cl.Email}, {"📝 Заметка", "nt:" + cl.Email}},
 		{{"🗑 Удалить", "del:" + cl.Email}},
 	}
 	if tgChat == 0 {
@@ -174,6 +178,8 @@ func (b *Bot) handleAddUser(ctx context.Context, chat int64, rest string) {
 	switch action {
 	case "start":
 		b.addUserStart(ctx, chat)
+	case "country":
+		b.addUserCountryPicked(ctx, chat, val)
 	case "days":
 		b.addUserDays(ctx, chat, val)
 	case "daysc":
@@ -198,7 +204,7 @@ func (b *Bot) addUserStart(ctx context.Context, chat int64) {
 	b.mu.Lock()
 	b.states[chat] = &addState{Step: "email"}
 	b.mu.Unlock()
-	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nШаг 1/4: введите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
+	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nВведите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
 		kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
 }
 
@@ -209,10 +215,106 @@ func (b *Bot) addUserEmail(ctx context.Context, chat int64, text string) {
 			kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
 		return
 	}
+	b.askUserCountryOrDays(ctx, chat, email)
+}
+
+// nodeCountries — живые страны (включённые ноды) для выбора при создании.
+func (b *Bot) nodeCountries() []string {
+	rows, err := b.store.DB().Query(`SELECT DISTINCT country FROM nodes WHERE enabled=1 AND country<>'' ORDER BY country`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if rows.Scan(&c) == nil && c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// flagEmoji — эмодзи-флаг по ISO-коду страны (DE → 🇩🇪), иначе 🌍.
+func flagEmoji(cc string) string {
+	cc = strings.ToUpper(strings.TrimSpace(cc))
+	if len(cc) != 2 {
+		return "🌍"
+	}
+	var r []rune
+	for _, c := range cc {
+		if c < 'A' || c > 'Z' {
+			return "🌍"
+		}
+		r = append(r, rune(0x1F1E6)+c-'A')
+	}
+	return string(r)
+}
+
+// askUserCountryOrDays — если есть ноды, сначала спрашиваем страну выхода;
+// иначе сразу срок. Единый вид: страна → дни → трафик → устройства.
+func (b *Bot) askUserCountryOrDays(ctx context.Context, chat int64, email string) {
+	countries := b.nodeCountries()
+	if len(countries) == 0 {
+		b.mu.Lock()
+		b.states[chat] = &addState{Step: "days", Email: email}
+		b.mu.Unlock()
+		b.addUserDaysPrompt(ctx, chat)
+		return
+	}
 	b.mu.Lock()
-	b.states[chat] = &addState{Step: "days", Email: email}
+	b.states[chat] = &addState{Step: "country", Email: email}
 	b.mu.Unlock()
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nШаг 2/4: срок действия:", esc(email)),
+	var rows [][][2]string
+	var cur [][2]string
+	for _, c := range countries {
+		cur = append(cur, [2]string{flagEmoji(c) + " " + c, "au:country:" + c})
+		if len(cur) == 3 {
+			rows = append(rows, cur)
+			cur = nil
+		}
+	}
+	if len(cur) > 0 {
+		rows = append(rows, cur)
+	}
+	rows = append(rows, [][2]string{{"🌐 Авто (лучшая нода)", "au:country:any"}})
+	rows = append(rows, [][2]string{{"❌ Отмена", "au:cancel"}})
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nСтрана выхода — куда направить трафик:", esc(email)), kb(rows))
+}
+
+// addUserCountryPicked — выбрана страна (au:country:<C>), переходим к сроку.
+func (b *Bot) addUserCountryPicked(ctx context.Context, chat int64, country string) {
+	b.mu.Lock()
+	st := b.states[chat]
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	if strings.EqualFold(country, "any") {
+		country = ""
+	}
+	b.mu.Lock()
+	st.Country = country
+	st.Step = "days"
+	b.mu.Unlock()
+	b.addUserDaysPrompt(ctx, chat)
+}
+
+// addUserDaysPrompt — экран срока: пресеты + своё число.
+func (b *Bot) addUserDaysPrompt(ctx context.Context, chat int64) {
+	b.mu.Lock()
+	st := b.states[chat]
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	countryLine := ""
+	if st.Country != "" {
+		countryLine = " · " + esc(st.Country)
+	}
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>%s\n\nСколько дней доступа? (0 — бессрочно)", esc(st.Email), countryLine),
 		kb([][][2]string{
 			{{"30 дней", "au:days:30"}, {"90 дней", "au:days:90"}},
 			{{"365 дней", "au:days:365"}, {"♾ Бессрочно", "au:days:0"}},
@@ -242,7 +344,7 @@ func (b *Bot) addUserDays(ctx context.Context, chat int64, val string) {
 	if days == 0 {
 		dlabel = "бессрочно"
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · %s\n\nШаг 3/4: лимит трафика:", esc(st.Email), dlabel),
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · %s\n\nЛимит трафика:", esc(st.Email), dlabel),
 		kb([][][2]string{
 			{{"50 ГБ", "au:gb:50"}, {"100 ГБ", "au:gb:100"}},
 			{{"200 ГБ", "au:gb:200"}, {"♾ Безлимит", "au:gb:0"}},
@@ -282,7 +384,7 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 		label = "безлимит"
 	}
 	// Шаг 4/4: лимит устройств (HWID). 0 = безлимит.
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · трафик: %s\n\nШаг 4/4: лимит устройств (одновременные подключения):", esc(st.Email), label),
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · трафик: %s\n\nЛимит устройств (одновременные подключения):", esc(st.Email), label),
 		kb([][][2]string{
 			{{"1 устройство", "au:hw:1"}, {"2 устройства", "au:hw:2"}},
 			{{"3 устройства", "au:hw:3"}, {"♾ Безлимит", "au:hw:0"}},
@@ -333,7 +435,7 @@ func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 	b.mu.Unlock()
 	gb := atoiSafe(st.RentTarget) // слот, куда addUserGB положил ГБ
 	b.sendMessage(ctx, chat, fmt.Sprintf("⏳ Создаю %s…", esc(st.Email)), "")
-	if err := b.createClient(st.Email, st.Days, gb, hwid); err != nil {
+	if err := b.createClient(st.Email, st.Days, gb, hwid, st.Country); err != nil {
 		b.sendMessage(ctx, chat, fmt.Sprintf("⚠️ Не удалось создать %s.\nПричина: <pre>%s</pre>\nПопробуйте снова: 👥 Пользователи → Создать.", esc(st.Email), esc(err.Error())), mainMenu())
 		return
 	}
@@ -360,7 +462,7 @@ func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 // runtime-доступ через provisionCreate-хук (тот же application-service, что у API).
 // УРОК: валидация на границе доверия, ошибка возвращается (не глотается).
 // A-03: раньше только UpsertClient — подписка не работала до постороннего restart.
-func (b *Bot) createClient(email string, days, gb, hwidLimit int) error {
+func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string) error {
 	if !validEmail(email) {
 		return fmt.Errorf("недопустимое имя")
 	}
@@ -378,14 +480,23 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int) error {
 	if gb > 0 {
 		quota = int64(gb) * 1024 * 1024 * 1024
 	}
+	var code uint32
+	if country != "" && !strings.EqualFold(country, "any") {
+		// CountryCode выдаёт код для новой страны (канон), Lookup вернул бы 0.
+		code, _ = b.store.CountryCode(country)
+	} else {
+		country = ""
+	}
 	cl := store.Client{
-		Email:      email,
-		UUID:       newUUID(),
-		SubID:      randHex(8),
-		Name:       name,
-		Expiry:     expiry,
-		QuotaBytes: quota,
-		Enabled:    true,
+		Email:       email,
+		UUID:        newUUID(),
+		SubID:       randHex(8),
+		Name:        name,
+		Country:     country,
+		CountryCode: code,
+		Expiry:      expiry,
+		QuotaBytes:  quota,
+		Enabled:     true,
 	}
 	created, err := b.store.InsertClientIfAbsent(cl)
 	if err != nil {
@@ -415,7 +526,7 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int) error {
 
 // CreateClient — публичная обёртка createClient для application-service/тестов.
 func (b *Bot) CreateClient(email string, days, gb int) error {
-	return b.createClient(email, days, gb, 0)
+	return b.createClient(email, days, gb, 0, "")
 }
 
 // DoDelete — публичная обёртка doDelete для application-service/тестов.
