@@ -591,6 +591,14 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 		b.addUserEmail(ctx, chat, text)
 		return
 	}
+	if st != nil && st.Step == "days_custom" && !strings.HasPrefix(text, "/") {
+		b.addUserDays(ctx, chat, text)
+		return
+	}
+	if st != nil && st.Step == "hwid_custom" && !strings.HasPrefix(text, "/") {
+		b.addUserHwid(ctx, chat, text)
+		return
+	}
 	switch {
 	case text == "/start" || text == "/menu" || text == "/help":
 		b.sendMessage(ctx, chat, "🏠 Главное меню XKIT Panel:", mainMenu())

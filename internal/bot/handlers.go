@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strconv"
+
 	"github.com/kambarro/xkit-panel/internal/util"
 	"html"
 	"strings"
@@ -174,6 +176,10 @@ func (b *Bot) handleAddUser(ctx context.Context, chat int64, rest string) {
 		b.addUserStart(ctx, chat)
 	case "days":
 		b.addUserDays(ctx, chat, val)
+	case "daysc":
+		b.addUserDaysCustomPrompt(ctx, chat)
+	case "hwdc":
+		b.addUserHwidCustomPrompt(ctx, chat)
 	case "gb":
 		b.addUserGB(ctx, chat, val)
 	case "hw":
@@ -192,7 +198,7 @@ func (b *Bot) addUserStart(ctx context.Context, chat int64) {
 	b.mu.Lock()
 	b.states[chat] = &addState{Step: "email"}
 	b.mu.Unlock()
-	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nШаг 1/3: введите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
+	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nШаг 1/4: введите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
 		kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
 }
 
@@ -206,10 +212,11 @@ func (b *Bot) addUserEmail(ctx context.Context, chat int64, text string) {
 	b.mu.Lock()
 	b.states[chat] = &addState{Step: "days", Email: email}
 	b.mu.Unlock()
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nШаг 2/3: срок действия:", esc(email)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nШаг 2/4: срок действия:", esc(email)),
 		kb([][][2]string{
 			{{"30 дней", "au:days:30"}, {"90 дней", "au:days:90"}},
 			{{"365 дней", "au:days:365"}, {"♾ Бессрочно", "au:days:0"}},
+			{{"✏️ Своё число дней", "au:daysc"}},
 			{{"❌ Отмена", "au:cancel"}},
 		}))
 }
@@ -222,7 +229,11 @@ func (b *Bot) addUserDays(ctx context.Context, chat int64, val string) {
 		b.addUserStart(ctx, chat)
 		return
 	}
-	days := atoiSafe(val)
+	days, err := strconv.Atoi(strings.TrimSpace(val))
+	if err != nil || days < 0 || days > 3650 {
+		b.sendMessage(ctx, chat, "⚠️ Введите число дней от 0 до 3650 (0 — бессрочно).", "")
+		return
+	}
 	b.mu.Lock()
 	st.Step = "gb"
 	st.Days = days
@@ -231,12 +242,27 @@ func (b *Bot) addUserDays(ctx context.Context, chat int64, val string) {
 	if days == 0 {
 		dlabel = "бессрочно"
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · %s\n\nШаг 3/3: лимит трафика:", esc(st.Email), dlabel),
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · %s\n\nШаг 3/4: лимит трафика:", esc(st.Email), dlabel),
 		kb([][][2]string{
 			{{"50 ГБ", "au:gb:50"}, {"100 ГБ", "au:gb:100"}},
 			{{"200 ГБ", "au:gb:200"}, {"♾ Безлимит", "au:gb:0"}},
 			{{"❌ Отмена", "au:cancel"}},
 		}))
+}
+
+// addUserDaysCustomPrompt — ручной ввод числа дней (au:daysc).
+func (b *Bot) addUserDaysCustomPrompt(ctx context.Context, chat int64) {
+	b.mu.Lock()
+	st := b.states[chat]
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	b.mu.Lock()
+	st.Step = "days_custom"
+	b.mu.Unlock()
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nВведите срок в днях числом (0 — бессрочно, максимум 3650):", esc(st.Email)), "")
 }
 
 func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
@@ -260,6 +286,7 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 		kb([][][2]string{
 			{{"1 устройство", "au:hw:1"}, {"2 устройства", "au:hw:2"}},
 			{{"3 устройства", "au:hw:3"}, {"♾ Безлимит", "au:hw:0"}},
+			{{"✏️ Своё число устройств", "au:hwdc"}},
 			{{"❌ Отмена", "au:cancel"}},
 		}))
 	// сохраняем выбранный gb в состоянии через отдельное поле Days? Используем Days для дней,
@@ -271,17 +298,39 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 	b.mu.Unlock()
 }
 
-// addUserHwid — финальный шаг мастера: лимит устройств и создание клиента.
-func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
+// addUserHwidCustomPrompt — ручной ввод лимита устройств (au:hwdc).
+func (b *Bot) addUserHwidCustomPrompt(ctx context.Context, chat int64) {
 	b.mu.Lock()
 	st := b.states[chat]
-	delete(b.states, chat)
 	b.mu.Unlock()
 	if st == nil || st.Email == "" {
 		b.addUserStart(ctx, chat)
 		return
 	}
-	hwid := atoiSafe(val)
+	b.mu.Lock()
+	st.Step = "hwid_custom"
+	b.mu.Unlock()
+	b.sendMessage(ctx, chat, "Введите лимит устройств числом (0 — безлимит, максимум 100):", "")
+}
+
+// addUserHwid — финальный шаг мастера: лимит устройств и создание клиента.
+func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
+	b.mu.Lock()
+	st := b.states[chat]
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	// Валидация ДО удаления состояния: при ошибке мастер остаётся на шаге.
+	hwid, err := strconv.Atoi(strings.TrimSpace(val))
+	if err != nil || hwid < 0 || hwid > 100 {
+		b.sendMessage(ctx, chat, "⚠️ Введите число устройств от 0 до 100 (0 — безлимит).", "")
+		return
+	}
+	b.mu.Lock()
+	delete(b.states, chat)
+	b.mu.Unlock()
 	gb := atoiSafe(st.RentTarget) // слот, куда addUserGB положил ГБ
 	b.sendMessage(ctx, chat, fmt.Sprintf("⏳ Создаю %s…", esc(st.Email)), "")
 	if err := b.createClient(st.Email, st.Days, gb, hwid); err != nil {
@@ -365,7 +414,9 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int) error {
 }
 
 // CreateClient — публичная обёртка createClient для application-service/тестов.
-func (b *Bot) CreateClient(email string, days, gb int) error { return b.createClient(email, days, gb, 0) }
+func (b *Bot) CreateClient(email string, days, gb int) error {
+	return b.createClient(email, days, gb, 0)
+}
 
 // DoDelete — публичная обёртка doDelete для application-service/тестов.
 func (b *Bot) DoDelete(ctx context.Context, chat int64, email string) { b.doDelete(ctx, chat, email) }
