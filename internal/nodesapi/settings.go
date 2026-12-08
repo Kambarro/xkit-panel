@@ -53,6 +53,7 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 		Expiry     *int64   `json:"expiry"`      // legacy unix ts, 0 = бессрочно
 		ExpiryDate *string  `json:"expiry_date"` // YYYY-MM-DD; пусто = бессрочно
 		Note       *string  `json:"note"`
+		Capacity   *int     `json:"capacity"` // клиентов на 100% загрузки; 0 = default_capacity
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
 		http.Error(w, "id обязателен", 400)
@@ -84,6 +85,13 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Note != nil {
 		n.Note = *req.Note
+	}
+	if req.Capacity != nil {
+		if *req.Capacity < 0 || *req.Capacity > 100000 {
+			http.Error(w, "capacity: 0–100000", 400)
+			return
+		}
+		n.Capacity = *req.Capacity
 	}
 	countryChanged := false
 	if req.Country != "" && !strings.EqualFold(req.Country, n.Country) {

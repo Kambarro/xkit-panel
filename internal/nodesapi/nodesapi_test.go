@@ -166,3 +166,4 @@ func TestAgentMetricsWithoutInstalledAgent(t *testing.T) {
 		t.Fatalf("ожидался installed:false, получено %d %s", w.Code, w.Body.String())
 	}
 }
+

@@ -3576,9 +3576,10 @@ function openNodeSettingsModal(id,name,priority,price,country){
   <div class="space-y-3">
     <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="${inp}" ${sty} value="${name}"></div>
     <div class="grid grid-cols-2 gap-2">
-      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'}</label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${priority}"></div>
-      <div><label class="text-xs muted">${en?'Price (for balance)':'Цена (для баланса)'}</label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${price}"></div>
+      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower number = earlier in selection order. Tie-breaker: cheaper node wins.':'Меньше число — раньше в очереди выбора. При равенстве выбирается более дешёвая нода.'}" style="cursor:help">❔</span></label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${priority}"><small class="muted" style="font-size:10px">${en?'Lower = picked first':'Меньше = выбирается раньше'}</small></div>
+      <div><label class="text-xs muted">${en?'Price (for balance)':'Цена (для баланса)'} <span title="${en?'Tie-breaker when priorities are equal: the cheaper node is chosen. Also used for cost accounting.':'При одинаковом приоритете выбирается более дешёвая нода. Также для учёта расходов.'}" style="cursor:help">❔</span></label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${price}"><small class="muted" style="font-size:10px">${en?'Cheaper wins on equal priority':'Дешевле — при равном приоритете'}</small></div>
     </div>
+    <div><label class="text-xs muted">${en?'Capacity (clients = 100% load)':'Ёмкость (клиентов = 100% загрузки)'} <span title="${en?'How many clients fill this node to 100%. Load = clients / capacity. When load reaches the balancer threshold, new clients go to another node. 0 = global default.':'Сколько клиентов заполняют ноду на 100%. Загрузка = клиенты / ёмкость. Когда загрузка достигает порога балансировщика, новые клиенты уходят на другую ноду. 0 = глобальное значение по умолчанию.'}" style="cursor:help">❔</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"><small class="muted" style="font-size:10px">${en?'0 = global default · over threshold → another node':'0 = глобальная · выше порога → другая нода'}</small></div>
     <div><label class="text-xs muted">${en?'Country (type code, Russian or English name)':'Страна (введите код, название по-русски или английски)'}</label><input id="ns-country" class="${inp}" ${sty} value="${country}" list="country-list" autocomplete="off" placeholder="${en?'NL, Нидерланды, Netherlands…':'NL, Нидерланды, Netherlands…'}"><datalist id="country-list"></datalist></div>
     <div><label class="text-xs muted">${en?'Connection type':'Тип подключения'}</label>
       <div class="flex gap-2">
@@ -3652,7 +3653,7 @@ async function retunnelNode(id){
 
 async function saveNodeSettings(id){
   const en=locale==='en';const msg=document.getElementById('ns-msg');
-  const expD=document.getElementById('ns-expiry').value;const body={id,name:document.getElementById('ns-name').value,priority:parseInt(document.getElementById('ns-priority').value)||1,price:parseFloat(document.getElementById('ns-price').value)||0,country:normalizeCountry(document.getElementById('ns-country').value),expiry_date:expD,note:document.getElementById('ns-note').value};
+  const expD=document.getElementById('ns-expiry').value;const body={id,name:document.getElementById('ns-name').value,priority:parseInt(document.getElementById('ns-priority').value)||1,price:parseFloat(document.getElementById('ns-price').value)||0,country:normalizeCountry(document.getElementById('ns-country').value),expiry_date:expD,note:document.getElementById('ns-note').value,capacity:parseInt(document.getElementById('ns-capacity').value)||0};
   const r=await fetch(BASE+'/api/nodes/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){toast(en?'Node saved':'Нода сохранена');closeModal();show('nodes');}
   else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}}

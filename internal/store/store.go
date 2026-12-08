@@ -114,12 +114,12 @@ func (s *Store) UpsertNode(n Node) error {
 	if n.SSHPort == 0 {
 		n.SSHPort = 22
 	}
-	_, err := s.db.Exec(`INSERT INTO nodes(id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,expiry,enabled,note)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO nodes(id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,expiry,enabled,capacity,note)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name,country=excluded.country,country_code=excluded.country_code,
 		priority=excluded.priority,price=excluded.price,host=excluded.host,port=excluded.port,ssh_port=excluded.ssh_port,tunnel=excluded.tunnel,
-		tunnel_cfg=excluded.tunnel_cfg,expiry=excluded.expiry,enabled=excluded.enabled,note=excluded.note,updated_at=strftime('%s','now')`,
-		n.ID, n.Name, n.Country, n.CountryCode, n.Priority, n.Price, n.Host, n.Port, n.SSHPort, n.Tunnel, n.TunnelCfg, n.Health, n.Expiry, b2i(n.Enabled), n.Note)
+		tunnel_cfg=excluded.tunnel_cfg,expiry=excluded.expiry,enabled=excluded.enabled,capacity=excluded.capacity,note=excluded.note,updated_at=strftime('%s','now')`,
+		n.ID, n.Name, n.Country, n.CountryCode, n.Priority, n.Price, n.Host, n.Port, n.SSHPort, n.Tunnel, n.TunnelCfg, n.Health, n.Expiry, b2i(n.Enabled), n.Capacity, n.Note)
 	return err
 }
 

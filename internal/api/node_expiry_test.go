@@ -100,3 +100,33 @@ func TestAddNodeExpiryDateAndProvisionFailure(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Ёмкость ноды: сохраняется через настройки; >100000 → 400.
+func TestNodeSettingsCapacity(t *testing.T) {
+	st := testStoreAPI(t)
+	if err := st.UpsertNode(store.Node{ID: "n1", Name: "node", Country: "NL", Host: "node.example", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{store: st}
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.nodeSettings(rec, httptest.NewRequest(http.MethodPost, "/api/nodes/settings", bytes.NewBufferString(body)))
+		return rec
+	}
+	if rec := post(`{"id":"n1","capacity":40}`); rec.Code != http.StatusOK {
+		t.Fatalf("capacity=40: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if n := s.getNode("n1"); n == nil || n.Capacity != 40 {
+		t.Fatalf("capacity=%v, want 40", n)
+	}
+	if rec := post(`{"id":"n1","capacity":100001}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("capacity=100001: status=%d, want 400", rec.Code)
+	}
+	// сохранение других полей не сбрасывает ёмкость
+	if rec := post(`{"id":"n1","name":"node2"}`); rec.Code != http.StatusOK {
+		t.Fatalf("name: status=%d", rec.Code)
+	}
+	if n := s.getNode("n1"); n.Capacity != 40 {
+		t.Fatalf("capacity reset to %d after name save", n.Capacity)
+	}
+}

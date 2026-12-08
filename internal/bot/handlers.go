@@ -277,7 +277,8 @@ func (b *Bot) askUserCountryOrDays(ctx context.Context, chat int64, email string
 	if len(cur) > 0 {
 		rows = append(rows, cur)
 	}
-	rows = append(rows, [][2]string{{"🌐 Авто (лучшая нода)", "au:country:any"}})
+	rows = append(rows, [][2]string{{"⬜ Авто (по умолчанию)", "au:country:"}})
+	rows = append(rows, [][2]string{{"🌐 Any — лучшая из всех", "au:country:any"}})
 	rows = append(rows, [][2]string{{"❌ Отмена", "au:cancel"}})
 	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nСтрана выхода — куда направить трафик:", esc(email)), kb(rows))
 }
@@ -485,7 +486,7 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string
 		// CountryCode выдаёт код для новой страны (канон), Lookup вернул бы 0.
 		code, _ = b.store.CountryCode(country)
 	} else {
-		country = "any" // без привязки: балансировщик выберет лучшую из всех
+		country = "" // пусто = страна по умолчанию (cascade default)
 	}
 	cl := store.Client{
 		Email:       email,
