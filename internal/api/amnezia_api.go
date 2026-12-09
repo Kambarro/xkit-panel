@@ -81,6 +81,13 @@ func (s *Server) awgEnable(w http.ResponseWriter, r *http.Request) {
 		cfg.Port = body.Port
 	}
 	cfg.Enabled = body.Enabled
+	// managed — по умолчанию true (наша фишка: весь AWG-трафик через Xray).
+	// Явно переданный false honoured (выключение managed).
+	if body.Managed != nil {
+		cfg.Managed = *body.Managed
+	} else {
+		cfg.Managed = true
+	}
 	var params amnezia.AWGParams
 	if err := json.Unmarshal([]byte(old.Params), &params); err != nil {
 		http.Error(w, "invalid saved AWG parameters", 500)
@@ -92,10 +99,6 @@ func (s *Server) awgEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Version != "" {
 		version = body.Version
-	}
-	if cfg.Enabled && cfg.Managed && version != "3.1" {
-		http.Error(w, "managed AWG requires version 3.1", 400)
-		return
 	}
 	if cfg.Enabled && cfg.Managed && (s.ctrl == nil || s.xray == nil) {
 		http.Error(w, "managed AWG requires Xray control and routing", 503)

@@ -19,9 +19,8 @@ func TestManagedAWGEnableRejectsUnsupportedModeWithoutChangingSavedState(t *test
 		body string
 		code int
 	}{
-		{"legacy version", `{"enabled":true,"version":"2.0","managed":true}`, http.StatusBadRequest},
-		{"no Xray", `{"enabled":true,"version":"3.1","managed":true}`, http.StatusServiceUnavailable},
-	} {
+		{"no Xray", `{"enabled":true,"version":"2.0","managed":true}`, http.StatusServiceUnavailable},
+			} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/amnezia/enable", strings.NewReader(tc.body))
 			w := httptest.NewRecorder()
