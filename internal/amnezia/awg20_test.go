@@ -2,19 +2,20 @@ package amnezia
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 )
 
 func TestAWG20Params(t *testing.T) {
 	p, err := GenParamsVersion("2.0")
 	if err != nil { t.Fatal(err) }
-	if p.S3 != 0 || p.S4 != 0 || p.RandomTrailers || p.Version != "2.0" { t.Fatalf("2.0 params wrong: %+v", p) }
+	if p.S3 < 8 || p.S3 > 55 || p.S4 < 4 || p.S4 > 27 || p.S4 == 16 || p.RandomTrailers || p.Version != "2.0" { t.Fatalf("2.0 params wrong: %+v", p) }
 	peer := Peer{Name: "t", PrivateKey: "x", PublicKey: "y", Address: "10.8.1.2/32", ServerPub: "z", Endpoint: "example.com:443", Params: p, DNS: "1.1.1.1"}
 	conf := peer.ClientConf()
-	for _, bad := range []string{"S3 =", "S4 =", "I1 =", "RandomTrailers"} {
+	for _, bad := range []string{"I1 =", "RandomTrailers"} {
 		if contains(conf, bad) { t.Fatalf("2.0 conf must not contain %q:\n%s", bad, conf) }
 	}
-	for _, need := range []string{"Jc =", "Jmin =", "Jmax =", "S1 =", "S2 =", "H1 =", "H2 =", "H3 =", "H4 ="} {
+	for _, need := range []string{"Jc =", "Jmin =", "Jmax =", "S1 =", "S2 =", "S3 =", "S4 =", "H1 =", "H2 =", "H3 =", "H4 ="} {
 		if !contains(conf, need) { t.Fatalf("2.0 conf missing %q", need) }
 	}
 	p31, _ := GenParamsVersion("3.1")
@@ -30,20 +31,32 @@ func TestAWG20MagicHeadersRandom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	// H1-H4 для 2.0 — диапазоны "lo-hi", непересекающиеся, ≤ 2^31-1
+	type rng struct{ lo, hi int64 }
+	var ranges []rng
 	for _, h := range [][2]string{{"H1", p.H1}, {"H2", p.H2}, {"H3", p.H3}, {"H4", p.H4}} {
 		v := h[1]
-		if v == "" || v == "1" || v == "2" || v == "3" || v == "4" {
-			t.Errorf("%s = %q — дефолтный WireGuard magic, нужен случайный", h[0], v)
+		parts := strings.SplitN(v, "-", 2)
+		if len(parts) != 2 {
+			t.Fatalf("%s = %q — ожидался диапазон lo-hi", h[0], v)
 		}
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 1 || n > 2147483647 {
-			t.Errorf("%s = %q — не валидный 32-битный ≤ 2^31-1 (Windows-совместимость)", h[0], v)
+		lo, err1 := strconv.ParseInt(parts[0], 10, 64)
+		hi, err2 := strconv.ParseInt(parts[1], 10, 64)
+		if err1 != nil || err2 != nil || lo < 5 || hi > 2147483647 || hi <= lo {
+			t.Errorf("%s = %q — невалидный диапазон (нужны lo≥5, hi≤2^31-1, lo<hi)", h[0], v)
 		}
-		if seen[v] {
-			t.Errorf("H-значения должны быть уникальными, повтор %q", v)
+		if hi-lo < 1000 {
+			t.Errorf("%s = %q — ширина < 1000 (спека bivlked)", h[0], v)
 		}
-		seen[v] = true
+		ranges = append(ranges, rng{lo, hi})
+	}
+	// непересечение
+	for i := 0; i < len(ranges); i++ {
+		for j := i + 1; j < len(ranges); j++ {
+			if ranges[i].lo <= ranges[j].hi && ranges[j].lo <= ranges[i].hi {
+				t.Errorf("диапазоны пересекаются: %v и %v", ranges[i], ranges[j])
+			}
+		}
 	}
 	// 3.1 — остаются жёстко 1/2/3/4
 	p31, _ := GenParamsVersion("3.1")

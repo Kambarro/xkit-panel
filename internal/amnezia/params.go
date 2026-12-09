@@ -63,10 +63,29 @@ func GenParamsVersion(version string) (AWGParams, error) {
 		p.S2 = int(s2)
 		if p.S1+56 != p.S2 { break }
 	}
-	// S3/S4 (AWG3.1 magic headers init/response) — только 3.1
-	if p.Version != "2.0" {
-		s3, _ := randInt(1, 255); p.S3 = int(s3)
-		s4, _ := randInt(1, 255); p.S4 = int(s4)
+	// S3/S4 — padding cookie/data сообщений. ОБЯЗАТЕЛЬНЫ для 2.0 и 3.1
+	// (спека AmneziaWG: 2.0 добавила S3/S4; без них хэндшейк не проходит).
+	// Диапазоны по спецификации: 2.0 — S3 8-55, S4 4-27 (≠16); 3.1 — S3 12-55, S4 12-27.
+	if p.Version == "2.0" {
+		s3, _ := randInt(8, 55)
+		p.S3 = int(s3)
+		for {
+			s4, _ := randInt(4, 27)
+			if s4 != 16 { // S4≠16: иначе data-пакет кратен 16 = признак WireGuard
+				p.S4 = int(s4)
+				break
+			}
+		}
+	} else {
+		s3, _ := randInt(12, 55)
+		p.S3 = int(s3)
+		for {
+			s4, _ := randInt(12, 27)
+			if s4 != 16 {
+				p.S4 = int(s4)
+				break
+			}
+		}
 	}
 	// H1-H4: 3.1 — жёстко 1/2/3/4 (compat values, Header Protection; точечные,
 	// не диапазоны — баг amneziawg-go#186: диапазонные H + RandomTrailers теряют
@@ -79,24 +98,33 @@ func GenParamsVersion(version string) (AWGParams, error) {
 	//   - все 4 уникальные, не пересекаются (точечные → просто разные);
 	//   - не 1/2/3/4 — дефолтные WireGuard message types, Amnezia отключена.
 	if p.Version == "2.0" {
-		used := map[int64]bool{1: true, 2: true, 3: true, 4: true}
-		assign := func() string {
-			for {
-				v, _ := randInt(1, 2147483647) // 2^31-1, Windows-совместимо
-				if !used[v] {
-					used[v] = true
-					return fmt.Sprintf("%d", v)
-				}
-			}
-		}
-		p.H1 = assign()
-		p.H2 = assign()
-		p.H3 = assign()
-		p.H4 = assign()
+		// 2.0: H1-H4 — ДИАПАЗОНЫ (x-y), не точечные. Каждый пакет берёт
+		// случайное значение из диапазона. 4 непересекающихся диапазона в
+		// [5, 2^31-1], ширина 1000-100000 (спека bivlked: min width 1000).
+		p.H1, p.H2, p.H3, p.H4 = genHRanges()
 	} else {
 		p.H1 = "1"; p.H2 = "2"; p.H3 = "3"; p.H4 = "4"
 	}
 	return p, nil
+}
+
+// genHRanges — 4 непересекающихся диапазона uint32 для H1-H4 (AWG 2.0).
+// Зоны [5, 2^31-1] поделены на 4 части; в каждой — диапазон ширины 1000-100000.
+// Формат "lo-hi", все ≤ 2147483647 (Windows-совместимость).
+func genHRanges() (string, string, string, string) {
+	const lo = int64(5)
+	const hi = int64(2147483647)
+	zones := 4
+	zoneSize := (hi - lo) / int64(zones)
+	out := make([]string, zones)
+	for i := 0; i < zones; i++ {
+		base := lo + int64(i)*zoneSize
+		off, _ := randInt(0, zoneSize-100001)
+		width, _ := randInt(1000, 100000)
+		start := base + off
+		out[i] = fmt.Sprintf("%d-%d", start, start+width)
+	}
+	return out[0], out[1], out[2], out[3]
 }
 
 func randInt(min, max int64) (int64, error) {
@@ -132,10 +160,8 @@ func (p Peer) ClientConf() string {
 	b.WriteString(fmt.Sprintf("Jmax = %d\n", p.Params.Jmax))
 	b.WriteString(fmt.Sprintf("S1 = %d\n", p.Params.S1))
 	b.WriteString(fmt.Sprintf("S2 = %d\n", p.Params.S2))
-	if p.Params.Version != "2.0" {
-		b.WriteString(fmt.Sprintf("S3 = %d\n", p.Params.S3))
-		b.WriteString(fmt.Sprintf("S4 = %d\n", p.Params.S4))
-	}
+	b.WriteString(fmt.Sprintf("S3 = %d\n", p.Params.S3))
+	b.WriteString(fmt.Sprintf("S4 = %d\n", p.Params.S4))
 	b.WriteString(fmt.Sprintf("H1 = %s\n", p.Params.H1))
 	b.WriteString(fmt.Sprintf("H2 = %s\n", p.Params.H2))
 	b.WriteString(fmt.Sprintf("H3 = %s\n", p.Params.H3))

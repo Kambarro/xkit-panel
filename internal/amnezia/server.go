@@ -133,10 +133,8 @@ func (s *Server) serverUAPI() string {
 	b.WriteString(fmt.Sprintf("jmax=%d\n", s.params.Jmax))
 	b.WriteString(fmt.Sprintf("s1=%d\n", s.params.S1))
 	b.WriteString(fmt.Sprintf("s2=%d\n", s.params.S2))
-	if s.params.Version != "2.0" {
-		b.WriteString(fmt.Sprintf("s3=%d\n", s.params.S3))
-		b.WriteString(fmt.Sprintf("s4=%d\n", s.params.S4))
-	}
+	b.WriteString(fmt.Sprintf("s3=%d\n", s.params.S3))
+	b.WriteString(fmt.Sprintf("s4=%d\n", s.params.S4))
 	b.WriteString(fmt.Sprintf("h1=%s\n", s.params.H1))
 	b.WriteString(fmt.Sprintf("h2=%s\n", s.params.H2))
 	b.WriteString(fmt.Sprintf("h3=%s\n", s.params.H3))
