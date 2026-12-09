@@ -3,6 +3,7 @@ package firewall
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -11,7 +12,8 @@ import (
 // Менеджер UFW для панели. ПРИНЦИП (требование владельца, «домохозяйка»):
 // firewall — автоматика панели, не ручная работа. Default deny incoming.
 // Включили протокол → открыли его порт. Выключили/удалили → закрыли.
-// Лишние порты закрыты. SSH (22) НЕ трогаем никогда (иначе потеряем доступ).
+// Лишние порты закрыты. SSH-порт НЕ трогаем никогда (иначе потеряем доступ):
+// читаем из /var/lib/xkit-panel/ssh_port (случайный высокий порт от install.sh).
 //
 // Все правила панели помечены комментарием "XKIT:auto" чтобы отличать от ручных
 // и безопасно чистить. Базовые (22/80/443) управляются отдельно и не удаляются.
@@ -35,22 +37,39 @@ func UFWActive() bool {
 
 // EnsureBase — базовая политика: deny incoming, allow outgoing, SSH/HTTP/HTTPS открыты.
 // Вызывается при старте панели и установке. НЕ закрывает SSH.
+// SSH-порт читается из /var/lib/xkit-panel/ssh_port (куда install.sh записывает
+// случайный высокий порт). Если файла нет — открываем 22.
 func EnsureBase() error {
 	if err := requireUFW(); err != nil {
 		return err
 	}
+	sshPort := readSSHPort()
 	if !UFWActive() {
 		// включаем ufw с дефолтной политикой (ssh уже разрешён правилом ниже)
 		exec.Command("ufw", "default", "deny", "incoming").Run()
 		exec.Command("ufw", "default", "allow", "outgoing").Run()
-		exec.Command("ufw", "allow", "22/tcp", "comment", "XKIT:ssh").Run()
+		exec.Command("ufw", "allow", fmt.Sprintf("%d/tcp", sshPort), "comment", "XKIT:ssh").Run()
 		exec.Command("ufw", "--force", "enable").Run()
 	}
 	// базовые порты всегда открыты (ssh/http/https) — идемпотентно
-	exec.Command("ufw", "allow", "22/tcp", "comment", "XKIT:ssh").Run()
+	exec.Command("ufw", "allow", fmt.Sprintf("%d/tcp", sshPort), "comment", "XKIT:ssh").Run()
 	exec.Command("ufw", "allow", "80/tcp", "comment", "XKIT:http").Run()
 	exec.Command("ufw", "allow", "443/tcp", "comment", "XKIT:https").Run()
 	return nil
+}
+
+// readSSHPort — читает SSH-порт из /var/lib/xkit-panel/ssh_port.
+// Возвращает 22 если файл отсутствует или невалиден.
+func readSSHPort() int {
+	data, err := os.ReadFile("/var/lib/xkit-panel/ssh_port")
+	if err != nil {
+		return 22
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || port < 1 || port > 65535 {
+		return 22
+	}
+	return port
 }
 
 // OpenPort — открыть порт протокола (tcp/udp) с меткой XKIT:auto. Идемпотентно.

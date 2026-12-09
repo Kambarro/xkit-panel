@@ -71,10 +71,11 @@ func SetupNAT(iface, subnet string, port int) error {
 		exec.Command("ip", "link", "set", iface, "up").Run()
 	}
 	// MSS clamping (AWG MTU 1280 — иначе TCP-сессии виснут)
-	mss := []string{"-t", "mangle", "-A", "FORWARD", "-o", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu"}
-	mssChk := append([]string{"-t", "mangle", "-C"}, mss[2:]...)
+	// Идемпотентно: -C проверяет существование правила (цепочка FORWARD без -A).
+	mssAdd := []string{"-t", "mangle", "-A", "FORWARD", "-o", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu"}
+	mssChk := []string{"-t", "mangle", "-C", "FORWARD", "-o", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu"}
 	if exec.Command("iptables", mssChk...).Run() != nil {
-		exec.Command("iptables", mss...).Run()
+		exec.Command("iptables", mssAdd...).Run()
 	}
 	return nil
 }
