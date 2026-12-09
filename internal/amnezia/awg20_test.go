@@ -1,6 +1,9 @@
 package amnezia
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestAWG20Params(t *testing.T) {
 	p, err := GenParamsVersion("2.0")
@@ -19,3 +22,27 @@ func TestAWG20Params(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return len(s) >= len(sub) && (func() bool { for i := 0; i+len(sub) <= len(s); i++ { if s[i:i+len(sub)] == sub { return true } }; return false })() }
+
+// AWG 2.0: H1-H4 должны быть случайными 32-битными, не 1/2/3/4 (дефолтные
+// WireGuard message types → Amnezia отключена, клиент отвергает конфиг).
+func TestAWG20MagicHeadersRandom(t *testing.T) {
+	p, err := GenParamsVersion("2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range [][2]string{{"H1", p.H1}, {"H2", p.H2}, {"H3", p.H3}, {"H4", p.H4}} {
+		v := h[1]
+		if v == "" || v == "1" || v == "2" || v == "3" || v == "4" {
+			t.Errorf("%s = %q — дефолтный WireGuard magic, нужен случайный 32-битный", h[0], v)
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 1 || n > 4294967295 {
+			t.Errorf("%s = %q — не валидный 32-битный uint", h[0], v)
+		}
+	}
+	// 3.1 — остаются жёстко 1/2/3/4
+	p31, _ := GenParamsVersion("3.1")
+	if p31.H1 != "1" || p31.H2 != "2" || p31.H3 != "3" || p31.H4 != "4" {
+		t.Errorf("3.1 H должны быть 1/2/3/4, got %s/%s/%s/%s", p31.H1, p31.H2, p31.H3, p31.H4)
+	}
+}

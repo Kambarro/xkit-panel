@@ -68,8 +68,21 @@ func GenParamsVersion(version string) (AWGParams, error) {
 		s3, _ := randInt(1, 255); p.S3 = int(s3)
 		s4, _ := randInt(1, 255); p.S4 = int(s4)
 	}
-	// H1-H4 ТОЧЕЧНЫЕ 1/2/3/4 (диапазонные H = баг amneziawg-go#186)
-	p.H1 = "1"; p.H2 = "2"; p.H3 = "3"; p.H4 = "4"
+	// H1-H4: 3.1 — жёстко 1/2/3/4 (точечные, не диапазоны — баг amneziawg-go#186);
+	// 2.0 — СЛУЧАЙНЫЕ 32-битные magic headers (1,2,3,4 = дефолтные WireGuard message
+	// types → Amnezia отключена, DPI детектит; клиент AmneziaWG отвергает конфиг).
+	if p.Version == "2.0" {
+		h1, _ := randInt(1, 4294967295)
+		h2, _ := randInt(1, 4294967295)
+		h3, _ := randInt(1, 4294967295)
+		h4, _ := randInt(1, 4294967295)
+		p.H1 = fmt.Sprintf("%d", h1)
+		p.H2 = fmt.Sprintf("%d", h2)
+		p.H3 = fmt.Sprintf("%d", h3)
+		p.H4 = fmt.Sprintf("%d", h4)
+	} else {
+		p.H1 = "1"; p.H2 = "2"; p.H3 = "3"; p.H4 = "4"
+	}
 	return p, nil
 }
 
