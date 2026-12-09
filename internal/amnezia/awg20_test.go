@@ -28,6 +28,35 @@ func contains(s, sub string) bool { return len(s) >= len(sub) && (func() bool { 
 // WireGuard message types → Amnezia отключена, клиент отвергает конфиг).
 func TestAWG20MagicHeadersRandom(t *testing.T) {
 	p, err := GenParamsVersion("2.0")
+	if err != nil { t.Fatal(err) }
+	seen := map[int64]bool{}
+	for _, h := range [][2]string{{"H1", p.H1}, {"H2", p.H2}, {"H3", p.H3}, {"H4", p.H4}} {
+		v := h[1]
+		if v == "" || v == "1" || v == "2" || v == "3" || v == "4" {
+			t.Errorf("%s = %q — дефолтный WireGuard magic", h[0], v)
+		}
+		if strings.Contains(v, "-") {
+			t.Errorf("%s = %q — диапазон, ожидалось точечное значение", h[0], v)
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 5 || n > 2147483647 {
+			t.Errorf("%s = %q — не валидный точечный ≤ 2^31-1", h[0], v)
+		}
+		if seen[n] { t.Errorf("H-значения должны быть уникальными, повтор %d", n) }
+		seen[n] = true
+	}
+	p31, _ := GenParamsVersion("3.1")
+	if p31.H1 != "1" || p31.H2 != "2" || p31.H3 != "3" || p31.H4 != "4" {
+		t.Errorf("3.1 H должны быть 1/2/3/4")
+	}
+}
+
+func contains(s, sub string) bool { return len(s) >= len(sub) && (func() bool { for i := 0; i+len(sub) <= len(s); i++ { if s[i:i+len(sub)] == sub { return true } }; return false })() }
+
+// AWG 2.0: H1-H4 должны быть случайными 32-битными, не 1/2/3/4 (дефолтные
+// WireGuard message types → Amnezia отключена, клиент отвергает конфиг).
+func TestAWG20MagicHeadersRandom(t *testing.T) {
+	p, err := GenParamsVersion("2.0")
 	if err != nil {
 		t.Fatal(err)
 	}

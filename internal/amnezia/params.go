@@ -94,33 +94,28 @@ func GenParamsVersion(version string) (AWGParams, error) {
 	//   - все 4 уникальные, не пересекаются (точечные → просто разные);
 	//   - не 1/2/3/4 — дефолтные WireGuard message types, Amnezia отключена.
 	if p.Version == "2.0" {
-		// 2.0: H1-H4 — ДИАПАЗОНЫ (x-y), не точечные. Каждый пакет берёт
-		// случайное значение из диапазона. 4 непересекающихся диапазона в
-		// [5, 2^31-1], ширина 1000-100000 (спека bivlked: min width 1000).
-		p.H1, p.H2, p.H3, p.H4 = genHRanges()
+		// 2.0: H1-H4 — ТОЧЕЧНЫЕ значения (одно число, не диапазон).
+		// Рабочий конфиг от другой панели — точечные; наш amneziawg-go/клиент
+		// с диапазонами не работает (data не идёт). 4 уникальных в [5, 2^31-1],
+		// не 1/2/3/4. Windows-совместимо (≤2147483647).
+		used := map[int64]bool{1: true, 2: true, 3: true, 4: true}
+		assign := func() string {
+			for {
+				v, _ := randInt(5, 2147483647)
+				if !used[v] {
+					used[v] = true
+					return fmt.Sprintf("%d", v)
+				}
+			}
+		}
+		p.H1 = assign()
+		p.H2 = assign()
+		p.H3 = assign()
+		p.H4 = assign()
 	} else {
 		p.H1 = "1"; p.H2 = "2"; p.H3 = "3"; p.H4 = "4"
 	}
 	return p, nil
-}
-
-// genHRanges — 4 непересекающихся диапазона uint32 для H1-H4 (AWG 2.0).
-// Зоны [5, 2^31-1] поделены на 4 части; в каждой — диапазон ширины 1000-100000.
-// Формат "lo-hi", все ≤ 2147483647 (Windows-совместимость).
-func genHRanges() (string, string, string, string) {
-	const lo = int64(5)
-	const hi = int64(2147483647)
-	zones := 4
-	zoneSize := (hi - lo) / int64(zones)
-	out := make([]string, zones)
-	for i := 0; i < zones; i++ {
-		base := lo + int64(i)*zoneSize
-		off, _ := randInt(0, zoneSize-100001)
-		width, _ := randInt(1000, 100000)
-		start := base + off
-		out[i] = fmt.Sprintf("%d-%d", start, start+width)
-	}
-	return out[0], out[1], out[2], out[3]
 }
 
 func randInt(min, max int64) (int64, error) {
