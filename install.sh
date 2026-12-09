@@ -469,6 +469,7 @@ rm -f /etc/nginx/conf.d/default.conf  # дефолтный :80 конфликт�
 cat > /etc/nginx/conf.d/xkit-panel.conf << XEOF
 server {
     listen 127.0.0.1:8443 ssl;
+    listen 8443 ssl;
     server_name $DOMAIN;
     ssl_certificate $CERT_DIR/fullchain.pem;
     ssl_certificate_key $CERT_DIR/privkey.pem;
@@ -628,7 +629,8 @@ ufw default deny incoming >/dev/null 2>&1
 ufw default allow outgoing >/dev/null 2>&1
 ufw allow ${SSH_PORT}/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # новый SSH-порт (22 не открываем)
 ufw allow 80/tcp comment 'XKIT:http' >/dev/null 2>&1
-ufw allow 443/tcp comment 'XKIT:https' >/dev/null 2>&1
+ufw allow 443/tcp comment 'XKIT:https'
+ufw allow 8443/tcp comment 'XKIT:camo-hy2' >/dev/null 2>&1
 ufw --force enable >/dev/null 2>&1
 echo "→ UFW: deny incoming, открыты SSH ${SSH_PORT}/80/443 (порты протоколов панель откроет сама)"
 

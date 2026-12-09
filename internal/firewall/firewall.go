@@ -3,7 +3,6 @@ package firewall
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -37,13 +36,14 @@ func UFWActive() bool {
 
 // EnsureBase — базовая политика: deny incoming, allow outgoing, SSH/HTTP/HTTPS открыты.
 // Вызывается при старте панели и установке. НЕ закрывает SSH.
-// SSH-порт читается из /var/lib/xkit-panel/ssh_port (куда install.sh записывает
-// случайный высокий порт). Если файла нет — открываем 22.
-func EnsureBase() error {
+// sshPort — порт из БД (settings.ssh_port), не хардкод.
+func EnsureBase(sshPort int) error {
 	if err := requireUFW(); err != nil {
 		return err
 	}
-	sshPort := readSSHPort()
+	if sshPort < 1 || sshPort > 65535 {
+		sshPort = 22
+	}
 	if !UFWActive() {
 		// включаем ufw с дефолтной политикой (ssh уже разрешён правилом ниже)
 		exec.Command("ufw", "default", "deny", "incoming").Run()
@@ -55,21 +55,8 @@ func EnsureBase() error {
 	exec.Command("ufw", "allow", fmt.Sprintf("%d/tcp", sshPort), "comment", "XKIT:ssh").Run()
 	exec.Command("ufw", "allow", "80/tcp", "comment", "XKIT:http").Run()
 	exec.Command("ufw", "allow", "443/tcp", "comment", "XKIT:https").Run()
+	exec.Command("ufw", "allow", "8443/tcp", "comment", "XKIT:camo-hy2").Run()
 	return nil
-}
-
-// readSSHPort — читает SSH-порт из /var/lib/xkit-panel/ssh_port.
-// Возвращает 22 если файл отсутствует или невалиден.
-func readSSHPort() int {
-	data, err := os.ReadFile("/var/lib/xkit-panel/ssh_port")
-	if err != nil {
-		return 22
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || port < 1 || port > 65535 {
-		return 22
-	}
-	return port
 }
 
 // OpenPort — открыть порт протокола (tcp/udp) с меткой XKIT:auto. Идемпотентно.
@@ -81,7 +68,7 @@ func OpenPort(port int, proto string) error {
 		proto = "tcp"
 	}
 	if !UFWActive() {
-		if err := EnsureBase(); err != nil {
+		if err := EnsureBase(22); err != nil {
 			return err
 		}
 	}
@@ -125,16 +112,19 @@ func AutoPorts() []string {
 	return ports
 }
 
-// CleanupLegacy — закрыть ВСЕ лишние ALLOW-порты кроме базовых (22/80/443) и нужных (needed).
+// CleanupLegacy — закрыть ВСЕ лишние ALLOW-порты кроме базовых (22/80/443/SSH) и нужных (needed).
 // УРОК (директива «закрыть ufw полностью кроме нужных»): на стенде накопились старые
 // ручные/XKIT-порты (xhttp/случайные) от прошлых тестов. Default deny уже блокирует остальное,
 // но явные ALLOW лишних портов = дыры. Чистим их. SSH/базовые НЕ трогаем. DENY не трогаем.
-func CleanupLegacy(needed map[int]string) {
+func CleanupLegacy(needed map[int]string, sshPort int) {
 	if !UFWActive() {
 		return
 	}
-	// базовые порты которые всегда открыты
-	base := map[int]bool{22: true, 80: true, 443: true}
+	// базовые порты которые всегда открыты (включая кастомный SSH)
+	if sshPort < 1 || sshPort > 65535 {
+		sshPort = 22
+	}
+	base := map[int]bool{22: true, 80: true, 443: true, 8443: true, sshPort: true}
 	out, _ := exec.Command("bash", "-c", "ufw status numbered").Output()
 	// собираем номера правил ALLOW на лишние порты (удаляем с конца чтобы номера не съезжали)
 	type rule struct {
@@ -204,11 +194,9 @@ func CleanupLegacy(needed map[int]string) {
 // Sync — привести firewall к актуальному набору портов: открыть нужные, закрыть лишние XKIT:auto.
 // needed = map[port]proto для всех активных протоколов/сервисов панели.
 // Базовые 22/80/443 и SSH не трогаются. Лишние auto-порты (которых нет в needed) закрываются.
-func Sync(needed map[int]string) error {
-	if !UFWActive() {
-		if err := EnsureBase(); err != nil {
-			return err
-		}
+func Sync(needed map[int]string, sshPort int) error {
+	if err := EnsureBase(sshPort); err != nil {
+		return err
 	}
 	// открываем нужные
 	for port, proto := range needed {

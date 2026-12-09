@@ -72,14 +72,26 @@ func (a *API) NeededPorts() map[int]string {
 }
 
 func (a *API) Sync() {
-	if err := firewall.Sync(a.NeededPorts()); err != nil {
+	if err := firewall.Sync(a.NeededPorts(), a.sshPort()); err != nil {
 		a.Store.AddEvent("firewall", "warn", "sync UFW: "+err.Error(), "{}")
 	}
 }
 
+// sshPort — SSH-порт мастера из БД (settings.ssh_port).
+// main.go при старте копирует из /var/lib/xkit-panel/ssh_port → settings.
+func (a *API) sshPort() int {
+	v := a.Store.GetSetting("ssh_port", "")
+	if v != "" {
+		if p, err := strconv.Atoi(v); err == nil && p >= 1 && p <= 65535 {
+			return p
+		}
+	}
+	return 22
+}
+
 func (a *API) Init() {
-	firewall.EnsureBase()
-	firewall.CleanupLegacy(a.NeededPorts())
+	firewall.EnsureBase(a.sshPort())
+	firewall.CleanupLegacy(a.NeededPorts(), a.sshPort())
 	a.Sync()
 }
 
@@ -101,8 +113,8 @@ func (a *API) Status(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) SyncNow(w http.ResponseWriter, r *http.Request) {
-	firewall.EnsureBase()
-	firewall.CleanupLegacy(a.NeededPorts()) // закрыть лишние старые ALLOW-порты
+	firewall.EnsureBase(a.sshPort())
+	firewall.CleanupLegacy(a.NeededPorts(), a.sshPort()) // закрыть лишние старые ALLOW-порты
 	a.Sync()
 	a.Store.AddEvent("firewall", "ok", "UFW синхронизирован с активными протоколами", "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "needed": a.NeededPorts(), "auto_ports": firewall.AutoPorts()})
