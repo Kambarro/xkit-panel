@@ -68,18 +68,31 @@ func GenParamsVersion(version string) (AWGParams, error) {
 		s3, _ := randInt(1, 255); p.S3 = int(s3)
 		s4, _ := randInt(1, 255); p.S4 = int(s4)
 	}
-	// H1-H4: 3.1 — жёстко 1/2/3/4 (точечные, не диапазоны — баг amneziawg-go#186);
-	// 2.0 — СЛУЧАЙНЫЕ 32-битные magic headers (1,2,3,4 = дефолтные WireGuard message
-	// types → Amnezia отключена, DPI детектит; клиент AmneziaWG отвергает конфиг).
+	// H1-H4: 3.1 — жёстко 1/2/3/4 (compat values, Header Protection; точечные,
+	// не диапазоны — баг amneziawg-go#186: диапазонные H + RandomTrailers теряют
+	// до 75% transport-пакетов).
+	// 2.0 — СЛУЧАЙНЫЕ точечные 32-битные magic headers. Точечные (не диапазоны):
+	// нулевая потеря пакетов, та же DPI-устойчивость (границы диапазона всё равно
+	// не видны на проводе). Условия по спецификации AmneziaWG:
+	//   - uint32, но ≤ 2^31-1 (2147483647) — amneziawg-windows-client блокирует
+	//     значения выше INT32_MAX (upstream bug #85), хотя сервер принимает uint32;
+	//   - все 4 уникальные, не пересекаются (точечные → просто разные);
+	//   - не 1/2/3/4 — дефолтные WireGuard message types, Amnezia отключена.
 	if p.Version == "2.0" {
-		h1, _ := randInt(1, 4294967295)
-		h2, _ := randInt(1, 4294967295)
-		h3, _ := randInt(1, 4294967295)
-		h4, _ := randInt(1, 4294967295)
-		p.H1 = fmt.Sprintf("%d", h1)
-		p.H2 = fmt.Sprintf("%d", h2)
-		p.H3 = fmt.Sprintf("%d", h3)
-		p.H4 = fmt.Sprintf("%d", h4)
+		used := map[int64]bool{1: true, 2: true, 3: true, 4: true}
+		assign := func() string {
+			for {
+				v, _ := randInt(1, 2147483647) // 2^31-1, Windows-совместимо
+				if !used[v] {
+					used[v] = true
+					return fmt.Sprintf("%d", v)
+				}
+			}
+		}
+		p.H1 = assign()
+		p.H2 = assign()
+		p.H3 = assign()
+		p.H4 = assign()
 	} else {
 		p.H1 = "1"; p.H2 = "2"; p.H3 = "3"; p.H4 = "4"
 	}

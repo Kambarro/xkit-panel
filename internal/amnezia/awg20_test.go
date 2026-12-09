@@ -30,15 +30,20 @@ func TestAWG20MagicHeadersRandom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seen := map[string]bool{}
 	for _, h := range [][2]string{{"H1", p.H1}, {"H2", p.H2}, {"H3", p.H3}, {"H4", p.H4}} {
 		v := h[1]
 		if v == "" || v == "1" || v == "2" || v == "3" || v == "4" {
-			t.Errorf("%s = %q — дефолтный WireGuard magic, нужен случайный 32-битный", h[0], v)
+			t.Errorf("%s = %q — дефолтный WireGuard magic, нужен случайный", h[0], v)
 		}
 		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 1 || n > 4294967295 {
-			t.Errorf("%s = %q — не валидный 32-битный uint", h[0], v)
+		if err != nil || n < 1 || n > 2147483647 {
+			t.Errorf("%s = %q — не валидный 32-битный ≤ 2^31-1 (Windows-совместимость)", h[0], v)
 		}
+		if seen[v] {
+			t.Errorf("H-значения должны быть уникальными, повтор %q", v)
+		}
+		seen[v] = true
 	}
 	// 3.1 — остаются жёстко 1/2/3/4
 	p31, _ := GenParamsVersion("3.1")
