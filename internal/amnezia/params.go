@@ -77,15 +77,11 @@ func GenParamsVersion(version string) (AWGParams, error) {
 			}
 		}
 	} else {
-		s3, _ := randInt(12, 55)
+		// 3.1: S3/S4 как было (1-255) — не трогаем 3.1, фикс только для 2.0.
+		s3, _ := randInt(1, 255)
 		p.S3 = int(s3)
-		for {
-			s4, _ := randInt(12, 27)
-			if s4 != 16 {
-				p.S4 = int(s4)
-				break
-			}
-		}
+		s4, _ := randInt(1, 255)
+		p.S4 = int(s4)
 	}
 	// H1-H4: 3.1 — жёстко 1/2/3/4 (compat values, Header Protection; точечные,
 	// не диапазоны — баг amneziawg-go#186: диапазонные H + RandomTrailers теряют

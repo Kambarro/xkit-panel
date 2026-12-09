@@ -19,7 +19,7 @@ func TestAWG20Params(t *testing.T) {
 		if !contains(conf, need) { t.Fatalf("2.0 conf missing %q", need) }
 	}
 	p31, _ := GenParamsVersion("3.1")
-	if p31.S3 == 0 || !p31.RandomTrailers { t.Fatal("3.1 params wrong") }
+	if p31.S3 == 0 || p31.S4 == 0 || !p31.RandomTrailers { t.Fatal("3.1 params wrong") }
 }
 
 func contains(s, sub string) bool { return len(s) >= len(sub) && (func() bool { for i := 0; i+len(sub) <= len(s); i++ { if s[i:i+len(sub)] == sub { return true } }; return false })() }
