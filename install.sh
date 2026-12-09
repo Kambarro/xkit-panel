@@ -597,8 +597,16 @@ if [[ "$SSH_PORT" != "22" ]]; then
   fi
   # sshd -t перед рестартом: если sed сломал конфиг — не перезапускаем, откатываем Port.
   if sshd -t 2>/dev/null; then
-    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-    echo "→ SSH-порт: $SSH_PORT (sshd перезапущен)"
+    # Ubuntu 24.04+: sshd-socket-generator читает Port из sshd_config и создаёт
+    # socket на этом порту. Нужен daemon-reload + restart ssh.socket, иначе
+    # останется старый порт (урок msk: 22 продолжил слушать, 19780 — нет).
+    systemctl daemon-reload 2>/dev/null || true
+    if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+      systemctl restart ssh.socket 2>/dev/null || true
+    else
+      systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+    fi
+    echo "→ SSH-порт: $SSH_PORT (сокет/sshd перезапущен)"
   else
     echo "⚠️ sshd -t провален после смены Port — откатываю к 22"
     sed -i "s/^Port .*/Port 22/" /etc/ssh/sshd_config 2>/dev/null || true

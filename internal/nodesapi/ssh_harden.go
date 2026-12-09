@@ -151,13 +151,22 @@ else
   sed -i '1i Port %d' /etc/ssh/sshd_config
 fi
 if sshd -t 2>/dev/null; then
-  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-  echo PORT_CHANGED
+  systemctl daemon-reload 2>/dev/null || true
+  if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    systemctl restart ssh.socket 2>/dev/null || true
+  else
+    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  fi
+  if ss -tln 2>/dev/null | grep -q ":%d "; then
+    echo PORT_CHANGED
+  else
+    echo PORT_NOT_LISTENING
+  fi
 else
   sed -i 's/^Port .*/Port 22/' /etc/ssh/sshd_config 2>/dev/null || true
   systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
   echo PORT_INVALID
-fi`, newPort, newPort)
+fi`, newPort, newPort, newPort)
 }
 
 // RestoreSSHPortScript — откат смены порта: вернуть Port 22 и перезапустить sshd.
@@ -169,7 +178,12 @@ else
   sed -i '1i Port 22' /etc/ssh/sshd_config
 fi
 if sshd -t 2>/dev/null; then
-  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  systemctl daemon-reload 2>/dev/null || true
+  if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    systemctl restart ssh.socket 2>/dev/null || true
+  else
+    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
+  fi
 fi
 echo PORT_RESTORED`
 }
