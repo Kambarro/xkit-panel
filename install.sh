@@ -199,21 +199,35 @@ else
   echo "  NOTE: бинарь агента не найден в релизе — соберите: CGO_ENABLED=0 go build -o $INSTALL_DIR/xkit-agent ./cmd/agent"
 fi
 
-# === Telegram-прокси: mtg-multi (MTProto FakeTLS + WEB mode, один бинарь) ===
-# dolonet/mtg-multi: Go, arm64, SOCKS5 каскад через ноду, WEB mode встроен
-# (заменяет tproxy-server + official C mtproxy). nftables НЕ нужен (UFW deny).
-MTGM_VER="1.15.0"
+# === Telegram Web Proxy: telemt (Rust, base_path, websocket-lanes) ===
+# telemt: Rust, arm64, carrier websocket-lanes, decoy http_upstream на camo
+# (заменяет mtg-multi — telemt поддерживает base_path /<slug>/). MTProto убран.
+TELEMT_TAG="3.5.17"
 case "$ARCH" in
-  x86_64) MTGM_ARCH="amd64";;
-  aarch64) MTGM_ARCH="arm64";;
+  x86_64) TELEMT_ARCH="x86_64-linux-gnu";;
+  aarch64) TELEMT_ARCH="aarch64-linux-gnu";;
 esac
-if curl -fsSL --retry 3 --max-time 120 -o "$TMP/mtgm.tgz" \
-  "https://github.com/dolonet/mtg-multi/releases/download/v${MTGM_VER}/mtg-multi-${MTGM_VER}-linux-${MTGM_ARCH}.tar.gz" 2>/dev/null; then
-  tar xzf "$TMP/mtgm.tgz" -C "$TMP"
-  install -m755 "$TMP/mtg-multi-${MTGM_VER}-linux-${MTGM_ARCH}/mtg-multi" "$INSTALL_DIR/mtg-multi"
-  echo "→ mtg-multi $MTGM_VER установлен (Telegram MTProto + Web Proxy)"
+if curl -fsSL --retry 3 --max-time 120 -o "$TMP/telemt.tar.gz" \
+  "https://github.com/telemt/telemt/releases/download/${TELEMT_TAG}/telemt-${TELEMT_ARCH}.tar.gz" 2>/dev/null; then
+  curl -fsSL --max-time 30 -o "$TMP/telemt.sha256" \
+    "https://github.com/telemt/telemt/releases/download/${TELEMT_TAG}/telemt-${TELEMT_ARCH}.tar.gz.sha256" 2>/dev/null
+  if [ -f "$TMP/telemt.sha256" ]; then
+    EXPECTED=$(cat "$TMP/telemt.sha256")
+    ACTUAL=$(sha256sum "$TMP/telemt.tar.gz" | awk '{print $1}')
+    if [ "$EXPECTED" != "$ACTUAL" ]; then
+      echo "  ⚠️ telemt checksum mismatch — пропускаю"
+    else
+      tar xzf "$TMP/telemt.tar.gz" -C "$TMP"
+      install -m755 "$TMP/telemt" "$INSTALL_DIR/telemt"
+      echo "→ telemt $TELEMT_TAG установлен (Telegram Web Proxy, carrier=websocket-lanes)"
+    fi
+  else
+    tar xzf "$TMP/telemt.tar.gz" -C "$TMP"
+    install -m755 "$TMP/telemt" "$INSTALL_DIR/telemt"
+    echo "→ telemt $TELEMT_TAG установлен (без checksum — Telegram Web Proxy)"
+  fi
 else
-  echo "  NOTE: mtg-multi не скачался — Telegram-прокси недоступен (повторите позже)"
+  echo "  NOTE: telemt не скачался — Telegram Web Proxy недоступен (обновите через панель позже)"
 fi
 
 # === секретный путь + пароль ===

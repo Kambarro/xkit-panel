@@ -1,8 +1,8 @@
+// tgproxy_api.go — Telegram Web Proxy через telemt (Rust).
+// ОДИН процесс: WEB mode на loopback (127.0.0.1:18080), TLS терминирует nginx.
+// Carrier websocket-lanes — лучший анти-DPI. Decoy = camo-сайт (http_upstream).
+// SOCKS5 каскад через ноду (IP мастера не палится). MTProto убран — детектится.
 package api
-
-// tgproxy_api.go — Telegram-прокси (MTProto FakeTLS + Web Proxy) через mtg-multi.
-// ОДИН процесс: MTProto (ee, публичный порт) + WEB mode (dd, loopback за nginx /<slug>/).
-// Каскад через живую ноду (авто-failover, без выбора страны). nftables не нужен (UFW).
 
 import (
 	"context"
@@ -11,14 +11,15 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
+	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/tgproxy"
 )
 
 func (s *Server) SetContext(ctx context.Context) { s.ctx = ctx }
 
-// tgNodes — живые ноды для туннеля (по quality, без выбора страны).
 func (s *Server) tgNodes() []tgproxy.Node {
 	rows, err := s.store.DB().Query(`SELECT id,host FROM nodes WHERE enabled=1 AND health='alive' ORDER BY quality_score DESC, priority ASC`)
 	if err != nil {
@@ -34,36 +35,31 @@ func (s *Server) tgNodes() []tgproxy.Node {
 	return out
 }
 
-// InitTGProxy — инициализация при старте панели.
+// InitTGProxy — запуск telemt при старте панели.
 func (s *Server) InitTGProxy() {
 	s.tgTunnel = tgproxy.NewTunnel("/var/lib/xkit-panel/node_key", s.tgNodes)
 	s.tgMgr = &tgproxy.Manager{}
 	s.tgTunnel.OnSwitch(func(socks, node string) {
-		// A-08: единственный путь старта mtg-multi — из OnSwitch с непустым SOCKS.
-		// Apply при пустом socks возвращает ErrNoSocksCascade (direct-fallback отключён).
 		if err := s.tgMgr.RestartWithSocks(socks); err != nil {
-			s.store.AddEvent("tgproxy", "error", "Telegram-прокси: не стартует после переключения каскада: "+err.Error(), "{}")
+			s.store.AddEvent("tgproxy", "error", "Web Proxy: не стартует после переключения каскада: "+err.Error(), "{}")
 			return
 		}
-		s.store.AddEvent("tgproxy", "info", "Telegram-прокси: каскад переключён на ноду "+node, "{}")
+		s.store.AddEvent("tgproxy", "info", "Web Proxy: каскад переключён на ноду "+node, "{}")
 	})
 	s.tgTunnel.Start(s.ctx)
-	mtE := s.store.GetSetting("tg_mtproto_enabled", "0") == "1"
 	webE := s.store.GetSetting("tg_web_enabled", "0") == "1"
-	if mtE || webE {
-		port := atoiDefault(s.store.GetSetting("tg_mtproto_port", "8449"), 8449)
-		mtS := s.store.GetSetting("tg_mtproto_secret", "")
+	if webE {
 		webS := s.store.GetSetting("tg_web_secret", "")
 		slug := s.store.GetSetting("tg_web_slug", "")
-		// A-08: не стартуем direct. Если SOCKS-туннель ещё не поднялся — Apply
-		// вернёт ErrNoSocksCascade; OnSwitch поднимет процесс, когда каскад готов.
-		if err := s.tgMgr.Apply(s.domain, mtE, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
+		adTag := s.store.GetSetting("tg_web_ad_tag", "")
+		carrier := s.store.GetSetting("tg_web_carrier", "websocket-lanes")
+		if err := s.tgMgr.Apply(s.domain, webE, webS, slug, adTag, carrier, s.tgTunnel.SocksAddr()); err != nil {
 			if err == tgproxy.ErrNoSocksCascade {
-				s.store.AddEvent("tgproxy", "info", "Telegram-прокси: ждёт подъёма SOCKS-каскада (direct-fallback отключён)", "{}")
+				s.store.AddEvent("tgproxy", "info", "Web Proxy: ждёт подъёма SOCKS-каскада", "{}")
 			} else {
-				s.store.AddEvent("tgproxy", "error", "Telegram-прокси: "+err.Error(), "{}")
+				s.store.AddEvent("tgproxy", "error", "Web Proxy: "+err.Error(), "{}")
 			}
-		} else if webE {
+		} else {
 			slugVal := s.store.GetSetting("tg_web_slug", "")
 			if slugVal != "" {
 				s.syncTGWebNginx(slugVal)
@@ -74,87 +70,44 @@ func (s *Server) InitTGProxy() {
 
 // GET /api/tgproxy — статус.
 func (s *Server) tgproxyStatus(w http.ResponseWriter, r *http.Request) {
-	run, mtE, mtP, mtS, webE, webS, slug := s.tgMgr.Status()
-	writeJSON(w, map[string]any{
+	run, webE, webS, slug, carrier := s.tgMgr.Status()
+	ver := tgproxyVersion()
+	latest, _ := tgproxyLatestVersion()
+	adTag := s.store.GetSetting("tg_web_ad_tag", "")
+	httpx.WriteJSON(w, map[string]any{
 		"running": run,
-		"mtproto": map[string]any{
-			"enabled": mtE, "running": run && mtE, "port": mtP,
-			"link": tgproxy.TgLink(s.domain, mtP, mtS),
-		},
 		"web": map[string]any{
-			"enabled": webE, "running": run && webE, "slug": slug,
-			"link": tgproxy.WebLink(s.domain, slug, webS),
-			"url":  fmt.Sprintf("https://%s/%s/", s.domain, slug),
+			"enabled": webE,
+			"running": run && webE,
+			"slug":    slug,
+			"carrier": carrier,
+			"link":    tgproxy.WebLink(s.domain, slug, webS),
+			"url":     fmt.Sprintf("https://%s/%s/", s.domain, slug),
+			"ad_tag":  adTag,
 		},
-		"tunnel_node":  s.tgTunnel.NodeHost(),
-		"tunnel_socks": s.tgTunnel.SocksAddr(),
+		"tunnel_node":      s.tgTunnel.NodeHost(),
+		"tunnel_socks":     s.tgTunnel.SocksAddr(),
+		"version":          ver,
+		"latest":           latest,
+		"update_available": latest != "" && ver != "" && ver != latest,
 	})
 }
 
-// POST /api/tgproxy/mtproto {enabled, port?}
-func (s *Server) tgproxyMTProto(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Enabled bool `json:"enabled"`
-		Port    int  `json:"port"`
-	}
-	json.NewDecoder(r.Body).Decode(&body)
-	mtS := s.store.GetSetting("tg_mtproto_secret", "")
-	port := body.Port
-	if port == 0 {
-		port = atoiDefault(s.store.GetSetting("tg_mtproto_port", "8449"), 8449)
-	}
-	if body.Enabled && mtS == "" {
-		var err error
-		mtS, err = tgproxy.GenFakeTLSSecret(s.domain)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		s.store.SetSetting("tg_mtproto_secret", mtS)
-	}
-	webE := s.store.GetSetting("tg_web_enabled", "0") == "1"
-	webS := s.store.GetSetting("tg_web_secret", "")
-	slug := s.store.GetSetting("tg_web_slug", "")
-	// A-08: сохраняем enabled в БД ДО Apply, чтобы OnSwitch поднял процесс при
-	// готовности SOCKS. Apply без каскада → 503 degraded (не direct, не успех).
-	if body.Enabled {
-		s.store.SetSetting("tg_mtproto_enabled", "1")
-		s.store.SetSetting("tg_mtproto_port", fmt.Sprintf("%d", port))
-	}
-	if err := s.tgMgr.Apply(s.domain, body.Enabled, port, mtS, webE, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
-		if err == tgproxy.ErrNoSocksCascade {
-			s.store.AddEvent("tgproxy", "warn", "MTProto прокси: включён, но ждёт подъёма SOCKS-каскада (direct отключён)", "{}")
-			writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "port": port, "degraded": true,
-				"message": "каскад ещё не поднят — прокси стартует автоматически при готовности SOCKS",
-				"link": tgproxy.TgLink(s.domain, port, mtS)})
-			return
-		}
-		if !body.Enabled {
-			s.store.SetSetting("tg_mtproto_enabled", "0")
-		}
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	if !body.Enabled {
-		s.store.SetSetting("tg_mtproto_enabled", "0")
-	}
-	s.syncFirewall()
-	s.store.AddEvent("tgproxy", "ok", fmt.Sprintf("MTProto прокси %v (:%d)", body.Enabled, port), "{}")
-	writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "port": port, "link": tgproxy.TgLink(s.domain, port, mtS)})
-}
-
-// POST /api/tgproxy/web {enabled}
+// POST /api/tgproxy/web {enabled, carrier?, ad_tag?}
 func (s *Server) tgproxyWeb(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled bool `json:"enabled"`
+		Enabled bool   `json:"enabled"`
+		Carrier string `json:"carrier"`
+		AdTag   string `json:"ad_tag"`
 	}
 	json.NewDecoder(r.Body).Decode(&body)
+
 	webS := s.store.GetSetting("tg_web_secret", "")
 	slug := s.store.GetSetting("tg_web_slug", "")
 	if body.Enabled {
 		if webS == "" {
 			var err error
-			webS, err = tgproxy.GenFakeTLSSecret(s.domain)
+			webS, err = tgproxy.GenWebSecret()
 			if err != nil {
 				http.Error(w, err.Error(), 500)
 				return
@@ -166,19 +119,19 @@ func (s *Server) tgproxyWeb(w http.ResponseWriter, r *http.Request) {
 			s.store.SetSetting("tg_web_slug", slug)
 		}
 	}
-	mtE := s.store.GetSetting("tg_mtproto_enabled", "0") == "1"
-	mtP := atoiDefault(s.store.GetSetting("tg_mtproto_port", "8449"), 8449)
-	mtS := s.store.GetSetting("tg_mtproto_secret", "")
-	// A-08: сохраняем enabled ДО Apply (OnSwitch поднимет при готовности SOCKS).
-	if body.Enabled {
-		s.store.SetSetting("tg_web_enabled", "1")
+	carrier := body.Carrier
+	if carrier == "" {
+		carrier = s.store.GetSetting("tg_web_carrier", "websocket-lanes")
 	}
-	if err := s.tgMgr.Apply(s.domain, mtE, mtP, mtS, body.Enabled, webS, slug, s.tgTunnel.SocksAddr()); err != nil {
+	s.store.SetSetting("tg_web_carrier", carrier)
+	s.store.SetSetting("tg_web_ad_tag", body.AdTag)
+	s.store.SetSetting("tg_web_enabled", map[bool]string{true: "1", false: "0"}[body.Enabled])
+
+	if err := s.tgMgr.Apply(s.domain, body.Enabled, webS, slug, body.AdTag, carrier, s.tgTunnel.SocksAddr()); err != nil {
 		if err == tgproxy.ErrNoSocksCascade {
-			s.store.AddEvent("tgproxy", "warn", "Web Proxy: включён, но ждёт подъёма SOCKS-каскада (direct отключён)", "{}")
-			writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "slug": slug, "degraded": true,
-				"message": "каскад ещё не поднят — прокси стартует автоматически при готовности SOCKS",
-				"link": tgproxy.WebLink(s.domain, slug, webS), "url": fmt.Sprintf("https://%s/%s/", s.domain, slug)})
+			s.store.AddEvent("tgproxy", "warn", "Web Proxy: включён, но ждёт подъёма SOCKS-каскада", "{}")
+			httpx.WriteJSON(w, map[string]any{"ok": true, "degraded": true, "slug": slug, "carrier": carrier,
+				"message": "каскад ещё не поднят — прокси стартует автоматически"})
 			return
 		}
 		if !body.Enabled {
@@ -193,24 +146,68 @@ func (s *Server) tgproxyWeb(w http.ResponseWriter, r *http.Request) {
 		s.store.SetSetting("tg_web_enabled", "0")
 		s.removeTGWebNginx()
 	}
-	s.store.AddEvent("tgproxy", "ok", fmt.Sprintf("Web Proxy %v (/%s/)", body.Enabled, slug), "{}")
-	writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "slug": slug, "link": tgproxy.WebLink(s.domain, slug, webS), "url": fmt.Sprintf("https://%s/%s/", s.domain, slug)})
+	s.store.AddEvent("tgproxy", "ok", fmt.Sprintf("Web Proxy %v (/%s/, carrier=%s)", body.Enabled, slug, carrier), "{}")
+	httpx.WriteJSON(w, map[string]any{"ok": true, "slug": slug, "carrier": carrier,
+		"link": tgproxy.WebLink(s.domain, slug, webS), "url": fmt.Sprintf("https://%s/%s/", s.domain, slug)})
+}
+
+// POST /api/tgproxy/update — обновить telemt binary.
+func (s *Server) tgproxyUpdate(w http.ResponseWriter, r *http.Request) {
+	latest, err := tgproxyLatestVersion()
+	if err != nil || latest == "" {
+		http.Error(w, "не удалось получить последнюю версию", 500)
+		return
+	}
+	arch := "x86_64-linux-gnu"
+	if runtime.GOARCH == "arm64" {
+		arch = "aarch64-linux-gnu"
+	}
+	assetName := fmt.Sprintf("telemt-%s.tar.gz", arch)
+	checksumName := fmt.Sprintf("telemt-%s.tar.gz.sha256", arch)
+	script := fmt.Sprintf(`set -e
+cd /tmp
+curl -fsSL -o telemt-upd.tar.gz 'https://github.com/telemt/telemt/releases/download/%s/%s'
+curl -fsSL -o telemt-upd.sha256 'https://github.com/telemt/telemt/releases/download/%s/%s'
+echo "$(cat telemt-upd.sha256)  telemt-upd.tar.gz" | sha256sum -c
+tar xzf telemt-upd.tar.gz
+install -m755 telemt /usr/local/bin/telemt
+rm -f telemt-upd.tar.gz telemt-upd.sha256 telemt
+/usr/local/bin/telemt --version 2>&1 | head -1`, latest, assetName, latest, checksumName)
+	out, err := exec.Command("bash", "-c", script).CombinedOutput()
+	if err != nil {
+		http.Error(w, "обновление telemt: "+strings.TrimSpace(string(out)), 500)
+		return
+	}
+	s.store.AddEvent("tgproxy", "ok", fmt.Sprintf("telemt обновлён → %s", strings.TrimSpace(string(out))), "{}")
+	s.tgMgr.RestartWithSocks(s.tgTunnel.SocksAddr())
+	httpx.WriteJSON(w, map[string]any{"ok": true, "version": strings.TrimSpace(string(out))})
 }
 
 // TGProxyLinks — tg:// ссылки для подписки клиента.
 func (s *Server) TGProxyLinks() []string {
 	var out []string
-	run, mtE, mtP, mtS, webE, webS, slug := s.tgMgr.Status()
-	if !run {
+	run, webE, webS, slug, _ := s.tgMgr.Status()
+	if !run || !webE || webS == "" {
 		return out
 	}
-	if mtE && mtS != "" {
-		out = append(out, tgproxy.TgLink(s.domain, mtP, mtS))
-	}
-	if webE && webS != "" {
-		out = append(out, tgproxy.WebLink(s.domain, slug, webS))
-	}
+	out = append(out, tgproxy.WebLink(s.domain, slug, webS))
 	return out
+}
+
+func tgproxyVersion() string {
+	out, err := exec.Command("/usr/local/bin/telemt", "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func tgproxyLatestVersion() (string, error) {
+	tags := githubReleases("telemt/telemt", 1)
+	if len(tags) > 0 {
+		return tags[0], nil
+	}
+	return "", fmt.Errorf("no releases")
 }
 
 func (s *Server) syncTGWebNginx(slug string) {

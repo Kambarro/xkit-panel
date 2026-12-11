@@ -1,13 +1,11 @@
 package tgproxy
 
-// Manager — ОДИН процесс mtg-multi (dolonet fork) для обоих Telegram-прокси:
-//   - MTProto FakeTLS: ee-секрет под свой домен, публичный порт, SOCKS5 каскад через ноду
-//   - WEB mode: [web] секция, loopback HTTP, decoy = наш camo, dd/plain секрет,
-//     tg://webproxy ссылка. Заменяет tproxy-server + official C mtproxy.
-//
-// УРОК (владелец): каскад через любую живую ноду (авто-failover, без выбора страны),
-// nftables не нужен (UFW deny), ни одного нового публичного порта для WEB (за nginx 443).
-// mtg-multi: Go, arm64, SOCKS5 upstream, multi-secret, SIGHUP reload.
+// Manager — процесс telemt (Rust) для Telegram Web Proxy.
+// Заменяет mtg-multi: telemt поддерживает base_path (/<slug>/) — нативно
+// совместим со схемой XKIT. Carrier websocket-lanes — лучший анти-DPI.
+// Decoy: http_upstream на camo-сайт (127.0.0.1:8081) — не-клиенты видят camo.
+// SOCKS5 каскад через ноду (IP мастера не палится).
+// MTProto убран — детектится ТСПУ, живёт час.
 
 import (
 	"crypto/rand"
@@ -15,6 +13,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -24,34 +23,35 @@ import (
 )
 
 const (
-	mtgMultiBin = "/usr/local/bin/mtg-multi"
-	mtgConfPath = "/etc/xkit-mtg/config.toml"
-	webPort     = 18080 // loopback WEB relay (nginx /<slug>/ → сюда)
+	telemtBin    = "/usr/local/bin/telemt"
+	telemtConf   = "/etc/xkit-telemt/config.toml"
+	webPort      = 18080 // loopback WEB relay (nginx /<slug>/ → сюда)
+	telemtRepo   = "telemt/telemt"
+	defaultCarrier = "websocket-lanes"
 )
 
-// Manager — один mtg-multi процесс.
+// Manager — один telemt процесс.
 type Manager struct {
 	mu         sync.Mutex
 	cmd        *exec.Cmd
-	mtEnabled  bool
-	mtPort     int
-	mtSecret   string // ee...
 	webEnabled bool
-	webSecret  string // 16-byte hex (plain)
+	webSecret  string // dd + 32hex
 	webSlug    string
+	webAdTag   string
+	carrier    string
 	domain     string
 	socks      string
 	running    bool
-	done       chan struct{} // CONC-2: закрывается единственным cmd.Wait(), чтобы stopLocked не ждал дважды
+	done       chan struct{}
 }
 
-// GenFakeTLSSecret — ee + 16 random hex + hex(domain).
-func GenFakeTLSSecret(domain string) (string, error) {
+// GenWebSecret — dd + 16 random bytes hex (padded intermediate).
+func GenWebSecret() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "ee" + hex.EncodeToString(b) + hex.EncodeToString([]byte(domain)), nil
+	return "dd" + hex.EncodeToString(b), nil
 }
 
 // GenSlug — случайный base_path.
@@ -61,118 +61,109 @@ func GenSlug() string {
 	return strings.ToLower(base64.RawStdEncoding.EncodeToString(b))[:10]
 }
 
-// TgLink — tg://proxy (MTProto FakeTLS).
-func TgLink(host string, port int, secret string) string {
-	return fmt.Sprintf("tg://proxy?server=%s&port=%d&secret=%s", host, port, secret)
-}
-
-// WebLink — tg://webproxy (dd + 16-byte key, base64url).
-// УРОК mtg-multi: WEB secret = dd<32hex> (тот же ключ что ee, без hostname).
-func WebLink(domain, slug, eeSecret string) string {
-	// ee + 32hex(key) + hex(hostname) → key = ee[2:34]
-	key := ""
-	if len(eeSecret) >= 34 && strings.HasPrefix(eeSecret, "ee") {
-		key = eeSecret[2:34]
-	}
-	marked := "dd" + key
+// WebLink — tg://webproxy с base_path (telemt format).
+// server = host%2Fslug (URL-encoded path), secret = dd + hex key.
+func WebLink(domain, slug, ddSecret string) string {
 	addr := domain + "/" + slug
-	return fmt.Sprintf("tg://webproxy?server=%s&secret=%s", addr, marked)
+	encoded := url.QueryEscape(addr)
+	return fmt.Sprintf("tg://webproxy?server=%s&secret=%s", encoded, ddSecret)
 }
 
-// Config — TOML для mtg-multi.
+// buildConfig — TOML для telemt.
 func (m *Manager) buildConfig() string {
 	var b strings.Builder
-	b.WriteString("# XKIT Panel — mtg-multi (MTProto FakeTLS + WEB mode)\n")
-	b.WriteString("auto-update = false\n")
-	// bind: MTProto публичный порт (если включён), иначе loopback-only
-	if m.mtEnabled && m.mtPort > 0 {
-		b.WriteString(fmt.Sprintf("bind-to = \"0.0.0.0:%d\"\n", m.mtPort))
-	} else {
-		b.WriteString("bind-to = \"127.0.0.1:18081\"\n")
+	b.WriteString("# XKIT Panel — telemt Web Proxy\n")
+	b.WriteString("# auto-generated, не редактировать вручную\n\n")
+
+	// Listener
+	b.WriteString("[[server.listeners]]\n")
+	b.WriteString(fmt.Sprintf("ip = \"127.0.0.1\"\n"))
+	b.WriteString(fmt.Sprintf("port = %d\n", webPort))
+	b.WriteString("transport = \"web\"\n\n")
+
+	// WEB
+	b.WriteString("[web]\n")
+	b.WriteString("enabled = true\n")
+	carrier := m.carrier
+	if carrier == "" {
+		carrier = defaultCarrier
 	}
-	// network: SOCKS5 каскад через ноду
-	b.WriteString("\n[network]\n")
-	b.WriteString("dns = \"https://1.1.1.1\"\n")
+	b.WriteString(fmt.Sprintf("carrier = %q\n\n", carrier))
+
+	// Vhost
+	b.WriteString("[[web.vhosts]]\n")
+	b.WriteString(fmt.Sprintf("host = %q\n", m.domain))
+	b.WriteString(fmt.Sprintf("base_path = %q\n", m.webSlug))
+	b.WriteString(fmt.Sprintf("public_addr = %q\n", m.domain+":443"))
+	b.WriteString("\n[web.vhosts.decoy]\n")
+	b.WriteString("type = \"http_upstream\"\n")
+	b.WriteString("upstream = \"http://127.0.0.1:8081\"\n\n")
+
+	// Profile (один общий)
+	b.WriteString("[[web.vhosts.profiles]]\n")
+	b.WriteString("user = \"default\"\n")
+	b.WriteString("secret_mode = \"dd\"\n")
+	b.WriteString(fmt.Sprintf("secret = %q\n", m.webSecret))
+	b.WriteString("max_sessions = 4\n")
+	if m.webAdTag != "" {
+		b.WriteString(fmt.Sprintf("ad_tag = %q\n", m.webAdTag))
+	}
+
+	// SOCKS5 каскад
 	if m.socks != "" {
-		b.WriteString(fmt.Sprintf("proxies = [\"socks5://%s\"]\n", m.socks))
-	} else {
-		b.WriteString("proxies = []\n")
+		b.WriteString("\n[censorship]\n")
+		b.WriteString(fmt.Sprintf("[censorship.network]\n"))
+		b.WriteString(fmt.Sprintf("proxy = \"socks5://%s\"\n", m.socks))
 	}
-	// WEB mode
-	if m.webEnabled {
-		b.WriteString("\n[web]\n")
-		b.WriteString(fmt.Sprintf("bind-to = \"127.0.0.1:%d\"\n", webPort))
-		b.WriteString(fmt.Sprintf("host = %q\n", m.domain))
-		b.WriteString("secret-mode = \"dd\"\n")
-		b.WriteString("decoy-dir = \"/var/www/camo\"\n")
-		if m.webSlug != "" {
-			b.WriteString(fmt.Sprintf("base-path = %q\n", m.webSlug))
-		}
-	}
-	// [secrets] ПОСЛЕДНИМ (TOML: ключи после section принадлежат ей;
-	// глобальные bind-to должны быть ДО любой [section]).
-	if (m.mtEnabled && m.mtSecret != "") || (m.webEnabled && m.webSecret != "") {
-		b.WriteString("\n[secrets]\n")
-		if m.mtEnabled && m.mtSecret != "" {
-			b.WriteString(fmt.Sprintf("mtproto = %q\n", m.mtSecret))
-		}
-		if m.webEnabled && m.webSecret != "" {
-			// [secrets] ждёт ee-формат; WEB link derive = dd+key (без hostname).
-			b.WriteString(fmt.Sprintf("web = %q\n", m.webSecret))
-		}
-	}
+
 	return b.String()
 }
 
-// ErrNoSocksCascade — A-08: Telegram-прокси не стартует без SOCKS-каскада.
-// Дизайн проекта: «ВСЕГДА через туннель — TG-прокси не должен палить IP мастера».
-// direct-fallback намеренно отключён; запуск идёт только из OnSwitch с непустым
-// SOCKS-адресом (или при наличии каскада).
+// ErrNoSocksCascade — Telegram-прокси не стартует без SOCKS-каскада.
 var ErrNoSocksCascade = fmt.Errorf("SOCKS-каскад не поднят — Telegram-прокси не стартует без каскада (палит IP мастера); дождитесь подъёма туннеля")
 
-// Apply — пишет конфиг + перезапускает mtg-multi (или SIGHUP если только secrets).
-func (m *Manager) Apply(domain string, mtEnabled bool, mtPort int, mtSecret string, webEnabled bool, webSecret, webSlug, socks string) error {
+// Apply — пишет конфиг + перезапускает telemt.
+func (m *Manager) Apply(domain string, webEnabled bool, webSecret, webSlug, adTag, carrier, socks string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.domain = domain
-	m.mtEnabled = mtEnabled
-	m.mtPort = mtPort
-	m.mtSecret = mtSecret
 	m.webEnabled = webEnabled
 	m.webSecret = webSecret
 	m.webSlug = webSlug
+	m.webAdTag = adTag
+	m.carrier = carrier
 	m.socks = socks
 
-	// A-08: при включённом прокси и обязательном каскаде не стартуем без SOCKS.
-	// Раньше пустой SocksAddr() передавался в Apply → buildConfig писал proxies=[]
-	// → mtg-multi стартовал direct, раскрывая исходящий IP мастера (состояние гонки
-	// с ещё не поднятым SSH-туннелем). Настройки сохранены в полях Manager, чтобы
-	// OnSwitch → RestartWithSocks запустил процесс сразу после подъёма SOCKS.
-	if (mtEnabled || webEnabled) && socks == "" {
+	if webEnabled && socks == "" {
 		return ErrNoSocksCascade
 	}
 
-	if _, err := os.Stat(mtgMultiBin); err != nil {
-		return fmt.Errorf("mtg-multi не установлен (%s)", mtgMultiBin)
+	if !webEnabled {
+		m.stopLocked()
+		return nil
 	}
-	os.MkdirAll("/etc/xkit-mtg", 0700)
+
+	if _, err := os.Stat(telemtBin); err != nil {
+		return fmt.Errorf("telemt не установлен (%s) — установите через панель", telemtBin)
+	}
+	os.MkdirAll("/etc/xkit-telemt", 0700)
 	conf := m.buildConfig()
-	if err := os.WriteFile(mtgConfPath, []byte(conf), 0600); err != nil {
+	if err := os.WriteFile(telemtConf, []byte(conf), 0600); err != nil {
 		return err
 	}
-	// полный рестарт (bind/web секции читаются только при старте)
+
 	m.stopLocked()
-	cmd := exec.Command(mtgMultiBin, "run", mtgConfPath)
+	cmd := exec.Command(telemtBin, "--config", telemtConf)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("mtg-multi start: %w", err)
+		return fmt.Errorf("telemt start: %w", err)
 	}
 	m.cmd = cmd
 	m.running = true
 	done := make(chan struct{})
 	m.done = done
 	go func() {
-		cmd.Wait() // ЕДИНСТВЕННЫЙ Wait на этот процесс
+		cmd.Wait()
 		close(done)
 		m.mu.Lock()
 		if m.cmd == cmd {
@@ -180,28 +171,25 @@ func (m *Manager) Apply(domain string, mtEnabled bool, mtPort int, mtSecret stri
 		}
 		m.mu.Unlock()
 	}()
-	// A-21: успех только если процесс реально жив после старта.
 	select {
 	case <-done:
 		m.running = false
-		return fmt.Errorf("mtg-multi завершился сразу после старта — проверьте конфиг/порт")
+		return fmt.Errorf("telemt завершился сразу после старта — проверьте конфиг/порт")
 	case <-time.After(1500 * time.Millisecond):
 	}
-	logx.Component("tgproxy").Info("mtg-multi запущен", "mtproto", mtEnabled, "mt_port", mtPort, "web", webEnabled, "slug", webSlug, "socks", socks)
+	logx.Component("tgproxy").Info("telemt запущен", "web", webEnabled, "slug", webSlug, "carrier", carrier, "socks", socks)
 	return nil
 }
 
 // RestartWithSocks — перезапуск с новым SOCKS (нода сменилась).
-// A-08: возвращает ошибку Apply, чтобы OnSwitch мог сообщить о провале старта.
 func (m *Manager) RestartWithSocks(socks string) error {
 	m.mu.Lock()
-	domain, mtE, mtP, mtS := m.domain, m.mtEnabled, m.mtPort, m.mtSecret
-	webE, webS, webSl := m.webEnabled, m.webSecret, m.webSlug
+	domain, webE, webS, webSl, adTag, carrier := m.domain, m.webEnabled, m.webSecret, m.webSlug, m.webAdTag, m.carrier
 	m.mu.Unlock()
-	if !mtE && !webE {
+	if !webE {
 		return nil
 	}
-	return m.Apply(domain, mtE, mtP, mtS, webE, webS, webSl, socks)
+	return m.Apply(domain, webE, webS, webSl, adTag, carrier, socks)
 }
 
 // Stop — гасит процесс.
@@ -214,7 +202,6 @@ func (m *Manager) Stop() {
 func (m *Manager) stopLocked() {
 	if m.cmd != nil && m.cmd.Process != nil {
 		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGTERM)
-		// CONC-2: не зовём Wait второй раз — ждём канал от единственного waiter'а
 		if m.done != nil {
 			select {
 			case <-m.done:
@@ -229,10 +216,10 @@ func (m *Manager) stopLocked() {
 }
 
 // Status — состояние.
-func (m *Manager) Status() (running, mtEnabled bool, mtPort int, mtSecret string, webEnabled bool, webSecret, webSlug string) {
+func (m *Manager) Status() (running, webEnabled bool, webSecret, webSlug, carrier string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.running, m.mtEnabled, m.mtPort, m.mtSecret, m.webEnabled, m.webSecret, m.webSlug
+	return m.running, m.webEnabled, m.webSecret, m.webSlug, m.carrier
 }
 
 // NginxLocation — location /<slug>/ → WEB relay (loopback).

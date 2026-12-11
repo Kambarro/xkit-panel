@@ -1841,7 +1841,33 @@ function awgRow(a){
 function tgRows(t){
   const en=locale==='en';
   if(!t)return '';
-  const m=t.mtproto||{},w=t.web||{};
+  const w=t.web||{};
+  const en=locale==='en';
+  let html=`
+// Web Proxy
+html+=`
+<div class="flex items-center gap-3 p-3 rounded-lg cell border bd">
+<div class="flex-1 min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-medium text-sm">Telegram Web Proxy</span>
+<span class="badge-dim text-[10px] px-1.5 py-0.5 rounded">${w.carrier||'websocket-lanes'}</span>
+<span class="text-xs muted font-mono">:443/${w.slug||'…'}/</span>
+</div>
+<div class="text-[11px] mt-0.5" style="color:${w.running?'var(--ok)':'var(--muted)'}">${w.running?'🟢 '+(en?'running':'работает'):'⚪ '+(en?'off':'выкл')}${w.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
+${w.url&&w.running?`<div class="mt-1 flex items-center gap-2"><input readonly value="${w.url}" class="text-[10px] font-mono px-2 py-1 rounded cell flex-1" onclick="this.select();document.execCommand('copy');toast('${en?'Copied':'Скопировано'}')"><a href="${w.url}" target="_blank" class="text-[10px] px-2 py-1 rounded cell border bd" style="color:var(--acc)">${en?'Open':'Открыть'}</a></div>`:''}
+${w.link&&w.running?`<div class="mt-1 flex items-center gap-2"><input readonly value="${w.link}" class="text-[10px] font-mono px-2 py-1 rounded cell flex-1" onclick="this.select();document.execCommand('copy');toast('${en?'Copied':'Скопировано'}')"></div>`:''}
+<div class="flex items-center gap-2 mt-1">
+  ${t.version?`<span class="text-[10px] muted">telemt ${t.version}</span>`:''}
+  ${t.update_available?`<button onclick="updateTelemt()" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon" style="color:var(--acc)">⬆ ${t.latest}</button>`:''}
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0">
+<input type="checkbox" ${w.enabled?'checked':''} onchange="toggleTGProto('web',this.checked)" class="sr-only peer">
+<div class="w-11 h-6 rounded-full switch"></div>
+<div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+</label>
+</div>`;
+  return html;
   const node=t.tunnel_node?(' · '+en?'via node ':'через ноду '+t.tunnel_node):'';
   let html='';
   // MTProto FakeTLS
@@ -1889,6 +1915,14 @@ async function toggleTGProto(kind,on){
   const r=await fetch(BASE+'/api/tgproxy/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});
   if(r.ok){toast(en?'Telegram proxy '+(on?'enabled':'disabled'):'Telegram-прокси '+(on?'включён':'выключен'));loadProtocols();}
   else{toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);loadProtocols();}
+}
+async function updateTelemt(){
+  const en=locale==='en';
+  if(!confirm(en?'Update telemt to latest?':'Обновить telemt до последней?'))return;
+  toast(en?'Updating…':'Обновляю…');
+  const r=await fetch(BASE+'/api/tgproxy/update',{method:'POST'});
+  if(r.ok){const d=await r.json();toast(en?'Updated: '+'Обновлено: '+d.version);loadProtocols();}
+  else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 
 async function openAWGPeers(){
