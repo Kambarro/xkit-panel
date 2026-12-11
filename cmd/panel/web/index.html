@@ -1603,6 +1603,7 @@ async function openBackupConfig(){
     </div>
     <div class="flex gap-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button type="button" onclick="createBackup()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Backup now':'Бэкап сейчас'}</button></div>
     <div class="space-y-1 pt-2"><div class="text-sm font-medium">${en?'Backups':'Бэкапы'}</div>${list}</div>
+    <button type="button" onclick="openRestoreUpload()" class="w-full py-2 rounded-lg cell border bd text-sm" style="color:var(--acc)">📦 ${en?'Restore from archive':'Восстановить из архива'}</button>
     <button type="button" onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
   </form>`);
 }
@@ -1617,6 +1618,69 @@ async function createBackup(){
   const r=await fetch(BASE+'/api/backup/create',{method:'POST'});
   if(r.ok){toast(locale==='en'?'Backup created':'Бэкап создан');loadBackupStatus();openBackupConfig();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
+}
+async function openRestoreUpload(){
+  const en=locale==='en';
+  modal(`<h2 class="text-lg font-semibold mb-3">📦 ${en?'Restore from archive':'Восстановить из архива'}</h2>
+  <p class="muted text-xs mb-4">${en?'Upload a backup archive (.tar.gz). The panel will analyze it and show what will be restored.':'Загрузите архив бэкапа (.tar.gz). Панель проанализирует и покажет что будет восстановлено.'}</p>
+  <div id="restore-dropzone" class="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors" style="border-color:var(--border)" onclick="document.getElementById('restore-file').click()" ondragover="event.preventDefault();this.style.borderColor='var(--acc)'" ondragleave="this.style.borderColor='var(--border)'" ondrop="event.preventDefault();this.style.borderColor='var(--border)';uploadRestore(event.dataTransfer.files[0])">
+    <svg class="icon mx-auto mb-2" style="width:28px;height:28px"><use href="#ic-up"/></svg>
+    <p class="text-sm muted">${en?'Drop .tar.gz here or click to choose':'Перетащите .tar.gz или нажмите'}</p>
+    <input type="file" id="restore-file" accept=".tar.gz,application/gzip" class="hidden" onchange="uploadRestore(this.files[0])">
+  </div>
+  <div id="restore-msg" class="text-xs mt-2"></div>
+  <button onclick="closeModal()" class="w-full mt-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button>`);
+}
+async function uploadRestore(file){
+  if(!file)return;
+  const en=locale==='en';
+  if(file.size>128*1024*1024){toast(en?'File too large (128 MB max)':'Файл слишком большой (макс 128 МБ)',false);return;}
+  const msg=document.getElementById('restore-msg');
+  if(msg){msg.textContent=en?'Analyzing…':'Анализ…';msg.style.color='var(--acc)';}
+  const fd=new FormData();fd.append('archive',file);
+  try{
+    const r=await fetch(BASE+'/api/restore/analyze',{method:'POST',body:fd});
+    if(!r.ok){const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}return;}
+    const d=await r.json();
+    showRestoreReport(d,file.name);
+  }catch(e){if(msg){msg.style.color='var(--bad)';msg.textContent=en?'Error: ':'Ошибка: '+e;}}
+}
+function showRestoreReport(d,filename){
+  const en=locale==='en';
+  const warns=(d.warnings||[]).map(w=>`<li class="text-xs" style="color:var(--warn)">⚠️ ${w}</li>`).join('');
+  const transfers=(d.transfers||[]).map(t=>`<li class="text-xs" style="color:var(--ok)">✓ ${t}</li>`).join('');
+  modal(`<h2 class="text-lg font-semibold mb-3">📦 ${en?'Restore report':'Отчёт восстановления'}</h2>
+  <div class="space-y-3">
+    <div class="text-xs muted">${en?'Archive':'Архив'}: ${filename} · ${en?'version':'версия'}: ${d.archive_version||'?'} · ${en?'domain':'домен'}: ${d.archive_domain||'?'}</div>
+    ${d.has_db?`<div class="p-3 rounded cell"><b class="text-sm">${en?'Will be restored':'Будет восстановлено'}</b><ul class="mt-2 space-y-1">${transfers}</ul></div>`:''}
+    ${d.clients!==undefined?`<div class="text-xs muted">${en?'Clients':'Клиентов'}: ${d.clients} · ${en?'Nodes':'Нод'}: ${d.nodes}</div>`:''}
+    ${d.has_node_key===false?`<div class="text-xs" style="color:var(--warn)">⚠️ ${en?'No SSH key — nodes need re-provisioning':'Нет SSH-ключа — ноды нужно переподключить'}</div>`:''}
+    ${warns?`<div class="p-3 rounded cell border" style="border-color:var(--warn)"><b class="text-sm" style="color:var(--warn)">${en?'Warnings':'Предупреждения'}</b><ul class="mt-2 space-y-1">${warns}</ul></div>`:''}
+    <div class="flex gap-2 mt-4">
+      <button onclick="confirmRestore('${d.archive_path||''}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Restore':'Восстановить'}</button>
+      <button onclick="closeModal()" class="flex-1 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button>
+    </div>
+  </div>`);
+}
+async function confirmRestore(path){
+  if(!path)return;
+  const en=locale==='en';
+  if(!confirm(en?'Confirm restore? Panel will restart.':'Подтвердить восстановление? Панель перезапустится.'))return;
+  const r=await fetch(BASE+'/api/restore/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_path:path})});
+  if(r.ok){
+    toast(en?'Restore started…':'Восстановление запущено…');
+    closeModal();
+    setTimeout(()=>pollRestoreStatus(),3000);
+  }else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
+}
+async function pollRestoreStatus(){
+  try{
+    const d=await(await fetch(BASE+'/api/restore/status')).json();
+    if(d.state==='running'){setTimeout(()=>pollRestoreStatus(),2000);return;}
+    if(d.state==='done'){toast(locale==='en'?'Restore complete!':'Восстановление завершено!');location.reload();return;}
+  }catch(e){}
+  // Панель перезапускается — reload через 10с
+  setTimeout(()=>location.reload(),10000);
 }
 
 // ===== WEBHOOK (P1 #14) =====
@@ -1789,7 +1853,8 @@ function tgRows(t){
         <span class="badge-dim text-[10px] px-1.5 py-0.5 rounded">FakeTLS</span>
         <span class="text-xs muted font-mono">:${m.port||8449}</span>
       </div>
-      <div class="text-[11px] mt-0.5" style="color:${m.running?'var(--ok)':'var(--muted)'}">${m.running?'🟢 '+(en?'running':'работает'):'⚪ '+(en?'off':'выключен')}${m.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
+      <div class="text-[11px] mt-0.5" style="color:${m.running?'var(--ok)':'var(--muted)'}">${m.running?'🟢 '+(en?'running':'работает'):'⚪ '+(en?'off':'выкл')}</div>
+${m.link&&m.running?`<div class="mt-1 flex items-center gap-2"><input readonly value="${m.link}" class="text-[10px] font-mono px-2 py-1 rounded cell flex-1" onclick="this.select();document.execCommand('copy');toast('${en?'Copied':'Скопировано'}')"><a href="${m.link}" target="_blank" class="text-[10px] px-2 py-1 rounded cell border bd" style="color:var(--acc)">${en?'Open':'Открыть'}</a></div>`:''}ботает'):'⚪ '+(en?'off':'выключен')}${m.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
       <div class="text-xs mt-0.5" style="color:var(--warn)">⚠ ${en?'Detected by TSPU via client fingerprint — may get IP blocked. Web Proxy is safer.':'Детектируется ТСПУ по отпечатку клиента — возможна блокировка IP. Web Proxy безопаснее.'}</div>
     </div>
     <label class="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1807,7 +1872,8 @@ function tgRows(t){
         <span class="badge-dim text-[10px] px-1.5 py-0.5 rounded">${w.carrier||'websocket-lanes'}</span>
         <span class="text-xs muted font-mono">:443/${w.slug||'…'}/</span>
       </div>
-      <div class="text-[11px] mt-0.5" style="color:${w.running?'var(--ok)':'var(--muted)'}">${w.running?'🟢 '+(en?'running behind 443':'работает за 443'):'⚪ '+(en?'off':'выключен')}${w.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
+      <div class="text-[11px] mt-0.5" style="color:${w.running?'var(--ok)':'var(--muted)'}">${w.running?'🟢 '+(en?'running':'работает'):'⚪ '+(en?'off':'выкл')}${w.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
+${w.url&&w.running?`<div class="mt-1 flex items-center gap-2"><input readonly value="${w.url}" class="text-[10px] font-mono px-2 py-1 rounded cell flex-1" onclick="this.select();document.execCommand('copy');toast('${en?'Copied':'Скопировано'}')"><a href="${w.url}" target="_blank" class="text-[10px] px-2 py-1 rounded cell border bd" style="color:var(--acc)">${en?'Open':'Открыть'}</a></div>`:''}nd 443':'работает за 443'):'⚪ '+(en?'off':'выключен')}${w.running&&t.tunnel_node?' · '+(en?'cascade via ':'каскад через ')+t.tunnel_node:''}</div>
       <div class="text-xs mt-0.5" style="color:var(--ok)">✓ ${en?'Safer: real HTTPS via nginx, indistinguishable from your site':'Безопаснее: настоящий HTTPS через nginx, неотличим от вашего сайта'}</div>
     </div>
     <label class="relative inline-flex items-center cursor-pointer shrink-0">

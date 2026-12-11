@@ -21,16 +21,33 @@ import (
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
-const restoreDoc = `XKIT Panel — аварийное восстановление (переезд на новый сервер)
+const restoreDoc = `XKIT Panel — восстановление из бэкапа
 ================================================================
-1. На новом сервере: curl -fsSL <install.sh> | bash  (домен/IP тот же или новый)
-2. Остановить панель: systemctl stop xkit-panel xray
-3. Распаковать архив: tar xzf xkit-panel-backup-*.tar.gz -C /
-4. Проверить /var/lib/xkit-panel/panel.db (клиенты/ноды/настройки — источник правды)
-5. Запустить: systemctl start xray xkit-panel
-6. Если IP сменился — переключить A-запись домена на новый IP (или панель
-   переключит сама при настроенном DNS-провайдере).
-UUID/subId клиентов сохранены — подписки заработают без перенастройки клиентов.
+
+Способ 1 — новый сервер (чистая установка):
+  bash install.sh --restore /path/to/xkit-panel-backup-*.tar.gz
+  Установщик поставит панель, восстановит данные, выпустит TLS.
+  SSH-порт и адрес панели покажутся в терминале.
+
+Способ 2 — панель уже установлена (через SSH):
+  xkit-panel restore /path/to/xkit-panel-backup-*.tar.gz
+  Текущий пароль, секретный путь и SSH-порт СОХРАНЯЮТСЯ.
+  Auth из архива НЕ применяется.
+
+Что восстанавливается:
+  - Клиенты, ноды, сквады, протоколы, настройки (panel.db)
+  - Xray config (REALITY ключи, outbounds)
+  - tunnel.env (uuid каскада)
+  - node_key + known_hosts (SSH к нодам — если есть в архиве)
+  - camo-custom (сайт-прикрытие — если есть)
+
+Что НЕ восстанавливается:
+  - TLS сертификаты (выпускаются заново)
+  - SSH-порт (текущий сохраняется)
+  - Пароль и секретный путь (текущие сохраняются)
+
+UUID/subId клиентов сохранены — подписки работают без перенастройки.
+Если домен сменился — старые ссылки подписок ломаются, нужны новые.
 `
 
 // Manager — планировщик бэкапов + создание/retention.
@@ -151,8 +168,28 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		if err := addFile(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), strings.TrimPrefix(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), "/")); err != nil {
 			missing = append(missing, "tunnel.env")
 		}
-		// MANIFEST + RESTORE (урок main: документация внутри архива)
-		manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\ndb: %s\nсостав: panel.db, xray config, TLS, tunnel.env\n", time.Now().UTC().Format(time.RFC3339), m.dbPath)
+		// SSH-ключ мастера к нодам (node_key, node_key.pub, known_hosts)
+		for _, kn := range []string{"node_key", "node_key.pub", "known_hosts"} {
+			p := filepath.Join(filepath.Dir(m.dbPath), kn)
+			if err := addFile(p, strings.TrimPrefix(p, "/")); err == nil {
+				// ключ есть — добавлен
+			}
+			// если нет — пропускаем молча (ноды могут отсутствовать)
+		}
+		// camo-custom (загруженный пользователем сайт-прикрытие)
+		filepath.WalkDir("/var/www/camo-custom", func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if aerr := addFile(p, strings.TrimPrefix(p, "/")); aerr != nil {
+				missing = append(missing, p)
+			}
+			return nil
+		})
+		// MANIFEST + RESTORE
+		version := m.store.GetSetting("version", "unknown")
+		domain := m.store.GetSetting("domain", "")
+		manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\nversion: %s\ndomain: %s\ndb: %s\nсостав: panel.db, xray config, tunnel.env, node_key, camo-custom\n", time.Now().UTC().Format(time.RFC3339), version, domain, m.dbPath)
 		for name, content := range map[string]string{"MANIFEST.txt": manifest, "RESTORE.txt": restoreDoc} {
 			hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content)), ModTime: time.Now()}
 			if werr := tw.WriteHeader(hdr); werr != nil {

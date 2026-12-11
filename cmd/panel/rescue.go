@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -193,18 +194,115 @@ func rescueRestore(dbPath string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Восстановление из: %s\n", archive)
+
+	// 1. Страховочный бэкап текущей БД
+	safetyBackup := dbPath + ".pre-restore-" + time.Now().Format("20060102-150405")
+	if data, err := os.ReadFile(dbPath); err == nil {
+		os.WriteFile(safetyBackup, data, 0600)
+		fmt.Printf("Страховочный бэкап: %s\n", safetyBackup)
+	}
+
+	// 2. Сохранить auth текущей панели (secret_path, admin, password_hash, ssh_port)
+	fmt.Println("Сохраняю auth и SSH-порт текущей панели…")
+	type authFields struct{ key, val string }
+	var savedAuth []authFields
+	if st, err := store.Open(dbPath); err == nil {
+		for _, key := range []string{"secret_path", "admin_username", "admin_password_hash", "ssh_port", "setup_done"} {
+			if v := st.GetSetting(key, ""); v != "" {
+				savedAuth = append(savedAuth, authFields{key, v})
+			}
+		}
+		st.Close()
+	}
+
+	// 3. Остановка сервисов
 	fmt.Println("Останавливаю панель и Xray…")
 	exec.Command("systemctl", "stop", "xkit-panel", "xray").Run()
-	// распаковка в / (архив содержит полные пути var/lib/... etc/...)
-	out, err := exec.Command("tar", "xzf", archive, "-C", "/").CombinedOutput()
+
+	// 4. Распаковка во временный каталог (не в / — контроль)
+	tmpDir, err := os.MkdirTemp("", "xkit-restore-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "временный каталог: %v\n", err)
+		os.Exit(1)
+	}
+	defer os.RemoveAll(tmpDir)
+	out, err := exec.Command("tar", "xzf", archive, "-C", tmpDir).CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "распаковка: %v\n%s\n", err, out)
 		os.Exit(1)
 	}
+
+	// 5. Перенос файлов из tmpDir на место (кроме TLS — не переносим)
+	fmt.Println("Перенос данных…")
+	// panel.db
+	srcDB := filepath.Join(tmpDir, strings.TrimPrefix(dbPath, "/"))
+	if _, err := os.Stat(srcDB); err == nil {
+		os.Rename(srcDB, dbPath)
+	}
+	// xray config
+	srcXray := filepath.Join(tmpDir, "usr/local/etc/xray/config.json")
+	dstXray := "/usr/local/etc/xray/config.json"
+	if _, err := os.Stat(srcXray); err == nil {
+		os.MkdirAll("/usr/local/etc/xray", 0755)
+		os.Rename(srcXray, dstXray)
+	}
+	// tunnel.env
+	dataDir := filepath.Dir(dbPath)
+	srcTunnel := filepath.Join(tmpDir, strings.TrimPrefix(filepath.Join(dataDir, "tunnel.env"), "/"))
+	if _, err := os.Stat(srcTunnel); err == nil {
+		os.Rename(srcTunnel, filepath.Join(dataDir, "tunnel.env"))
+	}
+	// node_key, node_key.pub, known_hosts
+	for _, kn := range []string{"node_key", "node_key.pub", "known_hosts"} {
+		src := filepath.Join(tmpDir, strings.TrimPrefix(filepath.Join(dataDir, kn), "/"))
+		if _, err := os.Stat(src); err == nil {
+			os.Rename(src, filepath.Join(dataDir, kn))
+			os.Chmod(filepath.Join(dataDir, kn), 0600)
+		}
+	}
+	// camo-custom
+	srcCamo := filepath.Join(tmpDir, "var/www/camo-custom")
+	if _, err := os.Stat(srcCamo); err == nil {
+		os.MkdirAll("/var/www/camo-custom", 0755)
+		filepath.WalkDir(srcCamo, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			rel, _ := filepath.Rel(srcCamo, p)
+			dst := filepath.Join("/var/www/camo-custom", rel)
+			os.MkdirAll(filepath.Dir(dst), 0755)
+			os.Rename(p, dst)
+			return nil
+		})
+	}
+
+	// 6. Миграция БД (если архив старее)
+	fmt.Println("Проверка/миграция БД…")
+	if st, err := store.Open(dbPath); err == nil {
+		st.Close()
+	}
+
+	// 7. Восстановить auth и ssh_port (перезаписать из сохранённых)
+	if len(savedAuth) > 0 {
+		fmt.Println("Восстанавливаю auth и SSH-порт текущей панели…")
+		if st, err := store.Open(dbPath); err == nil {
+			for _, a := range savedAuth {
+				st.SetSetting(a.key, a.val)
+			}
+			st.Close()
+		}
+	}
+
+	// 8. Запуск сервисов
 	fmt.Println("Запускаю Xray и панель…")
 	exec.Command("systemctl", "start", "xray").Run()
 	exec.Command("systemctl", "start", "xkit-panel").Run()
-	fmt.Println("Готово. UUID/subId клиентов сохранены — подписки заработают без перенастройки.")
-	fmt.Println("Если IP сменился — переключите A-запись домена на новый IP.")
-	fmt.Println("Проверьте: xkit-panel status")
+
+	// 9. Результат
+	fmt.Println("\n✓ Восстановление завершено.")
+	fmt.Println("  UUID/subId клиентов сохранены — подписки работают без перенастройки.")
+	fmt.Printf("  SSH-порт: текущий сохранён (не из архива).\n")
+	fmt.Printf("  Auth: текущий сохранён (пароль/секрет не изменены).\n")
+	fmt.Printf("  Страховочный бэкап: %s\n", safetyBackup)
+	fmt.Println("  Проверьте: xkit-panel status")
 }

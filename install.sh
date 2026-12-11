@@ -23,6 +23,24 @@ echo "╚═══════════════════════�
 # root check
 if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install.sh"; exit 1; fi
 
+# === RESTORE MODE: install.sh --restore <archive> ===
+RESTORE_ARCHIVE=""
+if [[ "${1:-}" == "--restore" ]]; then
+  RESTORE_ARCHIVE="${2:-}"
+  if [[ -z "$RESTORE_ARCHIVE" ]]; then
+    echo "Укажите архив: bash install.sh --restore /path/to/xkit-panel-backup-*.tar.gz"
+    exit 1
+  fi
+  if [[ ! -f "$RESTORE_ARCHIVE" ]]; then
+    echo "Архив не найден: $RESTORE_ARCHIVE"
+    exit 1
+  fi
+  echo "╔══════════════════════════════════════╗"
+  echo "║   XKIT Panel — установка + restore   ║"
+  echo "╚══════════════════════════════════════╝"
+  echo "Архив: $RESTORE_ARCHIVE"
+fi
+
 # === МИНИМУМ вопросов: только домен/IP ===
 # УРОК XKIT (input_clean): read -r без readline оставляет DEL/BS/escape-хвосты после
 # правки ввода; кириллица/пробелы ломают regex. Чистим управляющие символы + trim
@@ -656,6 +674,17 @@ systemctl start nginx || {
   exit 1
 }
 systemctl enable xray xkit-panel >/dev/null 2>&1
+
+# === RESTORE: восстановить из архива перед первым запуском ===
+if [[ -n "$RESTORE_ARCHIVE" ]]; then
+  echo "→ Восстановление из архива перед запуском панели…"
+  # Панель не запущена — restore через CLI (без остановки, сервисы ещё не стартовали)
+  XKIT_DB="$DATA_DIR/panel.db" "$INSTALL_DIR/xkit-panel" restore "$RESTORE_ARCHIVE" 2>&1 || {
+    echo "⚠️ Restore не завершился. Панель запустится с пустой БД."
+    echo "  Можно повторить: xkit-panel restore $RESTORE_ARCHIVE"
+  }
+fi
+
 systemctl restart xray
 sleep 2
 systemctl restart xkit-panel
