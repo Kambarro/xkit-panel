@@ -41,6 +41,18 @@ type Client struct {
 	Handler proxycmd.HandlerServiceClient
 	Stats   statscmd.StatsServiceClient
 	addr    string
+
+	// gRPC кэш — единая точка: все вызывающие переиспользуют один запрос.
+	// Принцип «не дублировать логику»: metrics, reevaluate, xray_watch, dashboard,
+	// client_activity запрашивают одно и то же — кэш убирает 4-6 gRPC → 1.
+	onlineCache   []string
+	onlineCacheAt time.Time
+	onlineMu      sync.Mutex
+
+	statsCache    []*statscmd.Stat
+	statsCacheAt  time.Time
+	statsCachePat string
+	statsMu       sync.Mutex
 }
 
 // dialReady — подключение с сохранением семантики старого DialContext+WithBlock:
@@ -311,7 +323,30 @@ func (c *Client) TestRoutingContext(ctx context.Context, rc *routercmd.RoutingCo
 
 // QueryStats возвращает статистику по паттерну (reset=true для дельты за окно).
 // Паттерны: "outbound>>>node-de-1>>>traffic>>>downlink", "user>>>email>>>traffic>>>downlink".
+// Кэш TTL 3с для reset=false (client_activity, reevaluate — один gRPC вместо двух).
+// reset=true (биллинг) — без кэша (сбрасывает счётчики).
 func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
+	if reset {
+		return c.queryStatsRPC(ctx, pattern, true)
+	}
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+	if c.statsCachePat == pattern && time.Since(c.statsCacheAt) < 3*time.Second {
+		out := make([]*statscmd.Stat, len(c.statsCache))
+		copy(out, c.statsCache)
+		return out, nil
+	}
+	stats, err := c.queryStatsRPC(ctx, pattern, false)
+	if err != nil {
+		return nil, err
+	}
+	c.statsCache = stats
+	c.statsCacheAt = time.Now()
+	c.statsCachePat = pattern
+	return stats, nil
+}
+
+func (c *Client) queryStatsRPC(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
 	resp, err := c.st().QueryStats(ctx, &statscmd.QueryStatsRequest{Pattern: pattern, Reset_: reset})
 	if err != nil {
 		return nil, fmt.Errorf("QueryStats %s: %w", pattern, err)
@@ -322,7 +357,15 @@ func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]
 // OnlineUsers возвращает список онлайн-клиентов (email).
 // УРОК ядра 26.11.9: GetAllOnlineUsers отдаёт КЛЮЧИ online-карт
 // ("user>>>email>>>online"), не голые email — нормализуем здесь.
+// Кэш TTL 5с: metrics, reevaluate, xray_watch, dashboard — один gRPC вместо 4-6.
 func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
+	c.onlineMu.Lock()
+	defer c.onlineMu.Unlock()
+	if time.Since(c.onlineCacheAt) < 5*time.Second {
+		out := make([]string, len(c.onlineCache))
+		copy(out, c.onlineCache)
+		return out, nil
+	}
 	resp, err := c.st().GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("GetAllOnlineUsers: %w", err)
@@ -334,6 +377,8 @@ func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
 		}
 		out = append(out, u)
 	}
+	c.onlineCache = out
+	c.onlineCacheAt = time.Now()
 	return out, nil
 }
 

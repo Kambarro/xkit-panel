@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 )
 
 // Пресеты протоколов (переиспользование: мастер установки + ручное добавление галочками).
@@ -30,7 +31,7 @@ var protoPresets = map[string]protoPreset{
 // applyProtocolPresets создаёт inbounds для выбранных пресетов (идемпотентно).
 // Вызывает createInbound через внутренний ResponseRecorder — тот же код-путь что и ручное
 // добавление, без дублирования логики генерации ключей/транспортов.
-func (s *Server) applyProtocolPresets(r *http.Request, selected []string) (created []string, errs []string) {
+func (s *Server) applyProtocolPresets(r *http.Request, selected []string, realityDest string) (created []string, errs []string) {
 	for _, id := range selected {
 		if id == "amnezia" {
 			cfg, err := s.store.GetAWGServer()
@@ -63,8 +64,13 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string) (creat
 		s.store.DB().QueryRow(`SELECT COUNT(*) FROM inbounds WHERE protocol=? AND network=? AND security=?`, p.Protocol, p.Network, p.Security).Scan(&cnt)
 		if cnt > 0 { continue }
 		port := s.freePort(p.BasePort)
-		body := fmt.Sprintf(`{"protocol":%q,"network":%q,"security":%q,"port":%d,"tag":%q}`,
-			p.Protocol, p.Network, p.Security, port, tag)
+		// REALITY: если задана цель маскировки (из scan), передаём dest в createInbound.
+		destPart := ""
+		if realityDest != "" && (id == "reality" || id == "xhttp") {
+			destPart = `,"dest":` + strconv.Quote(realityDest)
+		}
+		body := fmt.Sprintf(`{"protocol":%q,"network":%q,"security":%q,"port":%d,"tag":%q%s}`,
+			p.Protocol, p.Network, p.Security, port, tag, destPart)
 		req, _ := http.NewRequestWithContext(r.Context(), "POST", "/api/inbounds", stringReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := &captureWriter{header: http.Header{}}

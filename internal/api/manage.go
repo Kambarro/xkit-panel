@@ -170,7 +170,8 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		var body struct {
-			Selected []string `json:"selected"`
+			Selected    []string `json:"selected"`
+			RealityDest string   `json:"reality_dest"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -190,7 +191,7 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 		}
 		s.store.SetSetting("setup_protocols", strings.Join(body.Selected, ","))
 		// Создаём inbounds из пресетов (переиспользуется и при ручном добавлении галочками).
-		created, errs := s.applyProtocolPresets(r, body.Selected)
+		created, errs := s.applyProtocolPresets(r, body.Selected, body.RealityDest)
 		// УРОК (bug 2, отчёт 2026-12-05): errs не должен теряться. Частичный сбой
 		// пресета → не-2xx с информативным JSON, чтобы JS мастера показал ошибку и
 		// не переходил к следующему шагу. Раньше всегда был 200 ok.

@@ -266,14 +266,7 @@ tailwind.config = {
     </div>
 
     <!-- FIRST-RUN WIZARD баннер -->
-    <div id="setup-banner" class="hidden card p-4 mb-6 border-l-4" style="border-left-color:var(--acc)">
-      <div class="flex items-center justify-between flex-wrap gap-2">
-        <div><span class="font-semibold text-sm" data-i18n="setup_title">Мастер настройки</span>
-        <span class="muted text-xs ml-2" id="setup-steps"></span></div>
-        <button onclick="dismissSetup()" class="text-xs muted">✕</button>
-      </div>
-      <div class="flex gap-2 mt-3 flex-wrap" id="setup-actions"></div>
-    </div>
+
 
     <!-- DASHBOARD -->
     <section id="dash">
@@ -678,6 +671,7 @@ tailwind.config = {
 </div>
 
 <nav class="md:hidden fixed bottom-0 left-0 right-0 card border-t flex py-2 z-40" style="border-radius:0">
+<span id="mobile-update-badge" class="hidden absolute -top-2 right-2 px-2 py-0.5 rounded-full text-[10px] cursor-pointer" style="background:rgba(0,229,255,.2);color:var(--acc);border:1px solid rgba(0,229,255,.4)" onclick="applyPanelUpdate()">⬆</span>
   <button data-screen="dash" class="flex-1 flex flex-col items-center gap-0.5 text-xs min-w-0" style="color:var(--acc)"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg><span data-i18n="dash" class="nav-label">Дашборд</span></button>
   <button data-screen="bal" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 3v18M3 12h18M5 5l14 14M19 5L5 19"/></svg><span data-i18n="bal" class="nav-label truncate max-w-full">Балансировщик</span></button>
   <button data-screen="clients" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span data-i18n="clients" class="nav-label">Клиенты</span></button>
@@ -1212,7 +1206,7 @@ async function loadScreen(id){
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<div class="flex justify-between p-2 rounded cell"><span>${n.name} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${n.clients} · ${n.load}%</span></div>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
     const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></td></tr>`).join('');
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
-    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
+    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){stopClientActivity();const run=clientActivityRun;const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
     document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad blocking':'Блокировка рекламы'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${clientBarClass(c)}" data-client-row="${escHtml(c.email)}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${countryLabel(c.country)} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
     document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${clientBarClass(c)}" data-client-card="${escHtml(c.email)}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${countryLabel(c.country)} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
@@ -1948,7 +1942,7 @@ async function saveProtocolPresets(e){
   e.preventDefault();
   const sel=[...e.target.querySelectorAll('input[name="proto"]:checked:not(:disabled)')].map(i=>i.value);
   if(!sel.length){toast(locale==='en'?'Select at least one new protocol':'Выберите хотя бы один новый протокол',false);return;}
-  const r=await fetch(BASE+'/api/wizard/protocols',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selected:sel})});
+  const r=await fetch(BASE+'/api/wizard/protocols',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selected:sel,reality_dest:window.__maskTarget||''})});
   if(r.ok){const d=await r.json();closeModal();toast((locale==='en'?'Added: ':'Добавлено: ')+(d.created||[]).join(', '));loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
@@ -1984,8 +1978,9 @@ async function pollScan(){
 }
 function useMaskTarget(sni){
   document.getElementById('scan-targets').value=sni;
+  window.__maskTarget=sni;
   openAddProtocol();
-  setTimeout(()=>{const d=document.querySelector('input[name=dest]');if(d)d.value=sni+':443';},100);
+  toast((locale==='en'?'Target selected: ':'Цель выбрана: ')+sni+' — '+(locale==='en'?'will be applied to REALITY':'будет применена к REALITY'));
 }
 
 // ===== СТРАНА КЛИЕНТА (закрепление предпочтительной) =====
@@ -2028,9 +2023,10 @@ async function openNodeHub(id,name){
     <div class="space-y-2">
       <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="${inp}" ${sty} value="${escHtml(name)}"></div>
       <div class="grid grid-cols-2 gap-2">
-        <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'}</label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${n.priority||1}"></div>
-        <div><label class="text-xs muted">${en?'Price':'Цена'}</label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${n.price||0}"></div>
+      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower = preferred by balancer':'Меньше = приоритет у балансировщика'}">ⓘ</span></label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${n.priority||1}"></div>
+      <div><label class="text-xs muted">${en?'Price':'Цена'} <span title="${en?'Cost weight for balancing':'Вес стоимости для балансировки'}">ⓘ</span></label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${n.price||0}"></div>
       </div>
+      <div><label class="text-xs muted">${en?'Capacity (clients = 100% load, 0 = global)':'Ёмкость (клиентов = 100% загрузки, 0 = глобально)'} <span title="${en?'Max clients before balancer skips this node':'Максимум клиентов, после которого балансировщик пропускает ноду'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"></div>
       <div><label class="text-xs muted">${en?'Country':'Страна'}</label><input id="ns-country" class="${inp}" ${sty} value="${escHtml(n.country||'')}" list="country-list" autocomplete="off"><datalist id="country-list"></datalist></div>
       <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="${inp}" ${sty} value="${expVal}"></div>
       <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="${inp}" ${sty}>${escHtml(n.note||'')}</textarea></div>
@@ -2063,15 +2059,19 @@ async function openNodeHub(id,name){
   </div>
 
   <div class="${sec}">
-    <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Diagnostics':'Диагностика'}</div>
-    <div class="flex flex-wrap gap-2">
-      <button onclick="testTunnel(${idArg},${nameArg})" class="${btn}"><svg class="icon" style="width:12px;height:12px"><use href="#ic-globe"/></svg> ${en?'Tunnel test':'Тест туннеля'}</button>
-      <button onclick="nodeCheck(${idArg})" class="${btn}">${en?'Health':'Проверка'}</button>
-      <button onclick="nodeVersions(${idArg})" class="${btn}">${en?'Versions':'Версии'}</button>
-      <button data-expert onclick="openNodePassport(${idArg},${nameArg})" class="${btn}">${en?'VPS passport':'Паспорт VPS'}</button>
-      <button data-expert onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
-    </div>
-    <div id="nm-body" class="text-sm mt-2"></div>
+  <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Diagnostics':'Диагностика'}</div>
+  <div class="flex flex-wrap gap-2">
+  <button onclick="testTunnel(${idArg},${nameArg})" class="${btn}"><svg class="icon" style="width:12px;height:12px"><use href="#ic-link"/></svg> ${en?'Test tunnel':'Тест туннеля'}</button>
+  <button onclick="nodeCheck(${idArg})" class="${btn}">${en?'Health':'Проверка'}</button>
+  <button onclick="nodeVersions(${idArg})" class="${btn}">${en?'Versions':'Версии'}</button>
+  <button onclick="openNodeQuality(${idArg},${nameArg})" class="${btn}">${en?'Quality':'Качество'}</button>
+  <button data-expert onclick="openNodeAgent(${idArg},${nameArg})" class="${btn}">${en?'Agent':'Агент'}</button>
+  <button data-expert onclick="openNodeBilling(${idArg},${nameArg})" class="${btn}">${en?'Billing':'Биллинг'}</button>
+  <button data-expert onclick="openAWGCascade(${idArg},${nameArg})" class="${btn}">AWG</button>
+  <button data-expert onclick="openNodePassport(${idArg},${nameArg})" class="${btn}">${en?'VPS passport':'Паспорт VPS'}</button>
+  <button data-expert onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
+  </div>
+  <div id="nm-body" class="text-sm mt-2"></div>
   </div>
 
   <div class="${sec}">
@@ -2153,6 +2153,10 @@ async function nodeVersions(id){
   html+='<div class="p-2 rounded cell"><div class="flex items-center justify-between mb-1"><b>Xray</b><span class="text-xs muted">'+(en?'current':'текущая')+': '+(d.xray_current||'?')+'</span></div>';
   html+='<div class="text-[10px] muted mb-1">'+(en?'Stable releases':'Стабильные релизы')+'</div><div class="flex flex-wrap gap-1">'+(d.xray_available||[]).map(v=>'<button onclick="nodeUpdate(\''+id+'\',\'xray\',\''+v+'\')" class="px-2 py-0.5 rounded text-[10px] cell border bd btn-neon '+(v===d.xray_current?'opacity-50':'')+'">'+v+(v===d.xray_current?' ✓':'')+'</button>').join('')+'</div>';
   if((d.xray_beta||[]).length){html+='<details class="mt-2"><summary class="text-[10px] cursor-pointer" style="color:var(--warn)">'+(en?'Beta / pre-releases (unstable)':'Бета / пре-релизы (нестабильные)')+'</summary><div class="flex flex-wrap gap-1 mt-1">'+(d.xray_beta||[]).map(v=>'<button onclick="nodeUpdate(\''+id+'\',\'xray\',\''+v+'\')" class="px-2 py-0.5 rounded text-[10px] cell border bd" style="border-color:rgba(255,176,32,.4);color:var(--warn)">'+v+'</button>').join('')+'</div></details>';}
+  html+='</div>';
+  // nginx
+  html+='<div class="p-2 rounded cell"><div class="flex items-center justify-between mb-1"><b>Nginx</b><span class="text-xs muted">'+(en?'current':'текущая')+': '+(d.nginx_current||'?')+'</span></div>';
+  html+='<button onclick="nodeUpdate(\''+id+'\',\'nginx\',\'\')" class="px-3 py-1 rounded-lg cell border bd btn-neon text-xs">'+(en?'Update nginx':'Обновить nginx')+'</button>';
   html+='</div>';
   // agent
   html+='<div class="p-2 rounded cell"><div class="flex items-center justify-between mb-1"><b>'+('Агент')+'</b><span class="text-xs muted">'+(en?'current':'текущая')+': '+(d.agent_current||'?')+'</span></div>';
@@ -2488,7 +2492,7 @@ async function resetNodeQuality(id){
   const en=locale==='en';
   if(!confirm(en?'Reset quality history for this node? Downtime samples will be cleared, score starts fresh.':'Сбросить историю качества ноды? Down-сэмплы удалятся, score начнётся заново.'))return;
   const r=await fetch(BASE+'/api/nodes/quality/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  if(r.ok){toast(en?'Stats reset':'Статистика сброшена');closeModal();loadNodeQualityList&&loadNodeQualityList();}
+  if(r.ok){toast(en?'Stats reset':'Статистика сброшена');closeModal();loadNodesQuality();}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 function setNqPeriod(p,id){nqPeriod=p;document.querySelectorAll('#nq-periods button').forEach(b=>{b.style.background=b.dataset.p===p?'var(--acc)':'';b.style.color=b.dataset.p===p?'#fff':'';});renderNodeQuality(p,id);}
@@ -2573,22 +2577,7 @@ function escHtml(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt
 
 
 
-async function openEventsModal(){
-  const en=locale==='en';
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-alert"/></svg> ${en?'Events (24h)':'События (24ч)'}</h2>
-  <p class="muted text-xs mb-3">${en?'Destructive actions have a rollback button. Chain rollback reverts all changes to the same entity since that point.':'Разрушающие действия имеют кнопку отката. Цепочка откатывает все изменения той же сущности до этой точки.'}</p>
-  <div id="events-rollback-list" class="space-y-2" style="max-height:400px;overflow-y:auto"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
-  <button onclick="closeModal()" class="w-full mt-3 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);
-  const evs=await(await fetch(BASE+'/api/events/rollback')).json();
-  const el=document.getElementById('events-rollback-list');
-  if(!el)return;
-  el.innerHTML=evs.map(e=>{
-    const t=new Date(e.ts*1000).toLocaleTimeString(locale==='en'?'en':'ru',{hour:'2-digit',minute:'2-digit'});
-    const sev=e.severity==='error'?'var(--bad)':e.severity==='warn'?'var(--warn)':'var(--ok)';
-    const rb=e.rollback?`<button onclick="doRollback(${e.id})" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon ml-auto shrink-0" style="color:var(--acc)">↩ ${en?'Rollback':'Откат'}</button>`:'';
-    return `<div class="flex items-start gap-2 p-2 rounded cell text-xs"><span style="color:${sev}">●</span><div class="flex-1 min-w-0"><div>${escHtml(e.message)}</div><div class="text-[10px] muted">${t} · ${e.kind}</div></div>${rb}</div>`;
-  }).join('')||`<div class="muted text-xs">${en?'No events in 24h':'Событий за 24ч нет'}</div>`;
-}
+// (старая openEventsModal удалена — дубль, L2635 содержит актуальную версию)
 async function doRollback(id){
   const en=locale==='en';
   if(!confirm(en?'Rollback this change? All newer changes to the same entity will also be reverted.':'Откатить это изменение? Все более новые изменения той же сущности тоже будут отменены.'))return;
@@ -2710,10 +2699,12 @@ async function checkPanelUpdate(){
     if(badge&&d.update_available){badge.innerHTML='<a onclick="applyPanelUpdate()" class="text-[10px] px-1.5 py-0.5 rounded cursor-pointer" style="background:rgba(0,229,255,.15);color:var(--acc)" title="Доступно обновление '+d.latest+'">⬆ '+d.latest+'</a>';}
     else if(badge){badge.innerHTML='';}
     const navVer=document.getElementById('nav-version');
+    const mobBadge=document.getElementById('mobile-update-badge');
     if(navVer){
       if(d.update_available){navVer.style.display='';navVer.innerHTML='<a onclick="applyPanelUpdate()" class="cursor-pointer" title="Доступно обновление '+d.latest+' — нажмите для установки">⬆️</a>';}
       else{navVer.style.display='none';navVer.innerHTML='';}
     }
+    if(mobBadge){mobBadge.classList.toggle('hidden',!d.update_available);if(d.update_available)mobBadge.title=(locale==='en'?'Update to ':'Обновить до ')+d.latest;}
   }catch(e){}
 }
 // --- Авто-откат: настройки + результат обновления (1.3.0) ---

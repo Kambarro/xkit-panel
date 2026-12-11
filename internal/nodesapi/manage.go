@@ -70,6 +70,11 @@ func (a *API) Versions(w http.ResponseWriter, r *http.Request) {
 			agentCur, _ = info["agent"].(string)
 		}
 	}
+	// nginx версия на ноде
+	nginxCur := ""
+	if out, err := a.SSH(host, "nginx -v 2>&1 | sed 's|.*/||'"); err == nil {
+		nginxCur = strings.TrimSpace(out)
+	}
 	// доступные версии xray: стабильные + бета отдельно
 	var xrayFull []Release
 	if a.Releases != nil {
@@ -99,6 +104,7 @@ func (a *API) Versions(w http.ResponseWriter, r *http.Request) {
 		"xray_current": xrayCur, "xray_available": xrayAvail, "xray_beta": xrayBeta,
 		"agent_current": agentCur, "agent_master": agentMaster,
 		"agent_update_available": agentMaster != "" && agentCur != agentMaster,
+		"nginx_current":          nginxCur,
 	})
 }
 
@@ -160,8 +166,22 @@ sleep 1
 		}
 		a.Store.AddEvent("node_update", "ok", "нода "+req.ID+": агент обновлён", fmt.Sprintf(`{"node":%q}`, req.ID))
 		httpx.WriteJSON(w, map[string]any{"ok": true, "component": "agent"})
+	case "nginx":
+		script := `set -e
+apt-get update -qq >/dev/null 2>&1
+apt-get install -y -qq nginx >/dev/null 2>&1
+nginx -t 2>&1
+systemctl reload nginx
+nginx -v 2>&1 | sed 's|.*/||'`
+		out, err := a.SSH(host, script)
+		if err != nil {
+			http.Error(w, "обновление nginx: "+out, 500)
+			return
+		}
+		a.Store.AddEvent("node_update", "ok", fmt.Sprintf("нода %s: nginx → %s", req.ID, strings.TrimSpace(out)), fmt.Sprintf(`{"node":%q}`, req.ID))
+		httpx.WriteJSON(w, map[string]any{"ok": true, "component": "nginx", "version": strings.TrimSpace(out)})
 	default:
-		http.Error(w, "component: xray|agent", 400)
+		http.Error(w, "component: xray|agent|nginx", 400)
 	}
 }
 

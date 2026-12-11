@@ -105,7 +105,7 @@ func TestApplyProtocolPresetsAcceptsEnabledAmnezia(t *testing.T) {
 	srv := NewServer(st, nil, "test", "vpn.example.com")
 	req := httptest.NewRequest(http.MethodPost, "/api/wizard/protocols", nil)
 
-	created, errs := srv.applyProtocolPresets(req, []string{"amnezia"})
+	created, errs := srv.applyProtocolPresets(req, []string{"amnezia"}, "")
 	if len(errs) != 0 || len(created) != 1 || created[0] != "amnezia" {
 		t.Fatalf("created=%v errs=%v, хотели [amnezia] без ошибок", created, errs)
 	}
