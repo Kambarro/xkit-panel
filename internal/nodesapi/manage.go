@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/xrayupdate"
 )
 
 // Release — релиз GitHub (для списка версий xray на ноде).
@@ -134,24 +135,11 @@ func (a *API) Update(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "version: формат X.Y.Z", 400)
 			return
 		}
-		// архитектура ноды
-		archOut, _ := a.SSH(host, "uname -m")
-		xarch := "64"
-		if strings.Contains(archOut, "aarch64") || strings.Contains(archOut, "arm64") {
-			xarch = "arm64-v8a"
+		script, err := xrayupdate.Script(ver)
+		if err != nil {
+			http.Error(w, "version: "+err.Error(), http.StatusBadRequest)
+			return
 		}
-		url := fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/v%s/Xray-linux-%s.zip", ver, xarch)
-		script := fmt.Sprintf(`set -e
-command -v unzip >/dev/null 2>&1 || { apt-get install -y -qq unzip >/dev/null 2>&1 || { echo "unzip install failed"; exit 1; }; }
-cd /tmp
-curl -fsSL -o xray-upd.zip '%s'
-unzip -o xray-upd.zip xray -d /tmp/xray-upd >/dev/null 2>&1
-systemctl stop xray
-install -m755 /tmp/xray-upd/xray /usr/local/bin/xray
-systemctl start xray
-rm -rf /tmp/xray-upd /tmp/xray-upd.zip
-sleep 1
-/usr/local/bin/xray version | head -1 | awk '{print $2}'`, url)
 		out, err := a.SSH(host, script)
 		if err != nil {
 			http.Error(w, "обновление xray: "+out, 500)

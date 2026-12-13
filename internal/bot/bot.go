@@ -46,6 +46,10 @@ type Bot struct {
 	stopCh chan struct{}
 	wg     sync.WaitGroup
 
+	// test-only: captures last sendMessage text + keyboard for assertions.
+	lastText string
+	lastKB   string
+
 	// countryChange — горячее переназначение после смены страны клиентом (🌍).
 	// Ставится из BotManager (ctrl.PushAssignment). nil = только запись в БД.
 	countryChange func(ctx context.Context, email, country string) error
@@ -59,12 +63,14 @@ type Bot struct {
 // addState — состояние мастера создания пользователя (шаги email→days→gb)
 // и ввода числа дней для аренды (Step=rent_days, RentTarget: node:<id> | master).
 type addState struct {
-	Step       string // email / country / days / gb / hwid / rent_days / devlist / client_*
+	Step       string // email / country / days / gb / hwid / note / rent_days / devlist / client_*
 	Email      string
 	Days       int
 	Country    string   // выбранная страна при создании (если есть ноды)
 	RentTarget string
 	Devices    []string // hwid-список для отвязки по индексу
+	Note       string   // комментарий при создании (пусто = без комментария)
+	Hwid       int      // лимит устройств (0 = безлимит)
 }
 
 // New создаёт бота. token пуст → бот не запускается (опционален).
@@ -300,6 +306,8 @@ func (b *Bot) pollOnce(ctx context.Context) error {
 
 // sendMessage — одно сообщение (HTML parse_mode). УРОК: подписка = ОДНО сообщение.
 func (b *Bot) sendMessage(ctx context.Context, chat int64, text string, kb string) {
+	b.lastText = text
+	b.lastKB = kb
 	params := url.Values{}
 	params.Set("chat_id", strconv.FormatInt(chat, 10))
 	params.Set("text", text)
@@ -475,6 +483,9 @@ func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int6
 		b.handleMenu(ctx, chat, rest)
 	case "u":
 		b.userCard(ctx, chat, rest)
+	case "ul":
+		page := atoiSafe(rest)
+		b.usersListPage(ctx, chat, page)
 	case "sub":
 		b.userSubscription(ctx, chat, rest)
 	case "au":
@@ -614,6 +625,10 @@ func (b *Bot) handleMessage(ctx context.Context, chat int64, text string) {
 	}
 	if st != nil && st.Step == "hwid_custom" && !strings.HasPrefix(text, "/") {
 		b.addUserHwid(ctx, chat, text)
+		return
+	}
+	if st != nil && st.Step == "note" && !strings.HasPrefix(text, "/") {
+		b.addUserNote(ctx, chat, text)
 		return
 	}
 	if st != nil && strings.HasPrefix(st.Step, "client_") && !strings.HasPrefix(text, "/") {

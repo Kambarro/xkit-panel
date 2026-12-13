@@ -6,7 +6,7 @@
 
 **Ваш VPN-сервер под ключ: собственная Go-панель поверх Xray-core, все протоколы, одна подписка на пользователя, sticky-балансировщик и каскад через зарубежные ноды — всё мышкой в браузере.**
 
-![Version](https://img.shields.io/badge/version-1.9.2-00E5FF?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.9.3-00E5FF?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%2B-orange?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Go%20%2B%20Xray-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Architecture](https://img.shields.io/badge/linux-amd64%20%C2%B7%20arm64-lightgrey?style=flat-square)
@@ -246,6 +246,49 @@ xkit-panel restore [архив.tar.gz]   # без аргумента — пос�
 | Забыли адрес панели | `xkit-panel admin-url` (SSH) — покажет URL с секретным префиксом + логин |
 | Webhook (для продвинутых) | Настройки → «Для продвинутых» → Webhook (события → ваш URL, HMAC-SHA256) |
 | Журнал действий | Дашборд → события |
+
+### 🔄 Обновление панели
+
+Обновление панели — из UI «Настройки → Версии компонентов». Каналы:
+
+- **main (stable)** — только опубликованные стабильные релизы. Выбор конкретной версии — тег фиксируется, автоподмена latest невозможна.
+- **dev** — prerelease-сборки (формат `X.Y.Z-dev.N`). Перед входом в dev создаётся строгий backup: рабочий stable binary + snapshot БД + конфигурация. Backup не перезаписывается при dev→dev.
+
+Проверка перед установкой: **SHA256SUMS + подпись + архитектура (ELF) + идентификатор сборки** — всё ДО остановки сервиса. Установку выполняет независимая systemd-задача, которая переживает остановку панели. Если новая панель не запускается, задача возвращает предыдущий бинарь, согласованный снимок БД и сохранённую конфигурацию; ошибка самого отката показывается как ошибка, не как успех.
+
+Старые сборки без безопасного протокола обновления не устанавливаются через этот переключатель. Перед заменой проверяется совместимость выбранного бинаря со снимком БД без изменения рабочей базы. Если dev изменил структуру БД несовместимо с main, обычный возврат блокируется: используйте явно подтверждённое восстановление данных по SSH.
+
+### 🚑 Аварийное восстановление (SSH)
+
+Если панель не открывается (сломан бинарь/HTTP API), восстановление через SSH — без web-интерфейса:
+
+```bash
+# Online: скачать последний опубликованный stable с GitHub, проверить, заменить
+ssh root@server /usr/local/lib/xkit-panel/recovery/xkit-panel-recovery.sh
+
+# Offline: восстановить сохранённый stable binary (БД НЕ перетирается)
+ssh root@server /usr/local/lib/xkit-panel/recovery/xkit-panel-recovery.sh --offline
+
+# Offline + возврат pre-dev БД/config (ВНИМАНИЕ: потеря изменений после снимка)
+ssh root@server /usr/local/lib/xkit-panel/recovery/xkit-panel-recovery.sh --offline --restore-data --yes
+```
+
+**Online-режим** (без args): скачивает последний опубликованный stable релиз с GitHub, проверяет подпись + SHA-256 + архитектуру ДО остановки сервиса, атомарно заменяет бинарь, проверяет health. При недоступности GitHub используйте `--offline`.
+
+**Offline-режим** (`--offline`): возвращает сохранённый stable binary из `/var/lib/xkit-panel/stable-baseline/`. БД **не перетирается** по умолчанию. Для возврата pre-dev snapshot БД и конфигурации используйте `--restore-data --yes` — это **явное подтверждение** потери изменений после снимка.
+
+⚠️ **Предупреждения:**
+- Recovery запускает предварительно установленную доверенную копию того же бинарника (не битый `/usr/local/bin/xkit-panel`).
+- Не скачивайте непроверенные repair-скрипты через `curl | bash`.
+- `--restore-data` без `--yes` не выполнится — требуется явное подтверждение.
+- После восстановления проверьте: `systemctl status xkit-panel` + `journalctl -u xkit-panel -n 50`.
+
+**Bootstrap для существующего сервера:** recovery helper устанавливается проверенным бинарником:
+```bash
+# На сервере с уже установленным проверенным бинарником:
+/usr/local/bin/xkit-panel --install-recovery --db /var/lib/xkit-panel/panel.db --health-url http://127.0.0.1:8080/api/health
+```
+Не копируйте неподписанный shell-скрипт с GitHub — используйте проверенный бинарник с `--install-recovery`.
 
 ---
 

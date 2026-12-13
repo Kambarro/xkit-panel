@@ -44,10 +44,17 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-const Version = "1.9.2"
+var Version = "1.9.3"
+var BuildChannel = "main"
+var BuildCommit = ""
+var BuildDirty = "true"
 
 func main() {
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
+	panelupdate.SetCurrentBuild(panelupdate.BuildInfo{Version: Version, Channel: BuildChannel, Commit: BuildCommit, Dirty: BuildDirty == "true"})
+	if len(os.Args) > 1 && runUpdateCLI(os.Args[1:]) {
+		return
+	}
 	// RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню).
 	// УРОК (владелец): «забыла пароль / панель не открывается» — без паники и SSH-экспедиций.
 	// Подкоманды: reset-password, admin-url, status, restore. Только через SSH на сервер.
@@ -75,6 +82,13 @@ func main() {
 		seed     = flag.Bool("seed", false, "seed demo data (nodes/clients)")
 	)
 	flag.Parse()
+	// All recovery/update paths follow the effective CLI flags as well as env.
+	if err := os.Setenv("XKIT_DB", *dbPath); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.Setenv("XKIT_LISTEN", *listen); err != nil {
+		log.Fatal(err)
+	}
 
 	if err := os.MkdirAll(parentDir(*dbPath), 0750); err != nil {
 		log.Fatalf("db dir: %v", err)

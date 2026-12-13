@@ -105,7 +105,15 @@ func (b *Bot) displayNameByEmail(email string) string {
 	return displayFromEmail(email)
 }
 
+// usersPerPage — сколько клиентов показывать на одной странице списка.
+const usersPerPage = 8
+
 func (b *Bot) usersList(ctx context.Context, chat int64) {
+	b.usersListPage(ctx, chat, 0)
+}
+
+// usersListPage — список клиентов постранично (page с 0).
+func (b *Bot) usersListPage(ctx context.Context, chat int64, page int) {
 	clients, err := b.store.EnabledClients()
 	if err != nil || len(clients) == 0 {
 		b.sendMessage(ctx, chat, "Пользователей нет. Создайте первого:", kb([][][2]string{
@@ -114,13 +122,41 @@ func (b *Bot) usersList(ctx context.Context, chat int64) {
 		}))
 		return
 	}
+	total := len(clients)
+	totalPages := (total + usersPerPage - 1) / usersPerPage
+	if page < 0 {
+		page = 0
+	}
+	if page >= totalPages {
+		page = totalPages - 1
+	}
+	start := page * usersPerPage
+	end := start + usersPerPage
+	if end > total {
+		end = total
+	}
 	var rows [][][2]string
-	for _, cl := range clients {
+	for _, cl := range clients[start:end] {
 		rows = append(rows, [][2]string{{"👤 " + clientDisplayName(cl), "u:" + cl.Email}})
+	}
+	// навигация
+	var navRow [][2]string
+	if page > 0 {
+		navRow = append(navRow, [2]string{"← Назад", fmt.Sprintf("ul:%d", page-1)})
+	}
+	if page+1 < totalPages {
+		navRow = append(navRow, [2]string{"Вперёд →", fmt.Sprintf("ul:%d", page+1)})
+	}
+	if len(navRow) > 0 {
+		rows = append(rows, navRow)
 	}
 	rows = append(rows, [][2]string{{"➕ Создать", "au:start"}})
 	rows = append(rows, [][2]string{{"🏠 Меню", "m:main"}})
-	b.sendMessage(ctx, chat, "👥 <b>Пользователи</b> (нажмите для карточки):", kb(rows))
+	title := "👥 <b>Пользователи</b> (нажмите для карточки):"
+	if totalPages > 1 {
+		title = fmt.Sprintf("👥 <b>Пользователи</b> (стр. %d/%d):", page+1, totalPages)
+	}
+	b.sendMessage(ctx, chat, title, kb(rows))
 }
 
 func (b *Bot) nodesList(ctx context.Context, chat int64) {
@@ -259,6 +295,8 @@ func (b *Bot) handleAddUser(ctx context.Context, chat int64, rest string) {
 		b.addUserGB(ctx, chat, val)
 	case "hw":
 		b.addUserHwid(ctx, chat, val)
+	case "noteskip":
+		b.addUserNoteSkip(ctx, chat)
 	case "cancel":
 		b.mu.Lock()
 		delete(b.states, chat)
@@ -346,7 +384,6 @@ func (b *Bot) askUserCountryOrDays(ctx context.Context, chat int64, email string
 	if len(cur) > 0 {
 		rows = append(rows, cur)
 	}
-	rows = append(rows, [][2]string{{"⬜ Авто (по умолчанию)", "au:country:"}})
 	rows = append(rows, [][2]string{{"🌐 Any — лучшая из всех", "au:country:any"}})
 	rows = append(rows, [][2]string{{"❌ Отмена", "au:cancel"}})
 	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\nСтрана выхода — куда направить трафик:", esc(displayFromEmail(email))), kb(rows))
@@ -453,7 +490,7 @@ func (b *Bot) addUserGB(ctx context.Context, chat int64, val string) {
 	if gb == 0 {
 		label = "безлимит"
 	}
-	// Шаг 4/4: лимит устройств (HWID). 0 = безлимит.
+	// Шаг 4/5: лимит устройств (HWID). 0 = безлимит.
 	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b> · трафик: %s\n\nЛимит устройств (одновременные подключения):", esc(st.Email), label),
 		kb([][][2]string{
 			{{"1 устройство", "au:hw:1"}, {"2 устройства", "au:hw:2"}},
@@ -485,7 +522,7 @@ func (b *Bot) addUserHwidCustomPrompt(ctx context.Context, chat int64) {
 	b.sendMessage(ctx, chat, "Введите лимит устройств числом (0 — безлимит, максимум 100):", "")
 }
 
-// addUserHwid — финальный шаг мастера: лимит устройств и создание клиента.
+// addUserHwid — выбран лимит устройств. Переходим к шагу комментария.
 func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 	b.mu.Lock()
 	st := b.states[chat]
@@ -501,11 +538,66 @@ func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 		return
 	}
 	b.mu.Lock()
+	st.Hwid = hwid
+	st.Step = "note"
+	b.mu.Unlock()
+	// Шаг 5/5: комментарий (можно пропустить).
+	b.sendMessage(ctx, chat, fmt.Sprintf("👤 <b>%s</b>\n\n💬 Комментарий к клиенту?\nОтправьте текст или нажмите «⏭ Без комментария».", esc(st.Email)),
+		kb([][][2]string{
+			{{"⏭ Без комментария", "au:noteskip"}},
+			{{"❌ Отмена", "au:cancel"}},
+		}))
+}
+
+// addUserNote — введён комментарий (текст), создаём клиента.
+func (b *Bot) addUserNote(ctx context.Context, chat int64, text string) {
+	b.mu.Lock()
+	st := b.states[chat]
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	note := strings.TrimSpace(text)
+	if len(note) > 500 {
+		b.sendMessage(ctx, chat, "⚠️ Комментарий слишком длинный (максимум 500 символов). Введите ещё раз:", "")
+		return
+	}
+	b.mu.Lock()
+	st.Note = note
+	b.mu.Unlock()
+	b.finishCreateUser(ctx, chat)
+}
+
+// addUserNoteSkip — пропустить комментарий, создаём клиента без note.
+func (b *Bot) addUserNoteSkip(ctx context.Context, chat int64) {
+	b.mu.Lock()
+	st := b.states[chat]
+	if st != nil {
+		st.Note = ""
+	}
+	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	b.finishCreateUser(ctx, chat)
+}
+
+// finishCreateUser — финальное создание клиента из накопленного состояния.
+func (b *Bot) finishCreateUser(ctx context.Context, chat int64) {
+	b.mu.Lock()
+	st := b.states[chat]
 	delete(b.states, chat)
 	b.mu.Unlock()
+	if st == nil || st.Email == "" {
+		b.addUserStart(ctx, chat)
+		return
+	}
+	hwid := st.Hwid
 	gb := atoiSafe(st.RentTarget) // слот, куда addUserGB положил ГБ
 	b.sendMessage(ctx, chat, fmt.Sprintf("⏳ Создаю %s…", esc(st.Email)), "")
-	if err := b.createClient(st.Email, st.Days, gb, hwid, st.Country); err != nil {
+	if err := b.createClient(st.Email, st.Days, gb, hwid, st.Country, st.Note); err != nil {
 		b.sendMessage(ctx, chat, fmt.Sprintf("⚠️ Не удалось создать %s.\nПричина: <pre>%s</pre>\nПопробуйте снова: 👥 Пользователи → Создать.", esc(st.Email), esc(err.Error())), mainMenu())
 		return
 	}
@@ -521,9 +613,14 @@ func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 	if hwid == 0 {
 		hlabel = "∞"
 	}
+	// Полный email (с @xkit.local если не содержит @) — для callback-кнопок.
+	fullEmail := st.Email
+	if !strings.Contains(st.Email, "@") {
+		fullEmail = st.Email + "@xkit.local"
+	}
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Пользователь <b>%s</b> создан.\nСрок: %s · Трафик: %s · Устройств: %s\nПодписка и QR — в карточке.", esc(st.Email), dlabel, glabel, hlabel),
 		kb([][][2]string{
-			{{"🔗 Подписка", "sub:" + st.Email}},
+			{{"🔗 Подписка", "sub:" + fullEmail}},
 			{{"🏠 Меню", "m:main"}},
 		}))
 }
@@ -532,7 +629,7 @@ func (b *Bot) addUserHwid(ctx context.Context, chat int64, val string) {
 // runtime-доступ через provisionCreate-хук (тот же application-service, что у API).
 // УРОК: валидация на границе доверия, ошибка возвращается (не глотается).
 // A-03: раньше только UpsertClient — подписка не работала до постороннего restart.
-func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string) error {
+func (b *Bot) createClient(email string, days, gb, hwidLimit int, country, note string) error {
 	if !validEmail(email) {
 		return fmt.Errorf("недопустимое имя")
 	}
@@ -554,8 +651,12 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string
 	if country != "" && !strings.EqualFold(country, "any") {
 		// CountryCode выдаёт код для новой страны (канон), Lookup вернул бы 0.
 		code, _ = b.store.CountryCode(country)
+	} else if strings.EqualFold(country, "any") {
+		// "any" хранится буквально: balancer выбирает лучшую среди всех нод.
+		// ProvisionClientAccess НЕ должен перезаписывать "any" на default country.
+		country = "any"
 	} else {
-		country = "" // пусто = страна по умолчанию (cascade default)
+		country = "" // пусто = страна не задана (cascade подставит default)
 	}
 	cl := store.Client{
 		Email:       email,
@@ -581,6 +682,12 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string
 			return err
 		}
 	}
+	// комментарий (note) — пустая строка = без комментария
+	if note = strings.TrimSpace(note); note != "" {
+		if _, err := b.store.DB().Exec(`UPDATE clients SET note=? WHERE email=?`, note, email); err != nil {
+			return err
+		}
+	}
 	// A-03: выдаём live-доступ (AddUser во все inbound + AWG peer + assignment).
 	if b.provisionCreate != nil {
 		if err := b.provisionCreate(context.Background(), email); err != nil {
@@ -596,7 +703,7 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country string
 
 // CreateClient — публичная обёртка createClient для application-service/тестов.
 func (b *Bot) CreateClient(email string, days, gb int) error {
-	return b.createClient(email, days, gb, 0, "")
+	return b.createClient(email, days, gb, 0, "", "")
 }
 
 // DoDelete — публичная обёртка doDelete для application-service/тестов.

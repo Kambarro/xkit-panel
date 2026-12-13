@@ -17,13 +17,13 @@ func TestClientsTableControlsAndStateColor(t *testing.T) {
 		t.Fatal("не найдены таблица и карточки клиентов")
 	}
 	table := html[start:end]
-	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "client-enabled", "client-disabled", `'Ad blocking':'Блокировка рекламы'}</th>`} {
+	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "${clientBarClass(c)}", `'Ad blocking':'Блокировка рекламы'}</th>`} {
 		if !strings.Contains(table, want) {
 			t.Errorf("в таблице клиентов нет %q", want)
 		}
 	}
 	endCards := strings.Index(html[end:], "if(id==='nodes')")
-	if endCards < 0 || !strings.Contains(html[end:end+endCards], "setClientAdsBlock(") || !strings.Contains(html[end:end+endCards], "client-disabled") {
+	if endCards < 0 || !strings.Contains(html[end:end+endCards], "setClientAdsBlock(") || !strings.Contains(html[end:end+endCards], "${clientBarClass(c)}") {
 		t.Error("в карточках клиентов нет ad-block или цвета состояния")
 	}
 }

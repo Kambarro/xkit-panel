@@ -183,6 +183,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/restart", s.systemRestart)
 	r.Post("/api/system/update", s.systemUpdate)
 	r.Get("/api/system/panel-update", s.panelUpdateCheck)
+	r.Get("/api/system/panel-update/releases", s.panelUpdateReleases)
 	r.Post("/api/system/panel-update", s.panelUpdateApply)
 	r.Get("/api/system/panel-update/status", s.panelUpdateStatus)
 	r.Post("/api/system/panel-update/install", s.panelUpdateInstall)
@@ -437,7 +438,10 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	// FAIL-CLOSED (задача 1.2.4 #3): раньше ошибка AssignmentsByAllNodes глоталась →
 	// всем нодам показывался 0 клиентов (ложные нули). Теперь при ошибке — событие +
 	// пометка clients_na=true, UI рисует «н/д». Не показываем ложные нули.
-	assignsByNode, assignsErr := s.store.AssignmentsByAllNodes()
+	// CurrentClientsByNode — единая актуальная семантика (дедуплицирует устаревшие
+	// дубль-строки, disabled/удалённые не считаются); RAW AssignmentsByAllNodes
+	// завышал счёт (any+NL на одной ноде = 2 вместо 1).
+	clientsByNode, assignsErr := s.store.CurrentClientsByNode()
 	assignsNA := assignsErr != nil
 	if assignsNA {
 		s.store.AddEvent("dashboard", "error", fmt.Sprintf("назначения не загружены: %v", assignsErr), "{}")
@@ -452,7 +456,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		clientsOnNode := 0
 		if !assignsNA {
-			clientsOnNode = len(assignsByNode[n.ID])
+			clientsOnNode = clientsByNode[n.ID]
 		}
 		loadPct := 0
 		if cap > 0 {
@@ -468,7 +472,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			TrafficDay: nodeTraffic[n.ID].Today,
 			Expiry:     n.Expiry, Note: n.Note, Price: n.Price, Capacity: cap, Enabled: n.Enabled}
 		if !assignsNA {
-			v.Clients = len(assignsByNode[n.ID])
+			v.Clients = clientsByNode[n.ID]
 		}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true
@@ -572,6 +576,13 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		Total   int     `json:"total"`
 		Nodes   []nview `json:"nodes"`
 	}
+	// Count current clients, not historical assignment rows. An unavailable
+	// count must fail explicitly instead of presenting measured zero load.
+	clientsByNode, countErr := s.store.CurrentClientsByNode()
+	if countErr != nil {
+		http.Error(w, "назначения недоступны", http.StatusInternalServerError)
+		return
+	}
 	var countries []cview
 	for c, ns := range byCountry {
 		alive := 0
@@ -580,11 +591,7 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 			if n.Health != "down" {
 				alive++
 			}
-			cnt := 0
-			if a, err := s.store.AssignmentsByNode(n.ID); err == nil {
-				cnt = len(a)
-			}
-			nvs = append(nvs, nview{n.Name, n.Priority, cnt, 0, n.Health})
+			nvs = append(nvs, nview{n.Name, n.Priority, clientsByNode[n.ID], 0, n.Health})
 		}
 		countries = append(countries, cview{c, alive, len(ns), nvs})
 	}
@@ -825,5 +832,6 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			xrayOK = true
 		}
 	}
-	writeJSON(w, map[string]any{"panel": "ok", "xray_grpc": xrayOK, "version": s.version, "domain": s.domain})
+	info := panelupdate.CurrentBuild()
+	writeJSON(w, map[string]any{"panel": "ok", "xray_grpc": xrayOK, "version": s.version, "domain": s.domain, "channel": info.Channel, "commit": info.Commit, "dirty": info.Dirty})
 }

@@ -97,13 +97,15 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return "", fmt.Errorf("backup dir: %w", err)
 	}
-	// SQLite WAL checkpoint — чтобы .db содержал всё (не только -wal).
-	// A-25: PRAGMA wal_checkpoint(TRUNCATE) возвращает result row с busy/log/
-	// checkpointed. Exec не читает row → contention молча давал «успешный» бэкап
-	// без свежих commits. Читаем row и проверяем busy==0; при busy — retry.
-	if err := m.walCheckpoint(); err != nil {
-		return "", fmt.Errorf("wal checkpoint: %w", err)
+	// SQLite snapshot через VACUUM INTO (Req4): атомарный консистентный снимок
+	// одним SQL-стейтментом (внутри — online backup API), захватывает WAL.
+	// НЕ checkpoint+os.ReadFile: между checkpoint и ReadFile писатель мог заком-
+	// митить в -wal → «успешный» бэкап без свежих commits (A-25 корень).
+	snapPath, err := m.snapshotDB()
+	if err != nil {
+		return "", fmt.Errorf("snapshot db: %w", err)
 	}
+	defer os.Remove(snapPath)
 	// A-32/A-02: имя с наносекундами + эксклюзивное создание — быстрые повторные
 	// бэкапы не перетирают друг друга и concurrent writers не портят архив.
 	name := fmt.Sprintf("xkit-panel-backup-%s.tar.gz", time.Now().Format("20060102-150405.000"))
@@ -132,8 +134,8 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 			_, err = tw.Write(data)
 			return err
 		}
-		// база — главное
-		if err := addFile(m.dbPath, strings.TrimPrefix(m.dbPath, "/")); err != nil {
+		// база — главное (snapshot via VACUUM INTO, не сырой m.dbPath)
+		if err := addFile(snapPath, strings.TrimPrefix(m.dbPath, "/")); err != nil {
 			return fmt.Errorf("backup db: %w", err)
 		}
 		var missing []string
@@ -241,24 +243,16 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	return path, nil
 }
 
-// walCheckpoint — TRUNCATE с проверкой busy. A-25: PRAGMA wal_checkpoint
-// возвращает row(busy, log, checkpointed); Exec его не читает. При busy
-// (активная read/write транзакция держит WAL) — повтор с backoff.
-func (m *Manager) walCheckpoint() error {
-	const maxRetries = 5
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		var busy, log, checkpointed int
-		err := m.store.DB().QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
-		if err != nil {
-			return err
-		}
-		if busy == 0 {
-			return nil
-		}
-		// busy: кто-то держит read/write транзакцию — короткий backoff и повтор.
-		time.Sleep(200 * time.Millisecond)
+// snapshotDB — атомарный консистентный snapshot текущей БД через VACUUM INTO
+// (online backup API внутри). Отдельное соединение (не m.store.DB() пул) —
+// не конкурирует с писателями панели. busy → retry с backoff.
+// Заменяет wal_checkpoint(TRUNCATE)+os.ReadFile: нет гонки checkpoint→ReadFile.
+func (m *Manager) snapshotDB() (string, error) {
+	snap := filepath.Join(os.TempDir(), fmt.Sprintf("xkit-backup-snap-%d.db", time.Now().UnixNano()))
+	if err := store.SnapshotFile(m.dbPath, snap); err != nil {
+		return "", err
 	}
-	return fmt.Errorf("WAL занят после %d попыток — свежие commits могут отсутствовать в архиве", maxRetries)
+	return snap, nil
 }
 
 // retention — удалить старые бэкапы: старше KeepDays, но оставить минимум KeepMin.

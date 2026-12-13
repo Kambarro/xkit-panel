@@ -27,14 +27,6 @@ type Deps struct {
 // New — конструктор.
 func New(d Deps) *API { return &API{Store: d.Store, DispatcherTag: d.DispatcherTag} }
 
-// atoiDefaultPort — порт из настройки с дефолтом и игнором мусора.
-func atoiDefaultPort(s string, def int) int {
-	if n, err := strconv.Atoi(s); err == nil && n > 0 {
-		return n
-	}
-	return def
-}
-
 func (a *API) NeededPorts() map[int]string {
 	needed := map[int]string{}
 	if ibs, err := a.Store.AllInbounds(); err == nil {
@@ -62,12 +54,8 @@ func (a *API) NeededPorts() map[int]string {
 			needed[port] = "udp"
 		}
 	}
-	// MTProto FakeTLS (tcp) — Web Proxy за nginx 443, отдельный порт не нужен
-	if a.Store.GetSetting("tg_mtproto_enabled", "0") == "1" {
-		if p := atoiDefaultPort(a.Store.GetSetting("tg_mtproto_port", "8449"), 8449); p > 0 {
-			needed[p] = "tcp"
-		}
-	}
+	// MTProto убран — Web Proxy за nginx 443, отдельный порт не нужен.
+	// Legacy tg_mtproto_enabled не открывает порт (без live cleanup старых UFW правил).
 	return needed
 }
 

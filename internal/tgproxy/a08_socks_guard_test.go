@@ -1,7 +1,9 @@
 package tgproxy
 
-// A-08 regression: Telegram-прокси не стартует без SOCKS-каскада (direct-fallback
-// отключён — не палит IP мастера). Apply с пустым socks возвращает ErrNoSocksCascade.
+// a08_socks_guard_test.go — A-08 regression: Telegram-прокси не стартует
+// без SOCKS-каскада (fail-closed — не палит IP мастера прямым выходом).
+// Переписан под новый контракт Apply (R10): без mtEnabled/mtPort/mtSecret,
+// с publicIP для public_addr=IP:443.
 
 import (
 	"testing"
@@ -10,39 +12,36 @@ import (
 // A-08: Apply с enabled=true и пустым socks → ErrNoSocksCascade, процесс не стартует.
 func TestApplyRefusesEmptySocks(t *testing.T) {
 	m := &Manager{}
-	err := m.Apply("test.local", true, 8449, "ee-secret", false, "", "", "")
+	err := m.Apply("test.local", true, "dd0123456789abcdef0123456789abcdef",
+		"slug", "", "websocket-lanes", "", "203.0.113.10")
 	if err != ErrNoSocksCascade {
-		t.Fatalf("Apply с пустым socks: err=%v, want ErrNoSocksCascade (A-08: direct-fallback отключён)", err)
+		t.Fatalf("Apply с пустым socks: err=%v, want ErrNoSocksCascade (fail-closed: direct выход отключён)", err)
 	}
 	if m.running {
-		t.Fatal("Apply стартовал процесс без SOCKS (A-08 не исправлен — direct утечка IP)")
+		t.Fatal("Apply стартовал процесс без SOCKS (fail-closed нарушен — прямая утечка IP)")
 	}
 }
 
 // A-08: Apply с enabled=false не требует SOCKS (выключение не палит IP).
 func TestApplyDisableWithoutSocks(t *testing.T) {
 	m := &Manager{}
-	// выключение при пустом socks — допустимо (нечего скрывать при stop).
-	// Apply вернёт ошибку mtg-multi не установлен (нет бинаря в тесте), но НЕ ErrNoSocksCascade.
-	err := m.Apply("test.local", false, 0, "", false, "", "", "")
+	err := m.Apply("test.local", false, "", "", "", "", "", "")
 	if err == ErrNoSocksCascade {
 		t.Fatal("Apply disable с пустым socks вернул ErrNoSocksCascade — выключение не требует каскада")
 	}
 }
 
-// A-08: поля Manager сохраняются при отказе — OnSwitch поднимет процесс позже.
+// A-08: поля Manager сохраняются при отказе SOCKS — RestartWithSocks поднимет позже.
 func TestApplyPersistsSettingsOnSocksRefusal(t *testing.T) {
 	m := &Manager{}
-	_ = m.Apply("test.local", true, 8449, "ee-secret", true, "websecret", "slug", "")
-	// поля сохранены → RestartWithSocks(socks) стартует когда каскад готов.
+	_ = m.Apply("test.local", true, "dd0123456789abcdef0123456789abcdef",
+		"myslug", "adtag", "websocket-lanes", "", "203.0.113.10")
 	m.mu.Lock()
-	mtE, webE, mtP, mtS := m.mtEnabled, m.webEnabled, m.mtPort, m.mtSecret
-	webS, webSl := m.webSecret, m.webSlug
+	domain, webE, webS, webSl, adTag, carrier, pubIP := m.domain, m.webEnabled, m.webSecret, m.webSlug, m.webAdTag, m.carrier, m.publicIP
 	m.mu.Unlock()
-	if !mtE || mtP != 8449 || mtS != "ee-secret" {
-		t.Errorf("mt settings не сохранены: mtE=%v port=%d secret=%q", mtE, mtP, mtS)
-	}
-	if !webE || webS != "websecret" || webSl != "slug" {
-		t.Errorf("web settings не сохранены: webE=%v secret=%q slug=%q", webE, webS, webSl)
+	if domain != "test.local" || !webE || webS != "dd0123456789abcdef0123456789abcdef" ||
+		webSl != "myslug" || adTag != "adtag" || carrier != "websocket-lanes" || pubIP != "203.0.113.10" {
+		t.Errorf("settings не сохранены: domain=%q webE=%v secret=%q slug=%q adTag=%q carrier=%q pubIP=%q",
+			domain, webE, webS, webSl, adTag, carrier, pubIP)
 	}
 }

@@ -22,7 +22,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 )
 
@@ -246,103 +245,78 @@ func TestRollbackWatchdogVersionMismatch(t *testing.T) {
 	}
 }
 
-// TestRollbackDisabledNoBackup — auto_rollback_enabled=0 → handler не вызывает
-// backup и не стартует watchdog. Проверяем через подмену vars и реальный handler.
-// БЕЗОПАСНОСТЬ: ждём завершения delayed-restart goroutine перед cleanup
-// (иначе восстановленный stub может вызвать реальный systemctl).
+// TestRollbackDisabledNoBackup — auto_rollback_enabled=0. НОВЫЙ контракт:
+// отключение отката больше НЕ разрешает небезопасную in-process установку —
+// install всё равно идёт через независимый jobStart (ровно 1), который всегда
+// делает snapshot/rollback внутри worker. Handler НЕ вызывает legacy Backup/
+// SpawnWatchdog (они — внутренность worker, не in-process путь handler'а).
 func TestRollbackDisabledNoBackup(t *testing.T) {
 	seedPanelUpdateRelease(t)
 	st := testStoreAPI(t)
 	st.SetSetting(panelupdate.SettingAutoRollbackEnabled, "0") // откат отключён
 	srv := NewServer(st, nil, "1.0.0", "test.local")
+	reachPanelUpdateReady(t, srv)
 
-	// переводим в ready
-	oldDownload := panelUpdateDownload
-	t.Cleanup(func() { panelUpdateDownload = oldDownload })
-	panelUpdateDownload = func(_, _, p string) error { return os.WriteFile(p, []byte("new"), 0o600) }
-	srv.panelUpdateApply(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/system/panel-update", nil))
-	waitPanelUpdateStatus(t, srv, "ready")
+	installCalls, restartCalls, backupCalls, spawnCalls := stubLegacyInProcessSeams(t)
+	var jobCalls int32
+	oldJobStart := panelUpdateJobStart
+	t.Cleanup(func() { panelUpdateJobStart = oldJobStart })
+	panelUpdateJobStart = func(*Server, panelUpdateState) (string, error) {
+		atomic.AddInt32(&jobCalls, 1)
+		return "job-disabled-001", nil
+	}
 
-	var backupCalls, spawnCalls int32
-	oldBackup, oldSpawn, oldInstall, oldRestart := panelupdate.Backup, panelupdate.SpawnWatchdog, panelUpdateInstall, panelUpdateRestart
-	// БЕЗОПАСНОСТЬ: channel-based restart stub — ждём вызова перед cleanup.
-	restarted := make(chan struct{}, 1)
-	t.Cleanup(func() {
-		// ждём пока delayed-restart goroutine отработает с stub'ом
-		select {
-		case <-restarted:
-		case <-time.After(3 * time.Second):
-		}
-		panelupdate.Backup, panelupdate.SpawnWatchdog = oldBackup, oldSpawn
-		panelUpdateInstall, panelUpdateRestart = oldInstall, oldRestart
-	})
-	panelupdate.Backup = func(string, string) error { atomic.AddInt32(&backupCalls, 1); return nil }
-	panelupdate.SpawnWatchdog = func(panelupdate.WatchdogOpts) error { atomic.AddInt32(&spawnCalls, 1); return nil }
-	panelUpdateInstall = func(string) error { return nil }
-	panelUpdateRestart = func() { restarted <- struct{}{} }
+	rec := httptest.NewRecorder()
+	srv.panelUpdateInstall(rec, httptest.NewRequest(http.MethodPost, "/api/system/panel-update/install", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("install code=%d body=%s (откат отключён, но job — безопасный путь)", rec.Code, rec.Body.String())
+	}
+	if atomic.LoadInt32(&jobCalls) != 1 {
+		t.Fatalf("jobStart calls=%d, want 1 (disabled не должен обходить job)", jobCalls)
+	}
+	// legacy in-process seams — handler не вызывает (rollback в worker).
+	if atomic.LoadInt32(backupCalls) != 0 || atomic.LoadInt32(spawnCalls) != 0 ||
+		atomic.LoadInt32(installCalls) != 0 || atomic.LoadInt32(restartCalls) != 0 {
+		t.Fatalf("disabled: legacy seams вызваны backup=%d spawn=%d install=%d restart=%d",
+			atomic.LoadInt32(backupCalls), atomic.LoadInt32(spawnCalls),
+			atomic.LoadInt32(installCalls), atomic.LoadInt32(restartCalls))
+	}
+}
+
+// TestRollbackEnabledUsesJobNotInProcessWatchdog — auto_rollback_enabled ON.
+// НОВЫЙ контракт: включённый откат НЕ запускает in-process Backup/SpawnWatchdog —
+// backup+watchdog выполняет независимый worker (через jobStart). Handler только
+// запускает job (ровно 1); rollback snapshots требуются всегда (в worker).
+func TestRollbackEnabledUsesJobNotInProcessWatchdog(t *testing.T) {
+	seedPanelUpdateRelease(t)
+	st := testStoreAPI(t)
+	// auto_rollback_enabled по умолчанию ON (нет записи)
+	srv := NewServer(st, nil, "1.0.0", "test.local")
+	reachPanelUpdateReady(t, srv)
+
+	installCalls, restartCalls, backupCalls, spawnCalls := stubLegacyInProcessSeams(t)
+	var jobCalls int32
+	oldJobStart := panelUpdateJobStart
+	t.Cleanup(func() { panelUpdateJobStart = oldJobStart })
+	panelUpdateJobStart = func(*Server, panelUpdateState) (string, error) {
+		atomic.AddInt32(&jobCalls, 1)
+		return "job-enabled-001", nil
+	}
 
 	rec := httptest.NewRecorder()
 	srv.panelUpdateInstall(rec, httptest.NewRequest(http.MethodPost, "/api/system/panel-update/install", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if atomic.LoadInt32(&backupCalls) != 0 {
-		t.Fatalf("backup вызван %d раз (откат отключён)", atomic.LoadInt32(&backupCalls))
+	if atomic.LoadInt32(&jobCalls) != 1 {
+		t.Fatalf("jobStart calls=%d, want 1", jobCalls)
 	}
-	if atomic.LoadInt32(&spawnCalls) != 0 {
-		t.Fatalf("watchdog запущен %d раз (откат отключён)", atomic.LoadInt32(&spawnCalls))
-	}
-	// ждём restart goroutine (channel stub) — безопасность
-	select {
-	case <-restarted:
-	case <-time.After(3 * time.Second):
-		t.Fatal("restart goroutine не завершена (безопасность: stub не восстановлен)")
-	}
-}
-
-// TestRollbackEnabledInvokesBackupAndWatchdog — включён → backup+spawn вызваны.
-func TestRollbackEnabledInvokesBackupAndWatchdog(t *testing.T) {
-	seedPanelUpdateRelease(t)
-	st := testStoreAPI(t)
-	// auto_rollback_enabled по умолчанию ON (нет записи)
-	srv := NewServer(st, nil, "1.0.0", "test.local")
-	oldDownload := panelUpdateDownload
-	t.Cleanup(func() { panelUpdateDownload = oldDownload })
-	panelUpdateDownload = func(_, _, p string) error { return os.WriteFile(p, []byte("new"), 0o600) }
-	srv.panelUpdateApply(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/system/panel-update", nil))
-	waitPanelUpdateStatus(t, srv, "ready")
-
-	var backupCalls, spawnCalls int32
-	oldBackup, oldSpawn, oldInstall, oldRestart := panelupdate.Backup, panelupdate.SpawnWatchdog, panelUpdateInstall, panelUpdateRestart
-	restarted := make(chan struct{}, 1)
-	t.Cleanup(func() {
-		select {
-		case <-restarted:
-		case <-time.After(3 * time.Second):
-		}
-		panelupdate.Backup, panelupdate.SpawnWatchdog = oldBackup, oldSpawn
-		panelUpdateInstall, panelUpdateRestart = oldInstall, oldRestart
-	})
-	panelupdate.Backup = func(string, string) error { atomic.AddInt32(&backupCalls, 1); return nil }
-	panelupdate.SpawnWatchdog = func(panelupdate.WatchdogOpts) error { atomic.AddInt32(&spawnCalls, 1); return nil }
-	panelUpdateInstall = func(string) error { return nil }
-	panelUpdateRestart = func() { restarted <- struct{}{} }
-
-	rec := httptest.NewRecorder()
-	srv.panelUpdateInstall(rec, httptest.NewRequest(http.MethodPost, "/api/system/panel-update/install", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("install code=%d", rec.Code)
-	}
-	if atomic.LoadInt32(&backupCalls) != 1 {
-		t.Fatalf("backup calls=%d, want 1", atomic.LoadInt32(&backupCalls))
-	}
-	if atomic.LoadInt32(&spawnCalls) != 1 {
-		t.Fatalf("watchdog calls=%d, want 1", atomic.LoadInt32(&spawnCalls))
-	}
-	select {
-	case <-restarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("restart не вызван")
+	// enabled НЕ вызывает in-process Backup/SpawnWatchdog — это внутренность worker.
+	if atomic.LoadInt32(backupCalls) != 0 || atomic.LoadInt32(spawnCalls) != 0 ||
+		atomic.LoadInt32(installCalls) != 0 || atomic.LoadInt32(restartCalls) != 0 {
+		t.Fatalf("enabled: legacy in-process seams вызваны backup=%d spawn=%d install=%d restart=%d",
+			atomic.LoadInt32(backupCalls), atomic.LoadInt32(spawnCalls),
+			atomic.LoadInt32(installCalls), atomic.LoadInt32(restartCalls))
 	}
 }
 

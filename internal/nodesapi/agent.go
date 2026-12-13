@@ -37,7 +37,9 @@ func (a *API) AgentToken(nodeID string) string {
 
 // sshToNode — выполнить команду на ноде по ключу панели.
 func (a *API) SSH(host, remote string) (string, error) {
-	return a.SSHContext(context.Background(), host, remote)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return a.SSHContext(ctx, host, remote)
 }
 
 func (a *API) SSHContext(ctx context.Context, host, remote string) (string, error) {

@@ -11,13 +11,13 @@ import (
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/util"
 	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 )
@@ -334,18 +334,23 @@ func (c *Controller) reevaluate(ctx context.Context) {
 }
 
 // refreshLoads — загрузка нод из StatsService (дельта traffic) + число клиентов.
+// CurrentClientsByNode — единая актуальная семантика (дедуплицирует устаревшие
+// дубль-строки, disabled/удалённые не считаются; RAW AssignmentsByNode завышал).
+// При ошибке БД НЕ выдумываем свободную нагрузку (load=0): предыдущие значения
+// c.loads сохраняются — лучше устаревшая оценка, чем ложный «свободный» узел.
 func (c *Controller) refreshLoads(ctx context.Context) {
 	if c.xray == nil {
 		return
 	}
 	nodes := c.allNodes()
+	counts, err := c.store.CurrentClientsByNode()
+	if err != nil {
+		return // ошибка чтения: не трогаем c.loads, не выдумываем нули
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, n := range nodes {
-		cnt := 0
-		if a, err := c.store.AssignmentsByNode(n.ID); err == nil {
-			cnt = len(a)
-		}
+		cnt := counts[n.ID]
 		// загрузка: грубо по числу клиентов (позже — дельта traffic/ёмкость)
 		cap := n.Capacity
 		if cap <= 0 {
@@ -739,31 +744,7 @@ func UnlockMasterConfig() { masterConfigMu.Unlock() }
 // (rewriteMasterOutbound, ensureMasterIPv4DNS, masking, откат транспорта) не
 // держал вторую копию того же кода: одна логика — одна точка.
 func WriteConfigAtomic(cfgPath string, data []byte) error {
-	dir := filepath.Dir(cfgPath)
-	tmp, err := os.CreateTemp(dir, ".config-*.json.tmp")
-	if err != nil {
-		return fmt.Errorf("config: open tmp: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("config: write tmp: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("config: fsync tmp: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("config: close tmp: %w", err)
-	}
-	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return fmt.Errorf("config: chmod tmp: %w", err)
-	}
-	if err := os.Rename(tmpPath, cfgPath); err != nil {
-		return fmt.Errorf("config: rename: %w", err)
-	}
-	return nil
+	return util.WriteFileAtomic(cfgPath, data, 0644)
 }
 
 // routingSnapshot — снапшот routing-секции config.json мастера в protobuf.

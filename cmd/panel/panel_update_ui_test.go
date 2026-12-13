@@ -21,7 +21,7 @@ func TestPanelUpdateUIWaitsForUpdatedVersion(t *testing.T) {
 	if strings.Contains(fn, "setTimeout(()=>location.reload(),4000)") {
 		t.Fatal("UI перезагружается вслепую через 4 секунды")
 	}
-	for _, want := range []string{"BASE+'/api/health'", "h.version===target", "90000"} {
+	for _, want := range []string{"BASE+'/api/health'", "String(h.version||'').replace(/^v/,'')===target", "rd.job_id!==d.job_id", "rd.status!=='applied'", "h.commit===rd.commit", "240000"} {
 		if !strings.Contains(fn, want) {
 			t.Fatalf("ожидание новой версии: нет %q", want)
 		}

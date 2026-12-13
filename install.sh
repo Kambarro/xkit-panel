@@ -173,16 +173,34 @@ verify_artifact() {
 # === панель бинарь ===
 echo "→ Установка XKIT Panel…"
 # берём из GitHub releases (или локально если есть)
+PANEL_VERIFIED=0
 PANEL_URL="https://github.com/${REPO}/releases/latest/download/xkit-panel-linux-${XRAY_ARCH}"
 if curl -fsSL -o "$TMP/xkit-panel" "$PANEL_URL" 2>/dev/null; then
   if verify_artifact "$TMP/xkit-panel" "xkit-panel-linux-${XRAY_ARCH}"; then
     install -m755 "$TMP/xkit-panel" "$INSTALL_DIR/xkit-panel"
+    PANEL_VERIFIED=1
   else
     echo "  ✗ панель не прошла проверку — установите из исходников: go build ./cmd/panel"; exit 1
   fi
 else
   echo "  WARN: релиз не найден, соберите из исходников: go build ./cmd/panel"
   echo "  Продолжаю с конфигурацией (бинарь нужно положить в $INSTALL_DIR/xkit-panel)"
+fi
+
+# === Independent recovery, only from the verified panel artifact ===
+# The signed panel binary embeds the worker and the existing public trust anchor.
+# Never download and install an unsigned repair script alongside it.
+if [[ "${PANEL_VERIFIED:-0}" == 1 ]]; then
+  if "$INSTALL_DIR/xkit-panel" --build-info >/dev/null 2>&1; then
+    mkdir -p "$DATA_DIR"
+    "$INSTALL_DIR/xkit-panel" --install-recovery --db "$DATA_DIR/panel.db" \
+      --health-url "http://127.0.0.1:8080/api/health" || {
+      echo "ОШИБКА: независимое восстановление не установлено; dev-переключение запрещено"
+      exit 1
+    }
+  else
+    echo "  NOTE: этот stable-релиз ещё не поддерживает независимое восстановление; dev недоступен"
+  fi
 fi
 
 # === агент ноды (лёгкий раннер метрик, ставится на ноды при provision) ===
@@ -212,19 +230,19 @@ if curl -fsSL --retry 3 --max-time 120 -o "$TMP/telemt.tar.gz" \
   curl -fsSL --max-time 30 -o "$TMP/telemt.sha256" \
     "https://github.com/telemt/telemt/releases/download/${TELEMT_TAG}/telemt-${TELEMT_ARCH}.tar.gz.sha256" 2>/dev/null
   if [ -f "$TMP/telemt.sha256" ]; then
-    EXPECTED=$(cat "$TMP/telemt.sha256")
+    # upstream .sha256 = "<digest>  <filename>" — extract digest only (NOT bare hash)
+    EXPECTED=$(awk '{print $1}' "$TMP/telemt.sha256")
     ACTUAL=$(sha256sum "$TMP/telemt.tar.gz" | awk '{print $1}')
     if [ "$EXPECTED" != "$ACTUAL" ]; then
-      echo "  ⚠️ telemt checksum mismatch — пропускаю"
+      echo "  ⚠️ telemt checksum mismatch — пропускаю (fail-closed)"
     else
-      tar xzf "$TMP/telemt.tar.gz" -C "$TMP"
+      # safe untar: extract only the expected binary
+      tar xzf "$TMP/telemt.tar.gz" -C "$TMP" telemt
       install -m755 "$TMP/telemt" "$INSTALL_DIR/telemt"
       echo "→ telemt $TELEMT_TAG установлен (Telegram Web Proxy, carrier=websocket-lanes)"
     fi
   else
-    tar xzf "$TMP/telemt.tar.gz" -C "$TMP"
-    install -m755 "$TMP/telemt" "$INSTALL_DIR/telemt"
-    echo "→ telemt $TELEMT_TAG установлен (без checksum — Telegram Web Proxy)"
+    echo "  ⚠️ telemt checksum file missing — пропускаю (fail-closed: без checksum не ставлю)"
   fi
 else
   echo "  NOTE: telemt не скачался — Telegram Web Proxy недоступен (обновите через панель позже)"

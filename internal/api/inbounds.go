@@ -101,6 +101,18 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unsupported protocol: "+body.Protocol, 400)
 		return
 	}
+	// Reject malformed targets before key generation, DB mutation or live gRPC.
+	if body.Security == "reality" && body.Dest != "" {
+		dest, sni, err := normalizeRealityTarget(body.Dest)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		body.Dest = dest
+		if body.SNI == "" {
+			body.SNI = sni
+		}
+	}
 	// порт не занят?
 	var cnt int
 	s.store.DB().QueryRow(`SELECT COUNT(*) FROM inbounds WHERE port=?`, body.Port).Scan(&cnt)

@@ -23,6 +23,8 @@ var tunnelFieldRe = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 // validTunnelField — проверка полей туннеля перед доставкой конфига на ноду.
 func validTunnelField(v string) bool { return tunnelFieldRe.MatchString(v) }
 
+func ReleaseTrustAnchor() string { return allowedSigners }
+
 // maxBodyBytes — SEC-06: лимит тела JSON-запроса (1 MiB).
 const maxBodyBytes = 1 << 20
 

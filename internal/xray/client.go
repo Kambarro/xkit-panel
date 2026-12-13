@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 // Client — соединение с Xray gRPC API (api inbound на мастере, 127.0.0.1:PORT).
@@ -42,13 +43,8 @@ type Client struct {
 	Stats   statscmd.StatsServiceClient
 	addr    string
 
-	// gRPC кэш — единая точка: все вызывающие переиспользуют один запрос.
-	// Принцип «не дублировать логику»: metrics, reevaluate, xray_watch, dashboard,
-	// client_activity запрашивают одно и то же — кэш убирает 4-6 gRPC → 1.
-	onlineCache   []string
-	onlineCacheAt time.Time
-	onlineMu      sync.Mutex
-
+	// Bulk traffic counters may share a short-lived snapshot. OnlineUsers is
+	// deliberately uncached because routing and health need fresh liveness.
 	statsCache    []*statscmd.Stat
 	statsCacheAt  time.Time
 	statsCachePat string
@@ -122,13 +118,18 @@ func (c *Client) Reconnect() error {
 	if err != nil {
 		return fmt.Errorf("xray reconnect %s: %w", c.addr, err)
 	}
+	// Match QueryStats lock order: statsMu -> mu. No old snapshot may survive
+	// a connection swap, or be populated by an in-flight call to the old core.
+	c.statsMu.Lock()
 	c.mu.Lock()
 	old := c.conn
 	c.conn = conn
 	c.Routing = routercmd.NewRoutingServiceClient(conn)
 	c.Handler = proxycmd.NewHandlerServiceClient(conn)
 	c.Stats = statscmd.NewStatsServiceClient(conn)
+	c.clearStatsCacheLocked()
 	c.mu.Unlock()
+	c.statsMu.Unlock()
 	if old != nil {
 		old.Close() // закрываем вне блокировки: Close может блокироваться
 	}
@@ -326,24 +327,41 @@ func (c *Client) TestRoutingContext(ctx context.Context, rc *routercmd.RoutingCo
 // Кэш TTL 3с для reset=false (client_activity, reevaluate — один gRPC вместо двух).
 // reset=true (биллинг) — без кэша (сбрасывает счётчики).
 func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
-	if reset {
-		return c.queryStatsRPC(ctx, pattern, true)
-	}
 	c.statsMu.Lock()
 	defer c.statsMu.Unlock()
+	if reset {
+		// A reset invalidates every cached pattern, including partial RPC failures.
+		c.clearStatsCacheLocked()
+		return c.queryStatsRPC(ctx, pattern, true)
+	}
 	if c.statsCachePat == pattern && time.Since(c.statsCacheAt) < 3*time.Second {
-		out := make([]*statscmd.Stat, len(c.statsCache))
-		copy(out, c.statsCache)
-		return out, nil
+		return cloneStats(c.statsCache), nil
 	}
 	stats, err := c.queryStatsRPC(ctx, pattern, false)
 	if err != nil {
 		return nil, err
 	}
-	c.statsCache = stats
+	c.statsCache = cloneStats(stats)
 	c.statsCacheAt = time.Now()
 	c.statsCachePat = pattern
 	return stats, nil
+}
+
+// clearStatsCacheLocked requires statsMu.
+func (c *Client) clearStatsCacheLocked() {
+	c.statsCache = nil
+	c.statsCacheAt = time.Time{}
+	c.statsCachePat = ""
+}
+
+func cloneStats(stats []*statscmd.Stat) []*statscmd.Stat {
+	out := make([]*statscmd.Stat, len(stats))
+	for i, stat := range stats {
+		if stat != nil {
+			out[i] = proto.Clone(stat).(*statscmd.Stat)
+		}
+	}
+	return out
 }
 
 func (c *Client) queryStatsRPC(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
@@ -357,15 +375,9 @@ func (c *Client) queryStatsRPC(ctx context.Context, pattern string, reset bool) 
 // OnlineUsers возвращает список онлайн-клиентов (email).
 // УРОК ядра 26.11.9: GetAllOnlineUsers отдаёт КЛЮЧИ online-карт
 // ("user>>>email>>>online"), не голые email — нормализуем здесь.
-// Кэш TTL 5с: metrics, reevaluate, xray_watch, dashboard — один gRPC вместо 4-6.
+// Управляющие решения и health probes требуют свежего состояния: TTL-кэш здесь
+// скрывает отключения и перезапуски ядра, нарушая sticky-переключение.
 func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
-	c.onlineMu.Lock()
-	defer c.onlineMu.Unlock()
-	if time.Since(c.onlineCacheAt) < 5*time.Second {
-		out := make([]string, len(c.onlineCache))
-		copy(out, c.onlineCache)
-		return out, nil
-	}
 	resp, err := c.st().GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("GetAllOnlineUsers: %w", err)
@@ -377,8 +389,6 @@ func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
 		}
 		out = append(out, u)
 	}
-	c.onlineCache = out
-	c.onlineCacheAt = time.Now()
 	return out, nil
 }
 

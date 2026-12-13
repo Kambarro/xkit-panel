@@ -148,10 +148,13 @@ func TestBackupWalCheckpointBusyRetry(t *testing.T) {
 
 	m := NewManager(st, filepath.Join(dir, "backups"), filepath.Join(dir, "panel.db"))
 	if _, err := m.Create(context.Background()); err != nil {
-		// допустимо: WAL занят — но это НЕ молчаливый успех с битым архивом.
-		// Проверим, что это явная ошибка wal checkpoint, а не «ok» без данных.
-		if !strings.Contains(err.Error(), "WAL") && !strings.Contains(err.Error(), "wal") {
-			t.Fatalf("ожидаемая WAL-ошибка, получено: %v", err)
+		// допустимо: snapshot занят — но это НЕ молчаливый успех с битым архивом.
+		// Проверим, что это явная ошибка snapshot/vacuum (VACUUM INTO сменил wal_checkpoint),
+		// а не «ok» без данных.
+		msg := err.Error()
+		if !strings.Contains(msg, "snapshot") && !strings.Contains(msg, "vacuum") &&
+			!strings.Contains(msg, "WAL") && !strings.Contains(msg, "wal") {
+			t.Fatalf("ожидаемая snapshot-ошибка, получено: %v", err)
 		}
 	}
 	<-done

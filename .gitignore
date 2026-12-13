@@ -33,3 +33,4 @@ demo-assets.zip
 tools/__pycache__/
 reports/
 design/
+.audit-local/

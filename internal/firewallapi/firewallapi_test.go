@@ -49,7 +49,7 @@ func TestNeededPortsFromInbounds(t *testing.T) {
 	}
 }
 
-func TestNeededPortsMTProtoSetting(t *testing.T) {
+func TestNeededPortsNoMTProtoLegacy(t *testing.T) {
 	a, st := newAPI(t)
 	if err := st.SetSetting("tg_mtproto_enabled", "1"); err != nil {
 		t.Fatal(err)
@@ -57,14 +57,12 @@ func TestNeededPortsMTProtoSetting(t *testing.T) {
 	if err := st.SetSetting("tg_mtproto_port", "9000"); err != nil {
 		t.Fatal(err)
 	}
-	if p, ok := a.NeededPorts()[9000]; !ok || p != "tcp" {
-		t.Fatalf("MTProto-порт 9000 не открыт: %q,%v", p, ok)
+	ports := a.NeededPorts()
+	// MTProto убран — порт не открывается (Web Proxy за nginx 443)
+	if _, ok := ports[9000]; ok {
+		t.Error("MTProto legacy порт 9000 не должен открываться (Web Proxy за nginx 443)")
 	}
-	// мусор в порте → дефолт 8449, а не паника/0
-	if err := st.SetSetting("tg_mtproto_port", "мусор"); err != nil {
-		t.Fatal(err)
-	}
-	if p, ok := a.NeededPorts()[8449]; !ok || p != "tcp" {
-		t.Fatalf("мусорный порт должен откатываться к 8449: %q,%v", p, ok)
+	if _, ok := ports[8449]; ok {
+		t.Error("MTProto legacy порт 8449 не должен открываться")
 	}
 }

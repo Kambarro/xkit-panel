@@ -107,6 +107,9 @@ func (s *Server) panelUpdateResult(w http.ResponseWriter, r *http.Request) {
 			"target_version":   res.TargetVersion,
 			"previous_version": res.PreviousVersion,
 			"error":            res.Error,
+			"job_id":           res.JobID,
+			"channel":          res.Channel,
+			"commit":           res.Commit,
 		})
 		return
 	}

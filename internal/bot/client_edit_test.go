@@ -108,7 +108,7 @@ func TestCreateClientWithCountry(t *testing.T) {
 	if err := st.UpsertNode(store.Node{ID: "n1", Name: "nl-1", Country: "NL", Host: "nl.example.com", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.createClient("countryuser", 30, 0, 0, "NL"); err != nil {
+	if err := b.createClient("countryuser", 30, 0, 0, "NL", ""); err != nil {
 		t.Fatal(err)
 	}
 	var country string

@@ -46,7 +46,7 @@ func TestTelegramProxyCardRenders(t *testing.T) {
 	}
 	js := `const assert = require('node:assert/strict');
 let locale='ru';
-` + html[start:end] + `
+` + uiEscapingFunction(t) + "\n" + html[start:end] + `
 assert.equal(tgRows(null), '');
 for (const language of ['ru', 'en']) {
   locale = language;

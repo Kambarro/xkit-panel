@@ -19,13 +19,13 @@ type protoPreset struct {
 }
 
 var protoPresets = map[string]protoPreset{
-	"reality":      {"vless", "tcp", "reality", 443},
-	"xhttp":        {"vless", "xhttp", "reality", 8444},
-	"ws-tls":       {"vless", "ws", "tls", 8445},
-	"hysteria2":    {"hysteria2", "udp", "tls", 8443},
-	"trojan-tls":   {"trojan", "tcp", "reality", 8448},
-	"vmess-ws":     {"vmess", "ws", "tls", 8449},
-	"ss2022":       {"shadowsocks", "tcp", "ss2022", 8450},
+	"reality":    {"vless", "tcp", "reality", 443},
+	"xhttp":      {"vless", "xhttp", "reality", 8444},
+	"ws-tls":     {"vless", "ws", "tls", 8445},
+	"hysteria2":  {"hysteria2", "udp", "tls", 8443},
+	"trojan-tls": {"trojan", "tcp", "reality", 8448},
+	"vmess-ws":   {"vmess", "ws", "tls", 8449},
+	"ss2022":     {"shadowsocks", "tcp", "ss2022", 8450},
 }
 
 // applyProtocolPresets создаёт inbounds для выбранных пресетов (идемпотентно).
@@ -35,13 +35,19 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string, realit
 	for _, id := range selected {
 		if id == "amnezia" {
 			cfg, err := s.store.GetAWGServer()
-			if err != nil { errs = append(errs, id+": "+err.Error()); continue }
+			if err != nil {
+				errs = append(errs, id+": "+err.Error())
+				continue
+			}
 			if !cfg.Enabled {
 				req, _ := http.NewRequestWithContext(r.Context(), "POST", "/api/amnezia/enable", stringReader(`{"enabled":true}`))
 				req.Header.Set("Content-Type", "application/json")
 				rec := &captureWriter{header: http.Header{}}
 				s.awgEnable(rec, req)
-				if rec.status >= 400 { errs = append(errs, id+": "+rec.body.String()); continue }
+				if rec.status >= 400 {
+					errs = append(errs, id+": "+rec.body.String())
+					continue
+				}
 			}
 			created = append(created, id)
 			continue
@@ -62,12 +68,19 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string, realit
 		// (напр. установочный vless-reality:443 = пресет reality).
 		var cnt int
 		s.store.DB().QueryRow(`SELECT COUNT(*) FROM inbounds WHERE protocol=? AND network=? AND security=?`, p.Protocol, p.Network, p.Security).Scan(&cnt)
-		if cnt > 0 { continue }
+		if cnt > 0 {
+			continue
+		}
 		port := s.freePort(p.BasePort)
 		// REALITY: если задана цель маскировки (из scan), передаём dest в createInbound.
 		destPart := ""
 		if realityDest != "" && (id == "reality" || id == "xhttp") {
-			destPart = `,"dest":` + strconv.Quote(realityDest)
+			dest, sni, err := normalizeRealityTarget(realityDest)
+			if err != nil {
+				errs = append(errs, id+": "+err.Error())
+				continue
+			}
+			destPart = `,"dest":` + strconv.Quote(dest) + `,"sni":` + strconv.Quote(sni)
 		}
 		body := fmt.Sprintf(`{"protocol":%q,"network":%q,"security":%q,"port":%d,"tag":%q%s}`,
 			p.Protocol, p.Network, p.Security, port, tag, destPart)

@@ -40,6 +40,8 @@ func (a *API) ProvisionClientAccess(ctx context.Context, email string) error {
 	// country_code из нод (как в manage.go): соло — без страны, каскад — нужна страна.
 	// R-07: бот не спрашивает страну — при пустой стране выбираем доступную
 	// по умолчанию (alive приоритетнее), а не отказываем в создании.
+	// "any" = пользователь явно выбрал Any — balancer сам выбирает лучшую ноду,
+	// НЕ перезаписываем на default country.
 	var nodeCount int
 	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount)
 	if nodeCount > 0 && cl.Country == "" {

@@ -1,14 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
-	"time"
 
 	"github.com/kambarro/xkit-panel/internal/auth"
+	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
@@ -79,10 +81,16 @@ func rescueAdminURL(dbPath string) {
 	secret := env("XKIT_SECRET_PATH", "")
 	if domain == "" || secret == "" {
 		d, s := readServiceEnv()
-		if domain == "" { domain = d }
-		if secret == "" { secret = s }
+		if domain == "" {
+			domain = d
+		}
+		if secret == "" {
+			secret = s
+		}
 	}
-	if domain == "" { domain = "localhost" }
+	if domain == "" {
+		domain = "localhost"
+	}
 	au := auth.New(st)
 	user := au.AdminUsername()
 	url := "https://" + domain + "/"
@@ -105,13 +113,19 @@ func readServiceEnv() (domain, secret string) {
 	files = append(files, matches...)
 	for _, f := range files {
 		b, err := os.ReadFile(f)
-		if err != nil { continue }
+		if err != nil {
+			continue
+		}
 		for _, line := range strings.Split(string(b), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "Environment=") {
 				for _, kv := range strings.Fields(strings.TrimPrefix(line, "Environment=")) {
-					if strings.HasPrefix(kv, "XKIT_DOMAIN=") { domain = strings.TrimPrefix(kv, "XKIT_DOMAIN=") }
-					if strings.HasPrefix(kv, "XKIT_SECRET_PATH=") { secret = strings.TrimPrefix(kv, "XKIT_SECRET_PATH=") }
+					if strings.HasPrefix(kv, "XKIT_DOMAIN=") {
+						domain = strings.TrimPrefix(kv, "XKIT_DOMAIN=")
+					}
+					if strings.HasPrefix(kv, "XKIT_SECRET_PATH=") {
+						secret = strings.TrimPrefix(kv, "XKIT_SECRET_PATH=")
+					}
 				}
 			}
 		}
@@ -159,9 +173,90 @@ func rescueStatus(dbPath string) {
 	}
 }
 
+// systemdRunner — ServiceRunner через systemctl. CLI restore запускается либо
+// через systemd-run (transient unit, своя cgroup — R01: stop xkit-panel НЕ убивает
+// restore), либо по SSH (отдельная session). В обоих случаях CLI НЕ в cgroup
+// xkit-panel → stop безопасен. Ошибки systemctl проверяются, не глотаются.
+type systemdRunner struct{}
+
+// interpretIsActive разбирает вывод+ошибку `systemctl is-active` в (active, err).
+// exit 3 (inactive) / 4 (failed) — легитимно «не активен», ошибка НЕ
+// propagated (не запустим при rollback — но и не врём про сбой). Прочие ошибки
+// (DBus/permission/tool missing/не 3-не 4) — propagated: прежний код глотал
+// ЛЮБУЮ ошибку как inactive, маскируя реальный сбой (parent core использует
+// эту ошибку как prereq при capture-active).
+func interpretIsActive(out []byte, err error) (bool, error) {
+	if err == nil {
+		return strings.TrimSpace(string(out)) == "active", nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && (exitErr.ExitCode() == 3 || exitErr.ExitCode() == 4) {
+		return false, nil // inactive/failed — не активен, не ошибка
+	}
+	return false, err // DBus/permission/tool-missing/прочее — propagate
+}
+
+func (systemdRunner) IsActive(svc string) (bool, error) {
+	out, err := exec.Command("systemctl", "is-active", svc).Output()
+	return interpretIsActive(out, err)
+}
+func (systemdRunner) Stop(svcs ...string) error {
+	args := append([]string{"stop"}, svcs...)
+	return exec.Command("systemctl", args...).Run()
+}
+func (systemdRunner) Start(svcs ...string) error {
+	args := append([]string{"start"}, svcs...)
+	return exec.Command("systemctl", args...).Run()
+}
+
+// backupFileNames — фильтрует бэкап-имена (xkit-panel-backup-*.tar.gz) из записей
+// каталога. Pure helper (логика без ФС-зависимостей).
+func backupFileNames(entries []os.DirEntry) []string {
+	var names []string
+	for _, e := range entries {
+		n := e.Name()
+		if strings.HasPrefix(n, "xkit-panel-backup-") && strings.HasSuffix(n, ".tar.gz") {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// latestBackup — лексикографически последнее имя бэкапа (sort + last). Pure
+// helper: прежний код сравнивал basename с абсолютным путём (всегда true) →
+// выбор зависел от порядка ReadDir, не от имени. ISO-ish имена → lex == chrono.
+func latestBackup(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	s := make([]string, len(names))
+	copy(s, names)
+	sort.Strings(s)
+	return s[len(s)-1]
+}
+
+// restoreFailureMessage — честное сообщение о сбое restore: конкретный err +
+// страховочный снапшот ТОЛЬКО если создан. Прежний код ВСЕГДА печатал «данные и
+// сервисы восстановлены» даже при rollback/preflight failure — гарантия убрана.
+// safetyExists = файл .restore-safety существует (snapshot создаётся после
+// успешного preflight → false при preflight-failure, true после stop).
+func restoreFailureMessage(err error, safetyPath string, safetyExists bool) string {
+	msg := fmt.Sprintf("✗ Восстановление не удалось: %v", err)
+	if safetyExists {
+		msg += "\n  Страховочный снапшот: " + safetyPath
+	}
+	msg += "\n  Проверьте: xkit-panel status"
+	return msg
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
 func rescueRestore(dbPath string) {
 	backupDir := env("XKIT_BACKUP_DIR", parentDir(dbPath)+"/backups")
-	// аргумент: путь к файлу или последний
+	// аргумент: путь к файлу или последний бэкап (lex-latest над именами).
 	var archive string
 	if len(os.Args) > 2 {
 		archive = os.Args[2]
@@ -171,23 +266,12 @@ func rescueRestore(dbPath string) {
 			fmt.Fprintf(os.Stderr, "бэкапы не найдены: %v\n", err)
 			os.Exit(1)
 		}
-		var names []string
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "xkit-panel-backup-") && strings.HasSuffix(e.Name(), ".tar.gz") {
-				names = append(names, e.Name())
-			}
-		}
-		if len(names) == 0 {
+		sel := latestBackup(backupFileNames(entries))
+		if sel == "" {
 			fmt.Fprintln(os.Stderr, "нет бэкапов для восстановления")
 			os.Exit(1)
 		}
-		// последний по имени (timestamp в имени)
-		archive = backupDir + "/" + names[len(names)-1]
-		for _, n := range names {
-			if n > names[len(names)-1] {
-				archive = backupDir + "/" + n
-			}
-		}
+		archive = filepath.Join(backupDir, sel)
 	}
 	if _, err := os.Stat(archive); err != nil {
 		fmt.Fprintf(os.Stderr, "архив не найден: %s\n", archive)
@@ -195,114 +279,33 @@ func rescueRestore(dbPath string) {
 	}
 	fmt.Printf("Восстановление из: %s\n", archive)
 
-	// 1. Страховочный бэкап текущей БД
-	safetyBackup := dbPath + ".pre-restore-" + time.Now().Format("20060102-150405")
-	if data, err := os.ReadFile(dbPath); err == nil {
-		os.WriteFile(safetyBackup, data, 0600)
-		fmt.Printf("Страховочный бэкап: %s\n", safetyBackup)
+	// Единый движок restore (CLI и API): preflight ДО stop, VACUUM INTO safety,
+	// staged writes, проверка каждой ошибки, откат на сбое, сохранение текущих
+	// админов/identity, очистка sessions. R01–R03. Unit — durable идентификатор
+	// job: API передаёт через --setenv=XKIT_RESTORE_UNIT; CLI standalone — пусто
+	// (core write тогда без unit, но статус-логика restoreStatus работает и так).
+	statusPath := parentDir(dbPath) + "/restore-status.json"
+	deps := restore.Deps{
+		DBPath:         dbPath,
+		DataDir:        parentDir(dbPath),
+		XrayConfigPath: "/usr/local/etc/xray/config.json",
+		CamoDir:        "/var/www/camo-custom",
+		Services:       systemdRunner{},
+		Status:         restore.FileStatusWriter{Path: statusPath, Unit: os.Getenv("XKIT_RESTORE_UNIT")},
 	}
-
-	// 2. Сохранить auth текущей панели (secret_path, admin, password_hash, ssh_port)
-	fmt.Println("Сохраняю auth и SSH-порт текущей панели…")
-	type authFields struct{ key, val string }
-	var savedAuth []authFields
-	if st, err := store.Open(dbPath); err == nil {
-		for _, key := range []string{"secret_path", "admin_username", "admin_password_hash", "ssh_port", "setup_done"} {
-			if v := st.GetSetting(key, ""); v != "" {
-				savedAuth = append(savedAuth, authFields{key, v})
-			}
-		}
-		st.Close()
-	}
-
-	// 3. Остановка сервисов
-	fmt.Println("Останавливаю панель и Xray…")
-	exec.Command("systemctl", "stop", "xkit-panel", "xray").Run()
-
-	// 4. Распаковка во временный каталог (не в / — контроль)
-	tmpDir, err := os.MkdirTemp("", "xkit-restore-*")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "временный каталог: %v\n", err)
+	safetyPath := dbPath + ".restore-safety"
+	if err := restore.Apply(archive, deps); err != nil {
+		// Честный сбой: конкретный err + safety только если создан. НЕТ гарантии
+		// «данные/сервисы восстановлены» (мог быть rollback/preflight failure).
+		// Не стартуем изначально выключенный сервис — restartActive в core.
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, restoreFailureMessage(err, safetyPath, fileExists(safetyPath)))
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmpDir)
-	out, err := exec.Command("tar", "xzf", archive, "-C", tmpDir).CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "распаковка: %v\n%s\n", err, out)
-		os.Exit(1)
-	}
-
-	// 5. Перенос файлов из tmpDir на место (кроме TLS — не переносим)
-	fmt.Println("Перенос данных…")
-	// panel.db
-	srcDB := filepath.Join(tmpDir, strings.TrimPrefix(dbPath, "/"))
-	if _, err := os.Stat(srcDB); err == nil {
-		os.Rename(srcDB, dbPath)
-	}
-	// xray config
-	srcXray := filepath.Join(tmpDir, "usr/local/etc/xray/config.json")
-	dstXray := "/usr/local/etc/xray/config.json"
-	if _, err := os.Stat(srcXray); err == nil {
-		os.MkdirAll("/usr/local/etc/xray", 0755)
-		os.Rename(srcXray, dstXray)
-	}
-	// tunnel.env
-	dataDir := filepath.Dir(dbPath)
-	srcTunnel := filepath.Join(tmpDir, strings.TrimPrefix(filepath.Join(dataDir, "tunnel.env"), "/"))
-	if _, err := os.Stat(srcTunnel); err == nil {
-		os.Rename(srcTunnel, filepath.Join(dataDir, "tunnel.env"))
-	}
-	// node_key, node_key.pub, known_hosts
-	for _, kn := range []string{"node_key", "node_key.pub", "known_hosts"} {
-		src := filepath.Join(tmpDir, strings.TrimPrefix(filepath.Join(dataDir, kn), "/"))
-		if _, err := os.Stat(src); err == nil {
-			os.Rename(src, filepath.Join(dataDir, kn))
-			os.Chmod(filepath.Join(dataDir, kn), 0600)
-		}
-	}
-	// camo-custom
-	srcCamo := filepath.Join(tmpDir, "var/www/camo-custom")
-	if _, err := os.Stat(srcCamo); err == nil {
-		os.MkdirAll("/var/www/camo-custom", 0755)
-		filepath.WalkDir(srcCamo, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			rel, _ := filepath.Rel(srcCamo, p)
-			dst := filepath.Join("/var/www/camo-custom", rel)
-			os.MkdirAll(filepath.Dir(dst), 0755)
-			os.Rename(p, dst)
-			return nil
-		})
-	}
-
-	// 6. Миграция БД (если архив старее)
-	fmt.Println("Проверка/миграция БД…")
-	if st, err := store.Open(dbPath); err == nil {
-		st.Close()
-	}
-
-	// 7. Восстановить auth и ssh_port (перезаписать из сохранённых)
-	if len(savedAuth) > 0 {
-		fmt.Println("Восстанавливаю auth и SSH-порт текущей панели…")
-		if st, err := store.Open(dbPath); err == nil {
-			for _, a := range savedAuth {
-				st.SetSetting(a.key, a.val)
-			}
-			st.Close()
-		}
-	}
-
-	// 8. Запуск сервисов
-	fmt.Println("Запускаю Xray и панель…")
-	exec.Command("systemctl", "start", "xray").Run()
-	exec.Command("systemctl", "start", "xkit-panel").Run()
-
-	// 9. Результат
 	fmt.Println("\n✓ Восстановление завершено.")
 	fmt.Println("  UUID/subId клиентов сохранены — подписки работают без перенастройки.")
 	fmt.Printf("  SSH-порт: текущий сохранён (не из архива).\n")
-	fmt.Printf("  Auth: текущий сохранён (пароль/секрет не изменены).\n")
-	fmt.Printf("  Страховочный бэкап: %s\n", safetyBackup)
+	fmt.Printf("  Auth: текущий сохранён (пароль/секрет не изменены; все сессии завершены).\n")
+	fmt.Printf("  Страховочный снапшот: %s.restore-safety\n", dbPath)
 	fmt.Println("  Проверьте: xkit-panel status")
 }

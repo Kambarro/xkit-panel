@@ -39,21 +39,26 @@ func TestAddUserCustomDaysInvalid(t *testing.T) {
 	}
 }
 
-// Кастомный лимит устройств: создаёт клиента с hwid_limit.
+// Кастомный лимит устройств: сохраняет hwid и переходит к шагу note.
 func TestAddUserCustomHwid(t *testing.T) {
-	b, st := newTestBot(t, "")
+	b, _ := newTestBot(t, "")
 	ctx := context.Background()
 	b.mu.Lock()
 	b.states[321] = &addState{Step: "hwid_custom", Email: "ion", Days: 30, RentTarget: "0"}
 	b.mu.Unlock()
 	b.addUserHwid(ctx, 321, "5")
-	var lim int
-	if err := st.DB().QueryRow(`SELECT hwid_limit FROM clients WHERE name='ion'`).Scan(&lim); err != nil {
-		t.Fatal(err)
+	// После выбора устройств — переход к шагу note, hwid сохранён в состоянии.
+	b.mu.Lock()
+	st := b.states[321]
+	b.mu.Unlock()
+	if st == nil || st.Step != "note" {
+		t.Fatalf("state=%+v, должен быть note", st)
 	}
-	if lim != 5 {
-		t.Fatalf("hwid_limit=%d, want 5", lim)
+	if st.Hwid != 5 {
+		t.Fatalf("Hwid=%d, want 5", st.Hwid)
 	}
+	// Пропускаем комментарий → клиент создаётся.
+	b.addUserNoteSkip(ctx, 321)
 	if _, ok := b.states[321]; ok {
 		t.Fatal("состояние мастера должно быть очищено")
 	}

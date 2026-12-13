@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -16,6 +17,7 @@ type CurrentAssignment struct {
 	Status       string
 	FailoverFrom string
 	Variant      bool // true = явный country-вариант (не базовое закрепление)
+	Enabled      bool // клиент включён (для счётчика нагрузки: disabled не считается)
 }
 
 // CurrentAssignments — ТОЛЬКО актуальные назначения для sticky-карты.
@@ -35,15 +37,26 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 	}
 	// updated_at строк (свежесть варианта относительно базовой)
 	updatedAt := map[string]int64{}
-	if rows, err := s.db.Query(`SELECT email,country,updated_at FROM assignments`); err == nil {
-		for rows.Next() {
-			var email, country string
-			var ts int64
-			if rows.Scan(&email, &country, &ts) == nil {
-				updatedAt[email+"\x00"+country] = ts
-			}
+	timestampRows, err := s.db.Query(`SELECT email,country,updated_at FROM assignments`)
+	if err != nil {
+		return nil, fmt.Errorf("read assignment timestamps: %w", err)
+	}
+	for timestampRows.Next() {
+		var email, country string
+		var ts int64
+		if err := timestampRows.Scan(&email, &country, &ts); err != nil {
+			timestampRows.Close()
+			return nil, fmt.Errorf("scan assignment timestamp: %w", err)
 		}
-		rows.Close()
+		updatedAt[email+"\x00"+country] = ts
+	}
+	timestampErr := timestampRows.Err()
+	closeErr := timestampRows.Close()
+	if timestampErr != nil {
+		return nil, timestampErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
 	}
 	// детерминированный порядок строк: updated_at DESC (первой — самая свежая),
 	// затем country — fallback list[0] и выбор ''/any не зависят от порядка БД
@@ -79,10 +92,12 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		var id string
 		var ni ninfo
 		var en int
-		if rows.Scan(&id, &ni.name, &ni.country, &ni.health, &en) == nil {
-			ni.enabled = en == 1
-			nodes[id] = ni
+		if err := rows.Scan(&id, &ni.name, &ni.country, &ni.health, &en); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan assignment node: %w", err)
 		}
+		ni.enabled = en == 1
+		nodes[id] = ni
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -91,7 +106,10 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 
 	var out []CurrentAssignment
 	for _, email := range order {
-		cl, _ := s.GetClient(email)
+		cl, err := s.GetClient(email)
+		if err != nil {
+			return nil, fmt.Errorf("read assignment client: %w", err)
+		}
 		if cl == nil {
 			continue
 		} // клиент удалён — строки-сироты не показываем
@@ -114,7 +132,7 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		}
 		mk := func(a *Assignment, variant bool) CurrentAssignment {
 			ca := CurrentAssignment{Email: email, Country: a.Country, NodeID: a.NodeID,
-				Status: a.Status, FailoverFrom: a.FailoverFrom, Variant: variant}
+				Status: a.Status, FailoverFrom: a.FailoverFrom, Variant: variant, Enabled: cl.Enabled}
 			if n, ok := nodes[a.NodeID]; ok {
 				ca.NodeName, ca.NodeCountry = n.name, n.country
 			} else {

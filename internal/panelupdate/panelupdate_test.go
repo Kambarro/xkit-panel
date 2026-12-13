@@ -101,3 +101,42 @@ func TestCheckPanelHealth(t *testing.T) {
 		t.Fatal("несовпадение версии должно считаться нездоровым")
 	}
 }
+
+// TestRollbackAcceptsRestoredPreviousVersion — дефект #3:
+// После restore предыдущего бинаря (здоровая версия 1.0.0) watchdog НЕ должен
+// требовать целевую версию 2.0.0. WantVersion проверяется только при изначальной
+// проверке (поднялась ли НОВАЯ панель). После restore — только panel=="ok".
+func TestRollbackAcceptsRestoredPreviousVersion(t *testing.T) {
+	d := t.TempDir()
+	// health-сервер всегда отдаёт версию 1.0.0 (восстановленный предыдущий бинарь)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"panel":"ok","version":"1.0.0"}`))
+	}))
+	defer srv.Close()
+
+	prevRestore, prevRestart := Restore, RestartService
+	defer func() { Restore, RestartService = prevRestore, prevRestart }()
+	Restore = func(string, string) error { return nil }
+	RestartService = func(string) error { return nil }
+
+	result := filepath.Join(d, "result.json")
+	rc := RunRollbackWatchdog(WatchdogOpts{
+		TimeoutSec:  1,
+		WantVersion: "2.0.0", // целевая (провалившаяся) версия
+		PrevPath:    filepath.Join(d, "previous"),
+		BinPath:     filepath.Join(d, "current"),
+		HealthURL:   srv.URL,
+		MarkerPath:  filepath.Join(d, "marker.json"),
+		ResultPath:  result,
+		ServiceName: "synthetic",
+	})
+	res, err := ReadUpdateResult(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("restored 1.0.0 healthy; want target 2.0.0; exit=%d result=%+v", rc, res)
+	if rc != 0 || res.Status != "rolled_back" {
+		t.Fatalf("healthy recovered previous version rejected: rc=%d status=%q (readiness still expects failed target version)", rc, res.Status)
+	}
+}

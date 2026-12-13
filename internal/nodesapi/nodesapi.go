@@ -302,12 +302,16 @@ func (a *API) QualityAll(w http.ResponseWriter, r *http.Request) {
 		QualityScore float64 `json:"quality_score"`
 		Clients      int     `json:"clients"`
 	}
+	// Historical assignments must not inflate counts, and a read failure
+	// must not be presented as a successfully measured empty node.
+	counts, err := a.Store.CurrentClientsByNode()
+	if err != nil {
+		http.Error(w, "назначения недоступны", http.StatusInternalServerError)
+		return
+	}
 	var out []nq
 	for _, n := range all {
-		cnt := 0
-		if a, err := a.Store.AssignmentsByNode(n.ID); err == nil {
-			cnt = len(a)
-		}
+		cnt := counts[n.ID]
 		// uptime за период из истории (точнее чем текущий 24h)
 		up, _, _, _, _ := a.Store.NodeQualityStats(n.ID, since)
 		if up == 0 {

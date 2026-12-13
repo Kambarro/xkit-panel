@@ -7,11 +7,15 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
+	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/systemapi"
+	"github.com/kambarro/xkit-panel/internal/xrayupdate"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -67,8 +71,7 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 		if ver == "" {
 			ver = xrayPinnedVersion // дефолт — парная версия (инвариант go.mod ↔ бинарь)
 		}
-		// SEC-01: версия строго X.Y.Z и только из списка релизов GitHub —
-		// иначе JSON-поле интерполируется в shell-скрипт (command injection).
+		// SEC-01: версия строго X.Y.Z (xrayupdate.ScriptWithOptions тоже валидирует).
 		if !validVersion(ver) {
 			http.Error(w, "version: формат X.Y.Z", 400)
 			return
@@ -77,39 +80,28 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "неизвестная версия xray (нет в релизах GitHub)", 400)
 			return
 		}
-		// архитектура мастера
-		archOut, _ := exec.Command("uname", "-m").Output()
-		xarch := "64"
-		if strings.Contains(string(archOut), "aarch64") || strings.Contains(string(archOut), "arm64") {
-			xarch = "arm64-v8a"
-		}
-		url := fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/v%s/Xray-linux-%s.zip", ver, xarch)
-		script := fmt.Sprintf(`set -e
-command -v unzip >/dev/null 2>&1 || { apt-get install -y -qq unzip >/dev/null 2>&1 || { echo "unzip install failed"; exit 1; }; }
-cd /tmp
-curl -fsSL -o xray-upd.zip '%s'
-unzip -o xray-upd.zip xray -d /tmp/xray-upd >/dev/null 2>&1
-systemctl stop xray
-install -m755 /tmp/xray-upd/xray /usr/local/bin/xray
-systemctl start xray
-rm -rf /tmp/xray-upd /tmp/xray-upd.zip
-sleep 1
-/usr/local/bin/xray version | head -1 | awk '{print $2}'`, url)
-		out, err := exec.Command("bash", "-c", script).CombinedOutput()
+		// Канонический безопасный updater: xrayupdate.ScriptWithOptions генерирует
+		// transient systemd-run Type=exec job. SHA256 dgst + ELF/version + config
+		// test ДО stop, atomic backup binary/config, rollback при start failure.
+		// LockPath делит с restore gate → update/restore не конфликтуют.
+		script, err := xrayupdate.ScriptWithOptions(ver, xrayupdate.Options{
+			LockPath: restoreDBPath() + ".restore.lock",
+		})
 		if err != nil {
-			http.Error(w, "обновление xray: "+string(out), 500)
+			http.Error(w, "xray update script: "+err.Error(), 400)
 			return
 		}
-		newVer := strings.TrimSpace(string(out))
+		// stdout = версия на успех; stderr = текст ошибки (не JSON).
+		stdout, stderr, runErr := xrayUpdateRun(script)
+		// Reconnect+RestoreInbounds ВСЕГДА — после restart ИЛИ rollback динамические
+		// users теряются; один new version print ≠ runtime готов.
+		go s.reconcileXray()
+		if runErr != nil {
+			http.Error(w, "обновление xray: "+stderr+stdout, 500)
+			return
+		}
+		newVer := strings.TrimSpace(stdout)
 		s.store.AddEvent("system_update", "ok", fmt.Sprintf("мастер: xray → %s", newVer), "{}")
-		// горячий restore inbound + routing rules (иначе клиенты DIRECT после рестарта)
-		go func() {
-			time.Sleep(3 * time.Second)
-			if s.xray != nil {
-				s.xray.Reconnect()
-			}
-			s.RestoreInbounds()
-		}()
 		writeJSON(w, map[string]any{"ok": true, "component": "xray", "version": newVer})
 	case "nginx":
 		out, err := exec.Command("bash", "-c", "apt-get update -qq && apt-get install -y -qq --only-upgrade nginx 2>&1 | tail -3; nginx -v 2>&1").CombinedOutput()
@@ -121,8 +113,44 @@ sleep 1
 		s.store.AddEvent("system_update", "ok", "мастер: nginx обновлён", "{}")
 		writeJSON(w, map[string]any{"ok": true, "component": "nginx", "output": strings.TrimSpace(string(out))})
 	default:
-		http.Error(w, "component: xray|nginx (панель — самообновление позже)", 400)
+		http.Error(w, "component: xray|nginx (панель — самообновление)", 400)
 	}
+}
+
+// xrayUpdateRun — injectable exec runner для xray update script.
+// stdout = версия на успех; stderr = текст ошибки. Тесты подменяют.
+var xrayUpdateRun = func(script string) (stdout, stderr string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", script)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+// reconcileXrayHook — test override: если не nil, вызывается вместо серверного
+// reconcileXrayServer. В production = nil → handler вызывает s.reconcileXrayServer().
+var reconcileXrayHook func()
+
+// reconcileXrayServer — Reconnect gRPC + RestoreInbounds после xray restart/rollback.
+// Динамические users теряются при любом restart ядра (success ИЛИ rollback).
+func (s *Server) reconcileXrayServer() {
+	time.Sleep(3 * time.Second)
+	if s.xray != nil {
+		s.xray.Reconnect()
+	}
+	s.RestoreInbounds()
+}
+
+// reconcileXray Dispatch: test hook или серверный reconcile.
+func (s *Server) reconcileXray() {
+	if reconcileXrayHook != nil {
+		reconcileXrayHook()
+		return
+	}
+	s.reconcileXrayServer()
 }
 
 // GET /api/system/panel-update — проверка обновления панели (GitHub releases).
@@ -142,8 +170,14 @@ func (s *Server) panelUpdateCheck(w http.ResponseWriter, r *http.Request) {
 
 // knownXrayVersion — SEC-01: версия должна присутствовать в списке релизов
 // XTLS/Xray-core (стабильные + бета, как в UI «Версии компонентов»).
+// При недоступном списке (пусто) — пропускаем только pinned default
+// (инвариант go.mod ↔ бинарь), не любую версию.
 func knownXrayVersion(ver string) bool {
-	for _, rel := range githubReleasesFull("XTLS/Xray-core", 14) {
+	rels := githubReleasesFull("XTLS/Xray-core", 14)
+	if len(rels) == 0 {
+		return ver == xrayPinnedVersion
+	}
+	for _, rel := range rels {
 		if rel.Tag == ver {
 			return true
 		}
@@ -218,6 +252,11 @@ type panelUpdateState struct {
 	Version string
 	Err     string
 	BinPath string
+	Channel string // main (stable) | dev (prerelease)
+	Tag     string // pinned specific tag (not auto-latest)
+	SHA256  string
+	Build   panelupdate.BuildInfo
+	JobID   string
 }
 
 // githubReleasesFull отдаёт версии без v для UI; GitHub download URL требует исходный v-тег.
@@ -252,6 +291,21 @@ var panelUpdateRestart = func() {
 
 func (s *Server) panelUpdateSnapshot() panelUpdateState {
 	s.panelUpdateMu.Lock()
+	// A prerequisite failure may finish without restarting this HTTP process.
+	if s.panelUpdate.Status == "installing" && s.panelUpdate.JobID != "" {
+		if result, err := panelupdate.ReadUpdateResult(s.resultPath()); err == nil && result != nil && result.JobID == s.panelUpdate.JobID {
+			switch result.Status {
+			case "failed", "rolled_back":
+				s.panelUpdate.Status = "error"
+				s.panelUpdate.Err = result.Error
+				if s.panelUpdate.Err == "" {
+					s.panelUpdate.Err = result.RollbackReason
+				}
+			case "applied":
+				s.panelUpdate.Status = "applied"
+			}
+		}
+	}
 	state := s.panelUpdate
 	s.panelUpdateMu.Unlock()
 	if state.Status == "" {
@@ -263,43 +317,105 @@ func (s *Server) panelUpdateSnapshot() panelUpdateState {
 // GET /api/system/panel-update/status — состояние фоновой загрузки/установки.
 func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	state := s.panelUpdateSnapshot()
-	writeJSON(w, map[string]any{"status": state.Status, "version": state.Version, "error": state.Err})
+	writeJSON(w, map[string]any{"status": state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err})
 }
 
 // POST /api/system/panel-update — запустить фоновые download+verify.
+// ДЕФЕКТ #1: githubReleasesFull(...,1) без фильтра выбирал prerelease.
+// Используем githubReleases (только стабильные) — как panelUpdateCheck.
+// Channel/tag: {channel:"main"|"dev", tag:"X.Y.Z"|"X.Y.Z-dev.N"}.
+// Без body → latest stable (backward compat). Tag pin — не auto-latest override.
 func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
-	rels := githubReleasesFull("kambarro/xkit-panel", 1)
-	if len(rels) == 0 {
-		http.Error(w, "не удалось получить релизы", 500)
+	var req struct {
+		Channel string `json:"channel"`
+		Tag     string `json:"tag"`
+	}
+	// Пустой body → default main/latest (backward compat)
+	if r.Body != nil {
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&req); err != nil && err != io.EOF {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+	}
+	channel := req.Channel
+	if channel == "" {
+		channel = "main"
+	}
+	if !panelupdate.ValidChannel(channel) {
+		http.Error(w, "channel: main|dev", 400)
 		return
 	}
-	tag := rels[0].Tag
-	if !validVersion(strings.TrimPrefix(tag, "v")) {
+
+	tag := req.Tag
+	if tag == "" {
+		// Auto-latest for channel: main → stable, dev → prerelease
+		if channel == "dev" {
+			devRels := devReleases("kambarro/xkit-panel", 5)
+			if len(devRels) == 0 {
+				http.Error(w, "нет опубликованных dev-сборок", 404)
+				return
+			}
+			tag = devRels[0]
+		} else {
+			tags := githubReleases("kambarro/xkit-panel", 1)
+			if len(tags) == 0 {
+				http.Error(w, "не удалось получить стабильные релизы", 500)
+				return
+			}
+			tag = tags[0]
+		}
+	}
+	// Validate tag matches channel format (SEC: no shell injection)
+	if !panelupdate.ValidTag(tag, channel) {
+		http.Error(w, fmt.Sprintf("tag %q не соответствует каналу %q", tag, channel), 400)
+		return
+	}
+	if !validVersion(strings.TrimPrefix(tag, "v")) && channel == "main" {
 		http.Error(w, "некорректный тег релиза", 500)
 		return
 	}
+
+	// The independent install job takes the shared lock and captures the final
+	// verified backup after quiesce; downloading never mutates the baseline.
 	arch := "linux-64"
 	if out, _ := exec.Command("uname", "-m").Output(); strings.Contains(string(out), "aarch64") {
 		arch = "linux-arm64-v8a"
 	}
 	assetName := "xkit-panel-" + arch
 
+	s.panelUpdateSnapshot() // reconcile a completed worker before accepting a new selection
 	s.panelUpdateMu.Lock()
 	state := s.panelUpdate
-	if state.Status == "downloading" || state.Status == "ready" || state.Status == "installing" {
+	if state.Status == "downloading" || state.Status == "installing" || (state.Status == "ready" && state.Version == tag && state.Channel == channel) {
 		s.panelUpdateMu.Unlock()
-		writeJSON(w, map[string]any{"ok": true, "status": state.Status, "version": state.Version})
+		if state.Version != tag || state.Channel != channel {
+			http.Error(w, "другая сборка уже загружается или устанавливается", http.StatusConflict)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "status": state.Status, "version": state.Version, "channel": state.Channel})
 		return
 	}
 	if state.BinPath != "" {
 		os.Remove(state.BinPath)
 		os.Remove(filepath.Dir(state.BinPath))
 	}
-	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag}
+	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag, Channel: channel, Tag: tag}
 	s.panelUpdateMu.Unlock()
 
 	go s.panelUpdateFetch(tag, assetName)
-	writeJSON(w, map[string]any{"ok": true, "status": "downloading", "version": tag})
+	writeJSON(w, map[string]any{"ok": true, "status": "downloading", "version": tag, "channel": channel})
+}
+
+var panelUpdateInspect = func(path, tag, channel string) (panelupdate.BuildInfo, error) {
+	info, err := panelupdate.InspectBuild(path)
+	if err != nil {
+		return info, err
+	}
+	if strings.TrimPrefix(info.Version, "v") != strings.TrimPrefix(tag, "v") || info.Channel != channel {
+		return info, fmt.Errorf("идентификатор сборки не соответствует выбранному релизу/каналу")
+	}
+	return info, nil
 }
 
 func (s *Server) panelUpdateFetch(tag, assetName string) {
@@ -323,94 +439,165 @@ func (s *Server) panelUpdateFetch(tag, assetName string) {
 		}
 		return
 	}
+	// Arch validation: проверяем ELF + правильную архитектуру ДО ready.
+	// Предотвращает установку wrong-arch/corrupt бинаря.
+	arch := strings.TrimPrefix(assetName, "xkit-panel-")
+	if err := panelupdate.ValidateBinary(tmp, arch); err != nil {
+		if tmpDir != "" {
+			os.RemoveAll(tmpDir)
+		}
+		s.panelUpdateMu.Lock()
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = "валидация бинаря: " + err.Error()
+		s.panelUpdate.BinPath = ""
+		s.panelUpdateMu.Unlock()
+		if s.store != nil {
+			s.store.AddEvent("system_update", "error", "бинарь отклонён (arch/ELF): "+err.Error(), "{}")
+		}
+		return
+	}
+	if err := os.Chmod(tmp, 0700); err != nil {
+		os.RemoveAll(tmpDir)
+		s.panelUpdateMu.Lock()
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = err.Error()
+		s.panelUpdate.BinPath = ""
+		s.panelUpdateMu.Unlock()
+		return
+	}
+	channel := s.panelUpdateSnapshot().Channel
+	if channel == "" {
+		channel = "main"
+	}
+	info, inspectErr := panelUpdateInspect(tmp, tag, channel)
+	digest, digestErr := panelupdate.FileDigest(tmp)
+	if inspectErr != nil || digestErr != nil {
+		os.RemoveAll(tmpDir)
+		s.panelUpdateMu.Lock()
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = fmt.Sprintf("проверка сборки: %v %v", inspectErr, digestErr)
+		s.panelUpdate.BinPath = ""
+		s.panelUpdateMu.Unlock()
+		return
+	}
 	s.panelUpdateMu.Lock()
 	s.panelUpdate.Status = "ready"
 	s.panelUpdate.BinPath = tmp
+	s.panelUpdate.SHA256 = digest
+	s.panelUpdate.Build = info
 	s.panelUpdate.Err = ""
 	s.panelUpdateMu.Unlock()
 }
 
+// devReleases — только prerelease релизы (dev channel).
+func devReleases(repo string, n int) []string {
+	var tags []string
+	for _, r := range githubReleasesFull(repo, n+4) {
+		if r.Prerelease && panelupdate.ValidTag(r.Tag, "dev") {
+			tags = append(tags, r.Tag)
+			if len(tags) >= n {
+				break
+			}
+		}
+	}
+	return tags
+}
+
+// panelUpdateReleases — GET /api/system/panel-update/releases?channel=main|dev
+// Список доступных релизов по каналу. UI использует для выбора конкретной версии.
+func (s *Server) panelUpdateReleases(w http.ResponseWriter, r *http.Request) {
+	channel := r.URL.Query().Get("channel")
+	if channel == "" {
+		channel = "main"
+	}
+	if !panelupdate.ValidChannel(channel) {
+		http.Error(w, "channel: main|dev", http.StatusBadRequest)
+		return
+	}
+	stable := githubReleases("kambarro/xkit-panel", 10)
+	dev := devReleases("kambarro/xkit-panel", 10)
+	installed := panelupdate.CurrentBuild()
+	if installed.Version == "" {
+		installed.Version = s.version
+	}
+	writeJSON(w, map[string]any{
+		"current":   s.version,
+		"stable":    stable,
+		"installed": installed,
+		"dev":       dev,
+		"channel":   channel,
+	})
+}
+
+// devBackupFn — injectable: prepareDevBackup для тестов (production = prepareDevBackup).
+var devBackupFn = prepareDevBackup
+
+// panelUpdateAcquireLock — exclusive non-blocking flock на restoreDBPath()+".restore.lock".
+// Тот же файл что restore.Apply и xrayupdate ScriptWithOptions — единый gate против
+// concurrent update/restore/recovery. Durable: держится пока жив fd (процесс).
+func panelUpdateAcquireLock() (func(), error) { return panelupdate.AcquireJob(restoreDBPath()) }
+
+// Compatibility helper retained for callers of the old preflight API. Runtime
+// installs use the independent worker's final snapshot after quiesce.
+func prepareDevBackup(binPath, dbPath, baselineDir, listenAddr string) error {
+	if _, err := panelupdate.VerifySnapshot(baselineDir); err == nil {
+		return nil
+	}
+	info := panelupdate.CurrentBuild()
+	info.Channel = "main"
+	return panelupdate.CreateSnapshot(panelupdate.SnapshotSpec{BinPath: binPath, DBPath: dbPath, Dir: baselineDir, Build: info})
+}
+
 // POST /api/system/panel-update/install — установить уже проверенный бинарь один раз.
+var panelUpdateJobStart = func(s *Server, state panelUpdateState) (string, error) {
+	cfg := panelupdate.RecoveryConfig{DB: restoreDBPath(), HealthURL: s.HealthURL(), Result: s.resultPath()}.Defaults()
+	if err := panelupdate.RecoveryReady(cfg); err != nil {
+		self, e := os.Executable()
+		if e != nil {
+			return "", e
+		}
+		if e = panelupdate.InstallRecovery(cfg, self, allowedSigners); e != nil {
+			return "", fmt.Errorf("independent recovery is not ready: %w", e)
+		}
+	}
+	return panelupdate.StartJob(cfg, panelupdate.JobPlan{Tag: state.Version, Channel: state.Channel, Candidate: state.BinPath, SHA256: state.SHA256, Timeout: 90})
+}
+
 func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	s.panelUpdateSnapshot()
+	if restore.RestoreLockHeld(restoreDBPath()) {
+		http.Error(w, "update/restore уже выполняется", http.StatusConflict)
+		return
+	}
 	s.panelUpdateMu.Lock()
-	if s.panelUpdate.Status != "ready" {
-		status := s.panelUpdate.Status
-		if status == "" {
-			status = "idle"
-		}
-		s.panelUpdateMu.Unlock()
-		http.Error(w, "обновление не готово: "+status, http.StatusConflict)
-		return
-	}
 	state := s.panelUpdate
-	s.panelUpdate.Status = "installing"
-	s.panelUpdate.Err = ""
-	s.panelUpdateMu.Unlock()
-
-	// АВТО-ОТКАТ (1.3.0): перед подменой бинаря — атомарный backup .prev.
-	enabled, timeout := s.rollbackSettings()
-	var prevPath string
-	if enabled {
-		prevPath = panelupdate.PanelPrevPath
-		if err := panelupdate.Backup(panelupdate.PanelBinPath, prevPath); err != nil {
-			// RB-02: при включённой защите ошибка backup ПРИРЫВАЕТ установку.
-			// Нельзя выполнять install+restart без страховки отката.
-			if s.store != nil {
-				s.store.AddEvent("system_update", "error", "update прерван: backup .prev не создан (откат недоступен): "+err.Error(), "{}")
-			}
-			s.panelUpdateMu.Lock()
-			s.panelUpdate.Status = "error"
-			s.panelUpdate.Err = "backup недоступен — откат невозможен: " + err.Error()
-			s.panelUpdateMu.Unlock()
-			http.Error(w, "update прерван: backup недоступен — откат невозможен", http.StatusInternalServerError)
-			return
-		}
-	}
-
-	if err := panelUpdateInstall(state.BinPath); err != nil {
-		s.panelUpdateMu.Lock()
-		s.panelUpdate.Status = "error"
-		s.panelUpdate.Err = "install: " + err.Error()
+	if state.Status != "ready" {
 		s.panelUpdateMu.Unlock()
-		http.Error(w, "install: "+err.Error(), 500)
+		http.Error(w, "обновление не готово", http.StatusConflict)
 		return
 	}
-	os.Remove(state.BinPath)
-	os.Remove(filepath.Dir(state.BinPath))
-
-	// АВТО-ОТКАТ: detached-сторож проверит health+версию через N секунд и при
-	// неудаче восстановит .prev. Запускаем ДО restart — процесс переживёт убитую
-	// панель (systemd-run --scope / setsid).
-	if enabled && prevPath != "" {
-		opts := panelupdate.WatchdogOpts{
-			TimeoutSec:  timeout,
-			WantVersion: state.Version,
-			PrevPath:    prevPath,
-			BinPath:     panelupdate.PanelBinPath,
-			HealthURL:   s.HealthURL(), // RB-01: фактический listen addr
-			MarkerPath:  s.markerPath(),
-			ResultPath:  s.resultPath(),
-			ServiceName: panelupdate.PanelServiceName,
-		}
-		if err := panelupdate.SpawnWatchdog(opts); err != nil {
-			// RB-03: при ошибке spawn watchdog ПРИРЫВАЕТ update — нельзя
-			// рестартить панель без подтверждённой защиты отката.
-			if s.store != nil {
-				s.store.AddEvent("system_update", "error", "update прерван: watchdog не запущен (откат недоступен): "+err.Error(), "{}")
-			}
-			s.panelUpdateMu.Lock()
-			s.panelUpdate.Status = "error"
-			s.panelUpdate.Err = "watchdog не запущен — откат невозможен: " + err.Error()
-			s.panelUpdateMu.Unlock()
-			http.Error(w, "update прерван: watchdog не запущен — откат невозможен", http.StatusInternalServerError)
-			return
-		}
+	if state.Channel == "" {
+		state.Channel = "main"
 	}
-
-	writeJSON(w, map[string]any{"ok": true, "version": state.Version})
-	// Даём HTTP-ответу уйти до restart собственного процесса.
-	go func() {
-		time.Sleep(panelRestartDelay)
-		panelUpdateRestart()
-	}()
+	if state.SHA256 == "" {
+		s.panelUpdateMu.Unlock()
+		http.Error(w, "нет проверенной контрольной суммы сборки", http.StatusConflict)
+		return
+	}
+	s.panelUpdate.Status = "installing"
+	s.panelUpdateMu.Unlock()
+	job, err := panelUpdateJobStart(s, state)
+	s.panelUpdateMu.Lock()
+	if err != nil {
+		s.panelUpdate.Status = "error"
+		s.panelUpdate.Err = err.Error()
+	} else {
+		s.panelUpdate.JobID = job
+	}
+	s.panelUpdateMu.Unlock()
+	if err != nil {
+		http.Error(w, "установка не начата: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "status": "installing", "version": state.Version, "channel": state.Channel, "job_id": job})
 }

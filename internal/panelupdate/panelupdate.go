@@ -27,7 +27,6 @@ package panelupdate
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +34,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 const (
@@ -90,6 +91,9 @@ type WatchdogOpts struct {
 // UpdateResult — долговечный итог последней попытки обновления (RB-06).
 // Переживает публикацию события и рестарт панели.
 type UpdateResult struct {
+	JobID           string `json:"job_id,omitempty"`
+	Channel         string `json:"channel,omitempty"`
+	Commit          string `json:"commit,omitempty"`
 	Status          string `json:"status"`           // rolled_back | failed | applied | idle
 	Version         string `json:"version"`          // текущая версия панели (на момент записи)
 	TargetVersion   string `json:"target_version"`   // целевая версия обновления
@@ -104,72 +108,24 @@ type UpdateResult struct {
 // Экспортируется для main.go (вычисление URL из --listen).
 func PanelHealthPath() string { return panelHealthPath }
 
-
 // --- backup / restore ---
 
 // BackupBinary атомарно копирует текущий бинарь в .prev:
 // tmp-файл 0600 → проверка размера и exec-bit исходника → chmod 0755 → rename.
 // Требования задачи: 0600 при создании, 0755 финал, проверка размера/exec-bit.
 func BackupBinary(srcPath, prevPath string) error {
-	srcInfo, err := os.Stat(srcPath)
+	st, err := os.Stat(srcPath)
 	if err != nil {
-		return fmt.Errorf("backup: текущий бинарь %s недоступен: %w", srcPath, err)
+		return fmt.Errorf("backup source: %w", err)
 	}
-	if srcInfo.Mode()&0o111 == 0 {
-		return fmt.Errorf("backup: текущий бинарь %s не исполняемый (mode=%s)", srcPath, srcInfo.Mode())
+	if !st.Mode().IsRegular() || st.Mode()&0111 == 0 || st.Size() == 0 {
+		return fmt.Errorf("backup requires a nonempty executable")
 	}
-	src, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-
-	tmp := prevPath + ".tmp"
-	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := dst.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	tmpInfo, err := os.Stat(tmp)
-	if err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if tmpInfo.Size() != srcInfo.Size() {
-		os.Remove(tmp)
-		return fmt.Errorf("backup: размер не совпал (src=%d dst=%d)", srcInfo.Size(), tmpInfo.Size())
-	}
-	// .prev — исполняемый 0755: watchdog/restore подменяет им рабочий бинарь.
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, prevPath); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return util.CopyFileAtomic(srcPath, prevPath, 0755)
 }
 
 // RestoreBinary подменяет рабочий бинарь сохранённым .prev (install -m755).
-func RestoreBinary(prevPath, binPath string) error {
-	if _, err := os.Stat(prevPath); err != nil {
-		return fmt.Errorf("restore: backup %s недоступен: %w", prevPath, err)
-	}
-	out, err := exec.Command("install", "-m755", prevPath, binPath).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("restore: %v: %s", err, out)
-	}
-	return nil
-}
+func RestoreBinary(prevPath, binPath string) error { return BackupBinary(prevPath, binPath) }
 
 // --- подменяемые точки (тесты заменяют своими реализациями) ---
 
@@ -304,8 +260,10 @@ func RunRollbackWatchdog(opts WatchdogOpts) int {
 	}
 
 	// RB-04: bounded readiness-check после restart — подтверждаем, что
-	// восстановленная панель реально поднялась.
-	if err := CheckPanelHealth(opts.HealthURL, opts.WantVersion, PostRestartReadyTimeout); err != nil {
+	// восстановленная панель реально поднялась. ДЕФЕКТ #3: после restore
+	// восстанавливается ПРЕДЫДУЩИЙ бинарь (версия ≠ WantVersion). Проверяем
+	// только panel=="ok" — версия целевого обновления тут неактуальна.
+	if err := CheckPanelHealth(opts.HealthURL, "", PostRestartReadyTimeout); err != nil {
 		// Health не подтвердился, но restore+restart выполнены — это не полный
 		// успех. Отмечаем в маркере и результате, возвращаем ошибку.
 		marker.Reason = "restore + restart выполнены, но панель не подтвердила health: " + err.Error()
@@ -451,7 +409,3 @@ func ReadUpdateResult(path string) (*UpdateResult, error) {
 	}
 	return &r, nil
 }
-
-
-
-
