@@ -11,7 +11,7 @@ func TestDashboardNodeLabelsAndSharedClientActivityUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
-	for _, must := range []string{"Активны за 10 с", "/api/clients/activity", "clientActivityBadge(c)", "Назначено", "Трафик за 24 ч", "<summary", "data-dash-node"} {
+	for _, must := range []string{"Активны за 10 с", "/api/clients/activity", "clientActivityBadge(c)", "tr('Онлайн','Online')", "Number.isFinite(n.online_clients)", "n.online_clients} ${tr('из','of')}", "Трафик за 24 ч", "<summary", "data-dash-node"} {
 		if !strings.Contains(src, must) {
 			t.Errorf("missing UI control/label %q", must)
 		}

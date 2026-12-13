@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
+	"maps"
 	"net"
 	"os"
 	"strings"
@@ -37,10 +38,15 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
-	mu     sync.Mutex
-	loads  map[string]NodeLoad
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	mu        sync.Mutex
+	loads     map[string]NodeLoad
+	samples   map[string]uint64             // successful quality measurements (under mu)
+	ranking   map[[2]string]rankObservation // observation from previous tick (under LockRules)
+	noTargets bool                          // rules omitted because no eligible node existed on last tick
+	lastFull  map[string]bool               // capacity crossings between reevaluations (under LockRules)
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+	cancel    context.CancelFunc
 
 	ProbeInterval   time.Duration // health-пробы (default 15s)
 	ReevalInterval  time.Duration // re-evaluate assignment (default 30s)
@@ -65,7 +71,7 @@ type Controller struct {
 func NewController(s *store.Store, x *xray.Client) *Controller {
 	return &Controller{
 		store: s, xray: x, bal: New(s, x),
-		loads:           make(map[string]NodeLoad),
+		loads: make(map[string]NodeLoad), samples: make(map[string]uint64),
 		stopCh:          make(chan struct{}),
 		ProbeInterval:   15 * time.Second,
 		ReevalInterval:  30 * time.Second,
@@ -89,17 +95,27 @@ func (c *Controller) Start(ctx context.Context) {
 	c.EnforceInterval = time.Duration(bs.EnforceSec) * time.Second
 	// миграция упрощения: легаси cs/vlessRoute-правила из config.json до первого sync
 	StripLegacyCountryRules()
-	c.wg.Add(3)
+	ctx, cancel := context.WithCancel(ctx)
+	c.mu.Lock()
+	c.cancel = cancel
+	c.mu.Unlock()
+	c.wg.Add(4)
 	go c.loop(ctx, c.ProbeInterval, c.probeAllNodes, "health")
 	go c.loop(ctx, c.ReevalInterval, c.reevaluate, "reeval")
 	go c.loop(ctx, c.EnforceInterval, c.enforce, "enforce")
 	// Медленный gRPC не должен задерживать ListenAndServe и окно self-update.
-	go c.syncAllRules(ctx)
+	go func() { defer c.wg.Done(); c.syncAllRules(ctx) }()
 	logf("balancer controller запущен: probe=%s reeval=%s enforce=%s", c.ProbeInterval, c.ReevalInterval, c.EnforceInterval)
 }
 
 func (c *Controller) Stop() {
 	close(c.stopCh)
+	c.mu.Lock()
+	cancel := c.cancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	c.wg.Wait()
 }
 
@@ -126,6 +142,12 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 	loads := copyLoads(c.loads)
 	c.mu.Unlock()
 
+	failed := map[string]bool{}
+	bs, err := c.store.BalancerSettingsChecked()
+	if err != nil {
+		logf("probe settings: %v", err)
+		return
+	}
 	awgNodes := map[string]bool{}
 	for _, cascade := range c.store.EnabledAWGCascades() {
 		awgNodes[cascade.NodeID] = true
@@ -139,7 +161,7 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 				ok, latencyMs = c.ProbeAWG(n.ID)
 			}
 		} else {
-			ok, latencyMs = probeNodeTransport(n, c.store.BalancerSettings().ProbeTimeoutSec)
+			ok, latencyMs = probeNodeTransport(n, bs.ProbeTimeoutSec)
 		}
 		// запишем сэмпл качества ноды (история) + текущие метрики
 		loadPct := 0.0
@@ -152,22 +174,27 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 		// uptime/score за последние 24ч
 		uptime, _, _, _, _ := c.store.NodeQualityStats(n.ID, time.Now().Unix()-secPerDay)
 		score := nodeQualityScore(ok, latencyMs, uptime, loadPct)
-		c.store.SetNodeQuality(n.ID, latencyMs, uptime, score)
+		if err := c.store.SetNodeQuality(n.ID, latencyMs, uptime, score); err == nil {
+			c.mu.Lock()
+			c.samples[n.ID]++
+			c.mu.Unlock()
+		}
 		becameDown, err := c.bal.RecordProbe(ctx, n.ID, ok)
 		if err != nil {
 			logf("probe %s: %v", n.ID, err)
 			continue
 		}
 		if becameDown {
-			// нода умерла → failover её клиентов на живую ноду той же страны
-			moved, err := c.bal.FailoverNode(ctx, n.ID, loads)
-			if err != nil {
-				logf("failover %s: %v", n.ID, err)
-			} else {
-				logf("нода %s down → failover %d клиентов", n.ID, moved)
-			}
-			// после failover пересобрать правила (порядок per-user выше catch-all)
-			c.syncAllRules(ctx)
+			failed[n.ID] = true
+		}
+	}
+	if len(failed) > 0 {
+		moved, err := c.bal.failoverNodes(ctx, failed, loads)
+		if err != nil {
+			_ = c.store.AddEvent("failover_error", "error", err.Error(), "{}")
+			logf("failover: %v", err)
+		} else {
+			_ = c.store.AddEvent("failover", "warn", fmt.Sprintf("перенесено клиентов: %d", moved), "{}")
 		}
 	}
 }
@@ -245,126 +272,105 @@ func probeNode(host string, port int, timeoutSec int) (bool, float64) {
 	return true, latency
 }
 
-// reevaluate — пересчёт assignment: клиенты на лучшей ноде страны (priority/price/load).
-// Sticky: клиент ONLINE (есть живое соединение, OnlineUsers) и нода жива/не загружена —
-// не трогаем (mid-session без скачков). Клиент OFFLINE → переназначаем на лучшую СЕЙЧАС:
-// при переподключении (выключил/включил VPN) правила уже указывают на лучшую ноду.
-// OnlineUsers — refcount живых соединений ядра (policy statsUserOnline, install.sh):
-// соединение закрылось → email исчезает сразу, без таймаутов. Ошибка gRPC/статистики →
-// прежняя sticky-логика (не дёргаем клиентов вслепую).
+// Reevaluate from one checked snapshot; a second fresh online sample can veto a move.
 func (c *Controller) reevaluate(ctx context.Context) {
-	c.refreshLoads(ctx)
-	c.mu.Lock()
-	loads := copyLoads(c.loads)
-	c.mu.Unlock()
-
-	// онлайн-снимок: один gRPC-вызов на тик. ok=false → детект недоступен,
-	// reconnect-переназначение выключаем (защита от скачков при битой статистике).
-	online := map[string]bool{}
-	onlineOK := false
-	if c.xray != nil {
-		if users, err := c.xray.OnlineUsers(ctx); err == nil {
-			onlineOK = true
-			for _, u := range users {
-				online[u] = true
-			}
-		}
-	}
-
-	clients := c.allClients()
-	changed := false
-	for _, cl := range clients {
-		if !cl.Enabled {
-			continue
-		}
-		cur, _ := c.store.GetAssignment(cl.Email, cl.Country)
-		best, err := c.bal.PickNode(cl.Country, loads)
-		// УРОК (failover при отключении ноды): preferred country недоступна (все ноды
-		// отключены/мертвы) → fallback на другую страну с живой нодой (Assign это умеет).
-		// Без этого клиент оставался на отключённой ноде (silent обрыв).
-		if err != nil {
-			continue
-		}
-		if best == nil {
-			if cur != nil {
-				curNode := c.getNode(cur.NodeID)
-				if curNode != nil && curNode.Enabled && curNode.Health != "down" {
-					continue // текущая нода жива — оставляем
-				}
-			}
-			// текущая мертва/отключена и preferred пуст → Assign с fallback
-			if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-				logf("reeval fallback assign %s: %v", cl.Email, err)
-				continue
-			}
-			changed = true
-			continue
-		}
-		// если текущая нода = лучшая и жива — sticky, не трогаем
-		if cur != nil && cur.NodeID == best.ID && cur.Status == StatusSticky {
-			continue
-		}
-		// reconnect: клиент OFFLINE (нет живых соединений) → лучшая СЕЙЧАС.
-		// Пока сессия жива (online) — сюда не попадаем, mid-session sticky цел.
-		if onlineOK && cur != nil && !online[cl.Email] {
-			if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-				logf("reeval reconnect assign %s: %v", cl.Email, err)
-				continue
-			}
-			changed = true
-			continue
-		}
-		// если текущая нода жива и не загружена, но не лучшая — оставляем sticky (не дёргаем)
-		if cur != nil && cur.Status == StatusSticky {
-			curNode := c.getNode(cur.NodeID)
-			if curNode != nil && curNode.Enabled && curNode.Health != "down" && loads[cur.NodeID].Load < c.bal.LoadThreshold {
-				continue
-			}
-		}
-		// перенос на лучшую (failover вернулся / новая нода / загрузка)
-		if _, err := c.bal.Assign(ctx, cl.Email, cl.Country, loads); err != nil {
-			logf("reeval assign %s: %v", cl.Email, err)
-			continue
-		}
-		changed = true
-	}
-	if changed {
-		c.syncAllRules(ctx)
-	}
-}
-
-// refreshLoads — загрузка нод из StatsService (дельта traffic) + число клиентов.
-// CurrentClientsByNode — единая актуальная семантика (дедуплицирует устаревшие
-// дубль-строки, disabled/удалённые не считаются; RAW AssignmentsByNode завышал).
-// При ошибке БД НЕ выдумываем свободную нагрузку (load=0): предыдущие значения
-// c.loads сохраняются — лучше устаревшая оценка, чем ложный «свободный» узел.
-func (c *Controller) refreshLoads(ctx context.Context) {
 	if c.xray == nil {
 		return
 	}
-	nodes := c.allNodes()
-	counts, err := c.store.CurrentClientsByNode()
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	if err := c.reevaluateLocked(ctx); err != nil {
+		logf("reevaluate: %v", err)
+		_ = c.store.AddEvent("routing", "error", err.Error(), "{}")
+	}
+}
+
+type rankObservation struct {
+	sample    uint64
+	score     float64
+	confirmed bool
+}
+
+func (c *Controller) reevaluateLocked(ctx context.Context) error {
+	in, err := loadRoutingInputs(c.store)
 	if err != nil {
-		return // ошибка чтения: не трогаем c.loads, не выдумываем нули
+		return err
+	}
+	bs := in.policy
+	online, _ := ReadOnline(ctx, c.xray)
+	c.mu.Lock()
+	last := copyLoads(c.loads)
+	samples := maps.Clone(c.samples)
+	c.mu.Unlock()
+	var p *placement
+	var measured map[string]NodeLoad
+	var next map[[2]string]rankObservation
+	promote := func(cur, best *store.Node) bool {
+		if c.lastFull[best.ID] && p.loads[best.ID].Load < bs.LoadThreshold {
+			return true
+		}
+		if best.QualityScore-cur.QualityScore < 5 {
+			return false
+		}
+		key := [2]string{cur.ID, best.ID}
+		prev, seen := c.ranking[key]
+		obs := rankObservation{sample: samples[best.ID], score: best.QualityScore}
+		obs.confirmed = seen && (prev.confirmed || prev.sample != obs.sample || prev.score != obs.score)
+		if online != nil {
+			next[key] = obs
+		}
+		return obs.confirmed
+	}
+	// Eligibility can change routing even when the sticky row itself stays unchanged.
+	noTargets := len(in.assignments) > 0 && pick(in.nodes, "", nil, bs, false) == nil
+	frozen := make(map[string]bool)
+	_, err = c.bal.applyFresh(ctx, in, online, func(fresh map[string]bool) []store.Assignment {
+		online = fresh
+		p = newPlacement(in, online, last)
+		measured = copyLoads(p.loads)
+		next = map[[2]string]rankObservation{}
+		if online == nil {
+			for _, cl := range in.clients {
+				frozen[cl.Email] = true
+			}
+		} else {
+			maps.Copy(frozen, online)
+		}
+		return p.plan(nil, frozen, promote)
+	}, noTargets != c.noTargets)
+	if err == nil {
+		c.noTargets = noTargets
+	}
+	if online != nil {
+		c.mu.Lock()
+		c.loads = measured
+		c.mu.Unlock()
+		c.lastFull = map[string]bool{}
+		for id, l := range measured {
+			c.lastFull[id] = l.Load >= bs.LoadThreshold
+		}
+	} else {
+		clear(next)
+		c.lastFull = nil
+	}
+	c.ranking = next
+	return err
+}
+
+// A failed online or SQL read must never publish an empty/free pool.
+func (c *Controller) refreshLoads(ctx context.Context) (map[string]bool, error) {
+	online, err := ReadOnline(ctx, c.xray)
+	if err != nil {
+		return nil, err
+	}
+	loads, err := OnlineLoads(c.store, online)
+	if err != nil {
+		return online, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, n := range nodes {
-		cnt := counts[n.ID]
-		// загрузка: грубо по числу клиентов (позже — дельта traffic/ёмкость)
-		cap := n.Capacity
-		if cap <= 0 {
-			cap = c.store.BalancerSettings().DefaultCapacity
-		}
-		if cap <= 0 {
-			cap = 50
-		}
-		load := float64(cnt) / float64(cap) // ёмкость ноды настраиваемая (capacity)
-		if load > 1 {
-			load = 1
-		}
-		c.loads[n.ID] = NodeLoad{NodeID: n.ID, Load: load, Clients: cnt}
-	}
+	c.loads = loads
+	c.mu.Unlock()
+	return online, nil
 }
 
 // enforce — expiry/quota: истёк/превысил → RemoveUser из Xray + enable=0.
@@ -626,6 +632,9 @@ func (c *Controller) syncAllRulesInner(ctx context.Context) error {
 	}
 	newRules := MergeSurveyRules(rebuildRules(snapshot.Rule, userPB))
 	if err := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		logf("syncAllRules: %v (пробую reconnect)", err)
 		if rerr := c.xray.Reconnect(); rerr != nil {
 			return fmt.Errorf("%w; reconnect: %v", err, rerr)
@@ -757,6 +766,10 @@ func readRoutingSnapshot() (*router.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("master config: %w", err)
 	}
+	return parseRoutingSnapshot(data)
+}
+
+func parseRoutingSnapshot(data []byte) (*router.Config, error) {
 	var cfg map[string]any
 	if uerr := json.Unmarshal(data, &cfg); uerr != nil { // E-8: причина — в ошибке, а не «не парсится»
 		return nil, fmt.Errorf("master config не парсится: %w", uerr)
@@ -809,16 +822,19 @@ func isCatchAllRule(r *router.RoutingRule) bool {
 
 // PushAssignment — ручное/первичное назначение клиента (вызывается API при создании клиента).
 func (c *Controller) PushAssignment(ctx context.Context, email, country string) (*store.Assignment, error) {
-	c.refreshLoads(ctx)
+	if c.xray == nil {
+		return c.bal.Assign(ctx, email, country, nil)
+	}
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	online, err := c.refreshLoads(ctx)
+	if online != nil && err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
 	c.mu.Unlock()
-	a, err := c.bal.Assign(ctx, email, country, loads)
-	if err != nil {
-		return nil, err
-	}
-	c.syncAllRules(ctx)
-	return a, nil
+	return c.bal.assignLocked(ctx, email, country, loads, online)
 }
 
 // SyncRulesNow — публичная принудительная синхронизация правил (для API).
@@ -840,26 +856,6 @@ func (c *Controller) allNodes() []store.Node {
 		}
 	}
 	return out
-}
-
-func (c *Controller) getNode(id string) *store.Node {
-	var n store.Node
-	var en int
-	err := c.store.DB().QueryRow(`SELECT id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,health_fails,expiry,enabled,capacity,latency_ms,uptime_pct,quality_score,note FROM nodes WHERE id=?`, id).
-		Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price, &n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails, &n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note)
-	if err != nil {
-		return nil
-	}
-	n.Enabled = en == 1
-	return &n
-}
-
-func (c *Controller) allClients() []store.Client {
-	all, err := c.store.AllClients()
-	if err != nil {
-		return nil
-	}
-	return all
 }
 
 func copyLoads(m map[string]NodeLoad) map[string]NodeLoad {
@@ -893,13 +889,24 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	if err != nil {
 		return fmt.Errorf("read routing config: %w", err)
 	}
+	out, err := renderRoutingConfig(data, mode, hasNodes, datFile, ar, userRules)
+	if err != nil {
+		return err
+	}
+	if string(out) != strings.TrimSuffix(string(data), "\n") {
+		return WriteConfigAtomic(cfgPath, out)
+	}
+	return nil
+}
+
+func renderRoutingConfig(data []byte, mode string, hasNodes bool, datFile string, ar routing.AlwaysRules, userRules []any) ([]byte, error) {
 	var cfg map[string]any
 	if uerr := json.Unmarshal(data, &cfg); uerr != nil {
-		return fmt.Errorf("parse routing config: %w", uerr)
+		return nil, fmt.Errorf("parse routing config: %w", uerr)
 	}
 	r, _ := cfg["routing"].(map[string]any)
 	if r == nil {
-		return fmt.Errorf("master config без routing-секции")
+		return nil, fmt.Errorf("master config без routing-секции")
 	}
 	rules, _ := r["rules"].([]any)
 	// вырезаем managed + запоминаем api-позицию
@@ -961,18 +968,7 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 	// XKIT_AF больше не создаётся; легаси-балансир из прежних версий убираем.
 	stripAFBalancerIn(r)
 	cfg["routing"] = r
-	out, err := json.MarshalIndent(cfg, "", " ")
-	if err != nil {
-		return err
-	}
-	if string(out) != strings.TrimSuffix(string(data), "\n") {
-		// A-12: atomic replace (temp→fsync→rename) вместо os.WriteFile —
-		// единый механизм записи с rewriteMasterOutbound.
-		if werr := WriteConfigAtomic(cfgPath, out); werr != nil {
-			return fmt.Errorf("applyRoutingRules write %s: %w", cfgPath, werr)
-		}
-	}
-	return nil
+	return json.MarshalIndent(cfg, "", " ")
 }
 
 // isUserRuleTag — per-user правила балансировщика: c: (назначение),

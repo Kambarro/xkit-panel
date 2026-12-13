@@ -44,8 +44,8 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "1.9.4"
-var BuildChannel = "main"
+var Version = "1.9.5-dev.1"
+var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
 

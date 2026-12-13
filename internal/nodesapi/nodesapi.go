@@ -20,7 +20,8 @@ import (
 
 // API — обработчики домена нод.
 type API struct {
-	Store *store.Store
+	readOnline func(context.Context) map[string]bool
+	Store      *store.Store
 
 	// Инъекции: домен нод не создаёт контроллер балансировщика и не пишет
 	// мастер-конфиг сам — действия приходят из api через Deps.
@@ -84,6 +85,7 @@ func New(st *store.Store) *API { return &API{Store: st} }
 
 // Deps — зависимости домена.
 type Deps struct {
+	ReadOnline      func(context.Context) map[string]bool
 	Store           *store.Store
 	Ctrl            func() *balancer.Controller
 	PushAssignment  func(ctx context.Context, email, country string) error
@@ -137,7 +139,7 @@ type Deps struct {
 
 // NewDeps — конструктор с зависимостями.
 func NewDeps(d Deps) *API {
-	return &API{Store: d.Store, ctrl: d.Ctrl, pushAssignmentFn: d.PushAssignment, execFn: d.Exec, getNodeFn: d.GetNode,
+	return &API{Store: d.Store, readOnline: d.ReadOnline, ctrl: d.Ctrl, pushAssignmentFn: d.PushAssignment, execFn: d.Exec, getNodeFn: d.GetNode,
 		removeOutbFn: d.RemoveMasterOut, restartFn: d.RestartXray,
 		XrayPinned: d.XrayPinned, ValidVersion: d.ValidVersion, Releases: d.Releases,
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,
@@ -291,7 +293,11 @@ func (a *API) QualityAll(w http.ResponseWriter, r *http.Request) {
 		period = "24h"
 	}
 	since := time.Now().Unix() - int64(systemapi.PeriodSeconds(period))
-	all := a.allNodes()
+	all, err := a.Store.AllNodesFull()
+	if err != nil {
+		http.Error(w, "ноды недоступны", http.StatusInternalServerError)
+		return
+	}
 	type nq struct {
 		ID           string  `json:"id"`
 		Name         string  `json:"name"`
@@ -300,24 +306,33 @@ func (a *API) QualityAll(w http.ResponseWriter, r *http.Request) {
 		LatencyMs    float64 `json:"latency_ms"`
 		UptimePct    float64 `json:"uptime_pct"`
 		QualityScore float64 `json:"quality_score"`
-		Clients      int     `json:"clients"`
+		Usage
 	}
 	// Historical assignments must not inflate counts, and a read failure
 	// must not be presented as a successfully measured empty node.
-	counts, err := a.Store.CurrentClientsByNode()
+	cur, err := a.Store.CurrentAssignments()
 	if err != nil {
 		http.Error(w, "назначения недоступны", http.StatusInternalServerError)
 		return
 	}
+	var online map[string]bool
+	if a.readOnline != nil {
+		online = a.readOnline(r.Context())
+	}
+	bs, err := a.Store.BalancerSettingsChecked()
+	if err != nil {
+		http.Error(w, "настройки балансировщика недоступны", http.StatusInternalServerError)
+		return
+	}
+	usage := NodeUsage(all, cur, online, bs.DefaultCapacity)
 	var out []nq
 	for _, n := range all {
-		cnt := counts[n.ID]
 		// uptime за период из истории (точнее чем текущий 24h)
 		up, _, _, _, _ := a.Store.NodeQualityStats(n.ID, since)
 		if up == 0 {
 			up = n.UptimePct
 		}
-		out = append(out, nq{n.ID, n.Name, n.Country, n.Health, n.LatencyMs, up, n.QualityScore, cnt})
+		out = append(out, nq{n.ID, n.Name, n.Country, n.Health, n.LatencyMs, up, n.QualityScore, usage[n.ID]})
 	}
 	// сортировка по quality_score DESC (лучшие сверху)
 	for i := 0; i < len(out); i++ {

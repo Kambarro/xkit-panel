@@ -20,8 +20,9 @@ import (
 // приходят из api (домен нод не знает про *Server).
 func (s *Server) nodesAPI() *nodesapi.API {
 	return nodesapi.NewDeps(nodesapi.Deps{
-		Store: s.store,
-		Ctrl:  func() *balancer.Controller { return s.ctrl },
+		Store:      s.store,
+		ReadOnline: s.onlineSample,
+		Ctrl:       func() *balancer.Controller { return s.ctrl },
 		PushAssignment: func(ctx context.Context, email, country string) error {
 			if s.ctrl == nil {
 				return fmt.Errorf("controller недоступен")

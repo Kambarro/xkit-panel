@@ -36,6 +36,10 @@ type Client struct {
 	// порядке и стереть только что добавленное per-user правило.
 	rulesMu sync.Mutex
 
+	// Loopback SOCKS traffic may be invisible to Xray's per-IP OnlineMap.
+	flowMu       sync.Mutex
+	managedFlows map[string]int
+
 	mu      sync.RWMutex // защищает conn/Routing/Handler/Stats при Reconnect (C-1: data race)
 	conn    *grpc.ClientConn
 	Routing routercmd.RoutingServiceClient
@@ -378,18 +382,58 @@ func (c *Client) queryStatsRPC(ctx context.Context, pattern string, reset bool) 
 // Управляющие решения и health probes требуют свежего состояния: TTL-кэш здесь
 // скрывает отключения и перезапуски ядра, нарушая sticky-переключение.
 func (c *Client) OnlineUsers(ctx context.Context) ([]string, error) {
-	resp, err := c.st().GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
+	stats := c.st()
+	if stats == nil {
+		return nil, fmt.Errorf("GetAllOnlineUsers: stats unavailable")
+	}
+	resp, err := stats.GetAllOnlineUsers(ctx, &statscmd.GetAllOnlineUsersRequest{})
+	if err == nil && resp == nil {
+		return nil, fmt.Errorf("GetAllOnlineUsers: missing response")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("GetAllOnlineUsers: %w", err)
 	}
+	seen := make(map[string]bool, len(resp.Users))
 	var out []string
 	for _, u := range resp.Users {
 		if strings.HasPrefix(u, "user>>>") && strings.HasSuffix(u, ">>>online") {
 			u = strings.TrimSuffix(strings.TrimPrefix(u, "user>>>"), ">>>online")
 		}
-		out = append(out, u)
+		if !seen[u] {
+			out = append(out, u)
+			seen[u] = true
+		}
 	}
+	c.flowMu.Lock()
+	for email := range c.managedFlows {
+		if !seen[email] {
+			out = append(out, email)
+		}
+	}
+	c.flowMu.Unlock()
 	return out, nil
+}
+
+// TrackManagedFlow binds the slot to an authorized relay's lifetime, not to
+// the credentials lookup deadline or the existence of a provisioned peer.
+func (c *Client) TrackManagedFlow(ctx context.Context, email string) {
+	if email == "" || ctx.Err() != nil {
+		return
+	}
+	c.flowMu.Lock()
+	if c.managedFlows == nil {
+		c.managedFlows = make(map[string]int)
+	}
+	c.managedFlows[email]++
+	c.flowMu.Unlock()
+	context.AfterFunc(ctx, func() {
+		c.flowMu.Lock()
+		defer c.flowMu.Unlock()
+		c.managedFlows[email]--
+		if c.managedFlows[email] == 0 {
+			delete(c.managedFlows, email)
+		}
+	})
 }
 
 // OnlineIPs возвращает IP-адреса онлайн-клиента (email) с timestamp последнего пакета.

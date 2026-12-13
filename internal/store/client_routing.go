@@ -48,6 +48,26 @@ func (s *Store) SetAllowCustomRouting(email string, allow bool) error {
 	return err
 }
 
+// AdsBlockLevels loads routing presets in one query. A failed read must
+// not be treated as an instruction to switch off filtering for everyone.
+func (s *Store) AdsBlockLevels() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT email,ads_block FROM clients`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	levels := make(map[string]int)
+	for rows.Next() {
+		var email string
+		var level int
+		if err := rows.Scan(&email, &level); err != nil {
+			return nil, err
+		}
+		levels[email] = level
+	}
+	return levels, rows.Err()
+}
+
 // AdsBlock — фиксированный пресет клиента: 0=выкл, 1=реклама, 2=реклама+трекеры.
 func (s *Store) AdsBlock(email string) int {
 	var level int

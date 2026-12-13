@@ -95,14 +95,15 @@ func TestFallbackCountry(t *testing.T) {
 	s := testStore(t)
 	s.SetNodeHealth("node-us-1", "down", 3)
 	b := New(s, nil)
-	n, country, err := b.fallbackCountry("US", map[string]NodeLoad{})
+	nodes, err := s.AllNodesFull()
+	n := pick(nodes, "US", nil, b.policy(), true)
 	if err != nil || n == nil {
 		t.Fatalf("fallback: %v %v", n, err)
 	}
-	if country == "US" {
+	if n.Country == "US" {
 		t.Errorf("fallback не должен быть US")
 	}
-	t.Logf("US down → fallback %s (%s)", country, n.ID)
+	t.Logf("US down → fallback %s (%s)", n.Country, n.ID)
 }
 
 func TestAssignReturnsErrNoAliveNodeWhenNoFallback(t *testing.T) {

@@ -2,7 +2,6 @@ package store
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -20,6 +19,23 @@ type CurrentAssignment struct {
 	Enabled      bool // клиент включён (для счётчика нагрузки: disabled не считается)
 }
 
+// BaseAssignment returns the same route for the UI, planner and Xray.
+// list is a single user's rows, ordered by readAssignments (freshest first).
+func BaseAssignment(list []Assignment, country string) *Assignment {
+	for i := range list {
+		if SameCountry(list[i].Country, country) {
+			return &list[i]
+		}
+	}
+	if len(list) > 0 {
+		return &list[0]
+	}
+	return nil
+}
+
+func SameCountry(a, b string) bool   { return a == b || AnyCountry(a) && AnyCountry(b) }
+func AnyCountry(country string) bool { return country == "" || strings.EqualFold(country, "any") }
+
 // CurrentAssignments — ТОЛЬКО актуальные назначения для sticky-карты.
 // Семантика assignments: PRIMARY KEY(email,country); строка — «клиент
 // назначался на ноду страны country». После смены clients.country старые
@@ -31,45 +47,11 @@ type CurrentAssignment struct {
 // базовой и жива/включена. Устаревшие варианты (QA-наследие client: ”/any →
 // node-us при country=NL) сюда не попадают — БД не чистим.
 func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
-	assigns, err := s.AllAssignments()
+	updatedAt := make(map[[2]string]int64)
+	assigns, err := s.readAssignments(updatedAt)
 	if err != nil {
 		return nil, err
 	}
-	// updated_at строк (свежесть варианта относительно базовой)
-	updatedAt := map[string]int64{}
-	timestampRows, err := s.db.Query(`SELECT email,country,updated_at FROM assignments`)
-	if err != nil {
-		return nil, fmt.Errorf("read assignment timestamps: %w", err)
-	}
-	for timestampRows.Next() {
-		var email, country string
-		var ts int64
-		if err := timestampRows.Scan(&email, &country, &ts); err != nil {
-			timestampRows.Close()
-			return nil, fmt.Errorf("scan assignment timestamp: %w", err)
-		}
-		updatedAt[email+"\x00"+country] = ts
-	}
-	timestampErr := timestampRows.Err()
-	closeErr := timestampRows.Close()
-	if timestampErr != nil {
-		return nil, timestampErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	// детерминированный порядок строк: updated_at DESC (первой — самая свежая),
-	// затем country — fallback list[0] и выбор ''/any не зависят от порядка БД
-	sort.SliceStable(assigns, func(i, j int) bool {
-		if assigns[i].Email != assigns[j].Email {
-			return assigns[i].Email < assigns[j].Email
-		}
-		ti, tj := updatedAt[assigns[i].Email+"\x00"+assigns[i].Country], updatedAt[assigns[j].Email+"\x00"+assigns[j].Country]
-		if ti != tj {
-			return ti > tj
-		}
-		return assigns[i].Country < assigns[j].Country
-	})
 	byEmail := map[string][]Assignment{}
 	var order []string
 	for _, a := range assigns {
@@ -104,32 +86,22 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		return nil, err
 	}
 
+	clients, err := s.AllClients()
+	if err != nil {
+		return nil, fmt.Errorf("read assignment clients: %w", err)
+	}
+	byClient := make(map[string]Client, len(clients))
+	for _, cl := range clients {
+		byClient[cl.Email] = cl
+	}
 	var out []CurrentAssignment
 	for _, email := range order {
-		cl, err := s.GetClient(email)
-		if err != nil {
-			return nil, fmt.Errorf("read assignment client: %w", err)
-		}
-		if cl == nil {
+		cl, ok := byClient[email]
+		if !ok {
 			continue
-		} // клиент удалён — строки-сироты не показываем
+		}
 		list := byEmail[email]
-		// базовое: как в syncAllRules — страна клиента, ''/any взаимозаменяемы
-		var base *Assignment
-		for i := range list {
-			a := &list[i]
-			if a.Country == cl.Country {
-				base = a
-				break
-			}
-			if (cl.Country == "" || strings.EqualFold(cl.Country, "any")) && (a.Country == "" || strings.EqualFold(a.Country, "any")) {
-				base = a
-				break
-			}
-		}
-		if base == nil {
-			base = &list[0]
-		}
+		base := BaseAssignment(list, cl.Country)
 		mk := func(a *Assignment, variant bool) CurrentAssignment {
 			ca := CurrentAssignment{Email: email, Country: a.Country, NodeID: a.NodeID,
 				Status: a.Status, FailoverFrom: a.FailoverFrom, Variant: variant, Enabled: cl.Enabled}
@@ -150,7 +122,7 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		// Дополнительно: нода живая/включена, страна явная, не дубль базовой.
 		for i := range list {
 			a := &list[i]
-			if a == base || a.Country == "" || strings.EqualFold(a.Country, "any") {
+			if a == base || AnyCountry(a.Country) {
 				continue
 			}
 			if a.Country == cl.Country || a.NodeID == base.NodeID {
@@ -159,7 +131,7 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 			if n, ok := nodes[a.NodeID]; !ok || !n.enabled || n.health == "down" {
 				continue
 			}
-			if updatedAt[a.Email+"\x00"+a.Country] <= updatedAt[base.Email+"\x00"+base.Country] {
+			if updatedAt[[2]string{a.Email, a.Country}] <= updatedAt[[2]string{base.Email, base.Country}] {
 				continue
 			}
 			out = append(out, mk(a, true))

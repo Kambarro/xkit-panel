@@ -15,6 +15,11 @@ func (s *Store) CurrentClientsByNode() (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	return AssignedCounts(cur), nil
+}
+
+// AssignedCounts counts saved routes, not occupied online slots.
+func AssignedCounts(cur []CurrentAssignment) map[string]int {
 	// nodeID → set уникальных email (дубль на одной ноде = 1)
 	seen := map[string]map[string]bool{}
 	for _, a := range cur {
@@ -30,5 +35,5 @@ func (s *Store) CurrentClientsByNode() (map[string]int, error) {
 	for node, emails := range seen {
 		out[node] = len(emails)
 	}
-	return out, nil
+	return out
 }
