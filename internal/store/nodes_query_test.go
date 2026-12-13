@@ -18,7 +18,7 @@ func TestAllNodesFullParity(t *testing.T) {
 	if nodes[0].Country != "DE" || nodes[1].Country != "NL" || nodes[2].Country != "US" {
 		t.Fatalf("порядок нод неверный: %s,%s,%s", nodes[0].Country, nodes[1].Country, nodes[2].Country)
 	}
-	if !nodes[1].Enabled || nodes[1].Health != "alive" || nodes[1].Name != "Whisper" {
+	if !nodes[1].Enabled || nodes[1].Health != "alive" || nodes[1].Name != "Example-A" {
 		t.Fatalf("поля ноды потерялись: %+v", nodes[1])
 	}
 }

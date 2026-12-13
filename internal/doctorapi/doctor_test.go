@@ -33,8 +33,8 @@ func TestSanitizeReportDropsLogsAndHosts(t *testing.T) {
 		"domain":        "panel.example.ru",
 		"xray_log_tail": "accepted tcp:1.2.3.4:443",
 		"nodes": []map[string]any{
-			{"id": "n1", "name": "Whisper", "host": "45.67.89.10", "health": "ok"},
-			{"id": "n2", "name": "Harlequin", "host": "45.67.89.11", "health": "down"},
+			{"id": "n1", "name": "Example-A", "host": "45.67.89.10", "health": "ok"},
+			{"id": "n2", "name": "Example-B", "host": "45.67.89.11", "health": "down"},
 		},
 		"cert_expiry": "notAfter=Mar 1 00:00:00 2027 GMT",
 	}

@@ -15,7 +15,7 @@ func currentTestStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	for _, n := range []Node{
-		{ID: "node-nl-1", Name: "Whisper", Country: "NL", Health: "alive", Enabled: true},
+		{ID: "node-nl-1", Name: "Example-A", Country: "NL", Health: "alive", Enabled: true},
 		{ID: "node-us-539", Name: "OldUS", Country: "US", Health: "alive", Enabled: true},
 		{ID: "node-de-1", Name: "Berlin", Country: "DE", Health: "alive", Enabled: true},
 	} {
@@ -45,7 +45,7 @@ func currentTestStore(t *testing.T) *Store {
 }
 
 // TestCurrentAssignmentsHidesStale — QA-наследие: 4 строки assignments у client
-// (базовое/US/any/NL), country=NL → в карте ровно ОДНА актуальная: NL → Whisper.
+// (базовое/US/any/NL), country=NL → в карте ровно ОДНА актуальная: NL → Example-A.
 // Мусор ”/any/US не показывается и БД не чистится.
 func TestCurrentAssignmentsHidesStale(t *testing.T) {
 	s := currentTestStore(t)
@@ -57,7 +57,7 @@ func TestCurrentAssignmentsHidesStale(t *testing.T) {
 		t.Fatalf("строк %d, want 1: %+v", len(cur), cur)
 	}
 	a := cur[0]
-	if a.Email != "client" || a.NodeID != "node-nl-1" || a.NodeName != "Whisper" || a.NodeCountry != "NL" || a.Variant {
+	if a.Email != "client" || a.NodeID != "node-nl-1" || a.NodeName != "Example-A" || a.NodeCountry != "NL" || a.Variant {
 		t.Fatalf("актуальное: %+v", a)
 	}
 	// строки в БД остались (код фильтрует, не чистит)

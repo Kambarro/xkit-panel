@@ -6,7 +6,7 @@
 
 **Ваш VPN-сервер под ключ: собственная Go-панель поверх Xray-core, все протоколы, одна подписка на пользователя, sticky-балансировщик и каскад через зарубежные ноды — всё мышкой в браузере.**
 
-![Version](https://img.shields.io/badge/version-1.9.3-00E5FF?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.9.4-00E5FF?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%2B-orange?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Go%20%2B%20Xray-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Architecture](https://img.shields.io/badge/linux-amd64%20%C2%B7%20arm64-lightgrey?style=flat-square)
@@ -249,7 +249,7 @@ xkit-panel restore [архив.tar.gz]   # без аргумента — пос�
 
 ### 🔄 Обновление панели
 
-Обновление панели — из UI «Настройки → Версии компонентов». Каналы:
+Обновление панели — из UI «Настройки → Обновление панели». В обычном режиме предлагается последняя стабильная версия; выбор конкретной версии и канала доступен в экспертном режиме. Каналы:
 
 - **main (stable)** — только опубликованные стабильные релизы. Выбор конкретной версии — тег фиксируется, автоподмена latest невозможна.
 - **dev** — prerelease-сборки (формат `X.Y.Z-dev.N`). Перед входом в dev создаётся строгий backup: рабочий stable binary + snapshot БД + конфигурация. Backup не перезаписывается при dev→dev.

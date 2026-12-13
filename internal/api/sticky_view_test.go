@@ -15,7 +15,7 @@ func TestBalancerViewCurrentAssignments(t *testing.T) {
 	s := testStoreAPI(t)
 	srv := NewServer(s, nil, "test", "test.local")
 	for _, n := range []store.Node{
-		{ID: "node-nl-1", Name: "Whisper", Country: "NL", Health: "alive", Enabled: true},
+		{ID: "node-nl-1", Name: "Example-A", Country: "NL", Health: "alive", Enabled: true},
 		{ID: "node-us-539", Name: "OldUS", Country: "US", Health: "alive", Enabled: true},
 	} {
 		if err := s.UpsertNode(n); err != nil { t.Fatal(err) }
@@ -50,8 +50,7 @@ func TestBalancerViewCurrentAssignments(t *testing.T) {
 		t.Fatalf("карта показывает %d строк, want 1 (устаревшие скрыты): %s", len(resp.Assignments), w.Body.String())
 	}
 	a := resp.Assignments[0]
-	if a.Email != "client" || a.NodeName != "Whisper" || a.NodeCountry != "NL" || a.Variant {
+	if a.Email != "client" || a.NodeName != "Example-A" || a.NodeCountry != "NL" || a.Variant {
 		t.Fatalf("строка карты: %+v", a)
 	}
 }
-

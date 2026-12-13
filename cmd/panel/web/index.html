@@ -244,8 +244,8 @@ tailwind.config = {
     </div>
     <div class="mt-auto px-2 text-xs muted sidebar-footer">
       <div class="flex items-center gap-2 mb-2"><span class="w-2 h-2 rounded-full bg-ok"></span> <span data-i18n="master_online">Мастер онлайн</span></div>
-      <div><span class="muted">XKIT {{.Version}}</span> <span id="panel-update-badge"></span></div>
-      <div class="mt-0.5"><a data-expert style="display:none" onclick="openXrayVersions()" class="cursor-pointer btn-neon" style="color:var(--acc)" title="Сменить версию Xray (экспертный режим)">xray <span id="xray-ver-side">{{.XrayVersion}}</span> ↗</a><span data-noexpert class="muted">xray {{.XrayVersion}}</span></div>
+      <div><span class="muted">XKIT {{.Version}}</span></div>
+      <div class="mt-0.5 muted">xray <span id="xray-ver-side">{{.XrayVersion}}</span></div>
       <label class="flex items-center gap-2 mt-2 cursor-pointer text-[11px] muted" title="Экспертный режим: тонкая настройка протоколов, MTU, BBR, маршрутизации"><input type="checkbox" id="expert-toggle" onchange="toggleExpert(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="expert_mode">Экспертный режим</span></label>
     </div>
   </aside>
@@ -257,7 +257,6 @@ tailwind.config = {
         <span class="font-semibold neon-grad">xkit</span>
       </div>
       <div class="flex gap-1 md:gap-2 ml-auto items-center min-w-0">
-        <a data-expert style="display:none" onclick="openXrayVersions()" class="hidden min-[360px]:inline text-[10px] cursor-pointer md:hidden whitespace-nowrap" style="color:var(--acc)" title="Сменить версию Xray (экспертный режим)">xray ↗</a>
         <label class="flex items-center gap-1 cursor-pointer text-[10px] muted md:hidden whitespace-nowrap py-1.5 px-1" title="Экспертный режим"><input type="checkbox" id="expert-toggle-mob" onchange="toggleExpert(this.checked)" class="w-3 h-3 accent-[var(--acc)]"><span>Expert</span></label>
         <button onclick="toggleTheme()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0"><svg class="icon"><use href="#ic-moon"/></svg></button>
         <button onclick="toggleLang()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0 whitespace-nowrap inline-flex items-center gap-1"><svg class="icon"><use href="#ic-globe"/></svg>{{.Locale}}</button>
@@ -414,8 +413,8 @@ tailwind.config = {
         <button onclick="openAddProtocol()" class="px-4 py-2 rounded-lg bg-acc-dim text-white text-sm font-medium whitespace-nowrap shrink-0" data-i18n="add_protocol">+ Добавить</button>
       </div>
       <div class="card p-5 mb-4"><div id="protocols-list" class="space-y-3"></div></div>
-<div class="card p-5">
-        <h2 class="font-semibold mb-1" data-expert style="display:none" data-i18n="mask_scan">Поиск цели маскировки (REALITY)</h2>
+<div data-expert style="display:none" class="card p-5">
+        <h2 class="font-semibold mb-1" data-i18n="mask_scan">Поиск цели маскировки (REALITY)</h2>
         <p class="muted text-xs mb-3" data-i18n="mask_scan_sub">Тихий скан :443 — подходящие сайты для маскировки (ДА/ДА+)</p>
         <div class="flex gap-2 mb-3 flex-wrap">
           <input id="scan-targets" placeholder="1.2.3.0/24 или site1.com site2.com" class="flex-1 min-w-0 px-3 py-2 rounded-lg cell border bd text-sm font-mono" style="min-width:180px">
@@ -487,7 +486,7 @@ tailwind.config = {
 
         <div class="flex items-center justify-between"><span><svg class="icon"><use href="#ic-bot"/></svg> Telegram-бот <span id="bot-status" class="text-xs muted"></span></span><div class="flex gap-2"><button onclick="restartBot()" class="px-3 py-1.5 rounded-lg cell text-sm btn-neon" style="color:var(--acc)" title="${locale==='en'?'Restart bot':'Перезапустить бота'}"><svg class="icon"><use href="#ic-refresh"/></svg></button><button onclick="openBotConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div></div>
         <div class="flex items-center justify-between"><span><svg class="icon"><use href="#ic-save"/></svg> <span data-i18n="backups">Бэкапы</span> <span id="backup-status" class="text-xs muted"></span></span><button onclick="openBackupConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div>
-        <details class="text-sm"><summary class="muted cursor-pointer text-xs" style="color:var(--muted)" data-i18n="webhook_adv">Для продвинутых: webhook для интеграций</summary><div class="flex items-center justify-between mt-2"><span><svg class="icon"><use href="#ic-globe"/></svg> Webhook <span id="webhook-status" class="text-xs muted"></span></span><button onclick="openWebhookConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div></details>
+        <details data-expert style="display:none" class="text-sm"><summary class="muted cursor-pointer text-xs" style="color:var(--muted)" data-i18n="webhook_adv">Для продвинутых: webhook для интеграций</summary><div class="flex items-center justify-between mt-2"><span><svg class="icon"><use href="#ic-globe"/></svg> Webhook <span id="webhook-status" class="text-xs muted"></span></span><button onclick="openWebhookConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div></details>
         <div class="flex items-center justify-between"><span data-i18n="logout">Выход</span><form method="POST" action="{{.Base}}/logout" class="inline"><button type="submit" class="px-3 py-1.5 rounded-lg cell text-sm text-bad"><svg class="icon"><use href="#ic-power"/></svg></button></form></div>
         <div class="muted text-sm">xray {{.XrayVersion}}<br>XKIT {{.Version}}</div>
       </div>
@@ -495,7 +494,7 @@ tailwind.config = {
         <h2 class="font-semibold mb-3"><svg class="icon"><use href="#ic-cpu"/></svg> <span data-i18n="server_info">О сервере</span></h2>
         <div id="server-info" class="text-sm space-y-1.5 muted"></div>
       </div>
-      <div class="card p-5 mt-4">
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between gap-3">
           <div>
             <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки)</h2>
@@ -601,8 +600,18 @@ tailwind.config = {
           </div>
         </details>
       </div>
-      <div class="card p-5 mt-4">
+      <div class="card p-5 mt-4" id="panel-update-card">
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="panel_update">Обновление панели</span></h2><button onclick="loadPanelUpdateStatus()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
+        <div id="panel-update-status" class="text-sm space-y-1 muted"></div>
+        <div class="flex flex-wrap gap-2 mt-3">
+          <button id="panel-update-stable-btn" onclick="quickPanelUpdate()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm" style="display:none"></button>
+          <button data-expert style="display:none;color:var(--acc)" onclick="applyPanelUpdate()" class="px-3 py-2 rounded-lg cell border bd text-sm btn-neon"><span data-i18n="expert_versions">Выбор канала/версии</span></button>
+        </div>
+        <p id="panel-update-msg" class="text-xs mt-2"></p>
+      </div>
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> Версии компонентов</h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> Проверить</button></div>
+        <button onclick="openXrayVersions()" class="mb-3 px-3 py-2 rounded-lg cell border bd text-sm btn-neon" style="color:var(--acc)">Xray · <span data-i18n="xray_versions">Выбор версии</span></button>
         <div id="versions-list" class="space-y-2 text-sm"></div>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
@@ -614,7 +623,7 @@ tailwind.config = {
         </div>
         <div id="rollback-result" class="mt-3 text-sm"></div>
       </div>
-      <div class="card p-5 mt-4">
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW)</h2><button onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
         <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Default deny incoming. SSH/HTTP/HTTPS всегда открыты.</p>
         <div id="fw-ports" class="flex flex-wrap gap-1.5 mb-2"></div>
@@ -624,12 +633,12 @@ tailwind.config = {
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between"><div><h2 class="font-semibold"><svg class="icon"><use href="#ic-globe"/></svg> <span data-i18n="camo">Камуфляж</span></h2><p class="muted text-xs mt-1" data-i18n="camo_settings_desc">Сайт-прикрытие на вашем домене: превью, загрузка своего сайта</p></div><button onclick="show('camo')" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" data-i18n="camo_open_tab">Открыть ↗</button></div>
       </div>
-      <div class="card p-5 mt-4">
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Fail2ban</h2><button onclick="loadFail2ban()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
         <p class="muted text-xs mb-2" data-i18n="f2b_sub">Защита от брутфорса: 5 попыток → бан 5 мин → 1 час → навсегда. Авто-установка на мастере и нодах.</p>
         <div id="f2b-status" class="text-xs"></div>
       </div>
-      <div class="card p-5 mt-4">
+      <div data-expert style="display:none" class="card p-5 mt-4">
         <h2 class="font-semibold mb-3"><svg class="icon"><use href="#ic-power"/></svg> Перезапуск сервисов</h2>
         <div class="flex flex-wrap gap-2">
           <button onclick="restartService('panel')" class="px-3 py-2 rounded-lg cell text-sm"><svg class="icon"><use href="#ic-refresh"/></svg> Панель</button>
@@ -671,7 +680,6 @@ tailwind.config = {
 </div>
 
 <nav class="md:hidden fixed bottom-0 left-0 right-0 card border-t flex py-2 z-40" style="border-radius:0">
-<span id="mobile-update-badge" class="hidden absolute -top-2 right-2 px-2 py-0.5 rounded-full text-[10px] cursor-pointer" style="background:rgba(0,229,255,.2);color:var(--acc);border:1px solid rgba(0,229,255,.4)" onclick="applyPanelUpdate()">⬆</span>
   <button data-screen="dash" class="flex-1 flex flex-col items-center gap-0.5 text-xs min-w-0" style="color:var(--acc)"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg><span data-i18n="dash" class="nav-label">Дашборд</span></button>
   <button data-screen="bal" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 3v18M3 12h18M5 5l14 14M19 5L5 19"/></svg><span data-i18n="bal" class="nav-label truncate max-w-full">Балансировщик</span></button>
   <button data-screen="clients" class="flex-1 flex flex-col items-center gap-0.5 muted text-xs min-w-0"><svg viewBox="0 0 24 24" style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span data-i18n="clients" class="nav-label">Клиенты</span></button>
@@ -681,7 +689,7 @@ tailwind.config = {
 
 <script>
 const BASE='{{.Base}}';
-const I18N={en:{dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',always_priority:'On overlap, Always direct wins. Domains — one per line, subdomains matched.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
+const I18N={en:{panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',always_priority:'On overlap, Always direct wins. Domains — one per line, subdomains matched.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
 let locale='{{.Locale}}';const orig={};document.querySelectorAll('[data-i18n]').forEach(e=>orig[e.dataset.i18n]=e.textContent);
 
 function toggleSidebar(){
@@ -725,7 +733,7 @@ function toggleNodeMenu(ev,id){
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',en?'Tunnel fields':'Поля туннеля',`openNodeTunnelEdit('${id}','${n.name||id}')`,true],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',en?'AWG cascade':'AWG-каскад',`openAWGCascade('${id}','${n.name||id}')`,true],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6"/></svg>',en?'Settings':'Настройки',`openNodeSettingsModal('${id}','${n.name||id}',${n.priority||1},${n.price||0},'${n.country||''}')`],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',en?'Failover':'Failover',`doFailover('${id}')`],
+    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',en?'Failover':'Failover',`doFailover('${id}')`,true],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>',en?'Delete node':'Удалить ноду',`deleteNodeUI('${id}','${n.name||id}')`],
   ];
   m.innerHTML=items.filter(it=>!it[3]||expertMode).map(([ic,label,fn])=>`<button class="node-menu-item" onclick="this.parentElement.classList.add('hidden');${fn}"><span>${ic}</span>${label}</button>`).join('');
@@ -734,6 +742,8 @@ function toggleNodeMenu(ev,id){
 document.addEventListener('click',()=>document.querySelectorAll('[id^="nm-"]').forEach(x=>x.classList.add('hidden')));
 
 function applyExpert(){document.querySelectorAll('[data-expert]').forEach(el=>el.style.display=expertMode?'':'none');document.querySelectorAll('[data-noexpert]').forEach(el=>el.style.display=expertMode?'none':'');const t=document.getElementById('expert-toggle');if(t)t.checked=expertMode;const tm=document.getElementById('expert-toggle-mob');if(tm)tm.checked=expertMode;}
+let expertModeRevision=0,expertModePending=0;
+async function initExpertMode(){if(expertModePending)return;const revision=++expertModeRevision;try{const r=await fetch(BASE+'/api/settings?key=expert_mode');const d=r.ok?await r.json():null;if(revision===expertModeRevision&&d&&d.value!==undefined&&d.value!==null){expertMode=truthySetting(d.value);applyExpert();}}catch(e){}}
 function show(id){if(id!=='dash')stopDashLive();if(id!=='clients')stopClientActivity();document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hidden',s.id!==id));document.querySelectorAll('[data-screen]').forEach(n=>{const on=n.dataset.screen===id;if(n.classList.contains('nav-item')){n.classList.toggle('active',on);}else{n.style.color=on?'var(--acc)':'';n.classList.toggle('muted',!on);}});loadScreen(id);}
 document.querySelectorAll('[data-screen]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.screen)));
 const fmtBytes=(b)=>{if(b>=1073741824)return[(b/1073741824).toFixed(2),'ГБ'];if(b>=1048576)return[(b/1048576).toFixed(1),'МБ'];if(b>=1024)return[(b/1024).toFixed(0),'КБ'];return[b,'Б'];};
@@ -1179,9 +1189,10 @@ function renderDoctorDetails(){
   if(!st){box.innerHTML='<div class="muted text-xs">'+tr('Проверка не запускалась','Not run yet')+'</div>';return;}
   box.innerHTML=st.checks.map(c=>{
     const ic=c.status==='ok'?'<span style="color:var(--ok)">✓</span>':c.status==='warn'?'<span style="color:var(--warn)">⚠</span>':'<span style="color:var(--bad)">✗</span>';
-    const fix=c.fixable?`<button onclick="doctorFix('${c.id}',this)" class="text-[11px] px-2 py-0.5 rounded cell border bd" style="color:var(--acc)">${escHtml(c.fix_label||'Исправить')}</button>`:'';
+    const fix=c.fixable?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix('${c.id}',this)" class="text-[11px] px-2 py-0.5 rounded cell border bd">${escHtml(c.fix_label||'Исправить')}</button>`:'';
     return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(c.name||c.id)}<span class="muted text-[11px] ml-2">${escHtml(c.detail||'')}</span></span>${fix}</div>`;
   }).join('')+'<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
+  applyExpert();
 }
 function toggleDoctorDetails(){
   const box=document.getElementById('doctor-results'),tg=document.getElementById('dash-doc-toggle');
@@ -1204,13 +1215,13 @@ async function loadDash(){
 }
 async function loadScreen(id){
   if(id==='dash'){await loadDash();}
-  if(id==='settings'){loadVersions();loadFirewall();loadMTUDefault();loadExcludeApps();loadRoutingMode();loadBBR();loadAutoRollbackSettings();loadServerInfo();}
+  if(id==='settings'){loadPanelUpdateStatus();loadVersions();loadFirewall();loadMTUDefault();loadExcludeApps();loadRoutingMode();loadBBR();loadAutoRollbackSettings();loadServerInfo();}
   if(id==='camo'){loadCamo();}
     if(id==='bal'){loadBalancerSettings();const d=await(await fetch(BASE+'/api/balancer')).json();
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<div class="flex justify-between p-2 rounded cell"><span>${n.name} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${n.clients} · ${n.load}%</span></div>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
-    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></td></tr>`).join('');
+    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${a.node_name||a.node}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></span></td></tr>`).join('');
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
-    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
+    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${a.node_name||a.node} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></span></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){stopClientActivity();const run=clientActivityRun;const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
     document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad blocking':'Блокировка рекламы'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${clientBarClass(c)}" data-client-row="${escHtml(c.email)}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${countryLabel(c.country)} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
     document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${clientBarClass(c)}" data-client-card="${escHtml(c.email)}"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="flex items-center justify-between"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs px-2 py-1 rounded cell" style="color:var(--acc)" title="${locale==='en'?'Pin country':'Закрепить страну'}">${flag(c.country)} ${countryLabel(c.country)} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><span class="text-xs muted" title="${locale==='en'?'Traffic — hover for breakdown':'Трафик — наведите для разбивки'}">${trafficPeriodTag()} ${trafficCell(c)}</span><div class="flex gap-2"><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Sub':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad">✕</button></div></div></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
@@ -1220,7 +1231,7 @@ async function loadScreen(id){
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
   if(id==='protocols'){loadProtocols();loadAWG();}
   if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
-  if(id==='settings'){fetch(BASE+'/api/settings?key=expert_mode').then(r=>r.ok?r.json():null).then(d=>{if(d&&d.value!==undefined&&d.value!==null&&d.value!==''){expertMode=truthySetting(d.value);applyExpert();}}).catch(()=>{});}
+  if(id==='settings'){initExpertMode();}
   applyExpert();
   if(id==='settings'){loadBotStatus();loadBackupStatus();loadWebhookStatus();if(expertMode)loadAPIKeys();}
 }
@@ -1270,7 +1281,7 @@ async function loadServerInfo(){
       row(en?'Installed':'Установлена', escHtml(d.install_date||'—'));
   }catch(e){ el.innerHTML='<span class="muted">—</span>'; }
 }
-applyLang();loadScreen('dash');checkSetup();
+applyLang();loadScreen('dash');initExpertMode();checkSetup();
 // Живые цифры дашборда обновляет startDashLive() раз в 5 с; здесь — редкий полный
 // пересбор (график за период, события, ноды и доктор).
 setInterval(()=>{const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();},60000);
@@ -1397,7 +1408,7 @@ async function wizFinish(){
 }
 
 // ===== МОДАЛКИ УПРАВЛЕНИЯ =====
-function modal(html){let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';m.className='fixed inset-0 z-50 flex items-center justify-center p-4';m.style.background='rgba(0,0,0,.6)';m.onclick=e=>{if(e.target===m)m.remove();};document.body.appendChild(m);}m.innerHTML=`<div class="card p-6 w-full max-w-md max-h-[85vh] overflow-y-auto">${html}</div>`;}
+function modal(html){let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';m.className='fixed inset-0 z-50 flex items-center justify-center p-4';m.style.background='rgba(0,0,0,.6)';m.onclick=e=>{if(e.target===m)m.remove();};document.body.appendChild(m);}m.innerHTML=`<div class="card p-6 w-full max-w-md max-h-[85vh] overflow-y-auto">${html}</div>`;applyExpert();}
 function closeModal(){const m=document.getElementById('modal');if(m)m.remove();}
 function toast(msg,ok=true){const t=document.createElement('div');t.className='fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm text-white';t.style.background=ok?'#00c878':'#ff3b6b';t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000);}
 
@@ -1491,7 +1502,7 @@ function openAddNode(){
     <div><label class="block text-sm mb-1">${en?'Server IP or domain':'IP или домен сервера'} ${hint(en?'Server address from your hosting email. You can add an SSH port after a colon: 1.2.3.4:2222 (default 22).':'Адрес сервера из письма хостинга. Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)')}</label><input name="host" required class="${inp}" ${sty} placeholder="1.2.3.4"></div>
     <div><label class="block text-sm mb-1">${en?'Root password':'Пароль root'} ${hint(en?'The server password from your hosting email. The panel uses it once to install everything, then stores it securely.':'Пароль сервера из письма хостинга. Панель использует его один раз чтобы всё установить.')}</label><input name="ssh_pass" type="password" required class="${inp}" ${sty} placeholder="${en?'server password':'пароль сервера'}"></div>
     <div><label class="block text-sm mb-1">${en?'Country':'Страна'} ${hint(en?'Where the server physically is. Affects speed and which sites open. Pick the country you want to exit from.':'Где физически находится сервер. Влияет на скорость и какие сайты открываются. Выберите страну выхода.')}</label><input name="country" id="add-node-country" required class="${inp}" ${sty} list="country-list-add" autocomplete="off" placeholder="${en?'DE, Germany, Германия…':'DE, Germany, Германия…'}"><datalist id="country-list-add"></datalist></div>
-    <div><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'How the master talks to this node. XHTTP — best anti-DPI (recommended). REALITY — universal. Change later by re-adding the node.':'Как мастер общается с этой нодой. XHTTP — лучший анти-DPI (рекомендуется). REALITY — универсальный.')}</label><select name="tunnel" class="${inp}" ${sty}><option value="xhttp-reality">XHTTP + REALITY (${en?'recommended':'рекомендуется'})</option><option value="reality">TCP + REALITY</option><option value="ws-tls">WebSocket + TLS</option><option value="hysteria2">Hysteria2 (UDP)</option>
+    <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'How the master talks to this node. XHTTP — best anti-DPI (recommended). REALITY — universal. Change later by re-adding the node.':'Как мастер общается с этой нодой. XHTTP — лучший анти-DPI (рекомендуется). REALITY — универсальный.')}</label><select name="tunnel" class="${inp}" ${sty}><option value="xhttp-reality">XHTTP + REALITY (${en?'recommended':'рекомендуется'})</option><option value="reality">TCP + REALITY</option><option value="ws-tls">WebSocket + TLS</option><option value="hysteria2">Hysteria2 (UDP)</option>
         <option value="awg">AmneziaWG</option></select></div>
     <div><label class="block text-sm mb-1">${en?'Rental end date (optional)':'Дата окончания аренды (необязательно)'}</label><input name="expiry_date" type="date" class="${inp}" ${sty}></div>
     <div><label class="block text-sm mb-1">${en?'Or rental days (optional)':'Или срок аренды в днях (необязательно)'} ${hint(en?'If you rent the server for a limited time, set how many days. When it expires the panel switches clients to other nodes automatically. Leave empty if the server is yours forever.':'Если сервер арендован на время — укажите сколько дней. По истечении панель сама переключит клиентов на другие ноды. Пусто = сервер ваш навсегда.')}</label><input name="expiry_days" type="number" min="0" class="${inp}" ${sty} placeholder="${en?'days, empty = forever':'дней, пусто = бессрочно'}"></div>
@@ -1809,7 +1820,7 @@ async function loadProtocols(){
           <div class="w-11 h-6 rounded-full switch"></div>
           <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
         </label>
-        ${p.tag!=='api-in'&&p.tag!=='api'?`<button data-expert style="display:none" onclick="openEditProtocol('${p.tag}')" class="text-xs px-1.5 shrink-0" style="color:var(--acc)" title="${en?'Edit (advanced)':'Редактировать'}"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button data-expert style="display:none" onclick="deleteProtocol('${p.tag}')" class="text-xs text-bad px-2 shrink-0">✕</button>`:''}
+        ${p.tag!=='api-in'&&p.tag!=='api'?`<button data-expert style="display:none;color:var(--acc)" onclick="openEditProtocol('${p.tag}')" class="text-xs px-1.5 shrink-0" title="${en?'Edit (advanced)':'Редактировать'}"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button data-expert style="display:none" onclick="deleteProtocol('${p.tag}')" class="text-xs text-bad px-2 shrink-0">✕</button>`:''}
       </div>`;}).join('')+awgRow(awg)+tgRows(tg)||`<div class="muted text-sm">${en?'No protocols':'Протоколов нет'}</div>`;
   applyExpert();
   }catch(e){}
@@ -1827,7 +1838,7 @@ function awgRow(a){
         <span class="badge-dim text-[10px] px-1.5 py-0.5 rounded">UDP</span>
         <span class="badge-neon text-[10px] px-1.5 py-0.5 rounded">${ver}</span>
         <span class="text-xs muted font-mono">:${a.port||443}</span>
-        <select onchange="changeAWGVersion(this.value)" class="text-[10px] px-1 py-0.5 rounded" style="background:var(--bg);border:1px solid var(--border);color:var(--muted)" title="${en?'AWG version':'Версия AWG'}">
+        <select data-expert style="display:none;background:var(--bg);border:1px solid var(--border);color:var(--muted)" onchange="changeAWGVersion(this.value)" class="text-[10px] px-1 py-0.5 rounded" title="${en?'AWG version':'Версия AWG'}">
           <option value="3.1" ${ver==='3.1'?'selected':''}>3.1 ${en?'apps':'приложения'}</option>
           <option value="2.0" ${ver==='2.0'?'selected':''}>2.0 ${en?'routers':'роутеры'}</option>
         </select>
@@ -1860,7 +1871,7 @@ ${w.url&&w.running?`<div class="mt-1 flex items-center gap-2"><input readonly va
 ${w.link&&w.running?`<div class="mt-1 flex items-center gap-2"><input readonly value="${w.link}" class="text-[10px] font-mono px-2 py-1 rounded cell flex-1" onclick="this.select();document.execCommand('copy');toast('${en?'Copied':'Скопировано'}')"></div>`:''}
 <div class="flex items-center gap-2 mt-1">
   ${t.version?`<span class="text-[10px] muted">telemt ${escHtml(t.version)}</span>`:''}
-  ${t.install_available?`<button onclick="updateTelemt()" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon" style="color:var(--acc)">${en?'Install telemt':'Установить telemt'} ${escHtml(t.pinned_tag||'')}</button>`:t.update_available?`<button onclick="updateTelemt()" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon" style="color:var(--acc)">⬆ ${escHtml(t.latest)}</button>`:''}
+  ${t.install_available?`<button data-expert style="display:none;color:var(--acc)" onclick="updateTelemt()" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon">${en?'Install telemt':'Установить telemt'} ${escHtml(t.pinned_tag||'')}</button>`:t.update_available?`<button data-expert style="display:none;color:var(--acc)" onclick="updateTelemt()" class="text-[10px] px-2 py-0.5 rounded cell border bd btn-neon">⬆ ${escHtml(t.latest)}</button>`:''}
 </div>
 </div>
 <label class="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1952,10 +1963,12 @@ const truthySetting=(v)=>v===true||v===1||['1','true','on','yes'].includes(Strin
 async function toggleExpert(on){
   if(on&&!confirm(locale==='en'?'Expert mode exposes advanced settings. Changing them may break connectivity. Continue?':'Экспертный режим открывает тонкие настройки. Их изменение может нарушить связь. Продолжить?'))
     {document.getElementById('expert-toggle').checked=false;const tm=document.getElementById('expert-toggle-mob');if(tm)tm.checked=false;return;}
+  ++expertModeRevision;
   expertMode=on;
-  document.querySelectorAll('[data-expert]').forEach(el=>el.style.display=on?'':'none');
-  document.querySelectorAll('[data-noexpert]').forEach(el=>el.style.display=on?'none':'');
-  await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'expert_mode',value:on?'1':''})});
+  applyExpert();
+  ++expertModePending;
+  try{await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'expert_mode',value:on?'1':''})});}
+  finally{--expertModePending;}
   toast(on?(locale==='en'?'Expert mode ON':'Экспертный режим ВКЛ'):(locale==='en'?'Expert mode OFF':'Экспертный режим ВЫКЛ'));
   if(on&&document.getElementById('settings')&&!document.getElementById('settings').classList.contains('hidden'))loadAPIKeys();
 }
@@ -2083,11 +2096,11 @@ async function openNodeHub(id,name){
     <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Settings':'Настройки'}</div>
     <div class="space-y-2">
       <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="${inp}" ${sty} value="${escHtml(name)}"></div>
-      <div class="grid grid-cols-2 gap-2">
+      <div data-expert style="display:none" class="grid grid-cols-2 gap-2">
       <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower = preferred by balancer':'Меньше = приоритет у балансировщика'}">ⓘ</span></label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${n.priority||1}"></div>
       <div><label class="text-xs muted">${en?'Price':'Цена'} <span title="${en?'Cost weight for balancing':'Вес стоимости для балансировки'}">ⓘ</span></label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${n.price||0}"></div>
       </div>
-      <div><label class="text-xs muted">${en?'Capacity (clients = 100% load, 0 = global)':'Ёмкость (клиентов = 100% загрузки, 0 = глобально)'} <span title="${en?'Max clients before balancer skips this node':'Максимум клиентов, после которого балансировщик пропускает ноду'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"></div>
+      <div data-expert style="display:none"><label class="text-xs muted">${en?'Capacity (clients = 100% load, 0 = global)':'Ёмкость (клиентов = 100% загрузки, 0 = глобально)'} <span title="${en?'Max clients before balancer skips this node':'Максимум клиентов, после которого балансировщик пропускает ноду'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"></div>
       <div><label class="text-xs muted">${en?'Country':'Страна'}</label><input id="ns-country" class="${inp}" ${sty} value="${escHtml(n.country||'')}" list="country-list" autocomplete="off"><datalist id="country-list"></datalist></div>
       <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="${inp}" ${sty} value="${expVal}"></div>
       <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="${inp}" ${sty}>${escHtml(n.note||'')}</textarea></div>
@@ -2096,7 +2109,7 @@ async function openNodeHub(id,name){
     </div>
   </div>
 
-  <div class="${sec}">
+  <div data-expert style="display:none" class="${sec}">
     <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Transport master → node':'Транспорт мастер → нода'}</div>
     <div class="flex gap-2">
       <select id="ns-tunnel" class="${inp} flex-1" ${sty}>
@@ -2124,7 +2137,7 @@ async function openNodeHub(id,name){
   <div class="flex flex-wrap gap-2">
   <button onclick="testTunnel(${idArg},${nameArg})" class="${btn}"><svg class="icon" style="width:12px;height:12px"><use href="#ic-link"/></svg> ${en?'Test tunnel':'Тест туннеля'}</button>
   <button onclick="nodeCheck(${idArg})" class="${btn}">${en?'Health':'Проверка'}</button>
-  <button onclick="nodeVersions(${idArg})" class="${btn}">${en?'Versions':'Версии'}</button>
+  <button data-expert style="display:none" onclick="nodeVersions(${idArg})" class="${btn}">${en?'Versions':'Версии'}</button>
   <button onclick="openNodeQuality(${idArg},${nameArg})" class="${btn}">${en?'Quality':'Качество'}</button>
   <button data-expert onclick="openNodeAgent(${idArg},${nameArg})" class="${btn}">${en?'Agent':'Агент'}</button>
   <button data-expert onclick="openNodeBilling(${idArg},${nameArg})" class="${btn}">${en?'Billing':'Биллинг'}</button>
@@ -2139,8 +2152,8 @@ async function openNodeHub(id,name){
     <div class="text-xs font-semibold mb-2" style="color:var(--bad)">${en?'Manage':'Управление'}</div>
     <div class="flex flex-wrap gap-2">
       <button onclick="toggleNode(${idArg},${!enabled})" class="${btn} ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
-      <button onclick="doFailover(${idArg})" class="${btn}" style="color:var(--warn)">${en?'Move clients':'Перевести клиентов'}</button>
-      <button onclick="nodeReboot(${idArg},${nameArg})" class="${btn} text-bad"><svg class="icon" style="width:12px;height:12px"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
+      <button data-expert style="display:none;color:var(--warn)" onclick="doFailover(${idArg})" class="${btn}">${en?'Move clients':'Перевести клиентов'}</button>
+      <button data-expert style="display:none" onclick="nodeReboot(${idArg},${nameArg})" class="${btn} text-bad"><svg class="icon" style="width:12px;height:12px"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
       <button onclick="deleteNodeUI(${idArg},${nameArg})" class="${btn} text-bad">${en?'Delete node':'Удалить ноду'}</button>
     </div>
   </div>
@@ -2756,16 +2769,13 @@ async function loadCamo(){
 async function checkPanelUpdate(){
   try{
     const d=await(await fetch(BASE+'/api/system/panel-update')).json();
-    const badge=document.getElementById('panel-update-badge');
-    if(badge&&d.update_available){badge.innerHTML='<a onclick="applyPanelUpdate()" class="text-[10px] px-1.5 py-0.5 rounded cursor-pointer" style="background:rgba(0,229,255,.15);color:var(--acc)" title="Доступно обновление '+d.latest+'">⬆ '+d.latest+'</a>';}
-    else if(badge){badge.innerHTML='';}
+    // Settings nav badge: discreet non-action indicator — clicking the nav item
+    // already calls show('settings'); no direct install shortcut from footer/header.
     const navVer=document.getElementById('nav-version');
-    const mobBadge=document.getElementById('mobile-update-badge');
     if(navVer){
-      if(d.update_available){navVer.style.display='';navVer.innerHTML='<a onclick="applyPanelUpdate()" class="cursor-pointer" title="Доступно обновление '+d.latest+' — нажмите для установки">⬆️</a>';}
-      else{navVer.style.display='none';navVer.innerHTML='';}
+      if(d.update_available){navVer.style.display='';navVer.textContent='⬆️';navVer.title=(locale==='en'?'Update available: ':'Доступно обновление: ')+d.latest;}
+      else{navVer.style.display='none';navVer.textContent='';}
     }
-    if(mobBadge){mobBadge.classList.toggle('hidden',!d.update_available);if(d.update_available)mobBadge.title=(locale==='en'?'Update to ':'Обновить до ')+d.latest;}
   }catch(e){}
 }
 // --- Авто-откат: настройки + результат обновления (1.3.0) ---
@@ -2822,6 +2832,31 @@ async function checkPanelUpdateResult(){
     }
   }catch(e){el.textContent=String(e.message||e);}
   finally{if(btn){btn.disabled=false;btn.textContent=locale==='en'?'Check now':'Проверить сейчас';}}
+}
+// basic: обновление до latest published STABLE, pinned tag — тот же durable worker
+// (startPanelDownload/installPanelUpdate), не альтернативный updater.
+async function loadPanelUpdateStatus(){
+  const el=document.getElementById('panel-update-status');const btn=document.getElementById('panel-update-stable-btn');if(!el)return;
+  const en=locale==='en';
+  if(btn)btn.style.display='none';
+  try{
+    el.innerHTML='<span class="muted text-xs">'+(en?'Checking…':'Проверка…')+'</span>';
+    const r=await fetch(BASE+'/api/system/panel-update');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();
+    const cur=d.current||'?';
+    el.textContent=(en?'Current: ':'Текущая: ')+cur+(d.update_available?(' · '+(en?'latest stable: ':'последняя стабильная: ')+String(d.latest||'')):'');
+    if(btn){if(d.update_available&&d.latest){btn.style.display='';btn.textContent=(en?'Update to ':'Обновить до ')+d.latest;}else{btn.style.display='none';}}
+  }catch(e){el.textContent=String(e.message||e);}
+}
+async function quickPanelUpdate(){
+  const en=locale==='en';const msg=document.getElementById('panel-update-msg');if(msg)msg.textContent='';
+  try{
+    const r=await fetch(BASE+'/api/system/panel-update');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();
+    const cur=d.current||'?';const latest=d.latest||'';
+    modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><div id="panel-update-installed" class="text-xs muted mb-3">${en?'Current: ':'Текущая: '}<b>${escHtml(cur)}</b>${d.update_available?(' → '+escHtml(latest)):''}</div><p id="panel-update-progress" class="text-sm muted"></p>`);
+    if(!d.update_available||!latest){const m=document.getElementById('panel-update-progress');if(m){m.style.color='var(--muted)';m.textContent=en?'Latest stable version is already installed.':'Установлена последняя стабильная версия.';}return;}
+    if(!confirm((en?'Update panel to '+latest+' (stable)? The panel restarts briefly.':'Обновить панель до '+latest+' (стабильная)? Панель кратко перезапустится.'))){closeModal();return;}
+    await startPanelDownload('main',latest,en);
+  }catch(e){panelUpdateShowError(e.message||String(e),en);}
 }
 async function applyPanelUpdate(){
   const en=locale==='en';
@@ -2932,7 +2967,7 @@ async function startPanelDownload(channel,tag,en){
 }
 
 function panelUpdateShowError(error,en){
-  const msg=document.getElementById('panel-update-progress');
+  const msg=document.getElementById('panel-update-progress')||document.getElementById('panel-update-msg');
   if(!msg)return;
   msg.style.color='var(--bad)';
   msg.textContent=(en?'Error: ':'Ошибка: ')+error;
@@ -2941,7 +2976,7 @@ function panelUpdateShowError(error,en){
   retry.className='w-full mt-4 py-2 rounded-lg cell border bd text-sm btn-neon';
   retry.style.color='var(--acc)';
   retry.textContent=en?'Retry':'Повторить';
-  retry.onclick=()=>applyPanelUpdate();
+  retry.onclick=()=>expertMode?applyPanelUpdate():quickPanelUpdate();
   msg.after(retry);
 }
 
@@ -3463,6 +3498,7 @@ async function openClientSettings(email){
   const curQuota=me?(me.quota_bytes||0):0;
   const curUsed=me?(me.used_bytes||0):0;
   const curNote=me?(me.note||''):'';
+  const curMTU=me?(me.mtu||0):0;
   const fmtDate=ts=>ts?new Date(ts*1000).toLocaleDateString():'';
   const fmtGB=b=>b?Math.round(b/1073741824)+' ГБ':'безлимит';
   const fmtUsed=b=>b?Math.round(b/1073741824)+' ГБ':'0 ГБ';
@@ -3532,11 +3568,11 @@ async function openClientSettings(email){
       </div>
       <div id="cl-protos-msg" class="text-[10px] muted mt-1"></div>
     </div>
-    <div class="p-3 rounded-lg cell border bd">
+    <div data-expert style="display:none" class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client → master':'клиент → мастер'}</div>
       <p class="muted text-xs mb-2">${en?'Lower helps on mobile/PPPoE. Flows into subscription/conf/QR. 0 = default.':'Меньше помогает на мобилках/PPPoE. Течёт в подписку/conf/QR. 0 = дефолт.'}</p>
       <div class="flex gap-2 items-center">
-        <input id="cl-mtu" type="number" min="1000" max="1420" class="${inp}" ${sty} placeholder="1280">
+        <input id="cl-mtu" type="number" min="1000" max="1420" class="${inp}" ${sty} placeholder="1280" value="${curMTU||''}">
         <button onclick="probeClientMTU('${email}')" class="px-2 py-2 rounded-lg cell text-xs" style="color:var(--acc)">${en?'Auto':'Подобрать'}</button>
         <button onclick="saveClientMTU('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
       </div>

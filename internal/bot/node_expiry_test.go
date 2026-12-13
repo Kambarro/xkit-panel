@@ -16,7 +16,7 @@ func TestNodeExpirySetSingleSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.UpsertNode(store.Node{ID: "n1", Name: "Whisper", Country: "DE", Host: "h", Enabled: true}); err != nil {
+	if err := st.UpsertNode(store.Node{ID: "n1", Name: "Example-A", Country: "DE", Host: "h", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	b := New("faketoken", 999, st, "vpn.example.com")

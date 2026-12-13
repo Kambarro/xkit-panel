@@ -14,7 +14,7 @@ import (
 func TestClientsNodesTrafficFields(t *testing.T) {
 	s := testStoreAPI(t)
 	srv := NewServer(s, nil, "test", "test.local")
-	if err := s.UpsertNode(store.Node{ID: "node-nl-1", Name: "Whisper", Country: "NL", Health: "alive", Enabled: true}); err != nil { t.Fatal(err) }
+	if err := s.UpsertNode(store.Node{ID: "node-nl-1", Name: "Example-A", Country: "NL", Health: "alive", Enabled: true}); err != nil { t.Fatal(err) }
 	if err := s.UpsertClient(store.Client{Email: "a@t", UUID: "u", SubID: "s", Enabled: true}); err != nil { t.Fatal(err) }
 	s.SetUsedBytes("a@t", 500) // текущий счётчик без накопителя
 
