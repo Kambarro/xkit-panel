@@ -9,7 +9,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/xtls/xray-core/common/geodata"
 	"google.golang.org/protobuf/proto"
@@ -51,19 +53,76 @@ func (m *Manager) BlockedIPJSON() (string, error) {
 }
 
 func (m *Manager) blockedPrefixes() ([]netip.Prefix, error) {
-	data, err := os.ReadFile(filepath.Join(m.AssetDir, m.ActiveDatFile()))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, err := m.Store.AntifilterStateChecked()
 	if err != nil {
-		return nil, fmt.Errorf("blocked dat недоступен: %w", err)
+		return nil, err
 	}
-	return ParseDatPrefixes(data, BlockedCode)
+	return m.prefixes.load(filepath.Join(m.AssetDir, activeDatFile(st)), st.Digests["dat"], parseBlocked, true)
 }
 
 // BlockedDomains — суффиксы категории RU-BLOCKED из geosite-ru-only.dat.
 func (m *Manager) BlockedDomains() ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(m.AssetDir, GeositeFile))
-	if err != nil {
-		return nil, fmt.Errorf("geosite dat недоступен: %w", err)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var expected string
+	if m.Store != nil {
+		st, err := m.Store.AntifilterStateChecked()
+		if err != nil {
+			return nil, err
+		}
+		expected = st.Digests["geosite"]
 	}
+	return m.domains.load(filepath.Join(m.AssetDir, GeositeFile), expected, parseDomainSuffixes, true)
+}
+
+// One parsed revision per asset. Atomic replacement changes file identity even
+// for identical sizes and timestamps. Do not expose the shared slice to callers.
+type fileSnapshot[T any] struct {
+	sum    string
+	mu     sync.Mutex
+	info   os.FileInfo
+	values []T
+}
+
+func parseBlocked(data []byte) ([]netip.Prefix, error) { return ParseDatPrefixes(data, BlockedCode) }
+func (s *fileSnapshot[T]) load(path string, expected string, parse func([]byte) ([]T, error), copyOut bool) ([]T, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if s.info == nil || !os.SameFile(info, s.info) || info.Size() != s.info.Size() || !info.ModTime().Equal(s.info.ModTime()) {
+		data, err := readLimited(f, maxAssetBytes)
+		if err != nil {
+			return nil, err
+		}
+		sum := digest(data)
+		if expected != "" && sum != expected {
+			return nil, fmt.Errorf("%s: SHA-256 mismatch", filepath.Base(path))
+		}
+		values, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		s.info, s.values, s.sum = info, values, sum
+	}
+	if expected != "" && s.sum != expected {
+		return nil, fmt.Errorf("%s: SHA-256 mismatch", filepath.Base(path))
+	}
+	if !copyOut {
+		return nil, nil
+	}
+	return slices.Clone(s.values), nil
+}
+func parseDomainSuffixes(data []byte) ([]string, error) {
 	var list geodata.GeoSiteList
 	if err := proto.Unmarshal(data, &list); err != nil {
 		return nil, err
@@ -77,8 +136,14 @@ func (m *Manager) BlockedDomains() ([]string, error) {
 			// Domain_Domain = суффикс-матч; остальные типы (full/keyword/regex)
 			// clash domain-behavior не выражает — пропускаем (IP-слой подстрахует)
 			if d.Type == geodata.Domain_Domain {
+				if d.Value == "" || strings.ContainsAny(d.Value, " \t\n\r\x00") {
+					return nil, fmt.Errorf("некорректный суффикс RU-BLOCKED")
+				}
 				out = append(out, d.Value)
 			}
+		}
+		if len(out) == 0 {
+			return nil, fmt.Errorf("RU-BLOCKED без доменных суффиксов для подписки")
 		}
 		return out, nil
 	}

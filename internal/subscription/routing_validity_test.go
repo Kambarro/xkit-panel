@@ -49,7 +49,7 @@ func TestClashRoutingRejectsPrematureCatchAll(t *testing.T) {
 }
 
 func testXrayRuleHasCondition(rule map[string]any) bool {
-	for _, key := range []string{"domain", "ip", "network", "port", "user", "protocol"} {
+	for _, key := range []string{"domain", "ip", "network", "port", "user", "protocol", "inboundTag"} {
 		value, ok := rule[key]
 		if !ok || value == nil || value == "" {
 			continue

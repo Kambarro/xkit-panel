@@ -15,8 +15,8 @@ import (
 
 func (s *Server) clientsAPI() *clientsapi.API {
 	return clientsapi.NewDeps(clientsapi.Deps{
-		Store: s.store,
-		Ctrl:  func() *balancer.Controller { return s.ctrl },
+		Store: s.store, QuotaBaseline: s.xray.QuotaBaseline,
+		Ctrl: func() *balancer.Controller { return s.ctrl },
 		// activeRules живёт в routingapi; отдаём через его же точку сборки,
 		// чтобы не дублировать логику antifilter.
 		AF: func(hasNodes bool) *subscription.AntifilterRules {

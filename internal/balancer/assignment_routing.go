@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
-	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"google.golang.org/protobuf/proto"
+	"slices"
 )
 
 var errSessionChanged = errors.New("online state changed before routing commit")
@@ -83,7 +83,7 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 		}
 	}
 	if liveChanged {
-		if err := b.xray.ReplaceRules(ctx, MergeSurveyRules(rebuildRules(proposed.Rule, pb)), proposed.BalancingRule); err != nil {
+		if err := b.xray.ReplaceRules(ctx, MergeSurveyRules(proposed.Rule), proposed.BalancingRule); err != nil {
 			return restore(err, false)
 		}
 	}
@@ -102,39 +102,48 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 // A health change can make SQL-derived user rules differ from the last published
 // routes. Restore the saved targets in the same live precedence as SyncRules.
 func previousLiveRules(snapshot *router.Config, prior []*router.RoutingRule) []*router.RoutingRule {
-	var users []*router.RoutingRule
-	var deny *router.RoutingRule
-	// Old point assignments could be in SQLite/live but not yet on disk. Keep
-	// the saved order and targets; fill missing identities from that prior batch.
-	seen := map[string]bool{}
-	covered := map[string]bool{}
-	add := func(r *router.RoutingRule) {
-		if r.GetRuleTag() == xray.ManagedAWGRulePrefix+"deny" {
-			deny = r
-		} else {
-			users = append(users, r)
-		}
-	}
-	for _, r := range snapshot.Rule {
+	// Preserve the exact old order, including foreign rules. Only fill missing
+	// point assignments that were live but not yet persisted.
+	out := slices.Clone(snapshot.Rule)
+	seen, covered := map[string]bool{}, map[string]bool{}
+	for _, r := range out {
 		tag := r.GetRuleTag()
-		if isUserRuleTag(tag) || isManagedAWGRule(tag) {
-			seen[tag] = true
-			if strings.HasPrefix(tag, "c:") && len(r.UserEmail) == 1 {
-				covered[r.UserEmail[0]] = true
-			}
-			add(r)
+		seen[tag] = true
+		if strings.HasPrefix(tag, "c:") && len(r.UserEmail) == 1 {
+			covered[r.UserEmail[0]] = true
 		}
 	}
 	for _, r := range prior {
-		if seen[r.GetRuleTag()] || (strings.HasPrefix(r.GetRuleTag(), "c:") && len(r.UserEmail) == 1 && covered[r.UserEmail[0]]) {
+		tag := r.GetRuleTag()
+		// Restore historical filter membership only from the saved snapshot.
+		if policyRank(tag) < 0 || policyRank(tag) == 2 || seen[tag] || (strings.HasPrefix(tag, "c:") && len(r.UserEmail) == 1 && covered[r.UserEmail[0]]) {
 			continue
 		}
-		add(r)
+		awg := isManagedAWGRule(tag)
+		at := len(out)
+		for i, v := range out {
+			other := v.GetRuleTag()
+			if awg && !isManagedAWGRule(other) {
+				at = i
+				break
+			}
+			if !awg && isManagedAWGRule(other) {
+				continue
+			}
+			if isUserRuleTag(other) || isManagedAWGRule(other) || isManagedRuleTag(other) {
+				if policyRank(other) > policyRank(tag) {
+					at = i
+					break
+				}
+			} else if other != "api" && isCatchAllRule(v) {
+				at = i
+				break
+			}
+		}
+		out = slices.Insert(out, at, r)
+		seen[tag] = true
 	}
-	if deny != nil {
-		users = append(users, deny)
-	}
-	return MergeSurveyRules(rebuildRules(snapshot.Rule, users))
+	return MergeSurveyRules(out)
 }
 func (in *routingInputs) guardedWrites(changes []store.Assignment) []store.AssignmentChange {
 	if len(changes) == 0 {

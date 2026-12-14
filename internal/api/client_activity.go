@@ -21,11 +21,15 @@ func (s *Server) StartClientActivity(parent context.Context) func() {
 		defer close(done)
 		ticker := time.NewTicker(clientactivity.PollInterval)
 		defer ticker.Stop()
+		var previous time.Time
 		for ctx.Err() == nil {
 			request, finish := context.WithTimeout(ctx, 2*time.Second)
-			stats, err := s.xray.QueryStats(request, ">>>traffic>>>", false)
+			stats, measured, err := s.xray.ActivityStats(request)
 			finish()
-			s.activity.Observe(time.Now(), stats, err)
+			if err != nil || measured.After(previous) {
+				s.activity.Observe(measured, stats, err)
+				previous = measured
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -58,7 +62,7 @@ func summarizeActivity(clients []store.Client, snapshot clientactivity.Snapshot)
 }
 
 func (s *Server) clientsActivity(w http.ResponseWriter, r *http.Request) {
-	clients, err := s.store.AllClients()
+	clients, err := s.store.AllClientsContext(r.Context())
 	if err != nil {
 		http.Error(w, "client activity unavailable", http.StatusServiceUnavailable)
 		return

@@ -35,7 +35,7 @@ func TestPageNoRoutingEditorEver(t *testing.T) {
 	d := PageData{Name: "c", SubURL: "https://m/s/x", Links: []string{testVlessWS},
 		Locale: "ru", Domain: "m", RoutingDeeplink: "happ://routing/onadd/abc", AdsBlock: 1}
 	page := RenderPage(d)
-	for _, bad := range []string{`id="routing-editor"`, "SUB_ROUTING_URL", "saveRouting", "toggleRoutingEditor", "rt-mode"} {
+	for _, bad := range []string{`id="routing-editor"`, "SUB_ROUTING_URL", "saveRouting", "toggleRoutingEditor", "rt-mode", `'/routing'`, `"/routing"`, "allow_custom_routing"} {
 		if strings.Contains(page, bad) {
 			t.Errorf("публичная страница содержит удалённый роутинг-артефакт: %q", bad)
 		}

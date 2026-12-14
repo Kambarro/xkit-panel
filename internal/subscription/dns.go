@@ -9,7 +9,20 @@ import (
 	"github.com/kambarro/xkit-panel/internal/routing"
 )
 
-func writeClashDNS(b *strings.Builder, cfg routing.DNSConfig) {
+// Include only named RU exceptions actually sent as direct routes. A suffix
+// like .ru already covers its children; category membership alone is not enough.
+func ruExtraSuffixes() []string {
+	var out []string
+	for _, token := range routing.RUSites() {
+		d, ok := strings.CutPrefix(token, "domain:")
+		if ok && !strings.HasSuffix(d, ".ru") && !strings.HasSuffix(d, ".su") && !strings.HasSuffix(d, ".xn--p1ai") {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func writeClashDNS(b *strings.Builder, cfg routing.DNSConfig, extra []string) {
 	b.WriteString("dns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n")
 	b.WriteString("  fake-ip-filter:\n    - \"*.lan\"\n    - \"*.local\"\n    - \"localhost.ptlogin2.qq.com\"\n    - \"+.msftconnecttest.com\"\n    - \"+.msftncsi.com\"\n")
 	writeClashDNSBootstraps(b, cfg)
@@ -18,7 +31,19 @@ func writeClashDNS(b *strings.Builder, cfg routing.DNSConfig) {
 		fmt.Fprintf(b, "    - %q\n", address+"#PROXY")
 	}
 	b.WriteString("  nameserver-policy:\n")
-	for _, rule := range []string{"geosite:category-ru", "+.ru", "+.su", "+.xn--p1ai"} {
+	rules := []string{"geosite:category-ru", "+.ru", "+.su", "+.xn--p1ai"}
+	for _, d := range ruExtraSuffixes() {
+		for _, line := range extra {
+			if line == "DOMAIN-SUFFIX,"+d+",PROXY" {
+				break
+			}
+			if line == "DOMAIN-SUFFIX,"+d+",DIRECT" {
+				rules = append(rules, "+."+d)
+				break
+			}
+		}
+	}
+	for _, rule := range rules {
 		fmt.Fprintf(b, "    %q:\n      - %q\n", rule, cfg.Domestic+"#DIRECT")
 	}
 	b.WriteString("  fallback:\n")
@@ -75,13 +100,25 @@ func singboxDNSNeedsResolver(address string) bool {
 	return err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil
 }
 
+// Only internal resolver traffic matches this rule, not application requests.
+func xrayWithDomesticDNS(rules []any) []any {
+	return filterXrayRules(append([]any{map[string]any{"type": "field", "inboundTag": []string{domesticDNSTag}, "outboundTag": "direct"}}, rules...))
+}
+
+const domesticDNSTag = "xkit-domestic-dns"
+
 func xrayDNSServers(cfg routing.DNSConfig) []any {
 	servers := make([]any, 0, len(cfg.Remote)+1)
 	for _, address := range cfg.Remote {
 		servers = append(servers, address)
 	}
+	domains := []string{"geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"}
+	for _, d := range ruExtraSuffixes() {
+		domains = append(domains, "domain:"+d)
+	}
 	return append(servers, map[string]any{
 		"address": cfg.Domestic,
-		"domains": []string{"geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"},
+		"tag":     domesticDNSTag, "skipFallback": true,
+		"domains": domains,
 	})
 }

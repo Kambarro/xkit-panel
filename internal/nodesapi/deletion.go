@@ -106,65 +106,17 @@ func (a *API) DeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	// Очищаем FK-зависимые строки и удаляем ноду одной транзакцией: ошибка DELETE
 	// не должна оставить ноду выключенной с потерянными samples/notifications.
-	tx, err := a.Store.DB().BeginTx(r.Context(), nil)
-	if err != nil {
-		rollbackErr := rollbackDelete()
-		msg := "begin node delete: " + err.Error()
-		if rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
-		}
-		http.Error(w, msg, http.StatusInternalServerError)
-		return
-	}
-	for _, cleanup := range []struct{ query, arg string }{
-		{`DELETE FROM node_samples WHERE node_id=?`, nodeID},
-		{`DELETE FROM node_notifications WHERE node_key=?`, "node:" + nodeID},
-		{`DELETE FROM awg_cascades WHERE node_id=?`, nodeID},
-	} {
-		if _, err := tx.ExecContext(r.Context(), cleanup.query, cleanup.arg); err != nil {
-			_ = tx.Rollback()
-			rollbackErr := rollbackDelete()
-			msg := "cleanup node: " + err.Error()
-			if rollbackErr != nil {
-				msg += "; rollback incomplete: " + rollbackErr.Error()
-			}
-			http.Error(w, msg, http.StatusInternalServerError)
-			return
-		}
-	}
-	res, err := tx.ExecContext(r.Context(), `DELETE FROM nodes WHERE id=?`, nodeID)
-	if err != nil {
-		_ = tx.Rollback()
+	if err := a.Store.DeleteNodeRows(r.Context(), nodeID); err != nil {
 		a.Store.AddEvent("node_delete", "error", fmt.Sprintf("DELETE nodes %s: %v", nodeID, err), "{}")
-		rollbackErr := rollbackDelete()
-		msg := "delete node: " + err.Error()
-		if rollbackErr != nil {
+		msg := err.Error()
+		if rollbackErr := rollbackDelete(); rollbackErr != nil {
 			msg += "; rollback incomplete: " + rollbackErr.Error()
 		}
-		http.Error(w, msg, http.StatusInternalServerError)
-		return
-	}
-	deleted, err := res.RowsAffected()
-	if err != nil || deleted == 0 {
-		_ = tx.Rollback()
-		rollbackErr := rollbackDelete()
-		msg := "delete node: node disappeared before commit"
-		if err != nil {
-			msg = "delete node: " + err.Error()
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrNodeDisappeared) {
+			status = http.StatusConflict
 		}
-		if rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
-		}
-		http.Error(w, msg, http.StatusConflict)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		rollbackErr := rollbackDelete()
-		msg := "commit node delete: " + err.Error()
-		if rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
-		}
-		http.Error(w, msg, http.StatusInternalServerError)
+		http.Error(w, msg, status)
 		return
 	}
 	if a.StopAWGPersist != nil {

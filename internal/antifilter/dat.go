@@ -36,12 +36,18 @@ func ParseCIDRLines(data []byte) ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %q: %w", i+1, line, err)
 			}
+			if p.Bits() == 0 || p.Addr().Is4In6() {
+				return nil, fmt.Errorf("line %d: unsafe prefix", i+1)
+			}
 			out = append(out, p.Masked())
 			continue
 		}
 		a, err := netip.ParseAddr(line)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %q: %w", i+1, line, err)
+		}
+		if a.Zone() != "" || a.Is4In6() {
+			return nil, fmt.Errorf("line %d: invalid address", i+1)
 		}
 		out = append(out, netip.PrefixFrom(a, a.BitLen()))
 	}
@@ -79,6 +85,9 @@ func GenerateDat(prefixes []netip.Prefix) ([]byte, error) {
 	}
 	entry := &geodata.GeoIP{Code: BlockedCode}
 	for _, p := range prefixes {
+		if !p.IsValid() || p.Bits() == 0 || p.Addr().Is4In6() {
+			return nil, fmt.Errorf("invalid aggregate prefix: %s", p)
+		}
 		entry.Cidr = append(entry.Cidr, &geodata.CIDR{
 			Ip:     p.Addr().AsSlice(),
 			Prefix: uint32(p.Bits()),
@@ -137,6 +146,45 @@ func SanityCheck(source string, count int) error {
 	return nil
 }
 
+// Enforce the raw limit first, then the existing minimum on distinct masked
+// prefixes. Stop once the minimum is proven; Collapse handles the full union.
+func checkSourcePrefixes(source string, ps []netip.Prefix) error {
+	if err := SanityCheck(source, len(ps)); err != nil {
+		return err
+	}
+	low := sanityBounds[source][0]
+	if low == 0 {
+		return nil
+	}
+	unique := make(map[netip.Prefix]struct{}, low)
+	for _, p := range ps {
+		unique[p.Masked()] = struct{}{}
+		if len(unique) >= low {
+			return nil
+		}
+	}
+	return fmt.Errorf("уникальных сетей %d из %d строк, минимум %d", len(unique), len(ps), low)
+}
+
+// Compare like-for-like snapshots, not line counts: aggregation can change
+// the number of prefixes without changing a single covered address.
+func checkVolume(unit string, old, next uint64) error {
+	const factor = 4
+	if old > 0 && (next > factor*old || old > factor*next) {
+		return fmt.Errorf("резкое изменение (%s): %d → %d, предел ×%d", unit, old, next, factor)
+	}
+	return nil
+}
+func ipv4Coverage(ps []netip.Prefix) uint64 {
+	var size uint64
+	for _, p := range Collapse(ps) {
+		if p.Addr().Is4() {
+			size += uint64(1) << (32 - p.Bits())
+		}
+	}
+	return size
+}
+
 // ParseDatPrefixes — разбор geoip.dat (geodata-схема) → префиксы категории.
 // Для fallback runetfreedom dat и самопроверки сгенерированного файла.
 func ParseDatPrefixes(data []byte, code string) ([]netip.Prefix, error) {
@@ -154,7 +202,10 @@ func ParseDatPrefixes(data []byte, code string) ([]netip.Prefix, error) {
 			if !ok {
 				return nil, fmt.Errorf("битый IP в категории %s", code)
 			}
-			out = append(out, netip.PrefixFrom(a.Unmap(), int(c.Prefix)).Masked())
+			if c.Prefix == 0 || a.Is4In6() || c.Prefix > uint32(a.BitLen()) {
+				return nil, fmt.Errorf("invalid prefix /%d in %s", c.Prefix, code)
+			}
+			out = append(out, netip.PrefixFrom(a, int(c.Prefix)).Masked())
 		}
 		return out, nil
 	}

@@ -32,10 +32,11 @@ func (in *routingInputs) withManagedAWGPolicy(pb []*router.RoutingRule, raw, ass
 		policy = append(policy, scopeManagedAWG(r))
 	}
 	for i, rule := range pb {
-		if strings.HasPrefix(rule.GetRuleTag(), "ads:") {
+		if rank := policyRank(rule.GetRuleTag()); rank == 1 || rank == 2 {
 			policy = append(policy, scopeManagedAWG(raw[i].(map[string]any)))
 		}
 	}
+	orderPolicy(policy)
 	policy = append(policy, assigned...)
 	policy = append(policy, scopeManagedAWG(map[string]any{"type": "field", "ruleTag": "deny", "outboundTag": "blackhole"}))
 	body, err := json.Marshal(map[string]any{"rules": policy})

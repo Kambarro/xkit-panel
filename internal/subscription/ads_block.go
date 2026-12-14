@@ -11,23 +11,12 @@ func SingboxJSONAdsBlock(links []string, level int, dnsArgs ...routing.DNSConfig
 	return singboxApplyAdsBlock(SingboxJSON(links, dnsArgs...), level)
 }
 
-// SingboxJSONAntifilterAdsBlock — тот же пресет выше antifilter direct/proxy правил.
+// SingboxJSONAntifilterAdsBlock ставит рекламу после ручных правил и до автоматических.
 func SingboxJSONAntifilterAdsBlock(links []string, ar AntifilterRules, providerBaseURL string, level int, dnsArgs ...routing.DNSConfig) string {
-	return singboxApplyAdsBlock(SingboxJSONAntifilter(links, ar, providerBaseURL, dnsArgs...), level)
+	return singboxAntifilter(links, ar, providerBaseURL, level, dnsArgs...)
 }
 
-func singboxApplyAdsBlock(raw string, level int) string {
-	if level <= 0 {
-		return raw
-	}
-	var cfg map[string]any
-	if jsonUnmarshal(raw, &cfg) != nil {
-		return raw
-	}
-	rt, _ := cfg["route"].(map[string]any)
-	if rt == nil {
-		return raw
-	}
+func singboxAdsRules(level int) ([]any, []any) {
 	var rules, sets, suffixes, exact []any
 	for _, token := range routing.AdsBlockDomains(level) {
 		switch {
@@ -51,6 +40,22 @@ func singboxApplyAdsBlock(raw string, level int) string {
 	if len(exact) > 0 {
 		rules = append(rules, map[string]any{"domain": exact, "outbound": "block"})
 	}
+	return rules, sets
+}
+
+func singboxApplyAdsBlock(raw string, level int) string {
+	if level <= 0 {
+		return raw
+	}
+	var cfg map[string]any
+	if jsonUnmarshal(raw, &cfg) != nil {
+		return raw
+	}
+	rt, _ := cfg["route"].(map[string]any)
+	if rt == nil {
+		return raw
+	}
+	rules, sets := singboxAdsRules(level)
 	current, _ := rt["rules"].([]any)
 	rt["rules"] = append(rules, current...)
 	currentSets, _ := rt["rule_set"].([]any)

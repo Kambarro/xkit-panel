@@ -7,6 +7,7 @@ package subscription
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -364,7 +365,25 @@ func LinksFromInboundsHosts(specs []InboundSpec, uuid, email, name string, hosts
 // ParseInboundSpec — store.Inbound JSON → InboundSpec.
 func ParseInboundSpec(tag, protocol string, port int, network, security, settingsJSON, streamJSON string) InboundSpec {
 	var settings, stream map[string]any
-	_ = jsonUnmarshal(settingsJSON, &settings)
+	// VLESS links use the requesting client's UUID, never the inbound roster.
+	// Preserve exact setting names and keep per-client auth for other protocols.
+	if protocol == "vless" {
+		var fields map[string]json.RawMessage
+		if jsonUnmarshal(settingsJSON, &fields) == nil {
+			settings = make(map[string]any, len(fields))
+			for key, raw := range fields {
+				if key == "clients" {
+					continue
+				}
+				var value any
+				if json.Unmarshal(raw, &value) == nil {
+					settings[key] = value
+				}
+			}
+		}
+	} else {
+		_ = jsonUnmarshal(settingsJSON, &settings)
+	}
 	_ = jsonUnmarshal(streamJSON, &stream)
 	if settings == nil {
 		settings = map[string]any{}

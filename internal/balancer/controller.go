@@ -38,6 +38,7 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
+	probeMu   sync.Mutex // skip overlapping full rounds, including failover
 	mu        sync.Mutex
 	loads     map[string]NodeLoad
 	samples   map[string]uint64             // successful quality measurements (under mu)
@@ -48,12 +49,13 @@ type Controller struct {
 	wg        sync.WaitGroup
 	cancel    context.CancelFunc
 
-	ProbeInterval   time.Duration // health-пробы (default 15s)
-	ReevalInterval  time.Duration // re-evaluate assignment (default 30s)
-	EnforceInterval time.Duration // expiry/quota (default 60s)
-	InboundTag      string        // inbound мастера для TestRoute (vless-reality)
+	timers          [3]*time.Ticker // protected by mu; a running loop owns its ticker
+	ProbeInterval   time.Duration   // health-пробы (default 15s)
+	ReevalInterval  time.Duration   // re-evaluate assignment (default 30s)
+	EnforceInterval time.Duration   // expiry/quota (default 60s)
+	InboundTag      string          // inbound мастера для TestRoute (vless-reality)
 	// ProbeAWG проверяет локальный SOCKS активного каскада; задаётся api.SetController.
-	ProbeAWG func(nodeID string) (bool, float64)
+	ProbeAWG func(ctx context.Context, nodeID string) (bool, float64)
 	// RevokeAWGFlows cancels managed AWG streams on account expiry or quota.
 	RevokeAWGFlows func(email string)
 
@@ -80,34 +82,75 @@ func NewController(s *store.Store, x *xray.Client) *Controller {
 	}
 }
 
-// ReloadBalancerSettings — перечитать настройки (после изменения админом).
-// LoadThreshold/FailsToDown применяются сразу; интервалы — с следующего рестарта панели.
+// ReloadBalancerSettings leaves a working policy untouched on read failure.
 func (c *Controller) ReloadBalancerSettings() {
-	c.bal.ReloadSettings()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if bs, err := c.store.BalancerSettingsChecked(); err == nil {
+		c.setPolicyLocked(bs)
+	}
 }
 
-// Start запускает тикеры control loop.
+// ApplyBalancerSettings resets only changed timers. Existing callbacks finish
+// normally, without spawning overlapping jobs or interrupting routing.
+func (c *Controller) ApplyBalancerSettings(bs store.BalancerSettings) {
+	if bs.Validate() != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.setPolicyLocked(bs)
+}
+func (c *Controller) setPolicyLocked(bs store.BalancerSettings) {
+	c.bal.ApplySettings(bs)
+	intervals := [3]*time.Duration{&c.ProbeInterval, &c.ReevalInterval, &c.EnforceInterval}
+	for i, sec := range []int{bs.ProbeSec, bs.ReevalSec, bs.EnforceSec} {
+		d := time.Duration(sec) * time.Second
+		if *intervals[i] != d && c.timers[i] != nil {
+			c.timers[i].Reset(d)
+		}
+		*intervals[i] = d
+	}
+}
 func (c *Controller) Start(ctx context.Context) {
-	// применим настройки интервалов из store (админ)
-	bs := c.store.BalancerSettings()
-	c.ProbeInterval = time.Duration(bs.ProbeSec) * time.Second
-	c.ReevalInterval = time.Duration(bs.ReevalSec) * time.Second
-	c.EnforceInterval = time.Duration(bs.EnforceSec) * time.Second
-	// миграция упрощения: легаси cs/vlessRoute-правила из config.json до первого sync
 	StripLegacyCountryRules()
 	ctx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
 	c.cancel = cancel
 	c.mu.Unlock()
-	c.wg.Add(4)
-	go c.loop(ctx, c.ProbeInterval, c.probeAllNodes, "health")
-	go c.loop(ctx, c.ReevalInterval, c.reevaluate, "reeval")
-	go c.loop(ctx, c.EnforceInterval, c.enforce, "enforce")
-	// Медленный gRPC не должен задерживать ListenAndServe и окно self-update.
-	go func() { defer c.wg.Done(); c.syncAllRules(ctx) }()
-	logf("balancer controller запущен: probe=%s reeval=%s enforce=%s", c.ProbeInterval, c.ReevalInterval, c.EnforceInterval)
+	bs := c.startLoops(ctx, [3]func(context.Context){c.probeAllNodes, c.reevaluate, c.enforce})
+	c.wg.Go(func() { c.syncAllRules(ctx) })
+	logf("balancer controller запущен: probe=%ds reeval=%ds enforce=%ds", bs.ProbeSec, bs.ReevalSec, bs.EnforceSec)
 }
-
+func (c *Controller) startLoops(ctx context.Context, jobs [3]func(context.Context)) store.BalancerSettings {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Serialize the initial read with live updates: a stale startup snapshot
+	// must never replace a policy that was already applied by the API.
+	bs := store.DefaultBalancerSettings()
+	if c.store != nil {
+		bs = c.store.BalancerSettings()
+	}
+	c.setPolicyLocked(bs)
+	for i, d := range []time.Duration{c.ProbeInterval, c.ReevalInterval, c.EnforceInterval} {
+		t := time.NewTicker(d)
+		c.timers[i] = t
+		c.wg.Go(func() {
+			defer func() { c.mu.Lock(); defer c.mu.Unlock(); t.Stop(); c.timers[i] = nil }()
+			for {
+				select {
+				case <-c.stopCh:
+					return
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					jobs[i](ctx)
+				}
+			}
+		})
+	}
+	return bs
+}
 func (c *Controller) Stop() {
 	close(c.stopCh)
 	c.mu.Lock()
@@ -119,24 +162,12 @@ func (c *Controller) Stop() {
 	c.wg.Wait()
 }
 
-func (c *Controller) loop(ctx context.Context, interval time.Duration, fn func(context.Context), name string) {
-	defer c.wg.Done()
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-c.stopCh:
-			return
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			fn(ctx)
-		}
-	}
-}
-
 // probeAllNodes — TCP+TLS проба каждой ноды (host:port). N=3 подряд неудач → down → failover.
 func (c *Controller) probeAllNodes(ctx context.Context) {
+	if ctx.Err() != nil || !c.probeMu.TryLock() {
+		return
+	}
+	defer c.probeMu.Unlock()
 	nodes := c.allNodes()
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
@@ -152,17 +183,11 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 	for _, cascade := range c.store.EnabledAWGCascades() {
 		awgNodes[cascade.NodeID] = true
 	}
-	for _, n := range nodes {
-		ok := false
-		latencyMs := 0.0
-		if awgNodes[n.ID] {
-			// AWG заменяет outbound ноды: её xray-порт больше не является data plane.
-			if c.ProbeAWG != nil {
-				ok, latencyMs = c.ProbeAWG(n.ID)
-			}
-		} else {
-			ok, latencyMs = probeNodeTransport(n, bs.ProbeTimeoutSec)
+	for result := range c.probeResults(ctx, nodes, awgNodes, bs.ProbeTimeoutSec) {
+		if ctx.Err() != nil {
+			continue
 		}
+		n, ok, latencyMs := result.node, result.ok, result.latency
 		// запишем сэмпл качества ноды (история) + текущие метрики
 		loadPct := 0.0
 		clients := 0
@@ -170,11 +195,15 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 			loadPct = l.Load * 100
 			clients = l.Clients
 		}
-		c.store.AddNodeSample(store.NodeSample{Ts: time.Now().Unix(), NodeID: n.ID, OK: ok, LatencyMs: latencyMs, LoadPct: loadPct, Clients: clients})
-		// uptime/score за последние 24ч
-		uptime, _, _, _, _ := c.store.NodeQualityStats(n.ID, time.Now().Unix()-secPerDay)
-		score := nodeQualityScore(ok, latencyMs, uptime, loadPct)
-		if err := c.store.SetNodeQuality(n.ID, latencyMs, uptime, score); err == nil {
+		// A history write failure must not invent a zero score or suppress failover.
+		sample := store.NodeSample{Ts: time.Now().Unix(), NodeID: n.ID, OK: ok, LatencyMs: latencyMs, LoadPct: loadPct, Clients: clients}
+		uptime, err := c.store.RecordNodeUptime(sample, bs.QualityWindowHours)
+		if err == nil {
+			err = c.store.SetNodeQuality(n.ID, latencyMs, uptime, nodeQualityScore(ok, latencyMs, uptime, loadPct))
+		}
+		if err != nil {
+			logf("node quality %s: %v", n.ID, err)
+		} else {
 			c.mu.Lock()
 			c.samples[n.ID]++
 			c.mu.Unlock()
@@ -188,7 +217,7 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 			failed[n.ID] = true
 		}
 	}
-	if len(failed) > 0 {
+	if len(failed) > 0 && ctx.Err() == nil {
 		moved, err := c.bal.failoverNodes(ctx, failed, loads)
 		if err != nil {
 			_ = c.store.AddEvent("failover_error", "error", err.Error(), "{}")
@@ -203,23 +232,31 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 // поэтому TCP/TLS-проба всегда падает и даёт ЛОЖНЫЙ health=down (реальный баг:
 // нода жива, xray слушает UDP:443, но балансир считал её мёртвой и уводил клиентов).
 func probeNodeTransport(n store.Node, timeoutSec int) (bool, float64) {
+	return probeNodeTransportContext(context.Background(), n, timeoutSec)
+}
+
+func probeNodeTransportContext(ctx context.Context, n store.Node, timeoutSec int) (bool, float64) {
 	if strings.EqualFold(n.Tunnel, "hysteria2") || strings.EqualFold(n.Tunnel, "hysteria") {
-		return probeNodeUDP(n.Host, n.Port, timeoutSec)
+		return probeNodeUDP(ctx, n.Host, n.Port, timeoutSec)
 	}
-	return probeNode(n.Host, n.Port, timeoutSec)
+	return probeNode(ctx, n.Host, n.Port, timeoutSec)
 }
 
 // probeNodeUDP — лёгкая проба UDP-транспорта (hysteria2/QUIC):
 // шлём датаграм; ICMP port-unreachable ("connection refused") = порт закрыт → down;
 // молчание до таймаута = UDP-порт открыт (сервис не отвечает на мусор) → alive.
-func probeNodeUDP(host string, port, timeoutSec int) (bool, float64) {
+func probeNodeUDP(ctx context.Context, host string, port, timeoutSec int) (bool, float64) {
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
 	start := time.Now()
-	conn, err := net.DialTimeout("udp", addr, time.Duration(timeoutSec)*time.Second)
+	dialer := net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
+	conn, err := dialer.DialContext(ctx, "udp", addr)
 	if err != nil {
 		return false, 0
 	}
 	defer conn.Close()
+	// DialContext no longer watches ctx once the socket is connected.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	conn.SetDeadline(time.Now().Add(time.Duration(timeoutSec) * time.Second))
 	conn.Write([]byte{0})
 	buf := make([]byte, 1)
@@ -245,22 +282,27 @@ func probeNodeUDP(host string, port, timeoutSec int) (bool, float64) {
 // TLS handshake проверяет что REALITY/TLS слой реально отвечает. Нода с закрытым
 // портом ИЛИ битым TLS = down → failover. InsecureSkipVerify: REALITY серт не
 // публичный (маскировка), проверяем сам факт handshake, не доверие.
-func probeNode(host string, port int, timeoutSec int) (bool, float64) {
+func probeNode(ctx context.Context, host string, port int, timeoutSec int) (bool, float64) {
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
 	dialer := &net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
 	start := time.Now()
 	// TLS handshake с таймаутом (REALITY отвечает как TLS сервер)
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
+	tlsDialer := tls.Dialer{NetDialer: dialer, Config: &tls.Config{
 		InsecureSkipVerify: true, // REALITY cert самоподписанный/маскировка — проверяем handshake
 		ServerName:         host,
 		MinVersion:         tls.VersionTLS12,
-	})
+	}}
+	conn, err := tlsDialer.DialContext(ctx, "tcp", addr)
 	latency := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, 0
+		}
 		// TLS не прошёл — возможно нода отдаёт не-TLS (REALITY fallback). Пробуем TCP
 		// как запасной сигнал жизни (порт открыт = процесс жив), но помечаем degraded.
 		tcpStart := time.Now()
-		tcpConn, terr := net.DialTimeout("tcp", addr, 3*time.Second)
+		fallback := net.Dialer{Timeout: 3 * time.Second}
+		tcpConn, terr := fallback.DialContext(ctx, "tcp", addr)
 		if terr != nil {
 			return false, 0 // порт закрыт — нода точно down
 		}
@@ -286,9 +328,10 @@ func (c *Controller) reevaluate(ctx context.Context) {
 }
 
 type rankObservation struct {
-	sample    uint64
-	score     float64
-	confirmed bool
+	sample uint64
+	score  float64
+	count  int
+	policy [3]int
 }
 
 func (c *Controller) reevaluateLocked(ctx context.Context) error {
@@ -309,17 +352,22 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 		if c.lastFull[best.ID] && p.loads[best.ID].Load < bs.LoadThreshold {
 			return true
 		}
-		if best.QualityScore-cur.QualityScore < 5 {
+		if best.QualityScore-cur.QualityScore < float64(bs.QualityGap) {
 			return false
 		}
 		key := [2]string{cur.ID, best.ID}
 		prev, seen := c.ranking[key]
-		obs := rankObservation{sample: samples[best.ID], score: best.QualityScore}
-		obs.confirmed = seen && (prev.confirmed || prev.sample != obs.sample || prev.score != obs.score)
+		obs := rankObservation{sample: samples[best.ID], score: best.QualityScore, count: 1, policy: [3]int{bs.QualityGap, bs.QualityConfirmations, bs.QualityWindowHours}}
+		if seen && prev.policy == obs.policy {
+			obs.count = prev.count
+			if prev.sample != obs.sample || prev.score != obs.score {
+				obs.count = min(bs.QualityConfirmations, obs.count+1)
+			}
+		}
 		if online != nil {
 			next[key] = obs
 		}
-		return obs.confirmed
+		return obs.count >= bs.QualityConfirmations
 	}
 	// Eligibility can change routing even when the sticky row itself stays unchanged.
 	noTargets := len(in.assignments) > 0 && pick(in.nodes, "", nil, bs, false) == nil
@@ -387,22 +435,22 @@ func (c *Controller) enforce(ctx context.Context) {
 	c.processRenewals(ctx, now)
 	expired, _ := c.store.ExpiredClients(now)
 	for _, cl := range expired {
-		c.disableClient(ctx, cl.Email, "истёк срок")
+		c.disableClient(ctx, cl, now)
 	}
 	// quota: used >= quota (quota>0)
-	rows, err := c.store.DB().Query(`SELECT email FROM clients WHERE enabled=1 AND quota_bytes>0 AND used_bytes>=quota_bytes`)
+	rows, err := c.store.DB().Query(`SELECT email,uuid,sub_id FROM clients WHERE enabled=1 AND quota_bytes>0 AND used_bytes>=quota_bytes`)
 	if err == nil {
-		var overQuota []string
+		var overQuota []store.Client
 		for rows.Next() {
-			var email string
-			if err := rows.Scan(&email); err != nil || email == "" {
+			var cl store.Client
+			if err := rows.Scan(&cl.Email, &cl.UUID, &cl.SubID); err != nil || cl.Email == "" {
 				continue // E-3: битая строка не должна отключать пустой email
 			}
-			overQuota = append(overQuota, email)
+			overQuota = append(overQuota, cl)
 		}
 		_ = rows.Close() // Release the single SQLite connection before updating it.
-		for _, email := range overQuota {
-			c.disableClient(ctx, email, "превышена квота")
+		for _, cl := range overQuota {
+			c.disableClient(ctx, cl, 0)
 		}
 	}
 	// аренда нод: истёк срок → ТОЛЬКО уведомление (не отключаем).
@@ -425,29 +473,27 @@ func (c *Controller) enforce(ctx context.Context) {
 
 // processRenewals — автопродление клиентов (P0 #2). Вызывается в enforce ДО проверки истечения.
 // УРОК (panels-research): режимы daily/weekly/monthly/days, month-end clamp, сброс трафика опц.
-// Если клиент был отключён по истечению/квоте — продление возвращает его (enabled=1 + AddUser).
+// В выборке только включённые клиенты. Не активировать отключённого после выборки.
 func (c *Controller) processRenewals(ctx context.Context, now int64) {
 	due, err := c.store.ClientsDueForRenewal(now)
 	if err != nil || len(due) == 0 {
 		return
 	}
 	for _, d := range due {
-		newExpiry, err := c.store.ApplyRenewal(d.Email, now)
+		unlock, err := c.store.LockClientAccess(ctx, d.Email)
+		if err != nil {
+			return
+		}
+		newExpiry, err := c.store.ApplyDueRenewal(d, now, func(email string) (int64, int64, bool) { return c.xray.QuotaBaseline(ctx, email) })
+		unlock()
+		if err == store.ErrRenewalChanged {
+			continue
+		}
 		if err != nil {
 			logf("autorenew %s: %v", d.Email, err)
 			continue
 		}
-		// если клиент был отключён (истёк/квота) — вернём в inbound
-		cl, _ := c.store.GetClient(d.Email)
-		if cl != nil && !cl.Enabled {
-			if _, err := c.store.DB().Exec(`UPDATE clients SET enabled=1 WHERE email=?`, d.Email); err != nil {
-				logf("autorenew re-enable %s: %v", d.Email, err)
-				continue
-			}
-			if c.xray != nil && cl.UUID != "" {
-				c.xray.AddUser(ctx, c.InboundTag, d.Email, cl.UUID, "xtls-rprx-vision")
-			}
-		}
+
 		c.store.AddEvent("autorenew", "ok", fmt.Sprintf("клиент %s автопродлён (%s) до %s", d.Email, d.Renew.Mode, time.Unix(newExpiry, 0).Format("02.01.2006")), fmt.Sprintf(`{"email":%q}`, d.Email))
 		logf("autorenew: %s продлён до %s", d.Email, time.Unix(newExpiry, 0).Format("2006-01-02"))
 	}
@@ -456,7 +502,7 @@ func (c *Controller) processRenewals(ctx context.Context, now int64) {
 // disableNode — отключает ноду (аренда истекла/ручная) + failover клиентов на живые ноды.
 // collectTraffic — тянет реальный трафик клиентов из Xray StatsService и обновляет
 // used_bytes в SQLite. Xray счётчики кумулятивные (user>>>email>>>traffic>>>uplink/downlink).
-// reset=false: читаем накопленное за всё время, used_bytes = uplink+downlink.
+// reset=false: Store учитывает lifetime и текущую квоту независимо.
 // УРОК XKIT: ошибки не глотаем — логируем, но не роняем тикер (один сбойный клиент
 // не должен останавливать учёт остальных).
 func (c *Controller) collectTraffic(ctx context.Context) {
@@ -468,56 +514,54 @@ func (c *Controller) collectTraffic(ctx context.Context) {
 		logf("collectTraffic: list clients: %v", err)
 		return
 	}
+	if len(clients) == 0 {
+		return
+	}
+	values, batchErr := c.xray.UserTrafficCounters(ctx)
+	read := func(name string, requirePresent bool) (int64, bool) {
+		if batchErr == nil {
+			// Legacy absolute accounting treats missing counters as zero. After a
+			// reset, only an explicit zero may move the period cursor back to zero.
+			value, found := values[name]
+			return value, found || !requirePresent
+		}
+		// Например, пакет превысил лимит gRPC: остальные счётчики всё ещё доступны.
+		return c.xray.FreshCounter(ctx, name, requirePresent)
+	}
 	for _, cl := range clients {
-		var curUp, curDown int64
-		haveUp, haveDown := false, false
-		for _, dir := range []string{"uplink", "downlink"} {
-			pattern := fmt.Sprintf("user>>>%s>>>traffic>>>%s", cl.Email, dir)
-			stats, err := c.xray.QueryStats(ctx, pattern, false)
-			if err != nil {
-				// счётчик может отсутствовать (клиент ещё не подключался) — не ошибка
-				continue
-			}
-			var v int64
-			for _, st := range stats {
-				v += st.GetValue()
-			}
-			if dir == "uplink" {
-				curUp, haveUp = v, true
-			} else {
-				curDown, haveDown = v, true
-			}
-		}
-		// lifetime-накопитель: дельта кумулятивных счётчиков (переживает рестарт
-		// xray и сброс used_bytes при продлении). Нет счётчика → прошлый сэмпл,
-		// чтобы не принять отсутствие за сброс и не задвоить.
-		prev := c.store.GetTrafficTotal("client", cl.Email)
-		lastUp, lastDown := int64(0), int64(0)
-		if prev != nil {
-			lastUp, lastDown = prev.LastUp, prev.LastDown
-		}
-		if !haveUp {
-			curUp = lastUp
-		}
-		if !haveDown {
-			curDown = lastDown
-		}
-		if haveUp || haveDown {
-			if err := c.store.AccumulateClientTraffic(cl.Email, curUp, curDown); err != nil {
-				logf("collectTraffic: accumulate %s: %v", cl.Email, err)
-			}
-		}
-		// квота: обновляем только если трафик вырос (кумулятивный счётчик не уменьшается)
-		total := curUp + curDown
-		if total > cl.UsedBytes {
-			if err := c.store.SetUsedBytes(cl.Email, total); err != nil {
-				logf("collectTraffic: set used %s: %v", cl.Email, err)
-			}
+		prefix := "user>>>" + cl.Email + ">>>traffic>>>"
+		curUp, haveUp := read(prefix+"uplink", cl.HasQuotaPeriod())
+		curDown, haveDown := read(prefix+"downlink", cl.HasQuotaPeriod())
+		if err := c.store.ApplyClientTraffic(cl, curUp, curDown, haveUp, haveDown); err != nil {
+			logf("collectTraffic: apply %s: %v", cl.Email, err)
 		}
 	}
 }
 
-func (c *Controller) disableClient(ctx context.Context, email, reason string) {
+// A positive cutoff checks expiry; zero checks quota. Claim the transition
+// before any live revocation. A renewed or replaced client must not lose access.
+func (c *Controller) disableClient(ctx context.Context, cl store.Client, cutoff int64) {
+	email := cl.Email
+	unlock, err := c.store.LockClientAccess(ctx, email)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	reason := "превышена квота"
+	if cutoff > 0 {
+		reason = "истёк срок"
+	}
+	res, err := c.store.DB().ExecContext(ctx, `UPDATE clients SET enabled=0, updated_at=unixepoch()
+		WHERE enabled=1 AND email=? AND uuid=? AND sub_id=? AND
+		((?>0 AND expiry>0 AND expiry<?) OR (?=0 AND quota_bytes>0 AND used_bytes>=quota_bytes))`,
+		email, cl.UUID, cl.SubID, cutoff, cutoff, cutoff)
+	if err != nil {
+		logf("disableClient %s: %v", email, err)
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return
+	}
 	// RemoveUser из inbound мастера (горячо, AlterInbound)
 	if c.xray != nil {
 		if err := c.xray.RemoveUser(ctx, c.InboundTag, email); err != nil {
@@ -525,9 +569,7 @@ func (c *Controller) disableClient(ctx context.Context, email, reason string) {
 		}
 	}
 	// BUG-04 fix: удалить ВСЕ assignment клиента + пересобрать правила (не мёртвый GetAssignment(email,""))
-	if _, err := c.store.DB().Exec(`UPDATE clients SET enabled=0, updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
-		logf("disableClient %s: %v", email, err)
-	} else if c.RevokeAWGFlows != nil {
+	if c.RevokeAWGFlows != nil {
 		c.RevokeAWGFlows(email)
 	}
 	c.store.ExecLogged(`DELETE FROM assignments WHERE email=?`, email)
@@ -553,22 +595,73 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 		return false
 	}
 	expected, _, err := in.userRules(nil)
-	if err != nil || len(expected) == 0 {
+	if err != nil {
 		return false
 	}
 	live, err := c.xray.ListRules(ctx)
 	if err != nil {
 		return false
 	}
-	targets := make(map[string]string, len(live))
+	wantedBlocks := map[string]bool{}
+	for _, r := range ownerBlocks(in.always) {
+		tag := r["ruleTag"].(string)
+		wantedBlocks[tag] = true
+		if in.managedAWG {
+			wantedBlocks[xray.ManagedAWGRulePrefix+tag] = true
+		}
+	}
 	for _, r := range live {
-		targets[r.GetRuleTag()] = r.GetTag()
+		tag := r.GetRuleTag()
+		if policyRank(tag) == -1 {
+			if !wantedBlocks[tag] || r.GetTag() != "blackhole" {
+				return true
+			}
+			delete(wantedBlocks, tag)
+		}
+	}
+	if len(wantedBlocks) > 0 {
+		return true
+	}
+	// Inspect stale groups even if the last filtered user switched off.
+	wantedAds := map[string]bool{}
+	for _, rule := range expected {
+		if policyRank(rule.GetRuleTag()) == 2 {
+			wantedAds[rule.GetRuleTag()] = true
+		}
+	}
+	for _, rule := range live {
+		if policyRank(rule.GetRuleTag()) == 2 && !wantedAds[rule.GetRuleTag()] {
+			return true
+		}
+	}
+	if len(expected) == 0 {
+		return false
+	}
+	targets := make(map[string]string, len(live))
+	lastRank := -1
+	for _, r := range live {
+		tag := r.GetRuleTag()
+		if !isUserRuleTag(tag) && !isManagedRuleTag(tag) && !isManagedAWGRule(tag) {
+			continue
+		}
+		if _, duplicate := targets[tag]; duplicate {
+			return true
+		}
+		rank := policyRank(tag)
+		if !isManagedAWGRule(tag) {
+			rank += 7
+		}
+		if rank < lastRank {
+			return true
+		}
+		lastRank = rank
+		targets[tag] = r.GetTag()
 	}
 	for _, r := range expected {
 		if target, ok := targets[r.GetRuleTag()]; !ok || target != r.GetTag() {
 			return true
 		}
-		// ListRule exposes only tag/target, not user conditions or rule precedence.
+		// ListRule exposes ordered tags and targets, not user conditions.
 		// Probe the base route too, so a wrong user or an earlier catch-all cannot hide drift.
 		if strings.HasPrefix(r.GetRuleTag(), "c:") {
 			route, err := c.xray.TestRoute(ctx, c.InboundTag, r.UserEmail[0])
@@ -630,7 +723,7 @@ func (c *Controller) syncAllRulesInner(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("снапшот routing недоступен, live-набор сохранён: %w", err)
 	}
-	newRules := MergeSurveyRules(rebuildRules(snapshot.Rule, userPB))
+	newRules := MergeSurveyRules(snapshot.Rule)
 	if err := c.xray.ReplaceRules(ctx, newRules, snapshot.BalancingRule); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -954,6 +1047,7 @@ func renderRoutingConfig(data []byte, mode string, hasNodes bool, datFile string
 	if mode == "antifilter" && hasNodes && datFile != "" {
 		managed = append(managed, map[string]any{"type": "field", "ruleTag": "af-private", "outboundTag": "direct", "ip": []string{"geoip:private"}})
 	}
+	orderPolicy(managed)
 	newRules := make([]any, 0, len(kept)+len(managed)+len(awgPolicy))
 	newRules = append(newRules, awgPolicy...)
 	newRules = append(newRules, kept[:apiIdx]...)

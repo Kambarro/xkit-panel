@@ -56,6 +56,12 @@ func (a *API) DeleteClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
+	unlock, lockErr := a.Store.LockClientAccess(r.Context(), body.Email)
+	if lockErr != nil {
+		http.Error(w, "client unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer unlock()
 	// A-04: единый application-service отзыва live-доступа (тот же путь, что у бота).
 	// Сначала revoke (inbound users + AWG peer + assignments), потом DELETE clients.
 	// R-02: fail-closed — при провале revoke строку НЕ удаляем и 200 не возвращаем,
@@ -93,6 +99,12 @@ func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
+	unlock, lockErr := a.Store.LockClientAccess(r.Context(), body.Email)
+	if lockErr != nil {
+		http.Error(w, "client unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer unlock()
 	var uuid string
 	var en int
 	err := a.Store.DB().QueryRow(`SELECT uuid,enabled FROM clients WHERE email=?`, body.Email).Scan(&uuid, &en)
@@ -195,6 +207,12 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "quota_gb: допустимо 0–102400", 400)
 		return
 	}
+	unlock, lockErr := a.Store.LockClientAccess(r.Context(), body.Email)
+	if lockErr != nil {
+		http.Error(w, "client unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer unlock()
 	var curExpiry, curQuota int64
 	if err := a.Store.DB().QueryRow(`SELECT expiry, quota_bytes FROM clients WHERE email=?`, body.Email).Scan(&curExpiry, &curQuota); err != nil {
 		http.Error(w, "клиент не найден", 404)
@@ -235,7 +253,11 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 		quota = int64(*body.QuotaGB) * 1024 * 1024 * 1024
 	}
 	if body.ResetUsed {
-		if err := a.execQuery(`UPDATE clients SET expiry=?, quota_bytes=?, used_bytes=0, enabled=1, updated_at=strftime('%s','now') WHERE email=?`, expiry, quota, body.Email); err != nil {
+		var sample store.QuotaSample
+		if a.QuotaBaseline != nil {
+			sample = func(email string) (int64, int64, bool) { return a.QuotaBaseline(r.Context(), email) }
+		}
+		if err := a.Store.RenewClientQuota(body.Email, expiry, quota, sample); err != nil {
 			http.Error(w, "renew client: "+err.Error(), 500)
 			return
 		}

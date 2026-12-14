@@ -1,8 +1,29 @@
 package balancer
 
-import "github.com/kambarro/xkit-panel/internal/routing"
+import (
+	"crypto/sha256"
+	"fmt"
+	"github.com/kambarro/xkit-panel/internal/routing"
+	"strings"
+)
 
-
+// Fingerprint the conditions because live ListRules only returns tags and targets.
+func ownerBlocks(ar routing.AlwaysRules) []map[string]any {
+	var rules []map[string]any
+	add := func(key string, values []string) {
+		if len(values) == 0 {
+			return
+		}
+		hash := sha256.Sum256([]byte(strings.Join(values, "\x00")))
+		rules = append(rules, map[string]any{"type": "field", "ruleTag": fmt.Sprintf("always-block-%s:%x", key, hash[:12]), "outboundTag": "blackhole", key: values})
+	}
+	add("domain", routing.DomainTokens(ar.BlockDomains))
+	add("ip", ar.BlockIPs)
+	if ar.BlockTorrent {
+		add("protocol", []string{"bittorrent"})
+	}
+	return rules
+}
 
 var ruDomains = []string{
 	"geosite:category-ru", "domain:.ru", "domain:.su", "domain:.xn--p1ai",
@@ -12,7 +33,7 @@ var ruDomains = []string{
 // directPolicy is the only definition of direct destination rules for the master.
 // The strict AWG view keeps the same RU exceptions when the pool is unavailable.
 func directPolicy(mode string, hasNodes bool, datFile string, always routing.AlwaysRules, strict bool) []map[string]any {
-	var rules []map[string]any
+	rules := ownerBlocks(always)
 	add := func(tag, field string, values []string) {
 		if len(values) != 0 {
 			rules = append(rules, map[string]any{"type": "field", "ruleTag": tag, "outboundTag": "direct", field: values})

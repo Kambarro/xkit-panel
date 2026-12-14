@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -16,6 +17,11 @@ import (
 // ПРИОРИТЕТ (решение владельца): always-direct ВЫШЕ always-proxy. Пересечения не запрещают
 // сохранение — AlwaysConflicts показывает их в UI, а порядок правил отдаёт победу direct.
 type AlwaysRules struct {
+	BlockTorrent     bool     `json:"block_torrent,omitempty"`
+	BlockDomains     []string `json:"block_domains,omitempty"`
+	BlockIPs         []string `json:"block_ips,omitempty"`
+	DirectIPs        []string `json:"direct_ips,omitempty"`
+	ProxyIPs         []string `json:"proxy_ips,omitempty"`
 	ProxyCategories  []string `json:"proxy_categories"` // geosite:telegram, geoip:cloudflare…
 	ProxyDomains     []string `json:"proxy_domains"`    // голые домены (суффикс-матч)
 	DirectCategories []string `json:"direct_categories"`
@@ -89,6 +95,19 @@ var domainLabelRe = regexp.MustCompile(`^[\pL\pN]([\pL\pN-]*[\pL\pN])?$`)
 func ValidateAlwaysRules(ar AlwaysRules) (AlwaysRules, error) {
 	var out AlwaysRules
 	var err error
+	out.BlockTorrent = ar.BlockTorrent
+	if out.BlockDomains, err = normDomains(ar.BlockDomains); err != nil {
+		return out, fmt.Errorf("block: %w", err)
+	}
+	if out.BlockIPs, err = normalizeNetworks(ar.BlockIPs); err != nil {
+		return out, fmt.Errorf("block: %w", err)
+	}
+	if out.DirectIPs, err = normalizeNetworks(ar.DirectIPs); err != nil {
+		return out, fmt.Errorf("direct: %w", err)
+	}
+	if out.ProxyIPs, err = normalizeNetworks(ar.ProxyIPs); err != nil {
+		return out, fmt.Errorf("proxy: %w", err)
+	}
 	if out.ProxyCategories, err = normCategories(ar.ProxyCategories); err != nil {
 		return out, fmt.Errorf("proxy categories: %w", err)
 	}
@@ -100,6 +119,37 @@ func ValidateAlwaysRules(ar AlwaysRules) (AlwaysRules, error) {
 	}
 	if out.DirectDomains, err = normDomains(ar.DirectDomains); err != nil {
 		return out, fmt.Errorf("direct domains: %w", err)
+	}
+	return out, nil
+}
+
+// Never silently broaden a host address to a subnet or a default route.
+func normalizeNetworks(values []string) ([]string, error) {
+	seen := make(map[netip.Prefix]bool)
+	var out []string
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		p, e := netip.ParsePrefix(v)
+		if e != nil {
+			ip, err := netip.ParseAddr(v)
+			if err != nil || ip.Zone() != "" {
+				return nil, fmt.Errorf("неверный IP или CIDR: %q", v)
+			}
+			p = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		if p.Bits() == 0 || p.Addr().Is4In6() {
+			return nil, fmt.Errorf("недопустимая сеть: %q", v)
+		}
+		if p != p.Masked() {
+			return nil, fmt.Errorf("%s: укажите адрес сети %s или отдельный IP без маски", v, p.Masked())
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p.String())
+		}
 	}
 	return out, nil
 }
@@ -159,12 +209,35 @@ func normDomains(in []string) ([]string, error) {
 // AlwaysConflictReport — пересечения always-direct ∩ always-proxy для UI.
 // Побеждает direct (порядок правил), но владелец должен видеть конфликт явно.
 type AlwaysConflictReport struct {
+	Blocks     []string `json:"blocks,omitempty"`
+	IPs        []string `json:"ips,omitempty"`
 	Categories []string `json:"categories"`
 	Domains    []string `json:"domains"`
 }
 
 func AlwaysConflicts(ar AlwaysRules) AlwaysConflictReport {
 	var rep AlwaysConflictReport
+	if len(ar.BlockDomains)+len(ar.BlockIPs) > 0 {
+		for _, pair := range []AlwaysRules{
+			{DirectDomains: ar.DirectDomains, DirectIPs: ar.DirectIPs, ProxyDomains: ar.BlockDomains, ProxyIPs: ar.BlockIPs},
+			{DirectDomains: ar.ProxyDomains, DirectIPs: ar.ProxyIPs, ProxyDomains: ar.BlockDomains, ProxyIPs: ar.BlockIPs}} {
+			conflicts := AlwaysConflicts(pair)
+			rep.Blocks = appendUniq(rep.Blocks, conflicts.Domains)
+			rep.Blocks = appendUniq(rep.Blocks, conflicts.IPs)
+		}
+	}
+	for _, v := range ar.ProxyIPs {
+		p, e := netip.ParsePrefix(v)
+		if e != nil {
+			continue
+		}
+		for _, d := range ar.DirectIPs {
+			if q, err := netip.ParsePrefix(d); err == nil && p.Overlaps(q) {
+				rep.IPs = append(rep.IPs, v)
+				break
+			}
+		}
+	}
 	dset := map[string]bool{}
 	for _, c := range ar.DirectCategories {
 		dset[c] = true
@@ -226,14 +299,14 @@ func DomainTokens(domains []string) []string { return domainTokens(domains) }
 // ProxyTokens — domain/ip списки правила always-proxy.
 func (ar AlwaysRules) ProxyTokens() (domains, ips []string) {
 	domains = append(splitCategoryTokens(ar.ProxyCategories, "site"), domainTokens(ar.ProxyDomains)...)
-	ips = splitCategoryTokens(ar.ProxyCategories, "ip")
+	ips = append(splitCategoryTokens(ar.ProxyCategories, "ip"), ar.ProxyIPs...)
 	return
 }
 
 // DirectTokens — domain/ip списки правила always-direct.
 func (ar AlwaysRules) DirectTokens() (domains, ips []string) {
 	domains = append(splitCategoryTokens(ar.DirectCategories, "site"), domainTokens(ar.DirectDomains)...)
-	ips = splitCategoryTokens(ar.DirectCategories, "ip")
+	ips = append(splitCategoryTokens(ar.DirectCategories, "ip"), ar.DirectIPs...)
 	return
 }
 
@@ -254,11 +327,16 @@ func AntifilterHappDeeplink(name string, direct, proxy, block, dip, pip, bip []s
 	return "happ://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }
 
-// AntifilterIncyDeeplink — то же, для INCY (antifilter-инверсия, slim JSON).
-func AntifilterIncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
+// AntifilterIncyRoutingJSON is shared by the standalone link and raw subscription.
+func AntifilterIncyRoutingJSON(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) map[string]any {
 	cfg := IncyRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...)
 	cfg["GlobalProxy"] = "false"
 	cfg["RouteOrder"] = "block-direct-proxy"
-	b, _ := json.Marshal(cfg)
+	return cfg
+}
+
+// AntifilterIncyDeeplink — то же, для INCY (antifilter-инверсия, slim JSON).
+func AntifilterIncyDeeplink(name string, direct, proxy, block, dip, pip, bip []string, dnsArgs ...DNSConfig) string {
+	b, _ := json.Marshal(AntifilterIncyRoutingJSON(name, direct, proxy, block, dip, pip, bip, dnsArgs...))
 	return "incy://routing/onadd/" + base64.RawURLEncoding.EncodeToString(b)
 }

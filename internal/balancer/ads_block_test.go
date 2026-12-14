@@ -1,6 +1,8 @@
 package balancer
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -12,15 +14,18 @@ func TestAdsBlockUserRules(t *testing.T) {
 		{Email: "two@example.com", Enabled: true},
 		{Email: "off@example.com", Enabled: false},
 	}
-	pb, jsonRules := adsBlockUserRules(clients, map[string]int{
+	pb, jsonRules, err := adsBlockUserRules(clients, map[string]int{
 		"one@example.com": 1, "two@example.com": 2, "off@example.com": 2,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(pb) != 2 || len(jsonRules) != 2 {
 		t.Fatalf("rules=%d/%d, want 2", len(pb), len(jsonRules))
 	}
 	for i, email := range []string{"one@example.com", "two@example.com"} {
 		rule := pb[i]
-		if rule.RuleTag != "ads:"+email || rule.GetTag() != "blackhole" {
+		if !strings.HasPrefix(rule.RuleTag, fmt.Sprintf("ads:v1:%d:", i+1)) || rule.GetTag() != "blackhole" {
 			t.Errorf("rule %d = %s → %s", i, rule.RuleTag, rule.GetTag())
 		}
 		if len(rule.UserEmail) != 1 || rule.UserEmail[0] != email {

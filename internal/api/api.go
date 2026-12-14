@@ -54,6 +54,7 @@ type Server struct {
 	tgMgr         *tgproxy.Manager
 	afMgr         *antifilter.Manager
 	ctx           context.Context
+	balancerSettingsMu sync.Mutex
 	panelUpdateMu sync.Mutex
 	panelUpdate   panelUpdateState
 	// rate-limit неудачных API-key попыток (per-IP); lazy-init.
@@ -254,6 +255,7 @@ func (s *Server) Router() http.Handler {
 	// режим маршрутизации мастера (solo/ru-direct/antifilter) + always-правила владельца
 	r.Get("/api/routing/mode", s.routingMode)
 	r.Post("/api/routing/mode", s.routingMode)
+	r.Post("/api/routing/trace", s.routeTrace)
 	r.Post("/api/routing/antifilter/refresh", s.antifilterRefresh)
 	r.Get("/api/master", s.masterInfo)
 	r.Get("/api/qr", s.qrCode)
@@ -632,11 +634,21 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	totals := s.store.AllTrafficTotals("client") // ДО Query: MaxOpenConns=1, вложенный query при открытых rows = дедлок
-	periods := s.store.AllTrafficPeriods("client")
-	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note FROM clients ORDER BY email`)
+	// Read aggregates before opening client rows: the pool has one connection.
+	ctx := r.Context()
+	totals, err := s.store.AllTrafficTotalsContext(ctx, "client")
 	if err != nil {
-		writeJSON(w, []any{})
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	periods, err := s.store.AllTrafficPeriodsContext(ctx, "client")
+	if err != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note FROM clients ORDER BY email`)
+	if err != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer rows.Close()
@@ -664,7 +676,8 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		var c cv
 		var en int
 		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note); err != nil {
-			continue // E-2
+			http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		c.Enabled = en == 1
 		c.Online = onlineUsers[c.Email]
@@ -676,6 +689,10 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		}
 		c.TrafficPeriods = periods[c.Email] // zero если бакетов нет
 		out = append(out, c)
+	}
+	if rows.Err() != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	if out == nil {
 		out = []cv{}

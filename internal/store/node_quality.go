@@ -13,6 +13,16 @@ type NodeSample struct {
 }
 
 func (s *Store) AddNodeSample(m NodeSample) error {
+	s.uptime.Lock()
+	defer s.uptime.Unlock()
+	err := s.insertNodeSample(m)
+	if err == nil {
+		delete(s.uptime.nodes, m.NodeID)
+	}
+	return err
+}
+
+func (s *Store) insertNodeSample(m NodeSample) error {
 	ok := 0
 	if m.OK {
 		ok = 1
@@ -72,12 +82,18 @@ func (s *Store) NodeQualityStats(nodeID string, since int64) (uptimePct, avgLat,
 // PruneNodeSamples — чистка истории нод старше days дней.
 func (s *Store) PruneNodeSamples(days int) {
 	cutoff := time.Now().Unix() - int64(days)*86400
+	s.uptime.Lock()
+	defer s.uptime.Unlock()
 	s.execLogged(`DELETE FROM node_samples WHERE ts<?`, cutoff)
+	clear(s.uptime.nodes)
 }
 
 // ResetNodeSamples — сброс истории качества ноды (кнопка "Сбросить статистику").
 // После переустановки/долгого офлайна старые down-сэмплы режут score — сбрасываем.
 func (s *Store) ResetNodeSamples(nodeID string) error {
+	s.uptime.Lock()
+	defer s.uptime.Unlock()
+	delete(s.uptime.nodes, nodeID)
 	_, err := s.db.Exec(`DELETE FROM node_samples WHERE node_id=?`, nodeID)
 	if err != nil {
 		return err

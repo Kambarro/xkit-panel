@@ -27,7 +27,13 @@ func TestSubscriptionAdsBlockFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := cfg["routing"].(map[string]any)["rules"].([]any)
-	first := rules[0].(map[string]any)
+	// Internal DNS must not provide a general bypass before the ad block.
+	resolver := rules[0].(map[string]any)
+	tags, _ := resolver["inboundTag"].([]any)
+	if len(tags) != 1 || tags[0] != "xkit-domestic-dns" || resolver["outboundTag"] != "direct" {
+		t.Fatalf("unexpected DNS scope: %#v", resolver)
+	}
+	first := rules[1].(map[string]any)
 	if first["outboundTag"] != "block" {
 		t.Fatalf("xray first rule=%#v", first)
 	}

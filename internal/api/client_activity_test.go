@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -56,6 +57,37 @@ func TestDashboardAndClientsShareObservedActivity(t *testing.T) {
 	}
 	if live["clients_active"] != float64(1) || live["clients_activity_known"] != float64(1) || live["clients_activity_unknown"] != float64(1) {
 		t.Fatalf("live activity summary: %+v", live)
+	}
+}
+
+func TestActivityReusesOnlyRecentAccountingMeasurement(t *testing.T) {
+	for _, age := range []time.Duration{time.Second, 4 * time.Second} {
+		t.Run(age.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stub := &activityStatsStub{requests: make(chan *statscmd.QueryStatsRequest, 8)}
+				s := &Server{xray: &xray.Client{Stats: stub}}
+				at := time.Now()
+				s.activity.Observe(at.Add(-time.Second), []*statscmd.Stat{{Name: "user>>>a@test>>>traffic>>>uplink", Value: 1}}, nil)
+				if _, err := s.xray.UserTrafficCounters(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(age)
+				stop := s.StartClientActivity(t.Context())
+				synctest.Wait()
+				stop()
+				calls, wantAt := 1, at
+				if age >= 3*time.Second {
+					calls, wantAt = 2, time.Now()
+				}
+				t.Logf("accounting + display: %d RPC", len(stub.requests))
+				if got := s.activity.Snapshot(time.Now()).ForClient("a@test", true); got.LastActiveAt != wantAt.Unix() || len(stub.requests) != calls {
+					t.Fatalf("status=%+v calls=%d, want measured=%v calls=%d", got, len(stub.requests), wantAt, calls)
+				}
+				if _, err := s.xray.UserTrafficCounters(t.Context()); err != nil || len(stub.requests) != calls+1 {
+					t.Fatalf("accounting reused display: err=%v calls=%d", err, len(stub.requests))
+				}
+			})
+		})
 	}
 }
 

@@ -187,7 +187,7 @@ func ClashYAMLRouting(links []string, extraRules []string, dnsArgs ...routing.DN
 	// DNS-утечка к провайдеру. fake-ip перехватывает резолв, DoH идёт через PROXY,
 	// fallback+geoip RU фильтр не даёт подменить ответы foreign-доменам.
 	// redir-host не берём: он резолвит напрямую и течёт; владелец выбрал fake-ip.
-	writeClashDNS(&b, dns)
+	writeClashDNS(&b, dns, extraRules)
 	b.WriteString("proxies:\n")
 	var names []string
 	for _, l := range links {
@@ -253,7 +253,7 @@ func ClashYAMLRouting(links []string, extraRules []string, dnsArgs ...routing.DN
 	}
 	// RU-routing (урок XKIT main: RU-сайты напрямую, остальное через VPN)
 	b.WriteString("rules:\n")
-	// кастомные правила клиента (P2) — ПЕРЕД дефолтом и MATCH (приоритет клиента)
+	// Дополнительные правила панели — до автоматических списков и MATCH.
 	for _, r := range filterClashRules(extraRules) {
 		b.WriteString("  - " + r + "\n")
 	}
@@ -370,7 +370,7 @@ func SingboxJSON(links []string, dnsArgs ...routing.DNSConfig) string {
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
 	outbounds = append(outbounds, map[string]any{"type": "block", "tag": "block"})
 	// RU-домены: суффиксы матчат и сам домен (ru) и поддомены (x.ru) — надёжнее geosite
-	ruSuffixes := []any{"ru", "su", "xn--p1ai"}
+	ruSuffixes := append([]string{"ru", "su", "xn--p1ai"}, ruExtraSuffixes()...)
 	// bootstrap-домены: адреса прокси-серверов (не IP) резолвим ПРЯМЫМ dns до туннеля
 	var bootstrapDomains []any
 	for d := range serverDomains {
@@ -423,8 +423,7 @@ func SingboxJSON(links []string, dnsArgs ...routing.DNSConfig) string {
 // XrayJSON — xray-client JSON (incy и др.): routing RU direct.
 func XrayJSON(links []string) string { return XrayJSONRouting(links, nil) }
 
-// XrayJSONRouting — с кастомными правилами клиента (P2). extraRules вставляются
-// ПЕРЕД дефолтным RU-routing (приоритет клиента), block-outbound добавляется при block-правилах.
+// XrayJSONRouting places panel rules before automatic RU routing.
 func XrayJSONRouting(links []string, extraRules []map[string]any, dnsArgs ...routing.DNSConfig) string {
 	return xrayJSONBuild(links, extraRules, true, routing.DNSOrDefault(dnsArgs))
 }
@@ -437,6 +436,14 @@ func XrayJSONProfiles(links []string, extraRules []map[string]any, dnsArgs ...ro
 }
 
 func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer bool, dns routing.DNSConfig) string {
+	return buildClientXray(links, extraRules, withBalancer, dns, false)
+}
+
+// SoloXray keeps non-RU SSH and BitTorrent on the tunnel as well.
+func SoloXray(links []string, extraRules []map[string]any, withBalancer bool, dns routing.DNSConfig) string {
+	return buildClientXray(links, extraRules, withBalancer, dns, true)
+}
+func buildClientXray(links []string, extraRules []map[string]any, withBalancer bool, dns routing.DNSConfig, solo bool) string {
 	var outbounds []map[string]any
 	firstTag := ""
 	for _, l := range links {
@@ -519,9 +526,14 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 	// shadow'ится локальной переменной routing, поэтому значение фиксируем здесь.
 	proxyMarker := routing.XrayProxyTag
 	ruIPs := routing.RUDirectIPs()
+	ruSites := routing.RUSites()
 	routing := map[string]any{"domainStrategy": "IPIfNonMatch", "rules": []any{}}
-	// кастомные правила клиента (P2) — первыми (приоритет над дефолтом)
+	// Дополнительные правила панели — до автоматических списков.
+	blockTorrent := false
 	for _, r := range extraRules {
+		if protocols, ok := r["protocol"].([]string); ok && len(protocols) == 1 && protocols[0] == "bittorrent" && r["outboundTag"] == "block" {
+			blockTorrent = true
+		}
 		routing["rules"] = append(routing["rules"].([]any), r)
 	}
 	// УРОК (аудит #5): block QUIC (udp/443 — браузер не обходит TCP-прокси через
@@ -540,39 +552,33 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 	// (быстрее geoip/geosite, не гоняет RU-трафик через VPN). УРОК: MarselNet86/configs-for-vpn.
 	// geosite:category-ru: списка "ru" нет в Loyalsoldier/MetaCubeX geosite.dat —
 	// мёртвый geosite:ru ронял загрузку всего конфига (проверено xray-core парсером).
-	ruDirectDomains := []string{
-		"geosite:category-ru",
-		"domain:tbank.ru", "domain:tinkoff.ru", "domain:sberbank.ru", "domain:vtb.ru",
-		"domain:alfabank.ru", "domain:otpbank.ru", "domain:nspk.ru", "domain:sbrf.ru",
-		"domain:gosuslugi.ru", "domain:gov.ru", "domain:nalog.ru", "domain:mos.ru",
-		"domain:vk.com", "domain:vk.ru", "domain:vkuser.net", "domain:vk.me", "domain:ok.ru",
-		"domain:yandex.ru", "domain:yandex.net", "domain:yandex.com", "domain:ya.ru", "domain:yastatic.net",
-		"domain:ozon.ru", "domain:wildberries.ru", "domain:wb.ru", "domain:avito.ru",
-		"domain:mail.ru", "domain:dzen.ru", "domain:rutube.ru", "domain:kinopoisk.ru",
-		"domain:2gis.ru", "domain:hh.ru", "domain:drom.ru", "domain:auto.ru",
-		"domain:magnit.ru", "domain:5ka.ru", "domain:perekrestok.ru", "domain:lemanapro.ru",
-		"domain:megamarket.ru", "domain:lamoda.ru", "domain:detmir.ru",
-		"domain:rzd.ru", "domain:aeroflot.ru", "domain:tutu.ru", "domain:ostrovok.ru",
-		"domain:cdek.ru", "domain:pochta.ru", "domain:mts.ru", "domain:megafon.ru", "domain:beeline.ru",
-		"domain:ivi.ru", "domain:gismeteo.ru", "domain:rambler.ru",
-		"regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$",
-	}
+	ruDirectDomains := append(ruSites, `regexp:.*\.ru$`, `regexp:.*\.su$`, `regexp:.*\.xn--p1ai$`)
 	routing["rules"] = append(routing["rules"].([]any),
 		map[string]any{"type": "field", "domain": ruDirectDomains, "outboundTag": "direct"},
 		map[string]any{"type": "field", "ip": ruIPs, "outboundTag": "direct"},
-		map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "direct"},
-		map[string]any{"type": "field", "port": "22", "outboundTag": "direct"},
 	)
+	if !solo && !blockTorrent {
+		routing["rules"] = append(routing["rules"].([]any), map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "direct"})
+	}
+	if !solo {
+		routing["rules"] = append(routing["rules"].([]any),
+			map[string]any{"type": "field", "port": "22", "outboundTag": "direct"},
+		)
+	}
 	// block-outbound всегда: дефолтные block QUIC/STUN правила есть в каждом конфиге
 	outbounds = append(outbounds, map[string]any{"tag": "block", "protocol": "blackhole"})
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "warning"},
 		"dns": map[string]any{
-			"servers":       xrayDNSServers(dns),
-			"queryStrategy": "UseIPv4",
+			"servers":                xrayDNSServers(dns),
+			"disableFallbackIfMatch": true,
+			"queryStrategy":          "UseIPv4",
 		},
 		"inbounds":  []any{map[string]any{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": map[string]any{"udp": true}}},
 		"outbounds": outbounds,
+	}
+	if blockTorrent {
+		cfg["inbounds"].([]any)[0].(map[string]any)["sniffing"] = map[string]any{"enabled": true, "routeOnly": true, "destOverride": []string{"http", "tls", "quic"}}
 	}
 	useBalancer := withBalancer && len(proxyTags) > 1
 	if useBalancer {
@@ -611,7 +617,7 @@ func xrayJSONBuild(links []string, extraRules []map[string]any, withBalancer boo
 			rm["outboundTag"] = firstTag
 		}
 	}
-	routing["rules"] = filterXrayRules(routing["rules"].([]any))
+	routing["rules"] = xrayWithDomesticDNS(routing["rules"].([]any))
 	cfg["routing"] = routing
 	return jsonMarshalIndent(cfg)
 }

@@ -33,7 +33,11 @@ func (b *Bot) clientAdsBlockMenu(ctx context.Context, chat int64) {
 		b.sendMessage(ctx, chat, "Подписка не найдена.", "")
 		return
 	}
-	current := b.store.AdsBlock(email)
+	current, err := b.store.AdsBlockChecked(ctx, email)
+	if err != nil {
+		b.sendMessage(ctx, chat, "Не удалось прочитать уровень блокировки.", clientMenuKB())
+		return
+	}
 	rows := make([][][2]string, 0, 4)
 	for level := 0; level <= 2; level++ {
 		mark := ""

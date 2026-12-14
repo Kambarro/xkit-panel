@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -47,8 +48,11 @@ func AnyCountry(country string) bool { return country == "" || strings.EqualFold
 // базовой и жива/включена. Устаревшие варианты (QA-наследие client: ”/any →
 // node-us при country=NL) сюда не попадают — БД не чистим.
 func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
+	return s.CurrentAssignmentsContext(context.Background())
+}
+func (s *Store) CurrentAssignmentsContext(ctx context.Context) ([]CurrentAssignment, error) {
 	updatedAt := make(map[[2]string]int64)
-	assigns, err := s.readAssignments(updatedAt)
+	assigns, err := s.readAssignments(ctx, updatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +70,7 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		enabled               bool
 	}
 	nodes := map[string]ninfo{}
-	rows, err := s.db.Query(`SELECT id,name,country,health,enabled FROM nodes`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,country,health,enabled FROM nodes`)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +90,7 @@ func (s *Store) CurrentAssignments() ([]CurrentAssignment, error) {
 		return nil, err
 	}
 
-	clients, err := s.AllClients()
+	clients, err := s.AllClientsContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read assignment clients: %w", err)
 	}

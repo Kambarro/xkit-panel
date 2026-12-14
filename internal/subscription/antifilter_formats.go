@@ -16,18 +16,20 @@ import (
 
 // AntifilterRules — всегда-правила + blocked-набор для клиентских генераторов.
 type AntifilterRules struct {
-	ProxySites     []string // geosite:*/domain:* (always-proxy)
-	ProxyIP        []string // geoip:*/CIDR
-	DirectSites    []string
-	DirectIP       []string
-	BlockedDomains []string // суффиксы из geosite RU-BLOCKED (для xray-json inline)
+	BlockSites, BlockIP []string
+	BlockTorrent        bool
+	ProxySites          []string // geosite:*/domain:* (always-proxy)
+	ProxyIP             []string // geoip:*/CIDR
+	DirectSites         []string
+	DirectIP            []string
+	BlockedDomains      []string // суффиксы из geosite RU-BLOCKED (для xray-json inline)
 }
 
 // AntifilterFromAlways — конвертация always-правил владельца в токены подписки.
 func AntifilterFromAlways(ar routing.AlwaysRules) AntifilterRules {
 	pd, pi := ar.ProxyTokens()
 	dd, di := ar.DirectTokens()
-	return AntifilterRules{ProxySites: pd, ProxyIP: pi, DirectSites: dd, DirectIP: di}
+	return AntifilterRules{BlockSites: routing.DomainTokens(ar.BlockDomains), BlockIP: ar.BlockIPs, BlockTorrent: ar.BlockTorrent, ProxySites: pd, ProxyIP: pi, DirectSites: dd, DirectIP: di}
 }
 
 // clashAntifilterToken — токен master-правила → clash-строка (multi-категории
@@ -97,8 +99,7 @@ func ClashYAMLAntifilter(links, extraRules []string, ar AntifilterRules, provide
 		b.Reset()
 		b.WriteString(s)
 	}
-	// кастом клиента (если разрешён) — выше always/blocked
-	for _, r := range filterClashRules(extraRules) {
+	for _, r := range clashAntifilterRules(ar.BlockSites, ar.BlockIP, "REJECT") {
 		b.WriteString("  - " + r + "\n")
 	}
 	// always-direct → always-proxy (приоритет владельца)
@@ -106,6 +107,10 @@ func ClashYAMLAntifilter(links, extraRules []string, ar AntifilterRules, provide
 		b.WriteString("  - " + r + "\n")
 	}
 	for _, r := range clashAntifilterRules(ar.ProxySites, ar.ProxyIP, "PROXY") {
+		b.WriteString("  - " + r + "\n")
+	}
+	// Персональный фильтр и базовая политика.
+	for _, r := range filterClashRules(extraRules) {
 		b.WriteString("  - " + r + "\n")
 	}
 	// РФ-исключение выше blocked (заблокированные РФ-хостинги — осознанный выбор владельца)
@@ -166,6 +171,10 @@ func singboxAlwaysRules(sites, ips []string, outbound string) []any {
 // Гео-категории always-правил (geosite-telegram/geoip-ru) ссылаются на
 // MetaCubeX-совместимые srs, объявленные remote (jsdelivr meta-rules-dat).
 func SingboxJSONAntifilter(links []string, ar AntifilterRules, providerBaseURL string, dnsArgs ...routing.DNSConfig) string {
+	return singboxAntifilter(links, ar, providerBaseURL, 0, dnsArgs...)
+}
+
+func singboxAntifilter(links []string, ar AntifilterRules, providerBaseURL string, level int, dnsArgs ...routing.DNSConfig) string {
 	base := SingboxJSON(links, dnsArgs...)
 	var cfg map[string]any
 	if err := jsonUnmarshal(base, &cfg); err != nil {
@@ -187,16 +196,23 @@ func SingboxJSONAntifilter(links []string, ar AntifilterRules, providerBaseURL s
 		if rm["ip_is_private"] == true {
 			continue
 		}
-		if ds, ok := rm["domain_suffix"].([]any); ok && len(ds) == 3 && ds[0] == "ru" {
+		if ds, ok := rm["domain_suffix"].([]any); ok && rm["outbound"] == "direct" && len(ds) >= 3 && ds[0] == "ru" && ds[1] == "su" && ds[2] == "xn--p1ai" {
 			continue
 		}
 		kept = append(kept, r)
 	}
 	var newRules []any
 	newRules = append(newRules, kept...)
+	newRules = append(newRules, singboxAlwaysRules(ar.BlockSites, ar.BlockIP, "block")...)
 	// always-direct → always-proxy
 	newRules = append(newRules, singboxAlwaysRules(ar.DirectSites, ar.DirectIP, "direct")...)
 	newRules = append(newRules, singboxAlwaysRules(ar.ProxySites, ar.ProxyIP, "select")...)
+	ads, sets := singboxAdsRules(level)
+	if len(ar.BlockSites)+len(ar.BlockIP)+len(ar.DirectSites)+len(ar.DirectIP)+len(ar.ProxySites)+len(ar.ProxyIP) == 0 {
+		newRules = append(ads, newRules...)
+	} else {
+		newRules = append(newRules, ads...)
+	}
 	// РФ-исключение
 	newRules = append(newRules,
 		map[string]any{"ip_cidr": []any{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"}, "outbound": "direct"},
@@ -205,7 +221,7 @@ func SingboxJSONAntifilter(links []string, ar AntifilterRules, providerBaseURL s
 	// blocked rule-sets: source-формат (JSON) — панель отдаёт без srs-компилятора,
 	// sing-box 1.11/1.12 оба парсят remote source. download_detour=direct: панель
 	// доступна клиенту напрямую (её адрес — сам сервер подписки).
-	var ruleSets []any
+	ruleSets := sets
 	if providerBaseURL != "" {
 		ruleSets = append(ruleSets,
 			map[string]any{"tag": "xkit-blocked-domains", "type": "remote", "format": "source",
@@ -219,7 +235,7 @@ func SingboxJSONAntifilter(links []string, ar AntifilterRules, providerBaseURL s
 		)
 	}
 	// geo-категории always: remote srs MetaCubeX (совместимы с 1.11/1.12)
-	ruleSets = append(ruleSets, singboxGeoSets(ar)...)
+	ruleSets = withOwnerSets(ruleSets, ar)
 	newRules = append(newRules, map[string]any{"ip_is_private": true, "outbound": "direct"})
 	rt["rules"] = newRules
 	rt["final"] = "direct"
@@ -270,7 +286,7 @@ func XrayJSONAntifilterProfiles(links []string, extraRules []map[string]any, ar 
 }
 
 func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar AntifilterRules, withBalancer bool, dns routing.DNSConfig) string {
-	base := xrayJSONBuild(links, nil, withBalancer, dns)
+	base := xrayJSONBuild(links, ownerXrayBlocks(ar), withBalancer, dns)
 	var cfg map[string]any
 	if err := jsonUnmarshal(base, &cfg); err != nil {
 		return base
@@ -294,7 +310,9 @@ func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar Ant
 	}
 	var newRules []any
 	newRules = append(newRules, kept...)
-	// R-13: proxy-правила клиента приходят с маркером routing.XrayProxyTag.
+	newRules = append(newRules, xrayAlwaysRules(ar.DirectSites, ar.DirectIP, "direct")...)
+	newRules = append(newRules, xrayAlwaysRules(ar.ProxySites, ar.ProxyIP, "proxy-first")...)
+	// R-13: базовые proxy-правила приходят с маркером routing.XrayProxyTag.
 	// В инверсии (GlobalProxy=false) цель прокси — алиас proxy-first; клонируем
 	// карту, чтобы не мутировать extraRules вызывающего.
 	for _, r := range extraRules {
@@ -309,8 +327,6 @@ func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar Ant
 		}
 		newRules = append(newRules, rule)
 	}
-	newRules = append(newRules, xrayAlwaysRules(ar.DirectSites, ar.DirectIP, "direct")...)
-	newRules = append(newRules, xrayAlwaysRules(ar.ProxySites, ar.ProxyIP, "proxy-first")...)
 	// РФ-исключение
 	newRules = append(newRules,
 		map[string]any{"type": "field", "domain": []string{"geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"}, "outboundTag": "direct"},
@@ -327,7 +343,7 @@ func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar Ant
 	// catch-all direct (инверсия). Балансир не нужен: весь proxy-трафик — на
 	// первый профиль, серверный балансир мастера делает failover сам.
 	newRules = append(newRules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "direct"})
-	rt["rules"] = filterXrayRules(newRules)
+	rt["rules"] = xrayWithDomesticDNS(newRules)
 	delete(rt, "balancers")
 	cfg["routing"] = rt
 	// proxy-first: алиас на первый прокси-outbound (tag может быть любым)

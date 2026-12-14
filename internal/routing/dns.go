@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -61,8 +62,14 @@ func validDNSAddress(address string) (string, error) {
 		return address, nil
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(address, "#") || strings.HasSuffix(u.Host, ":") {
 		return "", fmt.Errorf("нужен IP, DoH https:// или DoT tls:// адрес")
+	}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return "", fmt.Errorf("недопустимый порт DNS")
+		}
 	}
 	switch u.Scheme {
 	case "https", "tls", "dot":
@@ -85,8 +92,14 @@ func DNSBootstrapIP(address string) string {
 	if net.ParseIP(address) != nil {
 		return address
 	}
-	u, _ := url.Parse(address)
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
 	host := u.Hostname()
+	if net.ParseIP(host) != nil {
+		return host
+	}
 	switch strings.ToLower(host) {
 	case "dns.adguard-dns.com":
 		return "94.140.14.14"

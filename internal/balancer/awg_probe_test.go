@@ -23,7 +23,7 @@ func TestAWGHealthUsesCascadeProbe(t *testing.T) {
 	}
 	ctrl := NewController(st, nil)
 	calls := 0
-	ctrl.ProbeAWG = func(id string) (bool, float64) {
+	ctrl.ProbeAWG = func(_ context.Context, id string) (bool, float64) {
 		calls++
 		if id != nodeID {
 			t.Errorf("ProbeAWG node=%q, want %q", id, nodeID)

@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -19,7 +21,10 @@ import (
 var migrationsFS embed.FS
 
 type Store struct {
-	db *sql.DB
+	accessMu   sync.Mutex
+	accessBusy map[string]chan struct{}
+	db         *sql.DB
+	uptime     nodeUptimeCache
 	// EventHook — вызывается на каждое событие (P1 #14 webhook). Ставится из main.go.
 	EventHook func(kind, severity, message, meta string)
 }
@@ -187,17 +192,18 @@ func (s *Store) NodeExists(id string) (bool, error) {
 // ---- Client ----
 
 type Client struct {
-	Email       string
-	UUID        string
-	SubID       string
-	Name        string
-	Country     string
-	CountryCode uint32
-	Expiry      int64
-	QuotaBytes  int64
-	UsedBytes   int64
-	Enabled     bool
-	MTU         int // MTU клиентского туннеля (0 → глобальный дефолт)
+	quotaGeneration int64 // pre-RPC token; internal to accounting
+	Email           string
+	UUID            string
+	SubID           string
+	Name            string
+	Country         string
+	CountryCode     uint32
+	Expiry          int64
+	QuotaBytes      int64
+	UsedBytes       int64
+	Enabled         bool
+	MTU             int // MTU клиентского туннеля (0 → глобальный дефолт)
 }
 
 func (s *Store) InsertClientIfAbsent(c Client) (bool, error) {
@@ -314,13 +320,13 @@ func (s *Store) AssignmentsByNode(nodeID string) ([]Assignment, error) {
 }
 
 func (s *Store) AllAssignments() ([]Assignment, error) {
-	return s.readAssignments(nil)
+	return s.readAssignments(context.Background(), nil)
 }
 
 // Keep fallback and empty/any selection identical for live rules and the
 // sticky map. Read timestamps in the same statement, never a second snapshot.
-func (s *Store) readAssignments(updatedAt map[[2]string]int64) ([]Assignment, error) {
-	rows, err := s.db.Query(`SELECT email,country,node_id,rule_tag,status,failover_from,updated_at FROM assignments ORDER BY email,updated_at DESC,country`)
+func (s *Store) readAssignments(ctx context.Context, updatedAt map[[2]string]int64) ([]Assignment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT email,country,node_id,rule_tag,status,failover_from,updated_at FROM assignments ORDER BY email,updated_at DESC,country`)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +424,7 @@ func (s *Store) SetUsedBytes(email string, used int64) error {
 
 // EnabledClients — все включённые клиенты (для enforce/stats тикера).
 func (s *Store) EnabledClients() ([]Client, error) {
-	rows, err := s.db.Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled
+	rows, err := s.db.Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,coalesce((SELECT generation FROM quota_period WHERE email=clients.email),0)
 		FROM clients WHERE enabled=1`)
 	if err != nil {
 		return nil, err
@@ -428,7 +434,7 @@ func (s *Store) EnabledClients() ([]Client, error) {
 	for rows.Next() {
 		var c Client
 		var en int
-		if err := rows.Scan(&c.Email, &c.UUID, &c.SubID, &c.Name, &c.Country, &c.CountryCode, &c.Expiry, &c.QuotaBytes, &c.UsedBytes, &en); err != nil {
+		if err := rows.Scan(&c.Email, &c.UUID, &c.SubID, &c.Name, &c.Country, &c.CountryCode, &c.Expiry, &c.QuotaBytes, &c.UsedBytes, &en, &c.quotaGeneration); err != nil {
 			return nil, err
 		}
 		c.Enabled = en == 1

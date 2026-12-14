@@ -25,10 +25,10 @@ func TestFourFeaturesUI(t *testing.T) {
 			t.Errorf("duplicate status label %q remains", unwanted)
 		}
 	}
-	settingsStart := strings.Index(html, "async function openClientSettings")
-	settingsEnd := strings.Index(html[settingsStart:], "async function loadClientSquad")
-	settings := html[settingsStart : settingsStart+settingsEnd]
-	if strings.Contains(settings, "Custom routing") || strings.Contains(settings, "Кастомный роутинг") || strings.Contains(settings, "setAllowRouting") {
-		t.Error("per-client free-form routing UI must be removed")
+	// Check the whole page: a detached JS handler could still call the old API.
+	for _, obsolete := range []string{"Custom routing", "Кастомный роутинг", "setAllowRouting", "allow_custom_routing", "/api/clients/routing/allow", "/api/clients/routing?", `'/api/clients/routing'`, `"/api/clients/routing"`} {
+		if strings.Contains(html, obsolete) {
+			t.Errorf("obsolete client routing UI: %q", obsolete)
+		}
 	}
 }

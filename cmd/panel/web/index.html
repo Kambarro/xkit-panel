@@ -18,6 +18,23 @@ tailwind.config = {
 }
 </script>
 <style>
+  .route-map{border:1px solid var(--border);border-radius:16px;background:var(--cell);color:var(--text);padding:14px;margin:12px 0;overflow-wrap:anywhere;container-type:inline-size}
+  .route-map header,.route-map footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
+  .route-map header strong{font-size:15px;line-height:1.35}
+  .route-map header b{color:var(--route);background:color-mix(in srgb,var(--route) 9%,transparent);border:1px solid color-mix(in srgb,var(--route) 32%,transparent);padding:4px 8px;border-radius:20px;font:700 11px ui-monospace,monospace;letter-spacing:.06em}
+  .route-map footer{color:var(--muted);border-top:1px solid var(--border);padding-top:10px}
+  .route-map footer code{color:var(--route);font-size:12px}
+  .route-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:20px 0 16px;background:radial-gradient(var(--border) .75px,transparent .9px) center / 14px 14px}
+  .route-step{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:5px;color:var(--acc);min-width:0}
+  .route-step:last-child{color:var(--route)}
+  .route-step strong,.route-step small{max-width:100%;padding:0 2px;line-height:1.35;font-size:13px;font-weight:600}
+  .route-step:not(:last-child) strong{color:var(--text)}
+  .route-step small{font-weight:400;font-size:11px;color:var(--muted)}
+  .route-step .route-symbol{width:44px;height:44px;box-sizing:border-box;padding:9px;border-radius:14px;border:1px solid color-mix(in srgb,currentColor 46%,transparent);background:color-mix(in srgb,currentColor 8%,var(--cell));margin-bottom:4px}
+  .route-step .route-arrow{position:absolute;top:16px;left:calc(50% + 27px);width:calc(100% - 54px);height:12px;overflow:visible}
+  .route-step:nth-child(2) .route-arrow{color:var(--route)}
+  @container (max-width:270px){.route-step strong{font-size:11px}.route-step small{font-size:10px}.route-step .route-arrow{left:calc(50% + 23px);width:calc(100% - 46px)}}
+
   :root{--bg:#0a0e1a;--card:#11162a;--cell:#0d1220;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b;--glow:0 0 10px rgba(0,229,255,.35);--glow2:0 0 10px rgba(176,38,255,.35);
     --ok-line:rgba(0,255,163,.30);--ok-fill:rgba(0,255,163,.045);--ok-glow:rgba(0,255,163,.95);--ok-halo:rgba(0,255,163,.35);
     --warn-line:rgba(255,176,32,.30);--warn-fill:rgba(255,176,32,.035);--warn-glow:rgba(255,176,32,.9);--warn-halo:rgba(255,176,32,.3);
@@ -363,23 +380,41 @@ tailwind.config = {
       <h1 class="text-2xl font-semibold mb-1" data-i18n="bal_title">Балансировщик</h1>
       <p class="muted text-sm mb-6" data-i18n="bal_sub">Sticky-карта клиент→нода · приоритет/цена · failover внутри страны</p>
       <div id="country-groups" class="grid lg:grid-cols-3 gap-4 mb-6"></div>
-      <div data-expert style="display:none" class="card p-5 mb-6">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-settings"/></svg> <span data-i18n="bal_settings">Настройки балансировщика</span></h2><button onclick="loadBalancerSettings()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
-        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <div><label class="block text-xs muted mb-1">Порог загрузки <span class="hint-q" tabindex="0" data-tip="Нода считается загруженной если загрузка выше этого порога (0.8 = 80%). Клиенты уходят на следующую.">?</span></label><input id="bal-load" type="number" step="0.05" min="0.1" max="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Неудач → down <span class="hint-q" tabindex="0" data-tip="Сколько неудачных проверок подряд чтобы считать ноду мёртвой.">?</span></label><input id="bal-fails" type="number" min="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Проверки (сек) <span class="hint-q" tabindex="0" data-tip="Интервал health-проверок нод.">?</span></label><input id="bal-probe" type="number" min="5" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Переназначение (сек) <span class="hint-q" tabindex="0" data-tip="Интервал пересмотра клиент→нода.">?</span></label><input id="bal-reeval" type="number" min="5" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Квоты/срок (сек) <span class="hint-q" tabindex="0" data-tip="Интервал проверки квот и сроков клиентов.">?</span></label><input id="bal-enforce" type="number" min="10" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Таймаут пробы (сек) <span class="hint-q" tabindex="0" data-tip="Сколько ждать ответа ноды при health-проверке.">?</span></label><input id="bal-ptimeout" type="number" min="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Окно IP (сек) <span class="hint-q" tabindex="0" data-tip="IP считается активным если трафик был в этом окне (для ip-лимита).">?</span></label><input id="bal-ipwin" type="number" min="10" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Антиспам (мин) <span class="hint-q" tabindex="0" data-tip="Не слать повторное уведомление о превышении IP чаще этого.">?</span></label><input id="bal-cooldown" type="number" min="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Порог алерта (%) <span class="hint-q" tabindex="0" data-tip="При каком % квоты/трафика слать уведомление клиенту/админу.">?</span></label><input id="bal-alertpct" type="number" min="1" max="100" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-          <div><label class="block text-xs muted mb-1">Ёмкость ноды <span class="hint-q" tabindex="0" data-tip="Сколько клиентов = 100% загрузки ноды (по умолчанию, если у ноды не задано своё).">?</span></label><input id="bal-defcap" type="number" min="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div>
-        </div>
-        <label class="flex items-center gap-2 mt-3 text-sm cursor-pointer"><input type="checkbox" id="bal-quality" class="w-4 h-4"> <span>Выбирать ноду по качеству <span class="hint-q" tabindex="0" data-tip="Балансировщик назначает клиента на ноду с лучшим quality-score (задержка+доступность+нагрузка), а не только по приоритету. При равенстве — приоритет.">?</span></span></label>
-        <button onclick="saveBalancerSettings()" class="mt-3 px-4 py-2 rounded-lg bg-acc-dim text-white text-sm">Сохранить</button>
-        <p class="muted text-xs mt-2">Порог и неудачи применяются сразу; интервалы — после перезапуска панели.</p>
+      <div data-expert style="display:none" class="card p-5 mb-6" id="bal-policy">
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-settings"/></svg> <span data-bal-en="Balancer settings" data-bal-ru="Настройки балансировщика">Настройки балансировщика</span></h2><button id="bal-refresh" onclick="loadBalancerSettings()" aria-label="Reload" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
+        <fieldset id="bal-fields" disabled class="min-w-0">
+          <h3 class="font-medium text-sm mt-4 mb-2"><span data-bal-en="Load distribution" data-bal-ru="Распределение нагрузки">Распределение нагрузки</span></h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="min-w-0"><label for="bal-load" class="inline-block text-xs muted mb-1"><span data-bal-en="Load threshold" data-bal-ru="Порог загрузки">Порог загрузки</span></label> <span class="hint-q" tabindex="0" data-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-ru-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-en-tip="0.9 = 90%. Prefer a less busy node above this threshold. Active clients stay.">?</span><div><input id="bal-load" name="load_threshold" type="number" required step="any" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-defcap" class="inline-block text-xs muted mb-1"><span data-bal-en="Default capacity" data-bal-ru="Ёмкость по умолчанию">Ёмкость по умолчанию</span></label> <span class="hint-q" tabindex="0" data-tip="Число онлайн-клиентов при 100% нагрузки, если у ноды нет своей ёмкости." data-ru-tip="Число онлайн-клиентов при 100% нагрузки, если у ноды нет своей ёмкости." data-en-tip="Online clients at full load unless the node has its own capacity.">?</span><div><input id="bal-defcap" name="default_capacity" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-reeval" class="inline-block text-xs muted mb-1"><span data-bal-en="Recheck routes, s" data-bal-ru="Переоценка, с">Переоценка, с</span></label> <span class="hint-q" tabindex="0" data-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-ru-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-en-tip="How often to review offline routes. Shorter intervals mean more requests.">?</span><div><input id="bal-reeval" name="reeval_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-quality" class="inline-block text-xs muted mb-1"><span data-bal-en="Prefer quality" data-bal-ru="Выбор по качеству">Выбор по качеству</span></label> <span class="hint-q" tabindex="0" data-tip="Учитывает доступность, задержку и загрузку вместо одного приоритета." data-ru-tip="Учитывает доступность, задержку и загрузку вместо одного приоритета." data-en-tip="Consider uptime, latency and load rather than priority alone.">?</span><div><input id="bal-quality" name="select_by_quality" type="checkbox" class="w-4 h-4"></div></div>
+          </div>
+          <h3 class="font-medium text-sm mt-4 mb-2"><span data-bal-en="Connection stability" data-bal-ru="Стабильность соединений">Стабильность соединений</span></h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="min-w-0"><label for="bal-gap" class="inline-block text-xs muted mb-1"><span data-bal-en="Minimum score gap" data-bal-ru="Разница рейтингов, баллы">Разница рейтингов, баллы</span></label> <span class="hint-q" tabindex="0" data-tip="Минимальное преимущество другой ноды для смены по качеству." data-ru-tip="Минимальное преимущество другой ноды для смены по качеству." data-en-tip="Minimum advantage required for a quality-only move.">?</span><div><input id="bal-gap" name="quality_gap" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-confirm" class="inline-block text-xs muted mb-1"><span data-bal-en="Confirmations" data-bal-ru="Подтверждения">Подтверждения</span></label> <span class="hint-q" tabindex="0" data-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-ru-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-en-tip="Number of fresh observations required. Rechecking an unchanged sample does not count.">?</span><div><input id="bal-confirm" name="quality_confirmations" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-window" class="inline-block text-xs muted mb-1"><span data-bal-en="Uptime window, h" data-bal-ru="Окно доступности, ч">Окно доступности, ч</span></label> <span class="hint-q" tabindex="0" data-tip="Период для оценки доступности в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-ru-tip="Период для оценки доступности в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-en-tip="Uptime period used for scoring. Short windows react faster to outages. History is kept.">?</span><div><input id="bal-window" name="quality_window_hours" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+          </div>
+          <h3 class="font-medium text-sm mt-4 mb-2"><span data-bal-en="Node health" data-bal-ru="Доступность нод">Доступность нод</span></h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="min-w-0"><label for="bal-probe" class="inline-block text-xs muted mb-1"><span data-bal-en="Probe interval, s" data-bal-ru="Проверка нод, с">Проверка нод, с</span></label> <span class="hint-q" tabindex="0" data-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-ru-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-en-tip="Short intervals detect outages faster but increase load.">?</span><div><input id="bal-probe" name="probe_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-ptimeout" class="inline-block text-xs muted mb-1"><span data-bal-en="Probe timeout, s" data-bal-ru="Таймаут пробы, с">Таймаут пробы, с</span></label> <span class="hint-q" tabindex="0" data-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-ru-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-en-tip="Waiting too little can cause false failures.">?</span><div><input id="bal-ptimeout" name="probe_timeout_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-fails" class="inline-block text-xs muted mb-1"><span data-bal-en="Consecutive failures" data-bal-ru="Неудач подряд">Неудач подряд</span></label> <span class="hint-q" tabindex="0" data-tip="После скольких неудачных проб ноду считать недоступной и включить аварийное переключение." data-ru-tip="После скольких неудачных проб ноду считать недоступной и включить аварийное переключение." data-en-tip="Failed probes in a row before marking a node down and triggering failover.">?</span><div><input id="bal-fails" name="fails_to_down" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+          </div>
+          <h3 class="font-medium text-sm mt-4 mb-2"><span data-bal-en="Client monitoring" data-bal-ru="Контроль клиентов">Контроль клиентов</span></h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="min-w-0"><label for="bal-enforce" class="inline-block text-xs muted mb-1"><span data-bal-en="Quota and expiry checks, s" data-bal-ru="Квоты и сроки, с">Квоты и сроки, с</span></label> <span class="hint-q" tabindex="0" data-tip="Большой интервал задерживает применение ограничений." data-ru-tip="Большой интервал задерживает применение ограничений." data-en-tip="Longer intervals delay enforcement.">?</span><div><input id="bal-enforce" name="enforce_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-ipwin" class="inline-block text-xs muted mb-1"><span data-bal-en="IP window, s" data-bal-ru="Окно IP, с">Окно IP, с</span></label> <span class="hint-q" tabindex="0" data-tip="Как долго учитывать активность адреса при проверке лимита IP." data-ru-tip="Как долго учитывать активность адреса при проверке лимита IP." data-en-tip="How long to count recent addresses towards the IP limit.">?</span><div><input id="bal-ipwin" name="ip_window_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-cooldown" class="inline-block text-xs muted mb-1"><span data-bal-en="Alert cooldown, min" data-bal-ru="Антиспам, мин">Антиспам, мин</span></label> <span class="hint-q" tabindex="0" data-tip="Минимальный интервал между повторными уведомлениями о превышении IP." data-ru-tip="Минимальный интервал между повторными уведомлениями о превышении IP." data-en-tip="Minimum delay between repeated IP limit alerts.">?</span><div><input id="bal-cooldown" name="notify_cooldown_min" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-alertpct" class="inline-block text-xs muted mb-1"><span data-bal-en="Alert threshold, %" data-bal-ru="Порог уведомлений, %">Порог уведомлений, %</span></label> <span class="hint-q" tabindex="0" data-tip="При каком проценте расхода квоты предупредить клиента или администратора." data-ru-tip="При каком проценте расхода квоты предупредить клиента или администратора." data-en-tip="Quota usage at which clients or administrators receive an alert.">?</span><div><input id="bal-alertpct" name="alert_pct" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+          </div>
+          <div class="flex gap-3 flex-wrap items-center mt-4">
+            <button onclick="saveBalancerSettings()" class="px-4 py-2 rounded-lg bg-acc-dim text-white text-sm"><span data-bal-en="Save" data-bal-ru="Сохранить">Сохранить</span></button>
+            <button onclick="recommendBalancerSettings()" class="px-3 py-2 text-sm rounded-lg border bd"><span data-bal-en="Use recommended values" data-bal-ru="Подставить рекомендуемые">Подставить рекомендуемые</span></button>
+          </div>
+        </fieldset>
+        <p class="muted text-xs mt-2"><span data-bal-en="Save to apply without restarting. Score and load changes do not move active connections." data-bal-ru="Изменения вступят в силу после сохранения без перезапуска. Активные соединения защищены от смены ноды по рейтингу и нагрузке.">Изменения вступят в силу после сохранения без перезапуска. Активные соединения защищены от смены ноды по рейтингу и нагрузке.</span></p>
       </div>
       <div class="card p-5">
         <div class="flex items-center justify-between mb-4"><h2 class="font-semibold" data-i18n="sticky_map">Карта клиент → нода</h2>
@@ -529,6 +564,7 @@ tailwind.config = {
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-globe"/></svg> <span data-i18n="routing_mode_title">Режим маршрутизации</span></h2><button onclick="loadRoutingMode()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
         <p class="muted text-xs mb-2" data-i18n="routing_mode_desc">Соло — всё напрямую с мастера. РФ-direct — российские сайты мимо нод. Antifilter — только заблокированное через ноды, остальное напрямую.</p>
+        <button type="button" class="cell rounded-lg px-3 py-2 mb-3 text-sm" style="color:var(--acc)" onclick="openRouteTrace()" data-i18n="trace_route">Карта маршрута</button>
         <div class="flex flex-wrap gap-2 mb-2" id="routing-mode-btns">
           <button data-mode="" onclick="setRoutingMode('')" class="px-3 py-2 rounded-lg cell text-sm">Авто</button>
           <button data-mode="solo" onclick="setRoutingMode('solo')" class="px-3 py-2 rounded-lg cell text-sm">Соло</button>
@@ -594,7 +630,13 @@ tailwind.config = {
               </div>
               <textarea id="always-direct-domains" rows="2" class="w-full px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="mybank.ru"></textarea>
             </div>
-            <p class="muted text-[10px]" data-i18n="always_priority">При пересечении побеждает «Всегда напрямую». Домены — по одному в строке, матчатся с поддоменами.</p>
+            <div>
+              <div class="text-xs font-semibold mb-1 text-bad" data-i18n="owner_block">Всегда блокировать</div>
+              <textarea id="always-block-domains" rows="2" class="w-full px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="example.org&#10;192.0.2.0/24"></textarea>
+              <label class="flex items-center gap-2 text-xs mt-2"><input type="checkbox" id="always-block-torrent"><span data-i18n="owner_torrent">Блокировать распознанный BitTorrent для всех клиентов</span></label>
+              <p class="muted text-[10px]" data-i18n="owner_torrent_note">Мастер видит только трафик через него. Прямые подключения INCY и нераспознанный трафик под этот флаг не попадают.</p>
+            </div>
+            <p class="muted text-[10px]" data-i18n="always_priority">Приоритет: блокировка, затем напрямую, затем через ноду. Домен с поддоменами, IP или CIDR — по одному в строке. Например: example.org, 192.0.2.7 или 2001:db8::/64.</p>
             <div id="always-conflicts" class="text-xs text-warn"></div>
             <div class="flex items-center gap-2"><button onclick="saveAlwaysRules()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm" data-i18n="save">Сохранить</button><span id="always-msg" class="text-xs"></span></div>
           </div>
@@ -689,7 +731,7 @@ tailwind.config = {
 
 <script>
 const BASE='{{.Base}}';
-const I18N={en:{panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',always_priority:'On overlap, Always direct wins. Domains — one per line, subdomains matched.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
+const I18N={en:{trace_route:'Route map',panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',owner_block:'Always block',owner_torrent:'Block detected BitTorrent for all clients',owner_torrent_note:'The master sees only traffic passing through it. Direct INCY connections and undetected traffic are not covered.',always_priority:'Priority: block, direct, then proxy. One domain (includes subdomains), IP or CIDR per line.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
 let locale='{{.Locale}}';const orig={};document.querySelectorAll('[data-i18n]').forEach(e=>orig[e.dataset.i18n]=e.textContent);
 
 function toggleSidebar(){
@@ -702,7 +744,7 @@ function toggleSidebar(){
 }
 (function(){if(localStorage.getItem('sidebar_collapsed')==='1'&&window.innerWidth>=768){const sb=document.getElementById('sidebar');const mn=document.getElementById('main-content');if(sb){sb.classList.add('collapsed');mn.classList.add('sidebar-collapsed');sb.querySelector('.sidebar-toggle').textContent='›';}}})();
 
-function applyLang(){document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});}
+function applyLang(){translateBalancer();document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});}
 Object.assign(I18N.en, {
   exclude_apps_title:'Android apps outside VPN',
   exclude_apps_enabled:'Deliver app exclusions to supported clients (off by default)',
@@ -3195,6 +3237,85 @@ async function saveExcludeApps(){
   }catch(e){msg.textContent=String(e.message||e);msg.className='text-xs text-bad';}
   finally{excludeAppsBusy=false;btn.disabled=!excludeAppsReady;}
 }
+function routeDiagramModel(d,t){
+  const tag=d.master.live,n=d.pool.chosen;
+  const kind=tag==='direct'?'direct':['blackhole','block'].includes(tag)?'block':n?'node':'other';
+  const [tone,badge,label,detail]={
+    direct:['ok','DIRECT',t('Напрямую','Direct'),t('С мастера','Master exit')],
+    block:['bad','BLOCK',t('Запрет','Blocked'),t('Без выхода','No exit')],
+    node:['acc','PROXY',n?.name||n?.id,[n?.country,n?.latency_ms>0?Math.round(n.latency_ms)+' ms':''].filter(Boolean).join(' · ')],
+    other:['warn','OUTBOUND',t('Выход','Outbound'),tag]
+  }[kind];
+  return {kind,tone,badge,stops:[{icon:'packet',label:`${d.network.toUpperCase()} :${d.port}`,detail:t('Пакет','Packet')},{icon:'master',label:t('Мастер','Master'),detail:'Xray'},{icon:kind,label,detail}]};
+}
+function drawRouteDiagram(out,d,t){
+  const model=routeDiagramModel(d,t),icons={
+    packet:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
+    master:'M3 3h18v7H3z M3 14h18v7H3z M6 6.5h1 M6 17.5h1 M14 6.5h4 M14 17.5h4',
+    direct:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2c-6 5-6 15 0 20 6-5 6-15 0-20',
+    node:'M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13 M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    block:'M8 2h8l6 6v8l-6 6H8l-6-6V8z M8 8l8 8 M16 8l-8 8',other:'M4 4h6 M4 4v16h16v-6 M10 14L21 3 M14 3h7v7'
+  };
+  const map=document.createElement('section');map.className='route-map';map.style.setProperty('--route',`var(--${model.tone})`);
+  map.innerHTML='<header><strong></strong><b></b></header><div class="route-steps"></div><footer><span></span><code></code></footer>';
+  map.querySelector('header strong').textContent=d.target;map.querySelector('b').textContent=model.badge;
+  map.querySelector('footer span').textContent=d.client||t('Без клиента','No client');map.querySelector('code').textContent=d.master.live;
+  model.stops.forEach((s,i)=>{
+    const el=document.createElement('div');el.className='route-step';
+    el.innerHTML=`<svg aria-hidden="true" class="route-symbol" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="${icons[s.icon]}"/></svg><strong></strong><small></small>`;
+    if(i<2)el.insertAdjacentHTML('beforeend',`<svg class="route-arrow" aria-hidden="true"><line x1="0" y1="6" x2="100%" y2="6" stroke="currentColor" stroke-width="1.5" ${i===1&&model.kind==='block'?'stroke-dasharray="3 3"':''}/><svg x="100%" overflow="visible"><path d="M-6 2L-1 6l-5 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></svg>`);
+    el.querySelector('strong').textContent=s.label;el.querySelector('small').textContent=s.detail;map.querySelector('.route-steps').append(el);
+  });out.append(map);
+}
+async function openRouteTrace(){
+  const t=(ru,en)=>locale==='en'?en:ru;
+  modal(`<div class="flex justify-between items-center mb-3"><h2 class="font-semibold">${t('Карта маршрута','Route map')}</h2><button onclick="closeModal()" aria-label="${t('Закрыть','Close')}">✕</button></div>
+  <p class="muted text-xs mb-3">${t('Вход VLESS Reality. Без клиента не учитываются привязка к ноде и персональная блокировка рекламы.','VLESS Reality inbound. No client means no per-user node assignment or ad filter.')}</p>
+  <form id="trace-form" class="grid gap-2" style="grid-template-columns:minmax(0,1fr)">
+   <label>${t('Домен или IP без порта','Domain or IP without port')}<input class="w-full cell rounded-lg p-2" maxlength="253" autocomplete="off" required placeholder="example.com" id="trace-target"></label>
+   <div class="grid grid-cols-2 gap-2"><label>${t('Протокол','Protocol')}<select id="trace-network" class="cell w-full rounded-lg p-2"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+   <label>${t('Порт','Port')}<input id="trace-port" type="number" min="1" max="65535" step="1" required value="443" class="cell w-full rounded-lg p-2"></label></div>
+   <details><summary class="text-xs muted cursor-pointer">${t('Указать клиента (необязательно)','Specify client (optional)')}</summary><select id="trace-client" class="w-full cell rounded-lg p-2"><option value="">${t('Без клиента','No client')}</option></select><p class="muted text-xs"></p></details>
+   <button class="cell rounded-lg p-2" style="color:var(--acc)" type="submit">${t('Проверить','Check')}</button>
+  </form><div class="text-sm mt-3" style="overflow-wrap:anywhere" id="trace-output"></div>`);
+  const form=document.getElementById('trace-form'),sel=form.querySelector('#trace-client'),input=form.querySelector('#trace-target'),network=form.querySelector('#trace-network'),port=form.querySelector('#trace-port'),extra=form.querySelector('details'),btn=form.querySelector('button'),out=document.getElementById('trace-output');
+  const fail=t('Проверка недоступна. Проверьте подключение к Xray.','Check unavailable. Check the Xray connection.');
+  extra.ontoggle=async()=>{
+    if(!extra.open||extra.dataset.loaded)return;extra.dataset.loaded='1';
+    const msg=extra.querySelector('p');msg.textContent=t('Загрузка…','Loading…');
+    try{
+    const r=await fetch(BASE+'/api/clients',{cache:'no-store'});if(!r.ok)throw Error();
+    const clients=await r.json();if(!form.isConnected)return;
+    for(const c of clients)if(c.enabled&&c.email)sel.add(new Option((c.name?c.name+' · ':'')+c.email,c.email));
+    msg.textContent=sel.length>1?'':t('Нет включённых клиентов','No enabled clients');
+    }catch{extra.dataset.loaded='';msg.textContent=t('Не удалось загрузить клиентов','Cannot load clients')}
+  };
+  sel.onchange=()=>{extra.querySelector('summary').textContent=sel.value||t('Указать клиента (необязательно)','Specify client (optional)')};
+  form.oninput=()=>out.replaceChildren();
+  form.onsubmit=async ev=>{
+    ev.preventDefault();if(btn.disabled)return;
+    const body=JSON.stringify({email:sel.value,target:input.value.trim(),network:network.value,port:Number(port.value)});network.disabled=port.disabled=sel.disabled=input.disabled=btn.disabled=true;out.textContent=t('Проверяю…','Checking…');
+    try{
+      const r=await fetch(BASE+'/api/routing/trace',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      if(!r.ok){out.textContent=({400:t('Введите домен или IP без ссылки и порта','Enter a domain or IP without scheme or port'),404:t('Клиент недоступен','Client unavailable'),429:t('Проверка уже идёт','Check in progress')})[r.status]||fail;return}
+      const d=await r.json();if(!form.isConnected)return;const m=d.master,p=d.pool,steps=m.steps||[];
+      out.replaceChildren();const line=(text,color='')=>{const el=document.createElement('p');el.className='mt-2';el.textContent=text;if(color)el.style.color='var(--'+color+')';out.append(el)};
+      const node=n=>`${n.name||n.id} · ${n.country} · ${n.health}`+(n.latency_ms>0?` · ${Math.round(n.latency_ms)} ms`:'')+(n.load!=null?` · ${Math.round(n.load*100)}%`:'');
+      drawRouteDiagram(out,d,t);
+      line(d.client?`${d.mode} · ${d.country||'Auto'} · ${t('Фильтр рекламы','Ad filter')}: ${d.ads_block}`:d.mode);
+      if(p.chosen)line(node(p.chosen));
+      if(m.dns_hosts?.length)line(t('DNS мастера по конфигурации: ','Configured master DNS: ')+m.dns_hosts.join(', '));
+      line(t('TestRoute не показывает фактический запрос DNS.','TestRoute does not report actual DNS queries.'));
+      if(!m.snapshot)line(t('Сохранённые правила недоступны','Saved rules unavailable'),'warn');
+      else if(!m.saved)line(t('В файле нет совпадения','No match in file'),'warn');
+      else line(t('По файлу: ','Saved: ')+m.saved+(m.saved===m.live?'':t(' · отличается от Xray',' · differs from Xray')),m.saved===m.live?'ok':'warn');
+      const title={'owner-block':t('Администратор: запрет','Owner: block'),'owner-direct':t('Администратор: напрямую','Owner: direct'),'owner-proxy':t('Администратор: через ноду','Owner: proxy'),ads:t('Реклама / трекеры','Ads / trackers'),ru:t('РФ · GeoIP / GeoSite и исключения','RU · GeoIP / GeoSite and exceptions'),'af-domain':'AntiFilter · runetfreedom / GeoSite RU-BLOCKED','af-ip':'AntiFilter · XKIT-BLOCKED',private:t('Частные сети','Private networks'),assignment:t('Назначение клиента','Client assignment'),config:t('Конфигурация Xray','Xray config')};
+      if(steps.length){line(t('Правила из файла · без DNS','Saved rules · no DNS'));for(const s of steps)line(`${s.matched?'✓':'–'} ${s.position}. ${title[s.source]||s.source} · ${s.field}`,s.matched?'acc':'');if(m.checked>steps.length)line(`+ ${m.checked-steps.length}`)}
+      if(d.sources){const s=d.sources;line(t('Состав IP-базы: ','IP sources: ')+(s.ip||[]).join(', ')+` · ${s.prefixes} CIDR`);line(`runetfreedom · GeoSite RU-BLOCKED: ${s.domains}`);if(s.matches)line(t('Совпадения в исходных списках: ','Source list matches: ')+(s.matches.join(', ')||'—'));if(s.stale||s.error||s.cached)line(t('Кеш или проблема обновления','Cached or update issue'),'warn')}
+      if(p.chosen){line(t('Резерв при отказе','Failover candidates'));if(!p.known)line(t('Нагрузка неизвестна','Load unknown'));else if(!p.alternatives?.length)line(t('Нет кандидатов','No candidates'));else p.alternatives.forEach((n,i)=>line(`${i+1}. ${node(n)}`))}
+    }catch{out.textContent=fail}finally{network.disabled=port.disabled=sel.disabled=input.disabled=btn.disabled=false}
+  };
+}
 async function loadRoutingMode(){
   try{
     const d=await(await fetch(BASE+'/api/routing/mode')).json();
@@ -3229,8 +3350,10 @@ async function loadRoutingMode(){
     const ar=d.always||{};
     renderAlwaysCats('always-proxy-cats',ar.proxy_categories||[]);
     renderAlwaysCats('always-direct-cats',ar.direct_categories||[]);
-    document.getElementById('always-proxy-domains').value=(ar.proxy_domains||[]).join('\n');
-    document.getElementById('always-direct-domains').value=(ar.direct_domains||[]).join('\n');
+    document.getElementById('always-proxy-domains').value=[...(ar.proxy_domains||[]),...(ar.proxy_ips||[])].join('\n');
+    document.getElementById('always-direct-domains').value=[...(ar.direct_domains||[]),...(ar.direct_ips||[])].join('\n');
+    document.getElementById('always-block-domains').value=[...(ar.block_domains||[]),...(ar.block_ips||[])].join('\n');
+    document.getElementById('always-block-torrent').checked=!!ar.block_torrent;
     renderAlwaysConflicts(d.conflicts);
   }catch(e){/* сеть/эксперт выключен — не ломаем страницу */}
 }
@@ -3264,8 +3387,9 @@ function toggleAlwaysCat(elId,token){
 function renderAlwaysConflicts(conf){
   const el=document.getElementById('always-conflicts');if(!el)return;
   const en=locale==='en';
-  const items=[...(conf&&conf.categories||[]),...(conf&&conf.domains||[])];
-  el.innerHTML=items.length?`⚠ ${en?'Conflict (direct wins):':'Конфликт (побеждает «напрямую»):'} ${items.join(', ')}`:'';
+  const items=[...(conf&&conf.categories||[]),...(conf&&conf.domains||[]),...(conf&&conf.ips||[])];
+  el.textContent=items.length?`⚠ ${en?'Conflict (direct wins):':'Конфликт (побеждает «напрямую»):'} ${items.join(', ')}`:'';
+  if(conf?.blocks?.length)el.textContent+=(items.length?'\n':'')+(en?'⚠ Block wins: ':'⚠ Приоритет блокировки: ')+conf.blocks.join(', ');
 }
 async function setRoutingMode(mode){
   const en=locale==='en';
@@ -3303,12 +3427,33 @@ async function saveDNS(){
 async function saveAlwaysRules(){
   const en=locale==='en';const msg=document.getElementById('always-msg');
   const lines=id=>document.getElementById(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const split=side=>{
+    const domains=[],ips=[];
+    for(const entry of lines('always-'+side+'-domains')){
+      if(entry.includes(':')||entry.includes('/')||/^\d+(?:\.\d+){3}$/.test(entry))ips.push(entry);
+      else domains.push(entry);
+    }
+    return {domains,ips};
+  };
+  const proxy=split('proxy'),direct=split('direct'),block=split('block');
   const body={always:{
     proxy_categories:JSON.parse(document.getElementById('always-proxy-cats').dataset.selected||'[]'),
     direct_categories:JSON.parse(document.getElementById('always-direct-cats').dataset.selected||'[]'),
-    proxy_domains:lines('always-proxy-domains'),
-    direct_domains:lines('always-direct-domains'),
+    proxy_domains:proxy.domains,proxy_ips:proxy.ips,
+    direct_domains:direct.domains,direct_ips:direct.ips,
+    block_domains:block.domains,block_ips:block.ips,
+    block_torrent:document.getElementById('always-block-torrent').checked,
   }};
+  msg.textContent='';
+  try{
+    const preview=await fetch(BASE+'/api/routing/mode?preview=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!preview.ok){msg.textContent=await preview.text();msg.className='text-xs text-bad';return;}
+    const {conflicts}=await preview.json();
+    if(!conflicts)throw Error('preview');
+    renderAlwaysConflicts(conflicts);
+    const warning=document.getElementById('always-conflicts').textContent;
+    if(warning&&!confirm(warning+'\n'+(en?'Save anyway?':'Всё равно сохранить?')))return;
+  }catch(e){msg.textContent=en?'Preview failed. Not saved.':'Не удалось проверить правила. Изменения не сохранены.';msg.className='text-xs text-bad';return;}
   const r=await fetch(BASE+'/api/routing/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok){msg.textContent=await r.text();msg.className='text-xs text-bad';return;}
   msg.textContent=en?'Saved':'Сохранено';msg.className='text-xs text-ok';
@@ -3367,25 +3512,66 @@ async function doMoveAssignment(email){
   if(r.ok){toast(en?'Client moved':'Клиент перенесён');closeModal();show('bal');}
   else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}}
 }
+function translateBalancer(){
+  document.querySelectorAll('#bal-policy [data-bal-en]').forEach(e=>e.textContent=locale==='en'?e.dataset.balEn:e.dataset.balRu);
+  document.querySelectorAll('#bal-policy [data-en-tip]').forEach(e=>e.dataset.tip=locale==='en'?e.dataset.enTip:e.dataset.ruTip);
+}
+let balRecommended=null, balBusy=false;
+function balInputs(){return document.querySelectorAll('#bal-fields input[name]')}
+function showBalancerSettings(values){
+  for(const field of balInputs()){
+    const v=values[field.name];
+    if(field.type==='checkbox')field.checked=v;
+    else field.value=v;
+  }
+}
+function recommendBalancerSettings(){
+  if(balRecommended&&!balBusy)showBalancerSettings(balRecommended);
+}
 async function loadBalancerSettings(){
-  const d=await(await fetch(BASE+'/api/balancer/settings')).json();
-  document.getElementById('bal-load').value=d.load_threshold;
-  document.getElementById('bal-fails').value=d.fails_to_down;
-  document.getElementById('bal-probe').value=d.probe_sec;
-  document.getElementById('bal-reeval').value=d.reeval_sec;
-  document.getElementById('bal-enforce').value=d.enforce_sec;
-  document.getElementById('bal-ptimeout').value=d.probe_timeout_sec;
-  document.getElementById('bal-ipwin').value=d.ip_window_sec;
-  document.getElementById('bal-cooldown').value=d.notify_cooldown_min;
-  document.getElementById('bal-alertpct').value=d.alert_pct;
-  document.getElementById('bal-defcap').value=d.default_capacity;
-  document.getElementById('bal-quality').checked=!!d.select_by_quality;
+  if(balBusy)return;
+  balBusy=true;
+  const fields=document.getElementById('bal-fields');
+  fields.disabled=true;
+  translateBalancer();
+  try{
+    const r=await fetch(BASE+'/api/balancer/settings',{cache:'no-store'});
+    if(!r.ok)throw Error();
+    const d=await r.json();
+    for(const f of balInputs()){
+      const key=f.name;
+      if(f.type==='checkbox'){
+        if(typeof d[key]!=='boolean'||typeof d.recommended[key]!=='boolean')throw Error();
+      }else{
+        if(!Number.isFinite(d[key])||!Number.isFinite(d.recommended[key]))throw Error();
+        const [min,max]=d.limits[key];
+        if(!Number.isFinite(min)||!Number.isFinite(max))throw Error();
+        f.min=min;f.max=max;
+      }
+    }
+    balRecommended=d.recommended;
+    showBalancerSettings(d);
+    fields.disabled=false;
+  }catch{toast(locale==='en'?'Cannot load balancer settings':'Не удалось загрузить настройки балансировщика',false)}
+  finally{balBusy=false}
 }
 async function saveBalancerSettings(){
-  const body={load_threshold:+document.getElementById('bal-load').value,fails_to_down:+document.getElementById('bal-fails').value,probe_sec:+document.getElementById('bal-probe').value,reeval_sec:+document.getElementById('bal-reeval').value,enforce_sec:+document.getElementById('bal-enforce').value,probe_timeout_sec:+document.getElementById('bal-ptimeout').value,ip_window_sec:+document.getElementById('bal-ipwin').value,notify_cooldown_min:+document.getElementById('bal-cooldown').value,alert_pct:+document.getElementById('bal-alertpct').value,default_capacity:+document.getElementById('bal-defcap').value,select_by_quality:document.getElementById('bal-quality').checked};
-  const r=await fetch(BASE+'/api/balancer/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(r.ok)toast(locale==='en'?'Balancer settings saved':'Настройки балансировщика сохранены');
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
+  const fields=document.getElementById('bal-fields');
+  if(balBusy||fields.disabled)return;
+  const body={};
+  for(const f of balInputs()){
+    if(!f.reportValidity())return;
+    body[f.name]=f.type==='checkbox'?f.checked:f.valueAsNumber;
+  }
+  balBusy=fields.disabled=true;
+  try{
+    const r=await fetch(BASE+'/api/balancer/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok)throw Error();
+    const d=await r.json();if(!d.ok||!d.settings)throw Error();
+    showBalancerSettings(d.settings);
+    toast(locale==='en'?'Balancer settings applied':'Настройки балансировщика применены');
+  }catch{toast(locale==='en'?'Could not confirm settings. Reload to check.':'Сохранение не подтверждено. Обновите настройки для проверки.',false)}
+  finally{balBusy=fields.disabled=false}
 }
 async function openClientCountry(email,current){
   const en=locale==='en';

@@ -4,6 +4,7 @@ package api
 // Логика — в internal/routingapi (шаг 2.3).
 
 import (
+	"github.com/kambarro/xkit-panel/internal/store"
 	"net/http"
 
 	"github.com/kambarro/xkit-panel/internal/subscription"
@@ -13,6 +14,10 @@ import (
 // случайный subId как у подписки). Вызывается из main.go /<prefix>/<id>/antifilter/<kind>.
 func (s *Server) ServeAntifilterBlocked(w http.ResponseWriter, r *http.Request, subID, kind string) {
 	s.routingAPI().ServeAntifilterBlocked(w, r, subID, kind)
+}
+
+func (s *Server) SubscriptionAntifilter(p store.SubscriptionPolicy) *subscription.AntifilterRules {
+	return s.routingAPI().SubscriptionAntifilter(p.Mode, p.Always)
 }
 
 // AntifilterSubscriptionRules — mode-aware набор для генераторов подписок.

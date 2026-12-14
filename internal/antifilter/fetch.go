@@ -4,20 +4,22 @@
 package antifilter
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/xtls/xray-core/common/geodata"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 )
@@ -50,16 +52,21 @@ const (
 
 // Manager — кеш + поллинг + генерация. Все пути инъектируются (тестируемость).
 type Manager struct {
+	domains  fileSnapshot[string]
+	prefixes fileSnapshot[netip.Prefix]
 	CacheDir string // кеш lst (переживает рестарт панели)
+	retryDat bool   // только внутри singleflight: кеш lst мог опередить запись dat
 	AssetDir string // /usr/local/share/xray — dat для ядра
 	Store    *store.Store
 	HTTP     *http.Client
 	Now      func() time.Time
 
-	mu      sync.Mutex
-	backoff time.Duration // 30м→60м→120м… потолок 6ч (при ошибке источников)
-	nextTry time.Time
-	refresh *refreshCall
+	mu       sync.Mutex
+	backoff  time.Duration // 30м→60м→120м… потолок 6ч (при ошибке источников)
+	nextTry  time.Time
+	refresh  *refreshCall
+	assets   routingAssets
+	revision uint64 // published under mu after the refresh commits
 }
 
 type refreshCall struct {
@@ -71,8 +78,9 @@ type refreshCall struct {
 func NewManager(st *store.Store, cacheDir, assetDir string) *Manager {
 	return &Manager{
 		CacheDir: cacheDir, AssetDir: assetDir, Store: st,
-		HTTP: &http.Client{Timeout: 60 * time.Second},
-		Now:  time.Now,
+		retryDat: true,
+		HTTP:     &http.Client{Timeout: 60 * time.Second},
+		Now:      time.Now,
 	}
 }
 
@@ -101,6 +109,28 @@ func (m *Manager) lstSources() []lstSource {
 	return src
 }
 
+const maxAssetBytes = 64 << 20
+
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	b, e := io.ReadAll(io.LimitReader(r, limit+1))
+	if e != nil {
+		return nil, e
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("размер файла превышает %d байт", limit)
+	}
+	return b, nil
+}
+func readAsset(path string) ([]byte, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	return readLimited(f, maxAssetBytes)
+}
+func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
 // fetchETag — GET с If-None-Match. 304 → (nil, etag, nil); 200 → тело.
 func (m *Manager) fetchETag(ctx context.Context, url, etag string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -121,7 +151,7 @@ func (m *Manager) fetchETag(ctx context.Context, url, etag string) ([]byte, stri
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	body, err := readLimited(resp.Body, maxAssetBytes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -138,13 +168,10 @@ func (m *Manager) RefreshNow(ctx context.Context) (store.AntifilterState, error)
 
 // StartLoop — фоновый цикл 30 мин (паттерн probeAllNodes/collectTraffic).
 // Первичный Refresh сразу: кеш прошлого запуска применяется без ожидания тика.
-func (m *Manager) StartLoop(ctx context.Context, onChanged func()) {
+func (m *Manager) StartLoop(ctx context.Context, apply func(context.Context) error) {
 	go func() {
-		if _, err := m.Refresh(ctx); err != nil {
-			log.Printf("antifilter: стартовое обновление: %v", err)
-		} else if onChanged != nil {
-			onChanged()
-		}
+		var ack routingAck
+		m.backgroundRefresh(ctx, &ack, apply)
 		t := time.NewTicker(30 * time.Minute)
 		defer t.Stop()
 		for {
@@ -152,18 +179,51 @@ func (m *Manager) StartLoop(ctx context.Context, onChanged func()) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				st, err := m.Refresh(ctx)
-				if err != nil {
-					log.Printf("antifilter: обновление: %v", err)
-					continue
-				}
-				if onChanged != nil {
-					onChanged() // горячая пересборка af-ip правила (A/B-файл мог смениться)
-				}
-				_ = st
+				m.backgroundRefresh(ctx, &ack, apply)
 			}
 		}
 	}()
+}
+
+type routingAssets struct {
+	file    string
+	ip, geo [32]byte
+}
+
+type routingAck struct {
+	ok       bool
+	revision uint64
+}
+
+var errBackoff = errors.New("backoff")
+
+func (m *Manager) backgroundRefresh(ctx context.Context, ack *routingAck, apply func(context.Context) error) {
+	st, err := m.Refresh(ctx)
+	if err != nil {
+		log.Printf("antifilter: обновление: %v", err)
+	}
+	if (err != nil && !errors.Is(err, errBackoff)) || st.PrefixCount == 0 || apply == nil || ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	rev := m.revision
+	m.mu.Unlock()
+	if ack.ok && ack.revision == rev {
+		return
+	}
+	if err := apply(ctx); err != nil {
+		log.Printf("antifilter: синхронизация правил: %v", err)
+		return
+	}
+	// Ручной refresh во время apply не должен получить подтверждение заочно.
+	*ack = routingAck{true, rev}
+}
+
+func fileDigest(path string) (sum [32]byte) {
+	if data, err := readAsset(path); err == nil {
+		return sha256.Sum256(data)
+	}
+	return sum
 }
 
 // Refresh — один цикл обновления (тик 30 мин или принудительно из API).
@@ -183,14 +243,20 @@ func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 		st := m.Store.AntifilterState()
 		next := m.nextTry
 		m.mu.Unlock()
-		return st, fmt.Errorf("backoff: следующая попытка через %s", next.Sub(m.now()).Round(time.Minute))
+		return st, fmt.Errorf("%w: следующая попытка через %s", errBackoff, next.Sub(m.now()).Round(time.Minute))
 	}
 	call := &refreshCall{done: make(chan struct{})}
 	m.refresh = call
 	m.mu.Unlock()
 
 	st, err := m.refreshCycle(ctx)
+	file := activeDatFile(st)
+	assets := routingAssets{file, fileDigest(filepath.Join(m.AssetDir, file)), fileDigest(filepath.Join(m.AssetDir, GeositeFile))}
 	m.mu.Lock()
+	if err == nil && assets != m.assets {
+		m.assets = assets
+		m.revision++
+	}
 	call.st, call.err = st, err
 	m.refresh = nil
 	close(call.done)
@@ -201,69 +267,145 @@ func (m *Manager) Refresh(ctx context.Context) (store.AntifilterState, error) {
 // refreshCycle — сеть, разбор и файлы только вне мьютекса; состояние локально до коммита.
 // Возвращает итоговое состояние; ошибка = все источники недоступны И кеш пуст.
 func (m *Manager) refreshCycle(ctx context.Context) (store.AntifilterState, error) {
-	st := m.Store.AntifilterState()
+	st, readStateErr := m.Store.AntifilterStateChecked()
+	if readStateErr != nil {
+		return store.AntifilterState{}, readStateErr
+	}
+	if st.DatFile != "" && st.DatFile != DatFileA && st.DatFile != DatFileB {
+		return store.AntifilterState{}, fmt.Errorf("invalid antifilter slot")
+	}
+	previous := st
+	previous.ETags = maps.Clone(st.ETags)
+	previous.Digests = maps.Clone(st.Digests)
+	if st.Digests == nil {
+		st.Digests = map[string]string{}
+	}
 	if st.ETags == nil {
 		st.ETags = map[string]string{}
 	}
 	now := m.now().Unix()
 
-	// 1. Поллинг lst (ETag). Ошибка одного источника не роняет остальные — работаем на кеше.
+	// Conditional requests require a verified local copy. Take one source-set
+	// snapshot so a concurrent margin change cannot mix two configurations.
 	var fetchErrs []string
 	changed := false
-	for _, src := range m.lstSources() {
-		body, etag, err := m.fetchETag(ctx, src.url, st.ETags[src.name])
-		if err != nil {
-			fetchErrs = append(fetchErrs, src.name+": "+err.Error())
-			continue
-		}
-		if body == nil { // 304 — кеш актуален
-			continue
-		}
-		ps, err := ParseCIDRLines(body)
-		if err != nil {
-			fetchErrs = append(fetchErrs, src.name+": "+err.Error())
-			continue
-		}
-		if err := SanityCheck(src.name, len(ps)); err != nil {
-			fetchErrs = append(fetchErrs, err.Error())
-			continue
-		}
-		if err := WriteAtomic(m.cachePath(src.name), body); err != nil {
-			fetchErrs = append(fetchErrs, src.name+": cache write: "+err.Error())
-			continue
-		}
-		st.ETags[src.name] = etag
-		changed = true
-	}
-
-	// 2. Юнион из кеша → dat. Кеш пуст → fallback-лестница.
-	var prefixes []netip.Prefix
+	inputs := m.lstSources()
 	var sources []string
-	for _, src := range m.lstSources() {
-		data, err := os.ReadFile(m.cachePath(src.name))
+	type input struct {
+		name   string
+		data   []byte
+		parsed []netip.Prefix
+	}
+	var selected []input
+	var pending []assetChange
+	missingPrevious := false
+	for _, src := range inputs {
+		if ctx.Err() != nil {
+			return st, ctx.Err()
+		}
+		path := m.cachePath(src.name)
+		cache, cacheErr := readAsset(path)
+		valid := cacheErr == nil && len(cache) > 0 && st.Digests[src.name] != "" && digest(cache) == st.Digests[src.name]
+		var prior []netip.Prefix
+		if !valid && cacheErr == nil && st.Digests[src.name] == "" {
+			prior, cacheErr = ParseCIDRLines(cache)
+			valid = cacheErr == nil && checkSourcePrefixes(src.name, prior) == nil
+		}
+		tag := ""
+		if valid && st.Digests[src.name] != "" {
+			tag = st.ETags[src.name]
+		}
+		body, etag, err := m.fetchETag(ctx, src.url, tag)
+		if err == nil && body != nil {
+			sum := digest(body)
+			if !valid || sum != st.Digests[src.name] {
+				var ps []netip.Prefix
+				ps, err = ParseCIDRLines(body)
+				if err == nil {
+					err = checkSourcePrefixes(src.name, ps)
+				}
+				if err == nil && valid {
+					if prior == nil {
+						prior, err = ParseCIDRLines(cache)
+					}
+					if err == nil {
+						err = checkVolume("IPv4", ipv4Coverage(prior), ipv4Coverage(ps))
+					}
+				}
+				if err == nil {
+					if cacheErr != nil && !os.IsNotExist(cacheErr) {
+						err = cacheErr
+					} else {
+						pending = append(pending, assetChange{path, cache, body, os.IsNotExist(cacheErr)})
+					}
+				}
+				if err == nil {
+					cache, prior, valid = body, ps, true
+					changed = true
+					st.Digests[src.name] = sum
+				}
+			}
+			if err == nil {
+				st.ETags[src.name] = etag
+			}
+		}
 		if err != nil {
+			fetchErrs = append(fetchErrs, src.name+": "+err.Error())
+		}
+		if !valid {
+			if slices.Contains(st.Sources, src.name) {
+				missingPrevious = true
+				if err == nil {
+					fetchErrs = append(fetchErrs, src.name+": нет проверенной копии")
+				}
+			}
 			continue
 		}
-		ps, err := ParseCIDRLines(data)
-		if err != nil || SanityCheck(src.name, len(ps)) != nil {
-			continue // битый кеш не используем
-		}
-		prefixes = append(prefixes, ps...)
+		selected = append(selected, input{src.name, cache, prior})
 		sources = append(sources, src.name)
+	}
+	if ctx.Err() != nil {
+		m.retryDat = true
+		return st, ctx.Err()
+	}
+	active, readErr := readAsset(filepath.Join(m.AssetDir, activeDatFile(st)))
+	activeGood := readErr == nil && st.Digests["dat"] != "" && digest(active) == st.Digests["dat"]
+	if missingPrevious && st.PrefixCount > 0 {
+		m.retryDat = true
 	}
 	// QA AF-BUG-2: смена margin в ЛЮБУЮ сторону меняет состав юниона — форсируем
 	// регенерацию даже при всех-304: применённый набор (st.Sources, переживает
 	// рестарт панели) разошёлся с тем, что даёт текущий набор источников+кеш.
 	sourcesChanged := (st.Source == "live" || st.Source == "cache") && !sameSourceSet(st.Sources, sources)
-	if len(prefixes) > 0 {
-		_, statErr := os.Stat(filepath.Join(m.AssetDir, m.ActiveDatFile()))
-		// регенерация при изменениях/смене набора источников/отсутствии файла/возврате из fallback
-		if changed || sourcesChanged || statErr != nil || st.Source == "fallback" {
+	if len(selected) > 0 && !missingPrevious {
+		if changed || sourcesChanged || !activeGood || st.Source == "fallback" || m.retryDat {
+			m.retryDat = true
+			var prefixes []netip.Prefix
+			for _, v := range selected {
+				ps := v.parsed
+				if ps == nil {
+					var err error
+					ps, err = ParseCIDRLines(v.data)
+					if err != nil {
+						return st, fmt.Errorf("%s: %w", v.name, err)
+					}
+				}
+				prefixes = append(prefixes, ps...)
+			}
 			collapsed := Collapse(prefixes)
 			data, err := GenerateDat(collapsed)
-			if err == nil && DatContains(data, BlockedCode) {
+			if err != nil {
+				fetchErrs = append(fetchErrs, "dat: "+err.Error())
+			} else if !DatContains(data, BlockedCode) {
+				fetchErrs = append(fetchErrs, "dat: invalid generated category")
+			} else {
 				name, err := m.swapDat(data, st.DatFile)
 				if err == nil {
+					m.retryDat = false
+					if !activeGood || name != st.DatFile {
+						st.UpdatedAt = now
+					}
+					st.Digests["dat"] = digest(data)
 					st.DatFile = name
 					st.Source = "live"
 					if len(fetchErrs) > 0 {
@@ -271,7 +413,6 @@ func (m *Manager) refreshCycle(ctx context.Context) (store.AntifilterState, erro
 					}
 					st.PrefixCount = len(collapsed)
 					st.Sources = sources
-					st.UpdatedAt = now
 					if len(fetchErrs) == 0 {
 						st.LastFetch = now
 						m.resetBackoff()
@@ -287,17 +428,18 @@ func (m *Manager) refreshCycle(ctx context.Context) (store.AntifilterState, erro
 	}
 
 	// 3. Fallback §5.2: antifilter недоступен >24ч (или кеш пуст) → runetfreedom dat.
-	needFallback := len(prefixes) == 0 ||
+	needFallback := (len(selected) == 0 && !activeGood) ||
 		(st.LastFetch > 0 && now-st.LastFetch > 24*3600 && len(fetchErrs) > 0) ||
 		(st.LastFetch == 0 && len(fetchErrs) > 0)
 	if needFallback {
-		if err := m.applyFallback(ctx, &st, now); err != nil {
+		if err := m.applyFallback(ctx, &st, now, previous.DatFile); err != nil {
 			fetchErrs = append(fetchErrs, "fallback: "+err.Error())
 		}
 	}
 
 	// 4. geosite-ru-only.dat (6ч источник, ETag; raw → CDN).
-	if err := m.refreshGeosite(ctx, &st, now); err != nil {
+	var geo geoUpdate
+	if err := m.refreshGeosite(ctx, &st, now, &geo); err != nil {
 		msg := "geosite: " + err.Error()
 		fetchErrs = append(fetchErrs, msg)
 		if !strings.Contains(st.Error, msg) {
@@ -313,12 +455,68 @@ func (m *Manager) refreshCycle(ctx context.Context) (store.AntifilterState, erro
 		m.backoff = nextBackoff(m.backoff)
 		m.nextTry = m.now().Add(m.backoff)
 	}
-	m.Store.SetAntifilterState(st)
-	m.mu.Unlock()
+	// Stage fixed-name assets until commit. The IP candidate uses the inactive slot.
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		m.retryDat = true
+		return previous, ctx.Err()
+	}
+	if geo.after != nil {
+		pending = append(pending, assetChange{filepath.Join(m.AssetDir, GeositeFile), geo.before, geo.after, geo.before == nil})
+	}
+	if err := publishAssets(ctx, pending, func() error { return m.Store.SetAntifilterState(st) }); err != nil {
+		m.retryDat = true
+		return previous, fmt.Errorf("antifilter state commit: %w", err)
+	}
 	if st.PrefixCount == 0 {
 		return st, fmt.Errorf("blocked-список пуст: %s", st.Error)
 	}
 	return st, nil
+}
+
+type assetChange struct {
+	path          string
+	before, after []byte
+	created       bool
+}
+
+// Compensate returned errors, including partial publication. A process crash
+// still relies on digest verification and a fresh fetch at the next refresh.
+func publishAssets(ctx context.Context, changes []assetChange, commit func() error) (err error) {
+	written := 0
+	defer func() {
+		if err == nil {
+			return
+		}
+		for i := written - 1; i >= 0; i-- {
+			c := changes[i]
+			var restore error
+			if c.created {
+				restore = os.Remove(c.path)
+				if os.IsNotExist(restore) {
+					restore = nil
+				}
+			} else {
+				restore = WriteAtomic(c.path, c.before)
+			}
+			if restore != nil {
+				err = errors.Join(err, fmt.Errorf("restore %s: %w", filepath.Base(c.path), restore))
+			}
+		}
+	}()
+	for _, c := range changes {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if err = WriteAtomic(c.path, c.after); err != nil {
+			return fmt.Errorf("publish %s: %w", filepath.Base(c.path), err)
+		}
+		written++
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return commit()
 }
 
 func (m *Manager) resetBackoff() {
@@ -363,6 +561,11 @@ func sameSourceSet(a, b []string) bool {
 // swapDat — A/B-запись: пишем НЕактивный файл, возвращаем его имя.
 // Ядро держит старый matcher до пересборки правила (ext-ссылка меняется на новый файл).
 func (m *Manager) swapDat(data []byte, active string) (string, error) {
+	if active != "" {
+		if old, err := readAsset(filepath.Join(m.AssetDir, active)); err == nil && bytes.Equal(old, data) {
+			return active, nil
+		}
+	}
 	next := DatFileA
 	if active == DatFileA {
 		next = DatFileB
@@ -388,7 +591,7 @@ func activeDatFile(st store.AntifilterState) string {
 }
 
 // applyFallback — runetfreedom ru-blocked.dat → перегенерация в XKIT-BLOCKED.
-func (m *Manager) applyFallback(ctx context.Context, st *store.AntifilterState, now int64) error {
+func (m *Manager) applyFallback(ctx context.Context, st *store.AntifilterState, now int64, committed string) error {
 	var data []byte
 	var err error
 	for _, url := range []string{URLFallbackRaw, URLFallbackCDN} {
@@ -412,43 +615,78 @@ func (m *Manager) applyFallback(ctx context.Context, st *store.AntifilterState, 
 	if err != nil {
 		return err
 	}
-	name, err := m.swapDat(out, st.DatFile)
+	// Never rotate twice during one refresh: the original slot is still live.
+	name, err := m.swapDat(out, committed)
 	if err != nil {
 		return err
 	}
+	if name != committed || st.Digests["dat"] != digest(out) {
+		st.UpdatedAt = now
+	}
+	st.Digests["dat"] = digest(out)
 	st.DatFile = name
 	st.Source = "fallback"
 	st.PrefixCount = len(collapsed)
 	st.Sources = []string{"runetfreedom/ru-blocked"}
-	st.UpdatedAt = now
 	st.FallbackAt = now
 	return nil
 }
 
 // refreshGeosite — geosite-ru-only.dat по ETag (raw → CDN при ошибке).
-func (m *Manager) refreshGeosite(ctx context.Context, st *store.AntifilterState, now int64) error {
+type geoUpdate struct{ before, after []byte }
+
+func (m *Manager) refreshGeosite(ctx context.Context, st *store.AntifilterState, now int64, update *geoUpdate) error {
 	path := filepath.Join(m.AssetDir, GeositeFile)
-	body, etag, err := m.fetchETag(ctx, URLGeositeRaw, st.ETags["geosite"])
+	cache, cacheErr := readAsset(path)
+	valid := cacheErr == nil && st.Digests["geosite"] != "" && digest(cache) == st.Digests["geosite"]
+	tag := ""
+	if valid {
+		tag = st.ETags["geosite"]
+	}
+	body, etag, err := m.fetchETag(ctx, URLGeositeRaw, tag)
 	if err != nil {
-		body, etag, err = m.fetchETag(ctx, URLGeositeCDN, st.ETags["geosite"])
+		body, etag, err = m.fetchETag(ctx, URLGeositeCDN, tag)
 		if err != nil {
 			// Рабочий кеш остаётся источником подписки, но его содержимое проверяем.
-			if _, serr := os.Stat(path); serr == nil {
-				return updateGeositeDomains(path, st)
+			if valid || st.Digests["geosite"] == "" && cacheErr == nil {
+				if check := updateGeositeDomains(path, st); check != nil {
+					return check
+				}
+				return fmt.Errorf("используется кеш: %w", err)
 			}
 			return err
 		}
 	}
 	if body == nil {
-		return updateGeositeDomains(path, st) // 304: счётчик восстанавливаем из файла
+		if !valid {
+			return fmt.Errorf("304 без проверенной копии GeoSite")
+		}
+		if st.Domains > 0 {
+			return nil
+		}
+		return updateGeositeDomains(path, st)
+	}
+	sum := digest(body)
+	if valid && sum == st.Digests["geosite"] && st.Domains > 0 {
+		st.ETags["geosite"] = etag
+		return nil
 	}
 	count, ok := geositeDomainCount(body)
 	if !ok {
-		return fmt.Errorf("geosite dat без непустой категории RU-BLOCKED (повреждён?)")
+		return fmt.Errorf("geosite: нет пригодных доменных суффиксов RU-BLOCKED")
 	}
-	if err := WriteAtomic(path, body); err != nil {
-		return err
+	if cacheErr != nil && !os.IsNotExist(cacheErr) {
+		return cacheErr
 	}
+	if valid {
+		if old, ok := geositeDomainCount(cache); ok {
+			if err := checkVolume("RU-BLOCKED", uint64(old), uint64(count)); err != nil {
+				return err
+			}
+		}
+	}
+	update.before, update.after = cache, body
+	st.Digests["geosite"] = sum
 	st.ETags["geosite"] = etag
 	st.GeositeAt = now
 	st.Domains = count
@@ -456,7 +694,7 @@ func (m *Manager) refreshGeosite(ctx context.Context, st *store.AntifilterState,
 }
 
 func updateGeositeDomains(path string, st *store.AntifilterState) error {
-	data, err := os.ReadFile(path)
+	data, err := readAsset(path)
 	if err != nil {
 		return err
 	}
@@ -468,17 +706,10 @@ func updateGeositeDomains(path string, st *store.AntifilterState) error {
 	return nil
 }
 
+// Check the same projection the subscription receives, not raw protobuf length.
 func geositeDomainCount(data []byte) (int, bool) {
-	var list geodata.GeoSiteList
-	if proto.Unmarshal(data, &list) != nil {
-		return 0, false
-	}
-	for _, e := range list.Entry {
-		if strings.EqualFold(e.Code, "RU-BLOCKED") && len(e.Domain) > 0 {
-			return len(e.Domain), true
-		}
-	}
-	return 0, false
+	domains, err := parseDomainSuffixes(data)
+	return len(domains), err == nil && len(domains) > 0
 }
 
 // Ready — оба файла на месте (условие включения режима, не молчаливое).
@@ -489,9 +720,18 @@ func (m *Manager) Ready() bool {
 	if st.PrefixCount == 0 {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(m.AssetDir, activeDatFile(st))); err != nil {
+	ip, geo := filepath.Join(m.AssetDir, activeDatFile(st)), filepath.Join(m.AssetDir, GeositeFile)
+	if sum := st.Digests["dat"]; sum != "" {
+		if _, err := m.prefixes.load(ip, sum, parseBlocked, false); err != nil {
+			return false
+		}
+	} else if _, err := os.Stat(ip); err != nil {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(m.AssetDir, GeositeFile))
+	if sum := st.Digests["geosite"]; sum != "" {
+		_, err := m.domains.load(geo, sum, parseDomainSuffixes, false)
+		return err == nil
+	}
+	_, err := os.Stat(geo)
 	return err == nil
 }

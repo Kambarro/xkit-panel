@@ -55,8 +55,8 @@ func writeAltBlockedFile(t *testing.T, dir, name string) {
 }
 
 // antifilter_rules_test — порядок правил мастера (решение владельца, sticky-переделка):
-// api → always-direct → geoip:ru/geosite RU direct (РФ-исключение) → per-user
-// afpd/afpi (blocked → НОДА НАЗНАЧЕНИЯ клиента) → apd/api (always-proxy → нода) →
+// api → always-direct → apd/api → ads → geoip:ru/geosite RU direct →
+// afpd/afpi (blocked → НОДА НАЗНАЧЕНИЯ клиента) →
 // af-private direct → catch-all direct. Общего random-балансира XKIT_AF НЕТ.
 // Все ВЫШЕ catch-all (урок CRITICAL #1). domainStrategy IPIfNonMatch.
 
@@ -120,8 +120,8 @@ func TestEnsureAntifilterRuleOrder(t *testing.T) {
 	c.applyRoutingRules("antifilter", true, "xkit-blocked.dat", ar, []string{"node-nl-1"}, user)
 	tags := ruleTags(t, path)
 	want := []string{"api", "always-direct-ip", "always-direct-domain",
-		"ru-ip", "ru-domain",
-		"afpd:x@test.ru", "afpi:x@test.ru", "apd:x@test.ru", "api:x@test.ru",
+		"apd:x@test.ru", "api:x@test.ru", "ru-ip", "ru-domain",
+		"afpd:x@test.ru", "afpi:x@test.ru",
 		"af-private", ""}
 	if strings.Join(tags, ",") != strings.Join(want, ",") {
 		t.Fatalf("order:\n got %v\nwant %v", tags, want)

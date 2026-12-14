@@ -48,6 +48,11 @@ func (b *Balancer) ReloadSettings() {
 	if err != nil {
 		return
 	}
+	b.ApplySettings(bs)
+}
+
+// ApplySettings publishes the same validated snapshot as the controller.
+func (b *Balancer) ApplySettings(bs store.BalancerSettings) {
 	b.settingsMu.Lock()
 	defer b.settingsMu.Unlock()
 	b.defaultCapacity = bs.DefaultCapacity

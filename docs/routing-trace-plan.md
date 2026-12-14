@@ -17,7 +17,7 @@
 
 Раздел «Маршрутизация» → кнопка/карточка «🔍 Тест маршрута» → модалка:
 
-- select клиента (рядом бейдж режима: base / custom, страна клиента)
+- select клиента (рядом бейдж режима: Solo / RU Direct / Antifilter, страна клиента)
 - input: домен или IP (автоопределение)
 - кнопка «Проверить»
 - результат:
@@ -25,7 +25,7 @@
     - бейджи: страна, health (alive/degraded/down), latency, capacity
     - direct-ветка: «мастер, RU»
     - каскад: два звена «вход → выход»
-  - **лента правил**: порядок, ✓/✗, источник (base/custom/ads/antifilter/always/geoip/geosite),
+  - **лента правил**: порядок, ✓/✗, источник (base/ads/antifilter/always/geoip/geosite),
     для совпавшего — какое поле (domain / CIDR / geoip / port / user)
   - **альтернативы**: упорядоченный failover-список нод (кандидаты балансировщика),
     выбранная подсвечена; для каждой — health/latency/capacity
@@ -43,7 +43,7 @@
 План:
 
 1. Вынести сборку в один вызов: `routing.BuildForClient(st, email) → Ruleset`
-   (те же base/custom/ads/always/antifilter + назначение клиента).
+   (те же base/ads/always/antifilter + назначение клиента).
 2. Матчинг — **xray-router** (`router.RoutingRule` из xray-core 26.x), не свой матчер.
 3. `Ruleset.Match(target) → Trace`:
    - domain-этап: проверить domain-токены/geosite
@@ -68,8 +68,8 @@
   "client": "ion@xkit.local",
   "target": "youtube.com",
   "resolved_ip": "142.250.74.46",
-  "mode": "custom",
-  "custom_allowed": true,
+  "mode": "ru-direct",
+  "ads_block": 1,
   "steps": [
     {"n": 1, "rule": "ads", "source": "ads-block", "field": "domain", "matched": false},
     {"n": 2, "rule": "ru-domain", "source": "base", "field": "domain", "matched": false},
@@ -103,15 +103,15 @@
 ## 6. Пошаговый план
 
 **Этап 1. Рефакторинг без изменения поведения.**
-- выделить `routing.BuildForClient` (base/custom/ads/always/antifilter) и `Ruleset`
+- выделить `routing.BuildForClient` (base/ads/always/antifilter) и `Ruleset`
 - переключить генератор подписок/конфига на него
 - golden-тесты: конфиг до/после рефакторинга идентичен (сравнение JSON)
 
 **Этап 2. Trace-движок.**
 - `Ruleset.Match(target)` на xray-router: domain → резолв → IP
 - интеграция с балансировщиком: выбранная нода + failover-порядок
-- unit-тесты: RU-домен → direct; заблокированный → нода; кастом direct; ads block;
-  antifilter-инверсия; клиент без custom; IP-литерал; домен без резолва
+- unit-тесты: RU-домен → direct; заблокированный → нода; ручной direct владельца; ads block;
+  antifilter-инверсия; клиент с выключенным фильтром; IP-литерал; домен без резолва
 
 **Этап 3. API.**
 - `POST /api/routing/trace` + валидация + права
@@ -129,11 +129,11 @@
 
 ## 7. Тест-план (golden-кейсы)
 
-1. Клиент base-режима, `youtube.com` → нода страны клиента.
-2. Клиент base, `vk.com` → direct (RU-правило).
+1. Клиент RU Direct, `youtube.com` → нода страны клиента.
+2. Клиент RU Direct, `vk.com` → direct (RU-правило).
 3. Заблокированный домен (antifilter) → нода.
-4. Клиент custom с `direct example.com` → direct, в ленте видно кастомное правило.
-5. Клиент без `allow_custom_routing` → кастомные правила не применяются (флаг в ответе).
+4. Ручное `direct example.com` владельца → direct, в ленте видно источник Always.
+5. Solo → различать выход на устройстве и выход на мастере; личные списки не участвуют.
 6. `ads_block=2`, домен рекламной сети → blackhole/block.
 7. Antifilter-инверсия (`GlobalProxy=false`): не-proxy домен → direct.
 8. IP-литерал: geoip-правило срабатывает на IP-этапе.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -34,7 +35,10 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 
 // AllNodesFull — все ноды с полным набором полей (включая note), порядок для UI.
 func (s *Store) AllNodesFull() ([]Node, error) {
-	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes ORDER BY country,priority`)
+	return s.AllNodesFullContext(context.Background())
+}
+func (s *Store) AllNodesFullContext(ctx context.Context) ([]Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM nodes ORDER BY country,priority`)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +63,11 @@ func scanClient(sc interface{ Scan(...any) error }) (Client, error) {
 
 // AllClients — все клиенты (без per-client вложенных запросов).
 func (s *Store) AllClients() ([]Client, error) {
-	rows, err := s.db.Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,mtu FROM clients ORDER BY email`)
+	return s.AllClientsContext(context.Background())
+}
+
+func (s *Store) AllClientsContext(ctx context.Context) ([]Client, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,mtu FROM clients ORDER BY email`)
 	if err != nil {
 		return nil, err
 	}

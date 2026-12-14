@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"time"
 )
@@ -48,12 +49,6 @@ func addHourlyTx(tx *sql.Tx, kind, id string, hour, up, down int64) error {
 // shortcut: сброс+рост выше last между двумя опросами не отличим от обычного
 // роста — теряется только хвост до сброса, апгрейд — если появится event-стрим.
 func (s *Store) AccumulateClientTraffic(email string, curUp, curDown int64) error {
-	if curUp < 0 {
-		curUp = 0
-	}
-	if curDown < 0 {
-		curDown = 0
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -65,13 +60,97 @@ func (s *Store) AccumulateClientTraffic(email string, curUp, curDown int64) erro
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	dUp, dDown := curUp-lastUp, curDown-lastDown
-	if curUp < lastUp {
-		dUp = curUp
-	} // рестарт-сброс: весь cur — новая дельта
-	if curDown < lastDown {
-		dDown = curDown
+	if err := writeClientTraffic(tx, email, curUp, curDown, lastUp, lastDown); err != nil {
+		return err
 	}
+	return tx.Commit()
+}
+
+// ApplyClientTraffic validates the pre-RPC identity and reads both baselines once.
+// A per-client transaction keeps a broken row from rolling back other clients.
+func (s *Store) ApplyClientTraffic(cl Client, up, down int64, haveUp, haveDown bool) error {
+	// Without either reading, the previous lifetime baseline is not quota usage.
+	if !haveUp && !haveDown {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var used, expiry, lastUp, lastDown int64
+	var gen int64
+	var qUp, qDown sql.NullInt64
+	var fresh bool
+	err = tx.QueryRow(`SELECT c.used_bytes,c.expiry,coalesce(t.last_up,0),coalesce(t.last_down,0),
+		coalesce(t.updated_at=unixepoch(),0),coalesce(q.generation,0),q.up,q.down FROM clients c LEFT JOIN quota_period q ON q.email=c.email LEFT JOIN traffic_totals t ON t.kind='client' AND t.id=c.email
+		WHERE c.enabled=1 AND c.email=? AND c.uuid=? AND c.sub_id=?`, cl.Email, cl.UUID, cl.SubID).
+		Scan(&used, &expiry, &lastUp, &lastDown, &fresh, &gen, &qUp, &qDown)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !haveUp {
+		up = lastUp
+	}
+	if !haveDown {
+		down = lastDown
+	}
+	if !fresh || up != lastUp || down != lastDown {
+		if err := writeClientTraffic(tx, cl.Email, up, down, lastUp, lastDown); err != nil {
+			return err
+		}
+	}
+	if gen != cl.quotaGeneration || used != cl.UsedBytes || expiry != cl.Expiry {
+		return tx.Commit()
+	}
+	total := up + down
+	if gen != 0 {
+		if !qUp.Valid && (!haveUp || !haveDown) {
+			return tx.Commit()
+		}
+		if !haveUp {
+			up = qUp.Int64
+		}
+		if !haveDown {
+			down = qDown.Int64
+		}
+		total = used
+		if qUp.Valid {
+			total += counterDelta(up, qUp.Int64) + counterDelta(down, qDown.Int64)
+		}
+		if !qUp.Valid || up != qUp.Int64 || down != qDown.Int64 {
+			if _, err := tx.Exec(`UPDATE quota_period SET up=?,down=?,generation=random() WHERE email=?`, up, down, cl.Email); err != nil {
+				return err
+			}
+		}
+	}
+	if total > used {
+		if _, err := tx.Exec(`UPDATE clients SET used_bytes=?,updated_at=unixepoch() WHERE email=?`, total, cl.Email); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// A falling counter restarted in Xray; its current value is all new traffic.
+func counterDelta(cur, last int64) int64 {
+	if cur < last {
+		return cur
+	}
+	return cur - last
+}
+
+func writeClientTraffic(tx *sql.Tx, email string, curUp, curDown, lastUp, lastDown int64) error {
+	if curUp < 0 {
+		curUp = 0
+	}
+	if curDown < 0 {
+		curDown = 0
+	}
+	dUp, dDown := counterDelta(curUp, lastUp), counterDelta(curDown, lastDown)
 	if _, err := tx.Exec(`INSERT INTO traffic_totals(kind,id,up_bytes,down_bytes,last_up,last_down)
 		VALUES('client',?,?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET
@@ -81,10 +160,7 @@ func (s *Store) AccumulateClientTraffic(email string, curUp, curDown int64) erro
 		email, dUp, dDown, curUp, curDown); err != nil {
 		return err
 	}
-	if err := addHourlyTx(tx, "client", email, hourNow(), dUp, dDown); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return addHourlyTx(tx, "client", email, hourNow(), dUp, dDown)
 }
 
 // AddTrafficDelta — прибавить готовую дельту (ноды: биллинг читает outbound
@@ -131,20 +207,32 @@ func (s *Store) GetTrafficTotal(kind, id string) *TrafficTotal {
 
 // AllTrafficTotals — lifetime-трафик всех сущностей вида (для списков в API).
 func (s *Store) AllTrafficTotals(kind string) map[string]TrafficTotal {
+	out, _ := s.AllTrafficTotalsContext(context.Background(), kind)
+	return out
+}
+
+func (s *Store) AllTrafficTotalsContext(ctx context.Context, kind string) (map[string]TrafficTotal, error) {
 	out := map[string]TrafficTotal{}
-	rows, err := s.db.Query(`SELECT id,up_bytes,down_bytes FROM traffic_totals WHERE kind=?`, kind)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,up_bytes,down_bytes FROM traffic_totals WHERE kind=?`, kind)
 	if err != nil {
-		return out
+		return out, err
 	}
 	defer rows.Close()
+	// Keep valid rows for legacy callers that ignore the error.
+	var scanErr error
 	for rows.Next() {
 		var id string
 		var t TrafficTotal
-		if rows.Scan(&id, &t.UpBytes, &t.DownBytes) == nil {
-			out[id] = t
+		if err := rows.Scan(&id, &t.UpBytes, &t.DownBytes); err != nil {
+			scanErr = err
+			continue
 		}
+		out[id] = t
 	}
-	return out
+	if scanErr != nil {
+		return out, scanErr
+	}
+	return out, rows.Err()
 }
 
 // DeleteTrafficTotal — убрать lifetime-строку и почасовые бакеты при удалении клиента/ноды.
@@ -179,27 +267,43 @@ func (s *Store) AllTrafficPeriods(kind string) map[string]TrafficPeriods {
 }
 
 func (s *Store) allTrafficPeriods(kind string, now int64) map[string]TrafficPeriods {
+	out, _ := s.trafficPeriodsContext(context.Background(), kind, now)
+	return out
+}
+
+func (s *Store) AllTrafficPeriodsContext(ctx context.Context, kind string) (map[string]TrafficPeriods, error) {
+	return s.trafficPeriodsContext(ctx, kind, time.Now().Unix())
+}
+
+func (s *Store) trafficPeriodsContext(ctx context.Context, kind string, now int64) (map[string]TrafficPeriods, error) {
 	out := map[string]TrafficPeriods{}
 	day, week, month := trafficPeriodCutoffs(now)
-	rows, err := s.db.Query(`SELECT id,
+	rows, err := s.db.QueryContext(ctx, `SELECT id,
 		SUM(CASE WHEN hour>=? THEN up ELSE 0 END), SUM(CASE WHEN hour>=? THEN down ELSE 0 END),
 		SUM(CASE WHEN hour>=? THEN up ELSE 0 END), SUM(CASE WHEN hour>=? THEN down ELSE 0 END),
 		SUM(up), SUM(down)
 		FROM traffic_hourly WHERE kind=? AND hour>=? GROUP BY id`,
 		day, day, week, week, kind, month)
 	if err != nil {
-		return out
+		return out, err
 	}
 	defer rows.Close()
+	// Keep valid rows for legacy callers that ignore the error.
+	var scanErr error
 	for rows.Next() {
 		var id string
 		var p TrafficPeriods
-		if rows.Scan(&id, &p.TodayUp, &p.TodayDown, &p.WeekUp, &p.WeekDown, &p.MonthUp, &p.MonthDown) == nil {
-			p.Today, p.Week, p.Month = p.TodayUp+p.TodayDown, p.WeekUp+p.WeekDown, p.MonthUp+p.MonthDown
-			out[id] = p
+		if err := rows.Scan(&id, &p.TodayUp, &p.TodayDown, &p.WeekUp, &p.WeekDown, &p.MonthUp, &p.MonthDown); err != nil {
+			scanErr = err
+			continue
 		}
+		p.Today, p.Week, p.Month = p.TodayUp+p.TodayDown, p.WeekUp+p.WeekDown, p.MonthUp+p.MonthDown
+		out[id] = p
 	}
-	return out
+	if scanErr != nil {
+		return out, scanErr
+	}
+	return out, rows.Err()
 }
 
 // PruneTrafficHourly — retention: удалить бакеты старше cutoff (unix).

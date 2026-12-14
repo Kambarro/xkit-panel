@@ -58,7 +58,9 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 		}
 	}
 	in.mode = st.EffectiveRoutingMode(in.hasNodes)
-	in.always = st.AlwaysRules()
+	if in.always, err = st.AlwaysRulesChecked(); err != nil {
+		return nil, fmt.Errorf("load owner rules: %w", err)
+	}
 	if in.mode == "antifilter" {
 		af := st.AntifilterState()
 		if af.DatFile == "" || af.PrefixCount == 0 {
@@ -113,7 +115,10 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 // userRules selects the client's canonical assignment, not every historical country row.
 // A proposed assignment is evaluated without first changing the database.
 func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.RoutingRule, []any, error) {
-	pb, jsonRules := adsBlockUserRules(in.clients, in.levels)
+	pb, jsonRules, err := adsBlockUserRules(in.clients, in.levels)
+	if err != nil {
+		return nil, nil, err
+	}
 	if in.mode == "solo" && !in.managedAWG {
 		return pb, jsonRules, nil
 	}
@@ -170,12 +175,6 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 		if in.mode == "solo" {
 			continue
 		}
-		if in.mode != "antifilter" {
-			if err := add(fmt.Sprintf("c:%s:%s", email, cl.Country), email, base.NodeID, nil, nil); err != nil {
-				return nil, nil, err
-			}
-			continue
-		}
 		for _, r := range []struct {
 			tag          string
 			domains, ips []string
@@ -189,6 +188,12 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 			if err := add(r.tag, email, base.NodeID, r.domains, r.ips); err != nil {
 				return nil, nil, err
 			}
+		}
+		if in.mode != "antifilter" {
+			if err := add(fmt.Sprintf("c:%s:%s", email, cl.Country), email, base.NodeID, nil, nil); err != nil {
+				return nil, nil, err
+			}
+			continue
 		}
 	}
 	if in.managedAWG {

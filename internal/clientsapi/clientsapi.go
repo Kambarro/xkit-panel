@@ -28,6 +28,7 @@ type API struct {
 	// функцией, чтобы не тянуть домен routing в clientsapi).
 	af func(hasNodes bool) *subscription.AntifilterRules
 
+	QuotaBaseline       func(context.Context, string) (int64, int64, bool)
 	RevokeAccess        func(ctx context.Context, email string) error
 	SyncHy2Overrides    func(ctx context.Context, ib *store.Inbound, override map[string]bool) (int, int, error)
 	XrayAvailable       func() bool
@@ -55,7 +56,7 @@ func New(st *store.Store) *API { return &API{Store: st} }
 
 // NewDeps — конструктор с зависимостями.
 func NewDeps(d Deps) *API {
-	return &API{Store: d.Store, ctrl: d.Ctrl, af: d.AF,
+	return &API{Store: d.Store, ctrl: d.Ctrl, af: d.AF, QuotaBaseline: d.QuotaBaseline,
 		SyncHy2Overrides: d.SyncHy2Overrides, XrayAvailable: d.XrayAvailable,
 		XrayAddUserProto: d.XrayAddUserProto, XrayRemoveUser: d.XrayRemoveUser,
 		UserProto: d.UserProto, AddRollback: d.AddRollback, Exec: d.Exec,
@@ -71,6 +72,7 @@ type Deps struct {
 	Ctrl  func() *balancer.Controller
 	AF    func(hasNodes bool) *subscription.AntifilterRules
 
+	QuotaBaseline    func(context.Context, string) (int64, int64, bool)
 	SyncHy2Overrides func(ctx context.Context, ib *store.Inbound, override map[string]bool) (int, int, error)
 	XrayAvailable    func() bool
 	XrayAddUserProto func(ctx context.Context, tag, email, uuid, flow, proto string) error
