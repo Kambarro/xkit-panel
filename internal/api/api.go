@@ -23,6 +23,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/clientactivity"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -384,23 +385,35 @@ func (s *Server) sysstatsHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// A nil sample is displayed as unavailable; it never means zero clients.
+func (s *Server) onlineSample(ctx context.Context) map[string]bool {
+	users, err := balancer.ReadOnline(ctx, s.xray)
+	if err != nil {
+		return nil
+	}
+	return users
+}
+
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	cpu, _ := sysStats()
 	hw := sysinfo.ReadHardware()
 	// L-1 (аудит): ранее тут был мёртвый NodesByCountry("") → _ = nodes;
 	// список нод для дашборда берём через allNodes() (AllNodesFull) ниже.
-	allNodes := s.allNodes()
+	allNodes, err := s.store.AllNodesFull()
+	if err != nil {
+		http.Error(w, "ноды недоступны", http.StatusInternalServerError)
+		return
+	}
 	type nodeView struct {
-		ID         string  `json:"id"`
-		Name       string  `json:"name"`
-		Country    string  `json:"country"`
-		Priority   int     `json:"priority"`
-		Host       string  `json:"host"`
-		Tunnel     string  `json:"tunnel"`
-		Health     string  `json:"health"`
-		Clients    int     `json:"clients"`
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Country  string `json:"country"`
+		Priority int    `json:"priority"`
+		Host     string `json:"host"`
+		Tunnel   string `json:"tunnel"`
+		Health   string `json:"health"`
+		nodesapi.Usage
 		ClientsNA  bool    `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
-		Load       int     `json:"load"`
 		LatencyMs  float64 `json:"latency_ms"`
 		UptimePct  float64 `json:"uptime_pct"`
 		Quality    float64 `json:"quality_score"`
@@ -429,51 +442,38 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
-	online := 0
-	if s.xray != nil {
-		if u, err := s.xray.OnlineUsers(r.Context()); err == nil {
-			online = len(u)
-		}
+	sample := s.onlineSample(r.Context())
+	var online *int
+	if sample != nil {
+		n := len(sample)
+		online = &n
 	}
-	// FAIL-CLOSED (задача 1.2.4 #3): раньше ошибка AssignmentsByAllNodes глоталась →
-	// всем нодам показывался 0 клиентов (ложные нули). Теперь при ошибке — событие +
-	// пометка clients_na=true, UI рисует «н/д». Не показываем ложные нули.
-	// CurrentClientsByNode — единая актуальная семантика (дедуплицирует устаревшие
-	// дубль-строки, disabled/удалённые не считаются); RAW AssignmentsByAllNodes
-	// завышал счёт (any+NL на одной ноде = 2 вместо 1).
-	clientsByNode, assignsErr := s.store.CurrentClientsByNode()
+	cur, assignsErr := s.store.CurrentAssignments()
 	assignsNA := assignsErr != nil
 	if assignsNA {
 		s.store.AddEvent("dashboard", "error", fmt.Sprintf("назначения не загружены: %v", assignsErr), "{}")
 	}
+	bs, err := s.store.BalancerSettingsChecked()
+	if err != nil {
+		http.Error(w, "настройки балансировщика недоступны", http.StatusInternalServerError)
+		return
+	}
+	defaultCap := bs.DefaultCapacity
+	var usage map[string]nodesapi.Usage
+	if !assignsNA {
+		usage = nodesapi.NodeUsage(allNodes, cur, sample, defaultCap)
+	}
 	for _, n := range allNodes {
 		cap := n.Capacity
 		if cap <= 0 {
-			cap = s.store.BalancerSettings().DefaultCapacity
-		}
-		if cap <= 0 {
-			cap = 50
-		}
-		clientsOnNode := 0
-		if !assignsNA {
-			clientsOnNode = clientsByNode[n.ID]
-		}
-		loadPct := 0
-		if cap > 0 {
-			loadPct = int(float64(clientsOnNode) / float64(cap) * 100)
-			if loadPct > 100 {
-				loadPct = 100
-			}
+			cap = defaultCap
 		}
 		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
-			Load:       loadPct,
+			Usage:      usage[n.ID],
 			TrafficDay: nodeTraffic[n.ID].Today,
 			Expiry:     n.Expiry, Note: n.Note, Price: n.Price, Capacity: cap, Enabled: n.Enabled}
-		if !assignsNA {
-			v.Clients = clientsByNode[n.ID]
-		}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true
 		}
@@ -558,7 +558,11 @@ func (s *Server) allNodes() []store.Node {
 }
 
 func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
-	all := s.allNodes()
+	all, err := s.store.AllNodesFull()
+	if err != nil {
+		http.Error(w, "ноды недоступны", http.StatusInternalServerError)
+		return
+	}
 	byCountry := map[string][]store.Node{}
 	for _, n := range all {
 		byCountry[n.Country] = append(byCountry[n.Country], n)
@@ -566,9 +570,8 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 	type nview struct {
 		Name     string `json:"name"`
 		Priority int    `json:"priority"`
-		Clients  int    `json:"clients"`
-		Load     int    `json:"load"`
-		Health   string `json:"health"`
+		nodesapi.Usage
+		Health string `json:"health"`
 	}
 	type cview struct {
 		Country string  `json:"country"`
@@ -578,24 +581,29 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 	}
 	// Count current clients, not historical assignment rows. An unavailable
 	// count must fail explicitly instead of presenting measured zero load.
-	clientsByNode, countErr := s.store.CurrentClientsByNode()
+	assigns, countErr := s.store.CurrentAssignments()
 	if countErr != nil {
 		http.Error(w, "назначения недоступны", http.StatusInternalServerError)
 		return
 	}
+	bs, err := s.store.BalancerSettingsChecked()
+	if err != nil {
+		http.Error(w, "настройки балансировщика недоступны", http.StatusInternalServerError)
+		return
+	}
+	usage := nodesapi.NodeUsage(all, assigns, s.onlineSample(r.Context()), bs.DefaultCapacity)
 	var countries []cview
 	for c, ns := range byCountry {
 		alive := 0
 		var nvs []nview
 		for _, n := range ns {
-			if n.Health != "down" {
+			if n.Enabled && n.Health != "down" {
 				alive++
 			}
-			nvs = append(nvs, nview{n.Name, n.Priority, clientsByNode[n.ID], 0, n.Health})
+			nvs = append(nvs, nview{n.Name, n.Priority, usage[n.ID], n.Health})
 		}
 		countries = append(countries, cview{c, alive, len(ns), nvs})
 	}
-	assigns, _ := s.store.CurrentAssignments()
 	type aview struct {
 		Email       string `json:"email"`
 		Country     string `json:"country"`

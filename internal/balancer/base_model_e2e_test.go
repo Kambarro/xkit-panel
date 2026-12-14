@@ -230,6 +230,10 @@ func TestBaseNoJumpsMidSessionE2E(t *testing.T) {
 	// offline → лучшая сейчас (nl-1)
 	closeSession()
 	afWaitOnline(t, xc, "client@example.com", false)
+	// A second independent quality sample confirms the advantage first seen while online.
+	if err := s.SetNodeQuality("node-nl-1", 6, 100, 98); err != nil {
+		t.Fatal(err)
+	}
 	c.reevaluate(t.Context())
 	if got := baseRoute(t, xc, "client@example.com"); got != "node-nl-1" {
 		t.Fatalf("reconnect: маршрут %q, want node-nl-1 (лучшая сейчас)", got)

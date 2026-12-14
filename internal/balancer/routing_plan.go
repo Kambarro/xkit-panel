@@ -13,20 +13,30 @@ import (
 // routingInputs is one checked input set shared by assignment, sync and drift checks.
 // Separate SQL reads are not a transactional snapshot.
 type routingInputs struct {
-	clients     []store.Client
-	nodes       []store.Node
-	assignments []store.Assignment
-	levels      map[string]int
-	always      routing.AlwaysRules
-	mode        string
-	hasNodes    bool
-	datFile     string
-	managedAWG  bool
+	policy         store.BalancerSettings
+	clients        []store.Client
+	nodes          []store.Node
+	assignments    []store.Assignment
+	byEmail        map[string][]store.Assignment
+	nodeByID       map[string]*store.Node
+	countryByEmail map[string]string
+	base           map[string]*store.Assignment
+	current        []store.CurrentAssignment
+	levels         map[string]int
+	always         routing.AlwaysRules
+	mode           string
+	hasNodes       bool
+	datFile        string
+	managedAWG     bool
+	unobserved     map[string]bool
 }
 
 func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 	in := &routingInputs{}
 	var err error
+	if in.policy, err = st.BalancerSettingsChecked(); err != nil {
+		return nil, fmt.Errorf("load routing settings: %w", err)
+	}
 	if in.nodes, err = st.AllNodesFull(); err != nil {
 		return nil, fmt.Errorf("load routing nodes: %w", err)
 	}
@@ -57,51 +67,65 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 			in.datFile = af.DatFile
 		}
 	}
-	in.levels = make(map[string]int, len(in.clients))
+	if in.levels, err = st.AdsBlockLevels(); err != nil {
+		return nil, fmt.Errorf("load ads levels: %w", err)
+	}
+	// Managed relays report their flow lifetime alongside Xray sessions.
+	// Do not infer a disconnection for unobservable legacy peers.
+	if awg.Enabled && !awg.Managed {
+		rows, err := st.DB().Query(`SELECT email FROM awg_peers WHERE enabled=1`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		in.unobserved = make(map[string]bool)
+		for rows.Next() {
+			var email string
+			if err := rows.Scan(&email); err != nil {
+				return nil, err
+			}
+			in.unobserved[strings.ToLower(email)] = true
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	in.nodeByID = make(map[string]*store.Node, len(in.nodes))
+	for i := range in.nodes {
+		in.nodeByID[in.nodes[i].ID] = &in.nodes[i]
+	}
+	in.byEmail = make(map[string][]store.Assignment, len(in.clients))
+	for _, a := range in.assignments {
+		in.byEmail[a.Email] = append(in.byEmail[a.Email], a)
+	}
+	in.countryByEmail = make(map[string]string, len(in.clients))
+	in.base = make(map[string]*store.Assignment, len(in.clients))
 	for _, cl := range in.clients {
-		in.levels[cl.Email] = st.AdsBlock(cl.Email)
+		in.countryByEmail[cl.Email] = cl.Country
+		if a := store.BaseAssignment(in.byEmail[cl.Email], cl.Country); a != nil {
+			in.base[cl.Email] = a
+			in.current = append(in.current, store.CurrentAssignment{Email: cl.Email, Enabled: cl.Enabled, NodeID: a.NodeID})
+		}
 	}
 	return in, nil
 }
 
 // userRules selects the client's canonical assignment, not every historical country row.
 // A proposed assignment is evaluated without first changing the database.
-func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.RoutingRule, []any, error) {
+func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.RoutingRule, []any, error) {
 	pb, jsonRules := adsBlockUserRules(in.clients, in.levels)
 	if in.mode == "solo" && !in.managedAWG {
 		return pb, jsonRules, nil
 	}
 	var awgAssigned []any
-	assigns := in.assignments
-	if proposed != nil {
-		assigns = append([]store.Assignment(nil), assigns...)
-		found := false
-		for i, a := range assigns {
-			if a.Email == proposed.Email && a.Country == proposed.Country {
-				assigns[i] = *proposed
-				found = true
-				break
-			}
+	overrides := make(map[string]*store.Assignment, len(proposed))
+	for i := range proposed {
+		a := &proposed[i]
+		country := in.countryByEmail[a.Email]
+		base := in.base[a.Email]
+		if base == nil || store.SameCountry(a.Country, country) || !store.SameCountry(base.Country, country) {
+			overrides[a.Email] = a
 		}
-		if !found {
-			assigns = append(assigns, *proposed)
-		}
-	}
-	clients := make(map[string]store.Client, len(in.clients))
-	for _, cl := range in.clients {
-		clients[cl.Email] = cl
-	}
-	nodes := make(map[string]store.Node, len(in.nodes))
-	for _, n := range in.nodes {
-		nodes[n.ID] = n
-	}
-	byEmail := map[string][]store.Assignment{}
-	var order []string
-	for _, a := range assigns {
-		if _, ok := byEmail[a.Email]; !ok {
-			order = append(order, a.Email)
-		}
-		byEmail[a.Email] = append(byEmail[a.Email], a)
 	}
 	var blockedDom, blockedIP []string
 	if in.mode == "antifilter" {
@@ -126,20 +150,16 @@ func (in *routingInputs) userRules(proposed *store.Assignment) ([]*router.Routin
 		jsonRules = append(jsonRules, ruleToJSON(tag, email, nodeID, domains, ips))
 		return nil
 	}
-	for _, email := range order {
-		cl, ok := clients[email]
-		if !ok || !cl.Enabled {
+	for _, cl := range in.clients {
+		email := cl.Email
+		base := overrides[email]
+		if base == nil {
+			base = in.base[email]
+		}
+		if !cl.Enabled || base == nil {
 			continue
 		}
-		list := byEmail[email]
-		base := list[0]
-		for _, a := range list {
-			if a.Country == cl.Country || ((cl.Country == "" || strings.EqualFold(cl.Country, "any")) && (a.Country == "" || strings.EqualFold(a.Country, "any"))) {
-				base = a
-				break
-			}
-		}
-		node, ok := nodes[base.NodeID]
+		node, ok := in.nodeByID[base.NodeID]
 		if !ok || !node.Enabled || node.Health == "down" {
 			continue
 		}

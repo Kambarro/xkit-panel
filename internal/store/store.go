@@ -314,7 +314,13 @@ func (s *Store) AssignmentsByNode(nodeID string) ([]Assignment, error) {
 }
 
 func (s *Store) AllAssignments() ([]Assignment, error) {
-	rows, err := s.db.Query(`SELECT email,country,node_id,rule_tag,status,failover_from FROM assignments`)
+	return s.readAssignments(nil)
+}
+
+// Keep fallback and empty/any selection identical for live rules and the
+// sticky map. Read timestamps in the same statement, never a second snapshot.
+func (s *Store) readAssignments(updatedAt map[[2]string]int64) ([]Assignment, error) {
+	rows, err := s.db.Query(`SELECT email,country,node_id,rule_tag,status,failover_from,updated_at FROM assignments ORDER BY email,updated_at DESC,country`)
 	if err != nil {
 		return nil, err
 	}
@@ -322,8 +328,12 @@ func (s *Store) AllAssignments() ([]Assignment, error) {
 	var out []Assignment
 	for rows.Next() {
 		var a Assignment
-		if err := rows.Scan(&a.Email, &a.Country, &a.NodeID, &a.RuleTag, &a.Status, &a.FailoverFrom); err != nil {
+		var ts int64
+		if err := rows.Scan(&a.Email, &a.Country, &a.NodeID, &a.RuleTag, &a.Status, &a.FailoverFrom, &ts); err != nil {
 			return nil, err
+		}
+		if updatedAt != nil {
+			updatedAt[[2]string{a.Email, a.Country}] = ts
 		}
 		out = append(out, a)
 	}

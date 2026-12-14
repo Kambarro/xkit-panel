@@ -336,6 +336,10 @@ func TestAntifilterReconnectBestNowE2E(t *testing.T) {
 	// 2) RECONNECT: клиент выключил VPN (сессия закрыта → offline)
 	closeSession()
 	afWaitOnline(t, xc, "client@example.com", false)
+	// A second independent quality sample confirms the advantage first seen while online.
+	if err := s.SetNodeQuality("node-nl-1", 6, 100, 98); err != nil {
+		t.Fatal(err)
+	}
 	c.reevaluate(t.Context())
 	a, _ := s.GetAssignment("client@example.com", "NL")
 	if a == nil || a.NodeID != "node-nl-1" {

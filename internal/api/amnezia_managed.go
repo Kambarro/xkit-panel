@@ -93,6 +93,17 @@ func (s *Server) restoreManagedAWGInboundLocked(ctx context.Context, m *managedA
 	return nil
 }
 
+// Called once for each TCP or UDP relay before opening the SOCKS connection.
+func (s *Server) managedFlowUser(flowCtx context.Context, addr netip.Addr) (string, error) {
+	qctx, cancel := context.WithTimeout(flowCtx, time.Second)
+	defer cancel()
+	user, err := s.store.ManagedAWGUser(qctx, netip.PrefixFrom(addr, 32).String())
+	if err == nil {
+		s.xray.TrackManagedFlow(flowCtx, user)
+	}
+	return user, err
+}
+
 func (s *Server) startManagedAWGLocked(ctx context.Context, srv *amnezia.Server, cfg store.AWGServer, params amnezia.AWGParams, peers []store.AWGPeer) (*managedAWG, error) {
 	subnet, err := netip.ParsePrefix(cfg.Subnet)
 	if err != nil || !subnet.Addr().Is4() {
@@ -113,9 +124,7 @@ func (s *Server) startManagedAWGLocked(ctx context.Context, srv *amnezia.Server,
 		return nil, err
 	}
 	b, err := managedbridge.New(m.upstream, params.MTU, func(flowCtx context.Context, addr netip.Addr) (managedbridge.Credentials, bool) {
-		qctx, cancel := context.WithTimeout(flowCtx, time.Second)
-		defer cancel()
-		user, err := s.store.ManagedAWGUser(qctx, netip.PrefixFrom(addr, 32).String())
+		user, err := s.managedFlowUser(flowCtx, addr)
 		return managedbridge.Credentials{Username: user, Password: m.password}, err == nil
 	})
 	if err != nil {

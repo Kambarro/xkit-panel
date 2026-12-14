@@ -51,7 +51,11 @@ func countFixtureBalancer(t *testing.T) *store.Store {
 // уникальные клиенты (11 на nl-1), а не RAW (22 — дубль any+NL на той же ноде).
 func TestRefreshLoadsClientsCountNotInflated(t *testing.T) {
 	s := countFixtureBalancer(t)
-	c := NewController(s, &xray.Client{})
+	var online []string
+	for i := 1; i <= 13; i++ {
+		online = append(online, fmt.Sprintf("u%d@count.test", i))
+	}
+	c := NewController(s, &xray.Client{Stats: batchStats{read: func() ([]string, error) { return online, nil }}})
 	c.refreshLoads(context.Background())
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -67,7 +71,7 @@ func TestRefreshLoadsClientsCountNotInflated(t *testing.T) {
 // свободную нагрузку (load=0): предыдущие значения c.loads сохраняются.
 func TestRefreshLoadsNoFakeZeroOnError(t *testing.T) {
 	s := countFixtureBalancer(t)
-	c := NewController(s, &xray.Client{})
+	c := NewController(s, &xray.Client{Stats: batchStats{read: func() ([]string, error) { return nil, nil }}})
 	// установим заведомо ненулевые нагрузки
 	c.mu.Lock()
 	c.loads["node-nl-1"] = NodeLoad{NodeID: "node-nl-1", Load: 0.7, Clients: 9}
