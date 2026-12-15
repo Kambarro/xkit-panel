@@ -257,26 +257,15 @@ type panelUpdateState struct {
 	SHA256  string
 	Build   panelupdate.BuildInfo
 	JobID   string
+
+	progress panelDownloadProgress
 }
 
 // githubReleasesFull отдаёт версии без v для UI; GitHub download URL требует исходный v-тег.
 func panelReleaseDownloadTag(tag string) string { return "v" + strings.TrimPrefix(tag, "v") }
 
-// Переменная объединяет download+verify, чтобы тест стадий не ходил в сеть.
-var panelUpdateDownload = func(downloadTag, assetName, tmp string) error {
-	dlURL := fmt.Sprintf("https://github.com/kambarro/xkit-panel/releases/download/%s/%s", downloadTag, assetName)
-	timeout := fmt.Sprintf("%.0f", panelUpdateDownloadTimeout.Seconds())
-	// -C - (resume) + --retry: РФ→GitHub медленный (~88 КБ/с, 62 МБ > 5 мин) —
-	// докачка с повторами, суммарный прогресс сохраняется между попытками.
-	if out, err := exec.Command("curl", "-fsSL", "-C", "-", "--retry", "5", "--retry-all-errors", "--retry-delay", "2", "--max-time", timeout, "-o", tmp, dlURL).CombinedOutput(); err != nil {
-		return fmt.Errorf("download: %v: %s", err, out)
-	}
-	// SEC-05: подпись и SHA-256 проверяются ДО перехода в ready.
-	if err := verifyReleaseFile(downloadTag, assetName, tmp); err != nil {
-		return fmt.Errorf("проверка релиза: %w", err)
-	}
-	return nil
-}
+// Тесты подменяют обе стадии вместе, без сети и подписи тестового ELF.
+var panelUpdateDownload func(downloadTag, assetName, tmp string) error
 
 var panelUpdateInstall = func(binPath string) error {
 	if out, err := exec.Command("install", "-m755", binPath, "/usr/local/bin/xkit-panel").CombinedOutput(); err != nil {
@@ -317,7 +306,17 @@ func (s *Server) panelUpdateSnapshot() panelUpdateState {
 // GET /api/system/panel-update/status — состояние фоновой загрузки/установки.
 func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	state := s.panelUpdateSnapshot()
-	writeJSON(w, map[string]any{"status": state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err})
+	p := state.progress
+	var idle int64
+	if state.Status != "downloading" {
+		p = panelDownloadProgress{}
+	} else if !p.lastByte.IsZero() {
+		idle = int64(time.Since(p.lastByte) / time.Second)
+	}
+	writeJSON(w, map[string]any{
+		"status": state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err,
+		"phase": p.phase, "downloaded_bytes": p.size, "total_bytes": p.total, "bytes_per_sec": p.rate, "idle_seconds": idle,
+	})
 }
 
 // POST /api/system/panel-update — запустить фоновые download+verify.
@@ -400,7 +399,9 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 		os.Remove(state.BinPath)
 		os.Remove(filepath.Dir(state.BinPath))
 	}
-	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag, Channel: channel, Tag: tag}
+	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag, Channel: channel, Tag: tag,
+		progress: panelDownloadProgress{phase: "connecting", lastByte: time.Now()},
+	}
 	s.panelUpdateMu.Unlock()
 
 	go s.panelUpdateFetch(tag, assetName)
@@ -423,7 +424,7 @@ func (s *Server) panelUpdateFetch(tag, assetName string) {
 	tmp := ""
 	if err == nil {
 		tmp = filepath.Join(tmpDir, assetName)
-		err = panelUpdateDownload(panelReleaseDownloadTag(tag), assetName, tmp)
+		err = s.downloadPanelRelease(panelReleaseDownloadTag(tag), assetName, tmp)
 	}
 	if err != nil {
 		if tmpDir != "" {

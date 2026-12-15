@@ -2,6 +2,7 @@ package panelupdate
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -195,6 +196,10 @@ func RecoveryReady(c RecoveryConfig) error {
 		if e != nil || got != seal[name] {
 			return fmt.Errorf("recovery helper damaged: %s", name)
 		}
+	}
+	// An intact previous worker may lack the running panel's update protocol.
+	if seal["update_worker.py"] != fmt.Sprintf("%x", sha256.Sum256(recoveryWorker)) {
+		return fmt.Errorf("recovery worker differs from the running panel build")
 	}
 	var installed RecoveryConfig
 	data, e = os.ReadFile(filepath.Join(c.Root, "config.json"))

@@ -382,6 +382,7 @@ func (s *Server) sysstatsHandler(w http.ResponseWriter, r *http.Request) {
 	cpu, _ := sysStats()
 	hw := sysinfo.ReadHardware()
 	writeJSON(w, map[string]any{
+		"uptime": s.serviceUptimes(hw.UptimeSec),
 		"cpu": cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
 		"disk_total_gb": hw.DiskTotalGB, "disk_free_gb": hw.DiskFreeGB,
 	})

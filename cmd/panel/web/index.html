@@ -562,6 +562,14 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
 [data-group=network]>.card>details[open]>summary:after,.net-tune[open]>summary:after{transform:rotate(90deg)}
 [data-group=network]>.card>details[open],.net-tune[open]{padding-bottom:12px}
 @media(max-width:600px){#routing-mode-btns{grid-template-columns:repeat(2,minmax(0,1fr))}#routing-mode-btns button{padding:10px 8px;font-size:13px}#routing-mode-btns small{font-size:11px}#routing-mode-btns button[aria-pressed=true]:after{right:4px}}
+#dash-resources #service-times{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-column:1/-1;gap:4px;padding-top:8px;margin-top:12px;border-top:1px solid var(--border)}
+#service-times button{min-height:44px;color:var(--muted);text-align:left;padding:4px 6px;border-radius:10px;font-size:12px}
+#service-times button[aria-expanded=true],#service-times button:hover{background:var(--acc-fill)}
+#service-times button span:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--state,var(--muted))}
+#service-times time{display:block;color:var(--text);font-variant-numeric:tabular-nums;margin-top:4px;font-size:clamp(11px,2.9vw,14px)}
+#up-info{grid-column:1/-1;background:var(--cell);border-radius:10px;padding:10px;white-space:pre-line;font-size:13px;line-height:1.6;color:var(--text)}
+#update-report,#panel-update-progress,.update-steps{white-space:pre-line;font-variant-numeric:tabular-nums;line-height:1.85;overflow-wrap:anywhere}
+#update-report{font-size:14px;margin:12px 0}
 </style>
 </head>
 <body class="min-h-screen">
@@ -645,6 +653,12 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
         <button onclick="openMetrics('ram')">RAM ›<b id="side-ram">—</b><span class="side-res-bar"><i id="side-ram-bar"></i></span></button>
         <div><span data-i18n="ncDisk">Диск</span><b id="side-disk">—</b><span class="side-res-bar"><i id="side-disk-bar"></i></span></div>
         <button id="resource-toggle" class="fold" aria-controls="resource-details" aria-expanded="false" onclick="toggleResources(this)"><span class="sr-only" data-i18n="ncResources">Ресурсы</span></button>
+        <div id="service-times">
+          <button type="button" id="up-host" aria-controls="up-info" aria-expanded="false"><span>Сервер</span><time>—</time></button>
+          <button type="button" id="up-xray" aria-controls="up-info" aria-expanded="false"><span>Xray</span><time>—</time></button>
+          <button type="button" id="up-panel" aria-controls="up-info" aria-expanded="false"><span>Панель</span><time>—</time></button>
+          <div id="up-info" hidden></div>
+        </div>
         <div id="resource-details" hidden><div id="hw-line"></div><div id="resource-usage"></div></div>
       </div>
       <div class="tickets">
@@ -1420,15 +1434,41 @@ function startDashLive(){
 }
 // Сайдбар CPU/RAM/диск — лёгкий опрос каждые 2с, не ждёт тяжёлый /api/dashboard.
 let sidebarTimer=null;
+let uptimeFocus='',uptimeData={};
+function showUptimes(data){
+  uptimeData=data||{};
+  const en=locale==='en',names={host:en?'Server':'Сервер',xray:'Xray',panel:en?'Panel':'Панель'};
+  const reasons={update:en?'Update':'Обновление',failure:en?'After failure':'После сбоя',boot:en?'System boot':'Загрузка системы',restart:en?'Restart':'Перезапуск'};
+  const info=document.getElementById('up-info');
+  info.hidden=!uptimeFocus;
+  for(const key of Object.keys(names)){
+    const el=document.getElementById('up-'+key),u=uptimeData[key]||{};
+    const selected=key===uptimeFocus,active=u.state==='active',off=u.state==='failed'||u.state==='inactive';
+    const seconds=u.uptime_sec,days=Math.floor(seconds/86400),hours=Math.floor(seconds/3600)%24,minutes=Math.floor(seconds/60)%60;
+    const parts=[days?days+(en?'d':'д'):'',hours||days?hours+(en?'h':'ч'):'',minutes+(en?'m':'м')];
+    el.style.setProperty('--state',off?'var(--bad)':!active?'var(--muted)':u.reason==='failure'?'var(--warn)':'var(--ok)');
+    el.setAttribute('aria-expanded',String(selected));
+    el.querySelector('span').textContent=names[key];
+    el.querySelector('time').textContent=off?(en?'Stopped':'Остановлен'):active&&Number.isFinite(seconds)&&seconds>=0&&u.started_at>0?(seconds<60?(en?'<1 min':'<1 мин'):parts.filter(Boolean).join(' ')):'—';
+    if(selected){
+      const started=u.started_at>0?new Date(u.started_at*1000).toLocaleString(en?'en-GB':'ru-RU'):'—';
+      info.textContent=[(en?'Last start: ':'Последний запуск: ')+started,(en?'Restarts in 24 h: ':'Перезапуски за 24 ч: ')+(u.restarts_24h??'—'),(en?'Reason: ':'Причина: ')+(reasons[u.reason]||'—')].join('\n');
+    }
+  }
+}
+for(const key of ['host','xray','panel'])document.getElementById('up-'+key).onclick=()=>{
+  uptimeFocus=uptimeFocus===key?'':key;showUptimes(uptimeData);
+};
 function pollSidebarStats(){
   if(sidebarTimer)return;
   sidebarTimer=setInterval(()=>{
     fetch(BASE+'/api/sysstats').then(r=>r.ok?r.json():null).then(d=>{
+      showUptimes(d?.uptime);
       if(!d)return;
       const hw2=window.__dash?.hardware||{};
       const fakeDash={cpu:d.cpu,ram:d.ram,hardware:{ram_total_mb:d.ram_total_mb,disk_total_gb:d.disk_total_gb,disk_free_gb:d.disk_free_gb,cpu_cores:hw2.cpu_cores,cpu_model:hw2.cpu_model,cpu_mhz:hw2.cpu_mhz}};
       updateSidebarResources(fakeDash);
-    }).catch(()=>{});
+    }).catch(()=>showUptimes(null));
   },2000);
 }
 function stopDashLive(){if(dashTimer){clearInterval(dashTimer);dashTimer=null;}}
@@ -1873,6 +1913,7 @@ function foldWidget(button){
 }
 
 applyLang();loadScreen('dash');initExpertMode();checkSetup();
+window.addEventListener('DOMContentLoaded',restoreUpdate,{once:true});
 // Живые цифры дашборда обновляет startDashLive() раз в 5 с; здесь — редкий полный
 // пересбор (график за период, события, ноды и доктор).
 setInterval(()=>{const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();},60000);
@@ -3421,6 +3462,8 @@ async function checkPanelUpdateResult(){
     }else{
       el.innerHTML='<span class="muted">'+(en?'Unknown':'Неизвестно')+'</span>';
     }
+    const history=updateStepText(d.steps,en);
+    if(history){const block=document.createElement('div');block.className='update-steps';block.textContent=history;el.append(block);}
   }catch(e){el.textContent=String(e.message||e);}
   finally{if(btn){btn.disabled=false;btn.textContent=locale==='en'?'Check now':'Проверить сейчас';}}
 }
@@ -3533,11 +3576,50 @@ async function startPanelDownload(channel,tag,en){
     const r=await fetch(BASE+'/api/system/panel-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({channel:channel,tag:tag})});
     const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
     if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
-    while(true){
-      const msg=document.getElementById('panel-update-progress');
-      const sr=await fetch(BASE+'/api/system/panel-update/status',{cache:'no-store'});
+    await watchPanelDownload(channel,String(d.version||tag).replace(/^v/,''),en);
+  }catch(e){panelUpdateShowError(e.message||String(e),en);}
+}
+function downloadView(st,en){
+  const n=Math.max(0,Number(st.downloaded_bytes)||0),total=Number(st.total_bytes)||0;
+  const speed=Number(st.bytes_per_sec)||0,idle=Math.floor(Number(st.idle_seconds)||0);
+  const mb=v=>(v/1e6).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:2})+(en?' MB':' МБ');
+  const secs=en?' s':' с';
+  if(st.phase==='verifying')return {percent:null,text:en?'Downloaded. Checking signature and build…':'Скачано. Проверка подписи и сборки…'};
+  const percent=total>0&&n<=total?Math.floor(n*100/total):null;
+  const lines=[(st.phase==='connecting'&&!n?(en?'Connecting…':'Подключение…'):(en?'Downloading':'Скачивание'))+(percent===null?'':' · '+percent+'%')];
+  if(n||total)lines.push(mb(n)+(percent===null?'':(en?' of ':' из ')+mb(total)));
+  if(idle>=5)lines.push((en?'No data for ':'Нет данных уже ')+idle+secs);
+  else if(speed>0){
+    const rate=speed>=1e6?mb(speed)+(en?'/s':'/с'):Math.round(speed/1000)+(en?' KB/s':' КБ/с');
+    lines.push(rate+(total>n?(en?' · Remaining ≈ ':' · Осталось ≈ ')+Math.ceil((total-n)/speed)+secs:''));
+  }
+  return {percent,text:lines.join('\n')};
+}
+function drawPanelDownload(msg,st,en){
+  const view=downloadView(st,en);
+  msg.style.whiteSpace='pre-line';msg.style.lineHeight='1.7';msg.style.fontVariantNumeric='tabular-nums';
+  msg.style.color='var(--text)';msg.textContent=view.text;
+  if(view.percent!==null){
+    const bar=document.createElement('progress');bar.max=100;bar.value=view.percent;
+    bar.style.cssText='display:block;width:100%;height:10px;accent-color:var(--acc);margin:10px 0';
+    bar.setAttribute('aria-label',en?'Download':'Скачивание');msg.append(bar);
+  }
+}
+async function watchPanelDownload(channel,tag,en){
+  const msg=document.getElementById('panel-update-progress');if(!msg)return;
+  rememberUpdate({channel,tag});
+  let missed=0;
+  try{
+    while(document.getElementById('panel-update-progress')===msg){
+      let sr;
+      try{sr=await fetch(BASE+'/api/system/panel-update/status',updateReadOptions());missed=0;}
+      catch(e){if(++missed>12)throw e;msg.textContent=en?'Waiting for the panel…':'Ждём ответа панели…';await new Promise(resolve=>setTimeout(resolve,2000));continue;}
+      if(document.getElementById('panel-update-progress')!==msg)return;
       const st=await sr.json().catch(()=>({error:'HTTP '+sr.status}));
-      if(!sr.ok){panelUpdateShowError(st.error||'HTTP '+sr.status,en);return;}
+      if(!sr.ok)throw Error(st.error||'HTTP '+sr.status);
+      if(st.status==='error')throw Error(st.error||(en?'Download failed':'Не удалось скачать обновление'));
+      if(String(st.version||'').replace(/^v/,'')!==tag||st.channel!==channel)throw Error(en?'Update changed or expired':'Обновление сменилось или устарело');
+      if(st.status==='installing'&&st.job_id)return installPanelUpdate(tag,en,st.job_id);
       if(st.status==='ready'){
         const version=String(st.version||tag).replace(/^v/,'');
         if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Update v'+version+' downloaded and verified ✓':'Обновление v'+version+' скачано и проверено ✓');}
@@ -3550,11 +3632,11 @@ async function startPanelDownload(channel,tag,en){
         msg.after(btn);
         return;
       }
-      if(st.status==='error'){panelUpdateShowError(st.error||'Download failed',en);return;}
-      if(msg){msg.textContent=en?'Downloading and verifying the release…':'Скачивание и проверка релиза…';}
+      if(st.status!=='downloading')throw Error(en?'Download is no longer active':'Загрузка больше не активна');
+      drawPanelDownload(msg,st,en);
       await new Promise(resolve=>setTimeout(resolve,2000));
     }
-  }catch(e){panelUpdateShowError(e.message||String(e),en);}
+  }catch(e){if(document.getElementById('panel-update-progress')===msg){rememberUpdate(null);panelUpdateShowError(e.message||String(e),en);}}
 }
 
 function panelUpdateShowError(error,en){
@@ -3571,42 +3653,98 @@ function panelUpdateShowError(error,en){
   msg.after(retry);
 }
 
-async function installPanelUpdate(version,en){
+async function installPanelUpdate(version,en,resumeJob){
   const msg=document.getElementById('panel-update-progress');
   const btn=document.getElementById('panel-update-install');
   if(btn)btn.disabled=true;
   if(!msg)return;
+  msg.textContent=en?'Starting installation…':'Запуск установки…';
   try{
+    let d={job_id:resumeJob,version};
+    if(!resumeJob){
     const r=await fetch(BASE+'/api/system/panel-update/install',{method:'POST'});
-    const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
+    d=await r.json().catch(()=>({error:'HTTP '+r.status}));
     if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
     if(!d.job_id){panelUpdateShowError(en?'Server did not confirm an independent update job':'Сервер не подтвердил независимую задачу обновления',en);return;}
+    }
     const target=String(d.version||version||'').replace(/^v/,'');
-    const deadline=Date.now()+240000;
+    rememberUpdate({job:d.job_id,tag:target});
+    const started=Date.now(),deadline=started+240000;
+    let timeline='',stage=en?'Installing…':'Установка…';
     while(Date.now()<deadline){
       msg.style.color='var(--muted)';
-      msg.textContent=en?'Update job started. Waiting for verified completion…':'Задача обновления запущена. Ждём подтверждённый результат…';
+      msg.textContent=(timeline?timeline+'\n':'')+stage+' · '+Math.floor((Date.now()-started)/1000)+(en?' s':' с');
       await new Promise(resolve=>setTimeout(resolve,1000));
       try{
-        const rr=await fetch(BASE+'/api/system/panel-update/result',{cache:'no-store'});
-        if(!rr.ok)continue;
+        const rr=await fetch(BASE+'/api/system/panel-update/result',updateReadOptions());
+        if(!rr.ok){stage=en?'Waiting for the panel…':'Ждём ответа панели…';continue;}
         const rd=await rr.json();
         // A stale result or an old healthy process is not this job's success.
         if(rd.job_id!==d.job_id)continue;
+        timeline=updateStepText(rd.steps,en);
+        if(rd.status==='preparing')stage=en?'Preparing update…':'Подготовка обновления…';
+        if(rd.status==='installing')stage=en?'Installing and restarting…':'Установка и перезапуск…';
         if(rd.status==='failed'||rd.status==='rolled_back'){
           const detail=rd.error||rd.rollback_reason||'';
-          panelUpdateShowError((rd.status==='rolled_back'?(en?'Rolled back: ':'Выполнен откат: '):'')+detail,en);return;
+          rememberUpdate(null);
+          panelUpdateShowError((rd.status==='rolled_back'?(en?'Rolled back: ':'Выполнен откат: '):'')+detail+(timeline?'\n'+timeline:''),en);return;
         }
         if(rd.status!=='applied'||String(rd.version||'').replace(/^v/,'')!==target)continue;
-        const hr=await fetch(BASE+'/api/health',{cache:'no-store'});
+        stage=en?'Checking the running version…':'Проверяем запущенную версию…';
+        msg.textContent=stage;
+        const hr=await fetch(BASE+'/api/health',updateReadOptions());
         if(!hr.ok)continue;
         const h=await hr.json();
-        if(h.panel==='ok'&&String(h.version||'').replace(/^v/,'')===target&&(!rd.commit||h.commit===rd.commit)&&(!rd.channel||h.channel===rd.channel)){location.reload();return;}
-      }catch(e){} // the panel's HTTP endpoint is unavailable during restart
+        if(h.panel==='ok'&&String(h.version||'').replace(/^v/,'')===target&&(!rd.commit||h.commit===rd.commit)&&(!rd.channel||h.channel===rd.channel)){
+          rememberUpdate({done:true,tag:target,steps:rd.steps});
+          msg.style.color='var(--ok)';msg.textContent=(en?'Installed: ':'Установлена версия ')+target+' ✓';
+          location.reload();return;
+        }
+      }catch(e){stage=en?'Waiting for the panel…':'Ждём ответа панели…';}
     }
     msg.style.color='var(--warn)';
     msg.textContent=en?'Update outcome not confirmed. Check the result or use SSH recovery; success is not claimed.':'Результат обновления не подтверждён. Проверьте статус или используйте SSH-восстановление; успех не подтверждён.';
   }catch(e){panelUpdateShowError(e.message||String(e),en);}
+}
+function updateStepText(steps,en){
+  const names={prepare:['Подготовка','Preparation'],backup:['Резервная копия','Backup'],database:['Проверка базы','Database check'],stop:['Остановка панели','Panel stop'],snapshot:['Сохранение последних данных','Final snapshot'],replace:['Замена файлов','File replacement'],start:['Запуск панели','Panel start'],health:['Проверка версии и работы','Health and version check'],rollback:['Восстановление','Recovery']};
+  if(!Array.isArray(steps))return '';
+  return steps.filter(s=>s&&Object.hasOwn(names,s.name)).map(s=>{
+    const ms=s.duration_ms;
+    const duration=!Number.isFinite(ms)?'':ms<1000?' · '+ms+(en?' ms':' мс'):' · '+(ms/1000).toLocaleString(en?'en-GB':'ru-RU',{maximumFractionDigits:2})+(en?' s':' с');
+    return (s.state==='done'?'✓ ':s.state==='failed'?'✗ ':'… ')+names[s.name][en?1:0]+duration;
+  }).join('\n');
+}
+function updateReadOptions(){
+  const options={cache:'no-store'};
+  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)options.signal=AbortSignal.timeout(6000);
+  return options;
+}
+function rememberUpdate(state){
+  try{
+    const key='xkit-update:'+BASE;
+    if(state)sessionStorage.setItem(key,JSON.stringify({...state,at:Date.now()}));else sessionStorage.removeItem(key);
+  }catch(e){}
+}
+function restoreUpdate(){
+  let saved;
+  try{saved=JSON.parse(sessionStorage.getItem('xkit-update:'+BASE));}catch(e){return;}
+  if(!saved||!saved.tag)return;
+  if(Date.now()-saved.at>86400000){rememberUpdate(null);return;}
+  const en=locale==='en';
+  if(saved.done){
+    rememberUpdate(null);
+    if(saved.tag==='{{.Version}}'){
+      modal('<h2 class="text-lg font-semibold" style="color:var(--ok)"></h2><div id="update-report"></div><button class="w-full py-3 rounded-lg cell" onclick="closeModal()">'+(en?'Close':'Закрыть')+'</button>');
+      const report=document.getElementById('update-report');
+      report.previousElementSibling.textContent=(en?'Installed: ':'Установлена версия ')+saved.tag+' ✓';
+      report.textContent=updateStepText(saved.steps,en);
+    }
+    return;
+  }
+  modal('<h2 class="text-lg font-semibold mb-3">'+(en?'Panel update':'Обновление панели')+'</h2><p id="panel-update-progress" class="text-sm muted" role="status"></p>');
+  if(saved.job)installPanelUpdate(saved.tag,en,saved.job);
+  else watchPanelDownload(saved.channel,saved.tag,en);
 }
 async function runDoctor(){
   const btn=document.getElementById('doctor-btn');
