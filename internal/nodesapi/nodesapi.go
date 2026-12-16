@@ -215,7 +215,7 @@ func (a *API) Billing(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, map[string]any{
 		"limit_gb": b.LimitGB, "used_bytes": b.UsedBytes, "reset_day": b.ResetDay,
 		"period_start": b.PeriodStart, "multiplier": b.Multiplier,
-		"pct": b.Pct(), "alert_sent": b.AlertSent,
+		"pct": b.Pct(), "alert_sent": b.AlertSent, "threshold": b.Threshold, "limited": b.Limited(),
 	})
 }
 
@@ -224,6 +224,7 @@ func (a *API) SetBilling(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID         string  `json:"id"`
 		LimitGB    int     `json:"limit_gb"`
+		Threshold  *int    `json:"threshold"`
 		ResetDay   int     `json:"reset_day"`
 		Multiplier float64 `json:"multiplier"`
 	}
@@ -231,7 +232,15 @@ func (a *API) SetBilling(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", 400)
 		return
 	}
-	if err := a.Store.SetNodeBilling(body.ID, body.LimitGB, body.ResetDay, body.Multiplier); err != nil {
+	var threshold []int
+	if body.Threshold != nil {
+		threshold = append(threshold, *body.Threshold)
+	}
+	if body.LimitGB < 0 || body.LimitGB > 8589934591 || (body.Threshold != nil && (*body.Threshold < 1 || *body.Threshold > 100)) {
+		http.Error(w, "invalid limit or threshold", 400)
+		return
+	}
+	if err := a.Store.SetNodeBilling(body.ID, body.LimitGB, body.ResetDay, body.Multiplier, threshold...); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}

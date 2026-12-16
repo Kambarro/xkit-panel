@@ -1,10 +1,15 @@
 package store
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // NodeBilling — трафик-бюджет ноды под биллинг хостера (P1 #5, Remnawave).
 // УРОК (panels-research): лимит GB + день сброса + алерт 90% + consumption-multiplier.
 type NodeBilling struct {
+	Threshold   int     `json:"threshold"`
+	AlertLevel  int     `json:"-"`
 	LimitGB     int     `json:"limit_gb"`     // 0 = без лимита
 	UsedBytes   int64   `json:"used_bytes"`   // накоплено за период
 	ResetDay    int     `json:"reset_day"`    // день месяца сброса (1-28)
@@ -17,9 +22,10 @@ type NodeBilling struct {
 func (s *Store) GetNodeBilling(id string) NodeBilling {
 	var b NodeBilling
 	var alert int
-	s.db.QueryRow(`SELECT traffic_limit_gb,traffic_used_bytes,billing_reset_day,billing_period_start,consumption_multiplier,billing_alert_sent FROM nodes WHERE id=?`, id).
-		Scan(&b.LimitGB, &b.UsedBytes, &b.ResetDay, &b.PeriodStart, &b.Multiplier, &alert)
-	b.AlertSent = alert == 1
+	s.db.QueryRow(`SELECT traffic_limit_gb,traffic_used_bytes,billing_reset_day,billing_period_start,consumption_multiplier,billing_alert_sent,billing_threshold FROM nodes WHERE id=?`, id).
+		Scan(&b.LimitGB, &b.UsedBytes, &b.ResetDay, &b.PeriodStart, &b.Multiplier, &alert, &b.Threshold)
+	b.AlertSent = alert > 0
+	b.AlertLevel = alert
 	if b.ResetDay == 0 {
 		b.ResetDay = 1
 	}
@@ -30,15 +36,25 @@ func (s *Store) GetNodeBilling(id string) NodeBilling {
 }
 
 // SetNodeBilling — установить лимит/день сброса/multiplier.
-func (s *Store) SetNodeBilling(id string, limitGB, resetDay int, multiplier float64) error {
+func (s *Store) SetNodeBilling(id string, limitGB, resetDay int, multiplier float64, threshold ...int) error {
+	var pct any
+	if len(threshold) > 0 {
+		if threshold[0] < 1 || threshold[0] > 100 {
+			return errors.New("invalid threshold")
+		}
+		pct = threshold[0]
+	}
+	if limitGB < 0 || limitGB > 8589934591 {
+		return errors.New("invalid limit")
+	}
 	if resetDay < 1 || resetDay > 28 {
 		resetDay = 1
 	}
 	if multiplier <= 0 {
 		multiplier = 1.0
 	}
-	_, err := s.db.Exec(`UPDATE nodes SET traffic_limit_gb=?, billing_reset_day=?, consumption_multiplier=?, updated_at=strftime('%s','now') WHERE id=?`,
-		limitGB, resetDay, multiplier, id)
+	_, err := s.db.Exec(`UPDATE nodes SET billing_alert_sent=CASE WHEN traffic_limit_gb<>? THEN 0 ELSE billing_alert_sent END, billing_threshold=COALESCE(?,billing_threshold),traffic_limit_gb=?, billing_reset_day=?, consumption_multiplier=?, updated_at=strftime('%s','now') WHERE id=?`,
+		limitGB, pct, limitGB, resetDay, multiplier, id)
 	return err
 }
 
@@ -57,7 +73,17 @@ func (s *Store) ResetNodeBillingPeriod(id string, now int64) error {
 	return err
 }
 
-// MarkNodeAlert — отметить алерт 90% отправленным.
+const providerLimitSQL = `traffic_limit_gb>0 AND traffic_used_bytes*100.0 >= traffic_limit_gb*1073741824.0*billing_threshold`
+
+func (b NodeBilling) Limited() bool {
+	return b.LimitGB > 0 && b.Threshold > 0 && float64(b.UsedBytes)*100 >= float64(b.LimitGB)*(1<<30)*float64(b.Threshold)
+}
+
+// Не переносить отметку в новый период, если во время отправки был сброс.
+func (s *Store) SetBillingAlert(id string, b NodeBilling, level int) error {
+	_, err := s.db.Exec(`UPDATE nodes SET billing_alert_sent=? WHERE id=? AND billing_period_start=? AND traffic_limit_gb=? AND billing_alert_sent=?`, level, id, b.PeriodStart, b.LimitGB, b.AlertLevel)
+	return err
+}
 func (s *Store) MarkNodeAlert(id string) error {
 	_, err := s.db.Exec(`UPDATE nodes SET billing_alert_sent=1 WHERE id=?`, id)
 	return err

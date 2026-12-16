@@ -8,6 +8,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"io"
@@ -52,14 +53,21 @@ UUID/subId клиентов сохранены — подписки работа
 
 // Manager — планировщик бэкапов + создание/retention.
 type Manager struct {
-	store  *store.Store
-	dir    string // каталог бэкапов
-	dbPath string
-	tgSend func(ctx context.Context, file string) error // отправка в бот (опц)
+	version, domain, configPath string
+	store                       *store.Store
+	dir                         string // каталог бэкапов
+	dbPath                      string
+	tgSend                      func(ctx context.Context, file string) error // отправка в бот (опц)
 }
 
 func NewManager(st *store.Store, dir, dbPath string) *Manager {
 	return &Manager{store: st, dir: dir, dbPath: dbPath}
+}
+
+// SetRuntime enables full-server snapshots. Standalone DB-only managers
+// remain usable for offline backups without an installed Xray.
+func (m *Manager) SetRuntime(version, domain, configPath string) {
+	m.version, m.domain, m.configPath = version, domain, configPath
 }
 
 // SetTGSend подключает отправку бэкапа в Telegram (бот панели).
@@ -127,6 +135,24 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 			if err != nil {
 				return err
 			}
+			if m.configPath != "" {
+				if filepath.Base(src) == "node_key" {
+					if err := store.ValidateSnapshotKey(snapPath, data); err != nil {
+						return err
+					}
+				}
+				if src == m.configPath {
+					var config struct {
+						Inbounds []json.RawMessage `json:"inbounds"`
+					}
+					if json.Unmarshal(data, &config) != nil || len(config.Inbounds) == 0 {
+						return fmt.Errorf("invalid Xray config")
+					}
+				}
+				if len(data) == 0 && (filepath.Base(src) == "tunnel.env" || filepath.Base(src) == "node_key") {
+					return fmt.Errorf("empty %s", filepath.Base(src))
+				}
+			}
 			hdr := &tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), ModTime: time.Now()}
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
@@ -140,7 +166,14 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		}
 		var missing []string
 		// конфиг xray (REALITY ключи мастера, outbounds нод)
-		if err := addFile("/usr/local/etc/xray/config.json", "usr/local/etc/xray/config.json"); err != nil {
+		configPath := m.configPath
+		if configPath == "" {
+			configPath = "/usr/local/etc/xray/config.json"
+		}
+		if err := addFile(configPath, "usr/local/etc/xray/config.json"); err != nil {
+			if m.configPath != "" {
+				return fmt.Errorf("backup Xray: %w", err)
+			}
 			missing = append(missing, "xray/config.json")
 		}
 		// TLS (LE или self-signed)
@@ -168,15 +201,24 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		})
 		// tunnel.env (uuid каскада)
 		if err := addFile(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), strings.TrimPrefix(filepath.Join(filepath.Dir(m.dbPath), "tunnel.env"), "/")); err != nil {
+			if m.configPath != "" {
+				return fmt.Errorf("backup tunnel: %w", err)
+			}
 			missing = append(missing, "tunnel.env")
 		}
 		// SSH-ключ мастера к нодам (node_key, node_key.pub, known_hosts)
 		for _, kn := range []string{"node_key", "node_key.pub", "known_hosts"} {
 			p := filepath.Join(filepath.Dir(m.dbPath), kn)
-			if err := addFile(p, strings.TrimPrefix(p, "/")); err == nil {
-				// ключ есть — добавлен
+			if err := addFile(p, strings.TrimPrefix(p, "/")); err != nil {
+				if !os.IsNotExist(err) {
+					return fmt.Errorf("backup %s: %w", kn, err)
+				}
+				if kn == "node_key" && m.configPath != "" {
+					if e := store.ValidateSnapshotKey(snapPath, nil); e != nil {
+						return e
+					}
+				}
 			}
-			// если нет — пропускаем молча (ноды могут отсутствовать)
 		}
 		// camo-custom (загруженный пользователем сайт-прикрытие)
 		filepath.WalkDir("/var/www/camo-custom", func(p string, d os.DirEntry, err error) error {
@@ -191,6 +233,9 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		// MANIFEST + RESTORE
 		version := m.store.GetSetting("version", "unknown")
 		domain := m.store.GetSetting("domain", "")
+		if m.configPath != "" {
+			version, domain = m.version, m.domain
+		}
 		manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\nversion: %s\ndomain: %s\ndb: %s\nсостав: panel.db, xray config, tunnel.env, node_key, camo-custom\n", time.Now().UTC().Format(time.RFC3339), version, domain, m.dbPath)
 		for name, content := range map[string]string{"MANIFEST.txt": manifest, "RESTORE.txt": restoreDoc} {
 			hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content)), ModTime: time.Now()}

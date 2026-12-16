@@ -79,7 +79,7 @@ func pick(nodes []store.Node, country string, loads map[string]NodeLoad, bs stor
 	var best *store.Node
 	for i := range nodes {
 		n := &nodes[i]
-		if !n.Enabled || n.Health == "down" {
+		if !n.Enabled || n.Health == "down" || n.Billing.Limited() {
 			continue
 		}
 		preferred := store.AnyCountry(country) || country == n.Country
@@ -170,7 +170,7 @@ func (b *Balancer) assignLocked(ctx context.Context, email, country string, load
 	// changes create a different key; speculative quality moves belong to reevaluate.
 	var check func() error
 	if old != nil && old.NodeID != n.ID {
-		if cur := in.nodeByID[old.NodeID]; cur != nil && cur.Enabled && cur.Health != "down" {
+		if cur := in.nodeByID[old.NodeID]; cur != nil && cur.Enabled && cur.Health != "down" && !cur.Billing.Limited() {
 			allowed := online != nil && !online[email] && !in.unobserved[strings.ToLower(email)] && (loads[cur.ID].Load >= in.policy.LoadThreshold || cur.Country != country && n.Country == country)
 			if !allowed {
 				n = cur

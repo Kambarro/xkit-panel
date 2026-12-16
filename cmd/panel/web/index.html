@@ -1574,7 +1574,7 @@ function renderDashNodes(nodes){
       <div class="dash-node-metrics">
         <div><small>${tr('Онлайн','Online')}</small><b>${count}</b>${measured?`<div class="load" role="meter" aria-label="${tr('Загрузка по клиентам','Client capacity used')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${load}"><i style="width:${load}%;background:${color}"></i></div>`:''}</div>
         <div><small>${tr('Задержка','Latency')}</small><b>${latency}</b></div>
-        <div><small>${tr('Трафик за 24 ч','Traffic in 24 h')}</small><b>${traffic}</b></div>
+        <div><small>${tr('Трафик за 24 ч','Traffic in 24 h')}</small><b>${traffic}</b>${providerBudget(n.billing)}</div>
       </div>
       <details${expanded.has(String(n.id))?' open':''}><summary>${tr('Подробности','Details')}</summary><p>${tr('Оценка качества','Quality score')}: <b>${quality}</b></p>
         <p>${tr('Доступность 50%, задержка 30%, загрузка по клиентам 20%.','Availability 50%, latency 30%, client load 20%.')}</p></details>
@@ -1650,14 +1650,19 @@ function startClientActivity(){
     finally{if(clientActivityRequest===req)clientActivityRequest=null;}
   },3000);
 }
-const DOCTOR_KEY='xkit_doctor_last';
+function providerBudget(b){
+  if(!b||!(b.limit_gb>0))return '';
+  const pct=100*b.used_bytes/(b.limit_gb*1073741824),limited=pct>=b.threshold;
+  return `<small style="color:var(${limited?'--bad':pct>=80?'--warn':'--muted'})">${limited?tr('Лимит','Limit'):tr('Период','Period')}: ${fmtBytes(b.used_bytes).join(' ')} / ${Number(b.limit_gb)} GB · ${pct.toFixed(1)}%</small>`;
+}
+let lastDoctor=null;
 function fetchWithTimeout(url,opts={},ms=30000){
   const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
   return fetch(url,{...opts,signal:c.signal}).finally(()=>clearTimeout(t));
 }
 function renderDoctorStrip(){
   const chips=document.getElementById('dash-doc-chips');if(!chips)return;
-  let st=null;try{st=JSON.parse(localStorage.getItem(DOCTOR_KEY)||'null');}catch(e){}
+  const st=lastDoctor;
   const title=document.getElementById('dash-doc-title'),sub=document.getElementById('dash-doc-sub'),tg=document.getElementById('dash-doc-toggle');
   if(!st||!Array.isArray(st.checks)){chips.innerHTML='';if(title)title.textContent=tr('Доктор','Doctor');if(sub)sub.textContent=tr('Проверка не запускалась','Not run yet');if(tg)tg.classList.add('hidden');return;}
   const bad=st.checks.filter(c=>c.status==='error').length;
@@ -1675,7 +1680,7 @@ function renderDoctorStrip(){
 }
 function renderDoctorDetails(){
   const box=document.getElementById('doctor-results');if(!box)return;
-  let st=null;try{st=JSON.parse(localStorage.getItem(DOCTOR_KEY)||'null');}catch(e){}
+  const st=lastDoctor;
   if(!st){box.innerHTML='<div class="muted text-xs">'+tr('Проверка не запускалась','Not run yet')+'</div>';return;}
   box.innerHTML=st.checks.map(c=>{
     const ic=c.status==='ok'?'<span style="color:var(--ok)">✓</span>':c.status==='warn'?'<span style="color:var(--warn)">⚠</span>':'<span style="color:var(--bad)">✗</span>';
@@ -1699,6 +1704,14 @@ async function loadDash(){
     updateDashKPI(d);
     renderDashEvents(d.events||[],d.events_24h||0);
     renderDashNodes(d.nodes||[]);
+    if(!d.doctor){
+      lastDoctor=null;
+      const box=document.getElementById('doctor-results');
+      if(box){box.textContent='';box.classList.add('hidden');}
+    }else if(!lastDoctor||d.doctor.ts>=lastDoctor.ts){
+      lastDoctor=d.doctor;
+      if(document.getElementById('doctor-results')?.classList.contains('hidden')===false)renderDoctorDetails();
+    }
     renderDoctorStrip();
     checkPanelUpdate();
   }catch(e){}
@@ -1926,7 +1939,13 @@ async function checkSetup(){
     const s=await(await fetch(BASE+'/api/setup-status')).json();
     // мастер только на пустой установке: established (есть клиенты/протоколы) → не показываем
     if(s.wizard_done||s.complete||s.established)return;
-    openWizard(s);
+    const en=locale==='en';
+    modal(`<h2 class="text-lg font-semibold mb-3">${en?'Set up XKIT Panel':'Настройка XKIT Panel'}</h2>
+      <div class="grid gap-3">
+      <button id="setup-clean" class="py-3 rounded-lg bg-acc-dim text-white">${en?'New installation':'Чистая установка'}</button>
+      <button onclick="openRestoreUpload()" class="py-3 rounded-lg cell border bd">${en?'Restore from backup':'Восстановить из бэкапа'}</button>
+      <p class="text-xs muted">${en?'To keep subscription URLs, use the original domain. Only upload your own trusted backup.':'Чтобы сохранить адреса подписок, используйте прежний домен. Загружайте только свой проверенный архив.'}</p></div>`);
+    document.getElementById('setup-clean').onclick=()=>openWizard(s);
   }catch(e){}
 }
 function dismissSetup(){const m=document.getElementById('modal');if(m)m.remove();}
@@ -2301,7 +2320,8 @@ function showRestoreReport(d,filename){
     <div class="text-xs muted">${en?'Archive':'Архив'}: ${escHtml(filename)} · ${en?'version':'версия'}: ${escHtml(d.archive_version||'?')} · ${en?'domain':'домен'}: ${escHtml(d.archive_domain||'?')}</div>
     ${d.has_db?`<div class="p-3 rounded cell"><b class="text-sm">${en?'Will be restored':'Будет восстановлено'}</b><ul class="mt-2 space-y-1">${transfers}</ul></div>`:''}
     ${d.clients!==undefined?`<div class="text-xs muted">${en?'Clients':'Клиентов'}: ${escHtml(d.clients)} · ${en?'Nodes':'Нод'}: ${escHtml(d.nodes)}</div>`:''}
-    ${d.has_node_key===false?`<div class="text-xs" style="color:var(--warn)">⚠️ ${en?'No SSH key — nodes need re-provisioning':'Нет SSH-ключа — ноды нужно переподключить'}</div>`:''}
+    <div class="text-xs muted">${en?'Protocols':'Протоколов'}: ${escHtml(String(d.protocols??'—'))} · ${en?'Manual rules':'Ручных правил'}: ${escHtml(String(d.rules??'—'))} · ${en?'Created':'Создан'}: ${escHtml(String(d.created||'—'))}</div>
+    ${d.nodes>0&&d.has_node_key===false?`<div class="text-xs" style="color:var(--warn)">⚠️ ${en?'Missing node management key':'Нет ключа управления нодами'}</div>`:''}
     ${warns?`<div class="p-3 rounded cell border" style="border-color:var(--warn)"><b class="text-sm" style="color:var(--warn)">${en?'Warnings':'Предупреждения'}</b><ul class="mt-2 space-y-1">${warns}</ul></div>`:''}
     <div class="flex gap-2 mt-4">
       <button data-archive-path="${escHtml(d.archive_path||'')}" onclick="confirmRestore(this.dataset.archivePath)" ${d.has_db&&d.archive_path?'':'disabled'} class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm disabled:opacity-50">${en?'Restore':'Восстановить'}</button>
@@ -2312,7 +2332,7 @@ function showRestoreReport(d,filename){
 async function confirmRestore(path){
   if(!path)return;
   const en=locale==='en';
-  if(!confirm(en?'Confirm restore? Panel will restart.':'Подтвердить восстановление? Панель перезапустится.'))return;
+  if(!confirm(en?'Confirm restore? Panel will restart.':'Заменить текущие данные архивом? Изменения после даты копии будут потеряны. Панель перезапустится.'))return;
   const r=await fetch(BASE+'/api/restore/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_path:path})});
   if(r.ok){
     toast(en?'Restore started…':'Восстановление запущено…');
@@ -3750,11 +3770,12 @@ async function runDoctor(){
   const btn=document.getElementById('doctor-btn');
   if(btn){btn.disabled=true;btn.textContent='Проверка…';}
   try{
-    const started=Math.round(Date.now()/1000);
-    const r=await fetchWithTimeout(BASE+'/api/doctor',{},60000);const checks=await r.json();
-    // Последний прогон храним локально: дашборд показывает его без повторного запуска.
-    const st={ts:started,checks:Array.isArray(checks)?checks:[]};
-    try{localStorage.setItem(DOCTOR_KEY,JSON.stringify(st));}catch(e){}
+    const r=await fetchWithTimeout(BASE+'/api/doctor',{},60000);
+    if(!r.ok)throw new Error(await r.text());
+    const checks=await r.json();
+    // Показываем результат до следующего обновления дашборда.
+    const st={ts:Number(r.headers.get('X-Doctor-Time')),checks:Array.isArray(checks)?checks:[]};
+    lastDoctor=st;
     renderDoctorStrip();
     const box=document.getElementById('doctor-results');
     if(box&&!box.classList.contains('hidden'))renderDoctorDetails();
@@ -3770,7 +3791,7 @@ async function doctorFix(id,btn){
   setTimeout(()=>runDoctor(),1500);
 }
 async function doctorReport(){
-  const r=await fetch(BASE+'/api/doctor/report');const d=await r.json();
+  const r=await fetch(BASE+'/api/doctor/report');if(!r.ok){toast(await r.text(),false);return;}const d=await r.json();
   const text=JSON.stringify(d,null,2);
   modal(`<h2 class="text-lg font-semibold mb-2">Отчёт для комьюнити</h2><p class="muted text-xs mb-3">Скопируйте и приложите к issue. Не содержит паролей/ключей/клиентов.</p><pre class="text-[11px] p-3 rounded-lg overflow-auto max-h-96" style="background:var(--bg);border:1px solid var(--border)">${escHtml(text)}</pre><button onclick="navigator.clipboard.writeText(${JSON.stringify(text)});toast('Скопировано')" class="mt-3 px-3 py-1.5 rounded-lg cell border bd text-sm" style="color:var(--acc)">Копировать</button>`);
 }
@@ -4810,13 +4831,14 @@ async function openNodeBilling(id,name){
   const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const b=await(await fetch(BASE+'/api/nodes/billing?id='+encodeURIComponent(id))).json();
   const usedGB=(b.used_bytes/1073741824).toFixed(2);
-  const pct=Math.min(100,b.pct||0);
-  const barColor=pct>=90?'var(--bad)':pct>=70?'var(--warn)':'var(--acc)';
+  const pct=b.pct||0;
+  const barColor=b.limited?'var(--bad)':pct>=80?'var(--warn)':'var(--acc)';
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-trophy"/></svg> ${name}</h2>
   <p class="muted text-xs mb-3">${en?'Traffic budget vs hoster billing — avoid surprise bills.':'Трафик-бюджет под биллинг хостера — без счетов-сюрпризов.'}</p>
-  ${b.limit_gb>0?`<div class="mb-3"><div class="flex justify-between text-xs mb-1"><span>${usedGB} GB / ${b.limit_gb} GB</span><span>${pct.toFixed(1)}%</span></div><div class="h-2 rounded-full" style="background:var(--border)"><div class="h-2 rounded-full" style="width:${pct}%;background:${barColor}"></div></div>${b.alert_sent?`<div class="text-xs text-warn mt-1"><svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> ${en?'90% alert sent':'Алерт 90% отправлен'}</div>`:''}</div>`:`<div class="muted text-xs mb-3">${en?'No limit set':'Лимит не задан'}</div>`}
+  ${b.limit_gb>0?`<div class="mb-3"><div class="flex justify-between text-xs mb-1"><span>${usedGB} GB / ${b.limit_gb} GB</span><span>${pct.toFixed(1)}%</span></div><div class="h-2 rounded-full" style="background:var(--border)"><div class="h-2 rounded-full" style="width:${Math.min(100,pct)}%;background:${barColor}"></div></div><div class="text-xs mt-1">${b.limited?tr('Лимит: новые назначения приостановлены','Limit: new assignments paused'):tr('Предупреждения: 80% и 100%','Alerts: 80% and 100%')}</div></div>`:`<div class="muted text-xs mb-3">${en?'No limit set':'Лимит не задан'}</div>`}
   <div class="space-y-3">
     <div><label class="block text-sm mb-1">${en?'Limit (GB, 0=unlimited)':'Лимит (GB, 0=безлимит)'}</label><input id="nb-limit" type="number" min="0" value="${b.limit_gb||0}" class="${inp}" ${sty}></div>
+    <div><label class="block text-sm mb-1">${en?'Stop assigning at (%)':'Не назначать клиентов при расходе (%)'}</label><input id="nb-threshold" type="number" required min="1" max="100" value="${b.threshold||100}" class="${inp}" ${sty}></div>
     <div><label class="block text-sm mb-1">${en?'Reset day (1-28)':'День сброса (1-28)'}</label><input id="nb-day" type="number" min="1" max="28" value="${b.reset_day||1}" class="${inp}" ${sty}></div>
     <div><label class="block text-sm mb-1">${en?'Consumption multiplier':'Множитель расхода'} ${hint(en?'×2 = expensive node eats client quota twice as fast; ×0.5 = cheap.':'×2 = дорогая нода ест квоту клиента вдвое быстрее; ×0.5 = дешёвая.')}</label><input id="nb-mult" type="number" step="0.5" min="0.5" value="${b.multiplier||1}" class="${inp}" ${sty}></div>
     <div class="flex gap-2"><button onclick="saveNodeBilling('${id}','${name}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button onclick="resetNodeBilling('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-sm text-warn">${en?'Reset traffic':'Сбросить трафик'}</button></div>
@@ -4824,7 +4846,9 @@ async function openNodeBilling(id,name){
   </div>`);
 }
 async function saveNodeBilling(id,name){
+  for(const key of ['nb-limit','nb-threshold','nb-day','nb-mult'])if(!document.getElementById(key).reportValidity())return;
   const body={id,limit_gb:parseInt(document.getElementById('nb-limit').value)||0,reset_day:parseInt(document.getElementById('nb-day').value)||1,multiplier:parseFloat(document.getElementById('nb-mult').value)||1};
+  body.threshold=Number(document.getElementById('nb-threshold').value);
   const r=await fetch(BASE+'/api/nodes/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){toast(locale==='en'?'Saved':'Сохранено');openNodeBilling(id,name);}else toast((await r.text()),false);
 }

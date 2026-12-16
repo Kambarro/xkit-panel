@@ -9,7 +9,10 @@ package api
 // GET  /api/doctor/report — обезличенный отчёт (JSON для issue)
 
 import (
+	"context"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/doctorapi"
@@ -40,7 +43,55 @@ func (s *Server) doctorAPI() *doctorapi.API {
 }
 
 func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {
-	s.doctorAPI().Run(w, r)
+	report := s.checkOnce(s.runDoctorChecks)
+	if report == nil {
+		http.Error(w, "Проверка уже идёт", http.StatusConflict)
+		return
+	}
+	w.Header().Set("X-Doctor-Time", strconv.FormatInt(report.TS, 10))
+	writeJSON(w, report.Checks)
+}
+
+type doctorSnapshot struct {
+	TS     int64         `json:"ts"`
+	Checks []DoctorCheck `json:"checks"`
+}
+
+// Ручной и фоновый запуски не должны одновременно опрашивать ноды.
+func (s *Server) checkOnce(run func() []DoctorCheck) *doctorSnapshot {
+	if !s.doctorBusy.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer s.doctorBusy.Store(false)
+	checks := run()
+	r := &doctorSnapshot{TS: time.Now().Unix(), Checks: checks}
+	s.doctorLast.Store(r)
+	return r
+}
+
+func (s *Server) StartDoctor(parent context.Context) context.CancelFunc {
+	return s.scheduleDoctor(parent, time.Minute, time.Hour, s.runDoctorChecks)
+}
+
+func (s *Server) scheduleDoctor(parent context.Context, first, interval time.Duration, run func() []DoctorCheck) context.CancelFunc {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		timer := time.NewTimer(first)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				if ctx.Err() != nil {
+					return
+				}
+				s.checkOnce(run)
+				timer.Reset(interval)
+			}
+		}
+	}()
+	return cancel
 }
 
 func (s *Server) runDoctorChecks() []DoctorCheck { return s.doctorAPI().Checks() }
@@ -50,5 +101,10 @@ func (s *Server) doctorFix(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) doctorReport(w http.ResponseWriter, r *http.Request) {
+	if !s.doctorBusy.CompareAndSwap(false, true) {
+		http.Error(w, "Проверка уже идёт", http.StatusConflict)
+		return
+	}
+	defer s.doctorBusy.Store(false)
 	s.doctorAPI().Report(w, r)
 }

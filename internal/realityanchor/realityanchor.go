@@ -6,6 +6,8 @@ package realityanchor
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -181,9 +183,18 @@ func (a *API) subscriptionSettings(raw json.RawMessage, stream map[string]any) m
 	sid := os.Getenv("XKIT_REALITY_SID")
 	sni := os.Getenv("XKIT_REALITY_SNI")
 	if rs, ok := stream["realitySettings"].(map[string]any); ok {
-		if sid == "" {
-			if ids, ok := rs["shortIds"].([]any); ok && len(ids) > 0 {
-				sid, _ = ids[0].(string)
+		// A fresh install has unrelated environment keys. When importing an
+		// existing listener, derive the advertised key from the listener itself.
+		if priv, ok := rs["privateKey"].(string); ok {
+			if raw, e := base64.RawURLEncoding.DecodeString(priv); e == nil {
+				if key, e := ecdh.X25519().NewPrivateKey(raw); e == nil {
+					settings["realityPub"] = base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+				}
+			}
+		}
+		if ids, ok := rs["shortIds"].([]any); ok && len(ids) > 0 {
+			if first, ok := ids[0].(string); ok {
+				sid = first
 			}
 		}
 		if sni == "" {

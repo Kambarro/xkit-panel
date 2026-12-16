@@ -24,9 +24,9 @@ func (s *Store) SetAssignmentBatch(ctx context.Context, changes []AssignmentChan
 	}
 	defer tx.Rollback()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO assignments(email,country,node_id,rule_tag,status,failover_from) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM clients WHERE email=? AND enabled=1 AND country=?)
- AND EXISTS(SELECT 1 FROM nodes WHERE id=? AND enabled=1 AND health!='down')
+ AND EXISTS(SELECT 1 FROM nodes WHERE id=? AND enabled=1 AND health!='down' AND NOT (`+providerLimitSQL+`))
  AND COALESCE((SELECT node_id FROM assignments WHERE email=? AND country=?),'')=?
- AND (?='' OR EXISTS(SELECT 1 FROM nodes WHERE id=? AND (enabled=0 OR health='down')))
+ AND (?='' OR EXISTS(SELECT 1 FROM nodes WHERE id=? AND (enabled=0 OR health='down' OR (`+providerLimitSQL+`))))
  ON CONFLICT(email,country) DO UPDATE SET node_id=excluded.node_id,rule_tag=excluded.rule_tag,status=excluded.status,failover_from=excluded.failover_from,updated_at=strftime('%s','now')`)
 	if err != nil {
 		return err

@@ -23,7 +23,7 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price,
 			&n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails,
 			&n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note,
-			&n.MTU, &n.LastGoodCfg); err != nil {
+			&n.MTU, &n.LastGoodCfg, &n.Billing.LimitGB, &n.Billing.UsedBytes, &n.Billing.Threshold); err != nil {
 			// Не глотаем: молча выпавшая нода = «ноды нет» для балансера и UI.
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
@@ -38,7 +38,7 @@ func (s *Store) AllNodesFull() ([]Node, error) {
 	return s.AllNodesFullContext(context.Background())
 }
 func (s *Store) AllNodesFullContext(ctx context.Context) ([]Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM nodes ORDER BY country,priority`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+`,traffic_limit_gb,traffic_used_bytes,billing_threshold FROM nodes ORDER BY country,priority`)
 	if err != nil {
 		return nil, err
 	}

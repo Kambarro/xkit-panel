@@ -160,7 +160,7 @@ func (in *routingInputs) guardedWrites(changes []store.Assignment) []store.Assig
 			}
 		}
 		if prev := in.base[a.Email]; prev != nil {
-			if n := in.nodeByID[prev.NodeID]; n != nil && (!n.Enabled || n.Health == "down") {
+			if n := in.nodeByID[prev.NodeID]; n != nil && (!n.Enabled || n.Health == "down" || n.Billing.Limited()) {
 				w.FailedSource = prev.NodeID
 			}
 		}

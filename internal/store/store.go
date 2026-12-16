@@ -91,6 +91,7 @@ func (s *Store) DB() *sql.DB  { return s.db }
 // ---- Node ----
 
 type Node struct {
+	Billing      NodeBilling `json:"-"`
 	ID           string
 	Name         string
 	Country      string

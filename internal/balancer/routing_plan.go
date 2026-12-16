@@ -165,7 +165,7 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 			continue
 		}
 		node, ok := in.nodeByID[base.NodeID]
-		if !ok || !node.Enabled || node.Health == "down" {
+		if !ok || !node.Enabled || node.Health == "down" || node.Billing.Limited() {
 			continue
 		}
 		if in.managedAWG {

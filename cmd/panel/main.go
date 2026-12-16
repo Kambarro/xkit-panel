@@ -246,6 +246,7 @@ func main() {
 	// retention (интервал/дни/минимум), отправка в TG-бот. Основа аварийного переезда.
 	backupDir := env("XKIT_BACKUP_DIR", parentDir(*dbPath)+"/backups")
 	bkMgr := backup.NewManager(st, backupDir, *dbPath)
+	bkMgr.SetRuntime(Version, *domain, "/usr/local/etc/xray/config.json")
 	bkMgr.SetTGSend(botMgr.SendFile)
 	bkMgr.Start(botCtx)
 	srv.SetBackupManager(bkMgr, backupDir)
@@ -253,6 +254,7 @@ func main() {
 	// AMNEZIAWG сервер в процессе (amneziawg-go библиотека): восстановление из БД.
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.
 	defer srv.StartClientActivity(context.Background())()
+	defer srv.StartDoctor(context.Background())()
 	// УРОК (QA): все restore в горутинах — HTTP должен слушать СРАЗУ (nginx 502 при блокировке).
 	go srv.RestoreAWG()
 	// AWG-каскады мастер→нода: восстановление из БД (мастер-клиент переживает рестарт панели).

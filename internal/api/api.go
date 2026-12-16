@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -35,28 +36,30 @@ import (
 )
 
 type Server struct {
-	store     *store.Store
-	xray      *xray.Client
-	bal       *balancer.Balancer
-	ctrl      *balancer.Controller
-	activity  clientactivity.Tracker
-	botMgr    *BotManager
-	backupMgr *backup.Manager
-	backupDir string
-	auth      *auth.Auth
-	version   string
-	domain    string
-	master    subscription.MasterParams
-	awgMu     awgState
-	webhook   *notify.Webhook
+	doctorBusy atomic.Bool
+	doctorLast atomic.Pointer[doctorSnapshot]
+	store      *store.Store
+	xray       *xray.Client
+	bal        *balancer.Balancer
+	ctrl       *balancer.Controller
+	activity   clientactivity.Tracker
+	botMgr     *BotManager
+	backupMgr  *backup.Manager
+	backupDir  string
+	auth       *auth.Auth
+	version    string
+	domain     string
+	master     subscription.MasterParams
+	awgMu      awgState
+	webhook    *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
-	tgTunnel      *tgproxy.Tunnel
-	tgMgr         *tgproxy.Manager
-	afMgr         *antifilter.Manager
-	ctx           context.Context
+	tgTunnel           *tgproxy.Tunnel
+	tgMgr              *tgproxy.Manager
+	afMgr              *antifilter.Manager
+	ctx                context.Context
 	balancerSettingsMu sync.Mutex
-	panelUpdateMu sync.Mutex
-	panelUpdate   panelUpdateState
+	panelUpdateMu      sync.Mutex
+	panelUpdate        panelUpdateState
 	// rate-limit неудачных API-key попыток (per-IP); lazy-init.
 	// R-14: sync.Once делает ленивую инициализацию потокобезопасной —
 	// раньше конкурентные хендлеры гоняли указатель s.apiKeyFails без мьютекса.
@@ -383,7 +386,7 @@ func (s *Server) sysstatsHandler(w http.ResponseWriter, r *http.Request) {
 	hw := sysinfo.ReadHardware()
 	writeJSON(w, map[string]any{
 		"uptime": s.serviceUptimes(hw.UptimeSec),
-		"cpu": cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
+		"cpu":    cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
 		"disk_total_gb": hw.DiskTotalGB, "disk_free_gb": hw.DiskFreeGB,
 	})
 }
@@ -416,19 +419,20 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Tunnel   string `json:"tunnel"`
 		Health   string `json:"health"`
 		nodesapi.Usage
-		ClientsNA  bool    `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
-		LatencyMs  float64 `json:"latency_ms"`
-		UptimePct  float64 `json:"uptime_pct"`
-		Quality    float64 `json:"quality_score"`
-		QualityAt  int64   `json:"quality_at"`
-		TrafficDay int64   `json:"traffic_today_bytes"`
-		Expiry     int64   `json:"expiry"`
-		Note       string  `json:"note"`
-		Price      float64 `json:"price"`
-		Capacity   int     `json:"capacity"`
-		Enabled    bool    `json:"enabled"`
-		XrayTunnel string  `json:"xray_tunnel"`
-		AWGCascade bool    `json:"awg_cascade"`
+		ClientsNA  bool              `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
+		LatencyMs  float64           `json:"latency_ms"`
+		UptimePct  float64           `json:"uptime_pct"`
+		Quality    float64           `json:"quality_score"`
+		QualityAt  int64             `json:"quality_at"`
+		TrafficDay int64             `json:"traffic_today_bytes"`
+		Billing    store.NodeBilling `json:"billing"`
+		Expiry     int64             `json:"expiry"`
+		Note       string            `json:"note"`
+		Price      float64           `json:"price"`
+		Capacity   int               `json:"capacity"`
+		Enabled    bool              `json:"enabled"`
+		XrayTunnel string            `json:"xray_tunnel"`
+		AWGCascade bool              `json:"awg_cascade"`
 	}
 	var nv []nodeView
 	awgNodes := s.awgCascadeNodeSet()
@@ -471,7 +475,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if cap <= 0 {
 			cap = defaultCap
 		}
-		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+		v := nodeView{Billing: n.Billing, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
 			Usage:      usage[n.ID],
@@ -541,6 +545,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
+		"doctor": s.doctorLast.Load(),
 	})
 }
 

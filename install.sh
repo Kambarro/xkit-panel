@@ -526,6 +526,7 @@ server {
     root $CAMO_DIR;
     index index.html;
     location /$SECRET/ {
+        client_max_body_size 129m;
         proxy_pass http://127.0.0.1:8080/$SECRET/;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -560,6 +561,7 @@ server {
     root $CAMO_DIR;
     index index.html;
     location /$SECRET/ {
+        client_max_body_size 129m;
         proxy_pass http://127.0.0.1:8080/$SECRET/;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -707,16 +709,7 @@ systemctl start nginx || {
 }
 systemctl enable xray xkit-panel >/dev/null 2>&1
 
-# === RESTORE: восстановить из архива перед первым запуском ===
-if [[ -n "$RESTORE_ARCHIVE" ]]; then
-  echo "→ Восстановление из архива перед запуском панели…"
-  # Панель не запущена — restore через CLI (без остановки, сервисы ещё не стартовали)
-  XKIT_DB="$DATA_DIR/panel.db" "$INSTALL_DIR/xkit-panel" restore "$RESTORE_ARCHIVE" 2>&1 || {
-    echo "⚠️ Restore не завершился. Панель запустится с пустой БД."
-    echo "  Можно повторить: xkit-panel restore $RESTORE_ARCHIVE"
-  }
-fi
-
+# Restore runs after bootstrap so the new administrator and safety DB exist.
 systemctl restart xray
 sleep 2
 systemctl restart xkit-panel
@@ -734,6 +727,18 @@ for _ in $(seq 1 60); do
   fi
   sleep 0.5
 done
+
+if [[ -n "$RESTORE_ARCHIVE" ]]; then
+  if [[ "$CREDS_READY" != 1 ]] || ! systemctl is-active --quiet xray || ! systemctl is-active --quiet xkit-panel; then
+    echo "Ошибка: новая панель или Xray не готовы. Восстановление не начато."
+    exit 1
+  fi
+  echo "→ Восстановление архива после первого запуска…"
+  XKIT_DB="$DATA_DIR/panel.db" "$INSTALL_DIR/xkit-panel" restore "$RESTORE_ARCHIVE" || {
+    echo "Ошибка восстановления. Проверьте статус и журнал перед повторной попыткой."
+    exit 1
+  }
+fi
 
 # === ПРОВЕРКА ЭФФЕКТА (УРОК XKIT: «без ERR в логе» ≠ «сработало») ===
 # Шаги, обёрнутые || true, падают молча — проверяем живой результат, не exit-код.
