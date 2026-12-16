@@ -61,6 +61,40 @@ func TestDownsampleCaps(t *testing.T) {
 	}
 }
 
+func TestDiskHistoryAfterUpgrade(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "metrics.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now().Unix()
+	for i := range 402 {
+		m := store.MetricSample{Ts: now - int64(401-i)*5, NetTx: int64(i)}
+		if i >= 400 {
+			used, total := float64(i-400), 10.
+			m.DiskUsedGB, m.DiskTotalGB = &used, &total
+		}
+		if err = st.AddMetric(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	New(Deps{Store: st}).MetricsHistory(w, httptest.NewRequest(http.MethodGet, "/api/metrics?period=1h", nil))
+	var d struct {
+		Disk  []store.MetricSample `json:"disk_graph"`
+		Avg   float64              `json:"disk_avg_gb"`
+		Max   float64              `json:"disk_max_gb"`
+		Total float64              `json:"disk_total_gb"`
+		Tx    int64                `json:"traffic_tx_bytes"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Tx != 401 || d.Avg != .5 || d.Max != 1 || d.Total != 10 || len(d.Disk) != 2 || d.Disk[0].Ts != now-5 || d.Disk[1].Ts != now {
+		t.Fatalf("history: %+v", d)
+	}
+}
+
 func TestMetricsHistoryAggregates(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "m.db"))
 	if err != nil {

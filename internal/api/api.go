@@ -545,7 +545,8 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
-		"doctor": s.doctorLast.Load(),
+		"doctor":        s.doctorLast.Load(),
+		"master_expiry": s.store.MasterExpiry(),
 	})
 }
 
@@ -600,7 +601,8 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "настройки балансировщика недоступны", http.StatusInternalServerError)
 		return
 	}
-	usage := nodesapi.NodeUsage(all, assigns, s.onlineSample(r.Context()), bs.DefaultCapacity)
+	online := s.onlineSample(r.Context())
+	usage := nodesapi.NodeUsage(all, assigns, online, bs.DefaultCapacity)
 	var countries []cview
 	for c, ns := range byCountry {
 		alive := 0
@@ -629,7 +631,11 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 	if av == nil {
 		av = []aview{}
 	}
-	writeJSON(w, map[string]any{"countries": countries, "assignments": av})
+	var forecast map[string]string
+	if online != nil && s.store.EffectiveRoutingMode(len(all) > 0) != "solo" {
+		forecast = balancer.ForecastSnapshot(all, balancer.SnapshotLoads(all, assigns, online, bs.DefaultCapacity), bs)
+	}
+	writeJSON(w, map[string]any{"countries": countries, "assignments": av, "forecast": forecast})
 }
 
 func (s *Server) clients(w http.ResponseWriter, r *http.Request) {

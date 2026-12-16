@@ -35,6 +35,32 @@ tailwind.config = {
   .route-step:nth-child(2) .route-arrow{color:var(--route)}
   @container (max-width:270px){.route-step strong{font-size:11px}.route-step small{font-size:10px}.route-step .route-arrow{left:calc(50% + 23px);width:calc(100% - 46px)}}
 
+  #modal>.card:has(>.wiz-shell){max-width:560px;width:100%;padding:clamp(14px,4vw,26px);border-radius:22px;background:linear-gradient(140deg,color-mix(in srgb,var(--acc) 6%,var(--card)),var(--card) 50%);box-shadow:0 24px 80px #02061744}
+  .wiz-shell{overflow-wrap:anywhere;line-height:1.45}
+  .wiz-brand{display:flex;align-items:center;gap:12px;color:var(--muted);font:12px monospace;letter-spacing:2px;text-transform:uppercase;margin-bottom:12px}
+  .wiz-brand:before{content:'';width:76px;aspect-ratio:427/128;background:var(--xk-signature) center/contain no-repeat}
+  .wiz-shell h2{font-size:clamp(20px,4vw,25px);line-height:1.2;letter-spacing:-.03em}
+  .wiz-shell>p,.wiz-shell .wiz-choice p{font-size:14px;color:var(--muted);margin:8px 0 16px}
+  .wiz-shell .wiz-choice,.wiz-shell form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+  .wiz-shell .wiz-choice p{margin:4px 0 0;border-left:2px solid var(--acc);padding-left:12px}
+  .wiz-shell .wiz-choice button{min-height:48px}
+  #modal .wiz-shell button.bg-acc-dim{background:linear-gradient(105deg,#51f1eb,#46caff);color:#071429;font-weight:700;min-height:46px;border-radius:12px}
+  .wiz-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:16px 0 0;color:var(--muted);font-size:12px}
+  .wiz-steps li{border-top:4px solid var(--border);padding-top:6px}
+  .wiz-steps li.done{border-color:var(--ok)}
+  .wiz-steps [aria-current]{color:var(--acc);border-color:currentColor;font-weight:600}
+  .wiz-shell .wiz-skip{display:block;margin:0 0 6px auto;min-height:40px;color:var(--muted);font-size:13px}
+  .wiz-proto{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--cell);cursor:pointer}
+  .wiz-proto:has(:checked){border-color:var(--acc);background:color-mix(in srgb,var(--acc) 7%,var(--cell))}
+  .wiz-proto:has(:disabled){cursor:not-allowed;opacity:.7}
+  .wiz-proto input{width:18px;height:18px;accent-color:var(--acc)}
+  .wiz-tag{display:inline-block;font-size:11px;padding:2px 6px;border-radius:6px;color:var(--acc);background:color-mix(in srgb,currentColor 10%,transparent)}
+  .wiz-shell [data-field]>.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  #modal .wiz-shell button.wiz-pick{min-width:0;min-height:40px;padding:6px 2px}
+  .wiz-shell form :is(input:not([type=checkbox]),select){width:100%;max-width:100%;min-width:0;min-height:42px;padding:8px;border-radius:10px;font-size:16px}
+  .wiz-shell :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  @media(max-width:420px){.wiz-shell [data-field]>.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wiz-steps{font-size:11px}}
+
   :root{--bg:#0a0e1a;--card:#11162a;--cell:#0d1220;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b;--glow:0 0 10px rgba(0,229,255,.35);--glow2:0 0 10px rgba(176,38,255,.35);
     --ok-line:rgba(0,255,163,.30);--ok-fill:rgba(0,255,163,.045);--ok-glow:rgba(0,255,163,.95);--ok-halo:rgba(0,255,163,.35);
     --warn-line:rgba(255,176,32,.30);--warn-fill:rgba(255,176,32,.035);--warn-glow:rgba(255,176,32,.9);--warn-halo:rgba(255,176,32,.3);
@@ -386,7 +412,7 @@ html[data-theme=dark] :is(main,#modal) :is(.card,.dash-kpi,.dash-doctor){backgro
 .directory-tools :is(input,select),#traffic-period-nodes{width:100%;margin-top:5px;border:1px solid var(--border);border-radius:10px;background:var(--cell);color:var(--text);font-size:14px;min-height:42px;padding:7px}
 #traffic-period-nodes{width:auto}
 .snapshot,.directory-facts{font:12px/1.5 system-ui;color:var(--muted)}
-.snapshot{display:flex;gap:12px;margin:12px 0}
+.snapshot{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin:8px 0 12px}.snapshot>span{flex:1 1 200px}
 .snapshot output{white-space:nowrap;color:var(--acc)}
 .directory-facts{display:block;white-space:normal}
 #clients-table,#nodes-table,#assign-table{overflow:auto}
@@ -423,8 +449,8 @@ input[type=checkbox]:not(.sr-only):not(.hidden){width:18px;height:18px;min-heigh
 .category .flex{flex-wrap:wrap;gap:8px}
 .category .flex>*{min-width:0}
 .category[data-group=account]>.card>.flex{min-height:50px;border-bottom:1px solid var(--border);padding:8px 0;margin:0}
-#rental-list button{display:flex;width:100%;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border)}
-#rental-list time{color:var(--muted)}
+#rental-list>:is(button,div){display:flex;gap:12px;overflow-wrap:anywhere;width:100%;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border)}
+#rental-list time{flex:none;color:var(--muted)}
 .node-link,.back{color:var(--acc);text-align:left;min-height:36px}
 #modal{position:fixed;inset:0;z-index:50;display:flex;justify-content:center;align-items:center}
 #modal>.card{max-height:88dvh;overflow:auto;overscroll-behavior:contain;width:min(100%,510px);padding:20px}
@@ -460,6 +486,17 @@ main button.cell,#modal button.cell{padding:8px 12px;border-radius:10px;border:1
 #resource-toggle{min-width:28px;min-height:44px;text-align:center}
 #resource-toggle:after{display:block}
 #resource-details{grid-column:1/-1;margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+#resource-details{min-width:0}
+#resource-period{padding:5px 10px;border:1px solid var(--border);background:var(--cell);color:var(--text);border-radius:9px}
+.resource-head,.resource-axis{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:8px}
+.resource-axis{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#resource-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px;margin-top:10px}
+.resource-plot{min-width:0;padding:10px;border:1px solid var(--border);border-radius:14px;background:var(--cell);font-size:12px;color:var(--text)}
+.resource-plot button{font-weight:600;color:var(--acc);padding:4px 0}
+.resource-plot .metric-chart{background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%);border-block:1px solid var(--border)}
+.resource-plot .metric-value{max-width:100%;font-size:13px;white-space:normal;z-index:1}
+.resource-plot .metric-chart:focus-visible{outline:2px solid var(--acc)}
+#resource-charts svg{height:74px}
 #rail-stats{color:var(--muted);font-size:11px;text-align:center;padding:6px 0}
 body:has(#dash:not(.hidden)) #rail-stats{display:none}
 #dash .tickets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);align-items:start;margin-bottom:var(--gap)}
@@ -570,6 +607,37 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
 #up-info{grid-column:1/-1;background:var(--cell);border-radius:10px;padding:10px;white-space:pre-line;font-size:13px;line-height:1.6;color:var(--text)}
 #update-report,#panel-update-progress,.update-steps{white-space:pre-line;font-variant-numeric:tabular-nums;line-height:1.85;overflow-wrap:anywhere}
 #update-report{font-size:14px;margin:12px 0}
+/* Neon Compact: common action sheet and confirmation layer. */
+body:has(dialog[open]){overflow:hidden}
+#modal,dialog.decision{margin:auto;border:0;color:var(--text);background:transparent;overflow:visible}
+#modal{width:100%;height:100%;max-width:none;max-height:none;padding:16px}
+#modal::backdrop,dialog.decision::backdrop{background:rgb(2 8 21 / 67%)}
+#modal>.card:not(:has(#node-page)),dialog.decision{background:var(--card);border:1px solid var(--border);border-radius:18px;box-shadow:0 12px 64px #01081755;overflow-wrap:anywhere}
+#modal>.card:not(:has(#node-page)){position:relative;width:min(100%,550px);max-width:100%;padding:22px;scrollbar-gutter:stable}
+#modal .sheet-close{float:right;position:relative;margin:-10px -8px 0 8px;display:grid;place-items:center;width:44px;font-size:23px;background:var(--cell);border:1px solid var(--border);color:var(--text)}
+#modal:has(#node-page) .sheet-close{display:none}
+#modal h2,dialog.decision h2{font-size:18px;line-height:1.35;font-weight:650;text-wrap:pretty}
+#modal :is(button,input,select,textarea),dialog.decision :is(button,input){max-width:100%;border-radius:10px;font:inherit;font-size:14px}
+#modal :is(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea),dialog.decision input{min-height:44px;min-width:0;background:var(--cell);color:var(--text);border:1px solid var(--border);padding:10px 12px}
+#modal :is(input,select,button,textarea):focus-visible,dialog.decision :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#modal button,dialog.decision button,.dir-reverse{min-height:44px;cursor:pointer;line-height:1.35;white-space:normal}
+#modal button:disabled{opacity:.52;cursor:not-allowed}
+#modal :is(.flex,.grid)>*{min-width:0}
+#modal pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#modal button:hover,dialog.decision button:hover{border-color:var(--acc)}
+.dir-reverse{display:inline-flex;align-items:center;gap:8px;color:var(--text)}
+.directory-tools~.snapshot input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px}
+dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:auto;padding:22px}
+.decision p{margin:14px 0;white-space:pre-line;font-size:15px;line-height:1.55}
+.decision footer{display:flex;gap:10px;margin-top:22px}
+.decision button{flex:1;background:var(--cell);border:1px solid var(--border);padding:8px}
+.decision .accept{background:#086479;color:white}
+.decision input{width:100%}
+.notice{position:fixed;inset:auto 0 max(82px,env(safe-area-inset-bottom));margin:auto;width:max-content;max-width:min(90vw,540px);padding:12px 16px;border:1px solid currentColor;border-radius:12px;background:var(--card);color:var(--ok);box-shadow:0 6px 24px #02061740;overflow-wrap:anywhere;z-index:90}
+.notice.error{color:var(--bad)}
+.notice{pointer-events:none}
+@media(max-width:420px){#modal [data-field]>.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#modal button.wiz-pick{white-space:nowrap;min-height:44px;padding-inline:3px}}
+@media(max-width:600px){#modal:not(:has(#node-page)){align-items:flex-end;padding:6px}#modal>.card:not(:has(#node-page)){padding:16px 14px max(16px,env(safe-area-inset-bottom));max-height:94dvh;scrollbar-gutter:auto}#modal :is(input,select,textarea){font-size:16px}#modal .flex{flex-wrap:wrap}#modal .grid-cols-3{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}}
 </style>
 </head>
 <body class="min-h-screen">
@@ -651,7 +719,7 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
       <div class="card" id="dash-resources">
         <button onclick="openMetrics('cpu')">CPU ›<b id="side-cpu">—</b><span class="side-res-bar"><i id="side-cpu-bar"></i></span></button>
         <button onclick="openMetrics('ram')">RAM ›<b id="side-ram">—</b><span class="side-res-bar"><i id="side-ram-bar"></i></span></button>
-        <div><span data-i18n="ncDisk">Диск</span><b id="side-disk">—</b><span class="side-res-bar"><i id="side-disk-bar"></i></span></div>
+        <button onclick="openMetrics('disk')"><span data-i18n="ncDisk">Диск</span> ›<b id="side-disk">—</b><span class="side-res-bar"><i id="side-disk-bar"></i></span></button>
         <button id="resource-toggle" class="fold" aria-controls="resource-details" aria-expanded="false" onclick="toggleResources(this)"><span class="sr-only" data-i18n="ncResources">Ресурсы</span></button>
         <div id="service-times">
           <button type="button" id="up-host" aria-controls="up-info" aria-expanded="false"><span>Сервер</span><time>—</time></button>
@@ -659,7 +727,11 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
           <button type="button" id="up-panel" aria-controls="up-info" aria-expanded="false"><span>Панель</span><time>—</time></button>
           <div id="up-info" hidden></div>
         </div>
-        <div id="resource-details" hidden><div id="hw-line"></div><div id="resource-usage"></div></div>
+        <div id="resource-details" hidden>
+          <div id="hw-line"></div><div id="resource-usage"></div>
+          <label class="resource-head"><span data-i18n="ncHistory">История ресурсов</span><select id="resource-period" onchange="refreshResources(this.value)"></select></label>
+          <div id="resource-charts"></div>
+        </div>
       </div>
       <div class="tickets">
         <div class="card" id="client-ticket">
@@ -674,7 +746,7 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
           <div class="f" id="dk-expiring-sub">—</div>
         </button>
         </div>
-      <details class="card rentals"><summary><span data-i18n="ncRent">Аренда нод</span><strong id="rental-next">—</strong><small id="rental-name">—</small></summary><div id="rental-list"></div></details>
+      <details class="card rentals"><summary><span data-i18n="ncRent">Сроки аренды</span><strong id="rental-next">—</strong><small id="rental-name">—</small></summary><div id="rental-list"></div></details>
       </div>
       <div class="dash-cols">
         <div class="card widget">
@@ -811,7 +883,7 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
             <option value="" data-i18n="ncOrder">Исходный порядок</option><option value="activity" data-i18n="ncActivity">Активность</option><option value="name" data-i18n="ncByName">Имя</option><option value="traffic" data-i18n="ncUsage">Трафик</option><option value="expiry" data-i18n="ncExpiry">Срок</option><option value="country" data-i18n="ncArea">Страна</option><option value="devices">HWID</option><option value="node" data-i18n="ncNode">Сохранённая нода</option>
           </select></label>
           <label><span data-i18n="ncUsage">Трафик</span><select id="traffic-period-clients" onchange="setTrafficPeriod(this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd cursor-pointer" title="Период трафика: скользящие 24ч / 7д / 30д (UTC) или всё время"><option value="today">24ч</option><option value="week">7д</option><option value="month">30д</option><option value="all" selected>Всё время</option></select></label></div>
-        <div class="snapshot"><output id="directory-result"></output><span data-i18n="ncSnapshot">Устройства: зарегистрировано / лимит. ∞ — без лимита.</span></div><div id="clients-table" class="overflow-x-auto hidden md:block"></div><div id="clients-cards" class="md:hidden space-y-3"></div></div>
+        <div class="snapshot"><label class="dir-reverse"><input type="checkbox" id="directory-reverse" onchange="filterDirectory()"><span data-i18n="ncReverse">В обратном порядке</span></label><output id="directory-result"></output><span data-i18n="ncSnapshot">Устройства: зарегистрировано / лимит. ∞ — без лимита.</span></div><div id="clients-table" class="overflow-x-auto hidden md:block"></div><div id="clients-cards" class="md:hidden space-y-3"></div></div>
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3">
           <h2 class="font-semibold"><svg class="icon"><use href="#ic-users"/></svg> <span data-i18n="squads_title">Группы (наборы протоколов)</span></h2>
@@ -1222,6 +1294,7 @@ const displayEmail=(email,name='')=>name||String(email||'').split('@')[0];
 const clientLabel=c=>displayEmail(c.email,c.name);
 // ===== DASHBOARD v2 (макет A3, уточнения 05.12) =====
 const DASH_PERIOD_SEC={'5m':300,'1h':3600,'24h':86400,'7d':604800,'30d':2592000};
+let resourcePeriod='1h';
 let dashPeriod=localStorage.getItem('dash_period')||'24h';
 if(!Object.hasOwn(DASH_PERIOD_SEC,dashPeriod))dashPeriod='24h';
 let dashSeries=[];
@@ -1552,7 +1625,7 @@ function nodeBarClass(n){
   return 'sbar sbar-off';
 }
 function renderDashNodes(nodes){
-  renderRentals(nodes);
+
   const el=document.getElementById('dash-nodes');if(!el)return;
   const expanded=new Set([...el.querySelectorAll('details[open]')].map(e=>e.closest('[data-dash-node]').dataset.dashNode));
   const alive=nodes.filter(n=>nodeDashState(n)==='alive').length;
@@ -1696,6 +1769,7 @@ function toggleDoctorDetails(){
   else{box.classList.add('hidden');if(tg)tg.textContent=tr('развернуть ▾','expand ▾');}
 }
 async function loadDash(){
+  refreshResources();
   setDashPeriod(dashPeriod);
   startDashLive();
   try{
@@ -1703,6 +1777,7 @@ async function loadDash(){
     window.__dash=d;
     updateDashKPI(d);
     renderDashEvents(d.events||[],d.events_24h||0);
+    renderRentals(d.nodes||[],d.master_expiry);
     renderDashNodes(d.nodes||[]);
     if(!d.doctor){
       lastDoctor=null;
@@ -1728,14 +1803,19 @@ async function loadScreen(id){
   if(id==='dash'){await loadDash();}
   if(id==='settings'){loadPanelUpdateStatus();loadVersions();loadFirewall();loadMTUDefault();loadExcludeApps();loadRoutingMode();loadBBR();loadAutoRollbackSettings();loadServerInfo();}
   if(id==='camo'){loadCamo();}
-    if(id==='bal'){loadBalancerSettings();const d=await(await fetch(BASE+'/api/balancer')).json();
-    routeSnapshot.clear();
-    for(const a of d.assignments||[])if(!a.variant)routeSnapshot.set(a.email,a.node_name||a.node);
+    if(id==='bal'){loadBalancerSettings();const d=await readPlacement();setPlacement(d);
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<button type="button" class="bal-node flex justify-between p-2 rounded cell" data-node-id="${escHtml(n.id)}" data-node-name="${escHtml(n.name)}"><span>${escHtml(n.name)} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${Number.isFinite(n.online_clients)&&Number.isFinite(n.load)?`${n.online_clients} ${tr('онлайн','online')} · ${n.load}%`:'—'} ›</span></button>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
     const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${assignedNodeLink(a)}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></span></td></tr>`).join('');
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
     document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${assignedNodeLink(a)} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></span></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
-  if(id==='clients'){stopClientActivity();const run=clientActivityRun;const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
+  if(id==='clients'){stopClientActivity();const run=clientActivityRun;
+    const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;
+    setPlacement(null);
+    if(d.length)readPlacement().catch(()=>null).then(data=>{
+      if(run!==clientActivityRun||!clientsVisible())return;
+      setPlacement(data);for(const c of directory)c.summary=null;filterDirectory();
+    });
+    document.getElementById('clients-count').textContent=`${d.length} ${locale==='en'?'clients':'клиентов'}`;
     document.getElementById('clients-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">Email</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${locale==='en'?'Ad blocking':'Блокировка рекламы'}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(c=>`<tr class="${clientBarClass(c)}" data-client-row="${escHtml(c.email)}"><td class="py-2.5 pr-4 font-mono text-xs">${clientLabel(c)}${clientActivityBadge(c)}<small class="directory-facts"></small>${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</td><td class="pr-4"><button onclick="openClientCountry('${c.email}','${c.country||''}')" class="text-xs muted">${flag(c.country)} ${countryLabel(c.country)} <svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button></td><td class="pr-4 text-xs">${trafficCell(c)}</td><td class="pr-4"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd" title="${locale==='en'?'Ad-block preset':'Блокировка рекламы'}"><option value="0" ${c.ads_block===0?'selected':''}>${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></td><td><div class="flex gap-2 items-center"><label class="relative inline-flex items-center cursor-pointer" title="${locale==='en'?'Enable/disable':'Вкл/выкл'}"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label><button onclick="openClientSettings('${c.email}')" class="text-xs muted"><svg class="icon"><use href="#ic-settings"/></svg></button><button onclick="openSub('${c.email}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'Subscription':'Подписка'}</button><button onclick="deleteClient('${c.email}')" class="text-xs text-bad" title="${locale==='en'?'Delete':'Удалить'}">✕</button></div></td></tr>`).join('')}</tbody></table>`;
     document.getElementById('clients-cards').innerHTML=d.map(c=>`<div class="p-3 rounded-lg cell border bd ${clientBarClass(c)}" data-client-card="${escHtml(c.email)}"><details class="client-fold">
       <summary><span class="client-head"><strong>${escHtml(clientLabel(c))}</strong><span class="device-total"></span></span>
@@ -1802,14 +1882,50 @@ function toggleResources(button){
   const details=document.getElementById('resource-details');
   details.hidden=!details.hidden;
   button.setAttribute('aria-expanded',String(!details.hidden));
+  if(details.hidden)document.getElementById('resource-charts').request?.abort();
+  else refreshResources();
 }
 function openDirectory(filter){
   document.getElementById('directory-filter').value=filter;
   document.getElementById('directory-search').value='';
+  saveDirectory();
   screenOffsets.delete('clients');
   show('clients');
 }
 const routeSnapshot=new Map();
+let nodeForecast=null;
+async function readPlacement(){
+  const r=await fetch(BASE+'/api/balancer');
+  if(!r.ok)throw Error(String(r.status));
+  return r.json();
+}
+function setPlacement(data){
+  routeSnapshot.clear();
+  for(const a of data?.assignments||[])if(!a.variant)routeSnapshot.set(a.email,a.node_name||a.node);
+  nodeForecast=data?.forecast;
+}
+// Keep potentially identifying search terms in the current tab only.
+const directoryKey='xkit:directory:'+BASE;
+function saveDirectory(){
+  const prefs={};
+  for(const el of document.querySelectorAll('#clients [id^="directory-"]:is(input,select)'))prefs[el.id]=el.type==='checkbox'?el.checked:el.value;
+  try{sessionStorage.setItem(directoryKey,JSON.stringify(prefs));}catch{}
+}
+function restoreDirectory(){
+  document.querySelector('form[action$="/logout"]')?.addEventListener('submit',()=>{
+    try{sessionStorage.removeItem(directoryKey);}catch{}
+  });
+  const tools=document.querySelector('#clients .directory-tools').parentElement;
+  tools.addEventListener('input',e=>{if(e.target.id?.startsWith('directory-'))saveDirectory();});
+  try{
+    const prefs=JSON.parse(sessionStorage.getItem(directoryKey)||'{}');
+    for(const el of tools.querySelectorAll('[id^="directory-"]:is(input,select)')){
+      const val=prefs[el.id];
+      if(el.type==='checkbox')el.checked=val===true;
+      else if(typeof val==='string'&&(!el.options||[...el.options].some(o=>o.value===val)))el.value=val;
+    }
+  }catch{}
+}
 function deviceTotal(c){
   return (c.device_count??'—')+'/'+(c.hwid_limit===0?'∞':(c.hwid_limit??'—'));
 }
@@ -1820,8 +1936,10 @@ function trafficBytes(c){
 }
 function directoryFacts(c){
   const node=routeSnapshot.get(c.email);
+  const candidate=c.enabled&&nodeForecast&&(Object.hasOwn(nodeForecast,c.country)?nodeForecast[c.country]:nodeForecast.any);
   return [c.expiry?new Date(c.expiry*1000).toLocaleDateString(locale):tr('Бессрочно','No expiry'),
-    tr('Устройства: ','Devices: ')+deviceTotal(c),node?tr('Сохранённое назначение: ','Saved assignment: ')+node:tr('Нода: —','Node: —')].join(' · ');
+    tr('Устройства: ','Devices: ')+deviceTotal(c),tr('Сохранено: ','Saved: ')+(node||'—'),
+    candidate?tr('Прогноз нового назначения: ','New placement forecast: ')+candidate:''].filter(Boolean).join(' · ');
 }
 function filterDirectory(){
   const term=document.getElementById('directory-search').value.trim().toLowerCase();
@@ -1833,6 +1951,7 @@ function filterDirectory(){
     activity:c=>({active:0,recent:1,idle:2,disabled:4})[c.state]??3};
   const sorted=directory.slice();
   if(sort)sorted.sort((a,b)=>{const x=order[sort](a),y=order[sort](b);return typeof x==='string'?x.localeCompare(y,locale):x-y;});
+  if(document.getElementById('directory-reverse').checked)sorted.reverse();
   let count=0;
   for(const [i,c] of sorted.entries()){
     const found=(!term||[c.email,c.name,c.country,c.note,routeSnapshot.get(c.email)].join(' ').toLowerCase().includes(term)) &&
@@ -1858,28 +1977,29 @@ function indexDirectory(clients){
 function metricPath(values,width,height,max){
   return smoothPath(values.map((val,ts)=>({ts,val})),i=>i*width/(values.length-1),v=>height-3-v/max*(height-6),Infinity);
 }
-function renderRentals(nodes){
+function renderRentals(nodes,expiry){
+  const master={name:tr('Мастер','Master'),expiry};
   const list=document.getElementById('rental-list');
   list.replaceChildren();
-  const ordered=nodes.slice().sort((a,b)=>(a.expiry||Infinity)-(b.expiry||Infinity));
+  const ordered=[master,...nodes].sort((a,b)=>(a.expiry||Infinity)-(b.expiry||Infinity));
   const next=ordered[0];
   setText('rental-next',next?.expiry?new Date(next.expiry*1000).toLocaleDateString(locale):tr('Не задано','Not set'));
-  setText('rental-name',next?.expiry?next.name||next.id:tr('Ноды','Nodes')+': '+nodes.length);
+  setText('rental-name',next?.expiry?next.name||next.id:tr('Мастер и ноды','Master and nodes'));
   for(const n of ordered){
-    const row=document.createElement('button'),date=document.createElement('time');
+    const row=document.createElement(n===master?'div':'button'),date=document.createElement('time');
     row.textContent=n.name||n.id;
     date.textContent=n.expiry?new Date(n.expiry*1000).toLocaleDateString(locale):tr('Не задано','Not set');
     if(n.expiry && n.expiry<=Date.now()/1000+7*86400)date.style.color='var(--warn)';
-    row.append(date);row.onclick=()=>openNodeHub(n.id,n.name||n.id);list.append(row);
+    row.append(date);if(n!==master)row.onclick=()=>openNodeHub(n.id,n.name||n.id);list.append(row);
   }
-  if(!nodes.length)list.textContent=tr('Нод нет','No nodes');
+
 }
-Object.assign(I18N.en,{ncMiniBal:'Balance',ncMiniHome:'Home',ncMiniProto:'Protocols',ncResources:'Resources',ncQuery:'Search',ncAll:'All',ncActive:'Active',ncRecent:'Recent',ncDisabled:'Disabled',ncSoon:'Expires within 7 days',ncOrder:'Original order',ncByName:'Name',ncUsage:'Traffic',ncExpiry:'Expiry',ncArea:'Country',ncNode:'Saved node',ncActivity:'Activity',ncRent:'Node rentals',ncAccess:'Account & integrations',ncSystem:'Server',ncNetwork:'Network & routing',ncUpdates:'Updates & versions',ncSecure:'Security & services',ncSnapshot:'Devices: registered / limit. ∞ means unlimited.',ncSort:'Sort',ncFilter:'Filter',ncBalance:'Assignments, not a forecast or live connections.'});
+Object.assign(I18N.en,{ncMiniBal:'Balance',ncMiniHome:'Home',ncMiniProto:'Protocols',ncResources:'Resources',ncQuery:'Search',ncAll:'All',ncActive:'Active',ncRecent:'Recent',ncDisabled:'Disabled',ncSoon:'Expires within 7 days',ncOrder:'Original order',ncByName:'Name',ncUsage:'Traffic',ncExpiry:'Expiry',ncArea:'Country',ncNode:'Saved node',ncActivity:'Activity',ncRent:'Rental dates',ncAccess:'Account & integrations',ncSystem:'Server',ncNetwork:'Network & routing',ncUpdates:'Updates & versions',ncSecure:'Security & services',ncSnapshot:'Devices: registered / limit. ∞ means unlimited.',ncReverse:'Reverse order',ncSort:'Sort',ncFilter:'Filter',ncBalance:'Assignments, not a forecast or live connections.'});
 
 // One scene for both breakpoints; only the visible copy takes space.
 const screenOffsets=new Map();
 let screenVisit=0;
-Object.assign(I18N.en,{ncDisk:'Disk',ncArt:'Panel appearance',ncLocal:'Saved in this browser'});
+Object.assign(I18N.en,{ncDisk:'Disk',ncHistory:'Resource history',ncArt:'Panel appearance',ncLocal:'Saved in this browser'});
 document.querySelector('[data-group=network]').addEventListener('toggle',()=>{
   if(!document.getElementById('settings').classList.contains('hidden'))paintScene('settings');
 });
@@ -1925,7 +2045,7 @@ function foldWidget(button){
   if(expanded && body.contains(dashChart))renderDashTraffic();
 }
 
-applyLang();loadScreen('dash');initExpertMode();checkSetup();
+restoreDirectory();applyLang();loadScreen('dash');initExpertMode();checkSetup();
 window.addEventListener('DOMContentLoaded',restoreUpdate,{once:true});
 // Живые цифры дашборда обновляет startDashLive() раз в 5 с; здесь — редкий полный
 // пересбор (график за период, события, ноды и доктор).
@@ -1940,15 +2060,18 @@ async function checkSetup(){
     // мастер только на пустой установке: established (есть клиенты/протоколы) → не показываем
     if(s.wizard_done||s.complete||s.established)return;
     const en=locale==='en';
-    modal(`<h2 class="text-lg font-semibold mb-3">${en?'Set up XKIT Panel':'Настройка XKIT Panel'}</h2>
-      <div class="grid gap-3">
+    wizModal(`<h2 class="text-lg font-semibold mb-3">${en?'Set up XKIT Panel':'Настройка XKIT Panel'}</h2>
+      <div class="wiz-choice">
       <button id="setup-clean" class="py-3 rounded-lg bg-acc-dim text-white">${en?'New installation':'Чистая установка'}</button>
       <button onclick="openRestoreUpload()" class="py-3 rounded-lg cell border bd">${en?'Restore from backup':'Восстановить из бэкапа'}</button>
       <p class="text-xs muted">${en?'To keep subscription URLs, use the original domain. Only upload your own trusted backup.':'Чтобы сохранить адреса подписок, используйте прежний домен. Загружайте только свой проверенный архив.'}</p></div>`);
     document.getElementById('setup-clean').onclick=()=>openWizard(s);
   }catch(e){}
 }
-function dismissSetup(){const m=document.getElementById('modal');if(m)m.remove();}
+function wizModal(content){
+  modal(`<div class="wiz-shell"><div class="wiz-brand">${locale==='en'?'Setup':'Настройка'}</div>${content}</div>`);
+}
+function dismissSetup(){closeModal();}
 async function openWizard(s){
   const en=locale==='en';
   // определим текущий шаг
@@ -1960,8 +2083,8 @@ async function openWizard(s){
 function wizProgress(step){
   const en=locale==='en';
   const labels=en?['Protocols','First client','Extras & check']:['Протоколы','Первый клиент','Доп. и проверка'];
-  return `<div class="flex items-center gap-1 mb-2">${labels.map((l,i)=>`<div class="flex-1 text-center"><div class="h-1.5 rounded-full mb-1" style="background:${i<step?'var(--acc)':'var(--border)'}"></div><span class="text-[10px] ${i<step?'':'muted'}">${l}</span></div>`).join('')}</div>
-  <div class="text-right mb-4"><button onclick="wizSkip()" class="text-xs muted" style="color:var(--muted)">${en?'Skip setup →':'Пропустить настройку →'}</button></div>`;
+  return `<ol class="wiz-steps">${labels.map((label,i)=>`<li ${i+1===step?'aria-current="step"':i+1<step?'class="done"':''}>${label}</li>`).join('')}</ol>
+  <button onclick="wizSkip()" class="wiz-skip">${en?'Skip setup →':'Пропустить настройку →'}</button>`;
 }
 async function wizSkip(){
   await fetch(BASE+'/api/wizard/done',{method:'POST'});
@@ -1972,23 +2095,23 @@ async function renderWizard(s){
   if(wizStep===1){
     // ШАГ 2 (пароль уже сменён блокирующе): выбор протоколов, минимум 1
     const d=await(await fetch(BASE+'/api/wizard/protocols')).json();
-    const cards=(d.protocols||[]).map(p=>`<label class="flex items-start gap-3 p-3 rounded-lg cell border bd cursor-pointer ${!p.available?'opacity-50':''}">
+    const cards=(d.protocols||[]).map(p=>`<label class="wiz-proto">
       <input type="checkbox" name="proto" value="${p.id}" ${p.recommended?'checked':''} ${!p.available?'disabled':''} class="mt-1">
-      <div><div class="text-sm font-medium">${p.name} ${p.recommended?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim text-white ml-1">${en?'recommended':'рекомендуется'}</span>`:''} ${!p.available?`<span class="text-[10px] muted ml-1">${en?'soon':'скоро'}</span>`:''} ${p.light?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-ok/15 text-ok ml-1">${en?'light':'лёгкий'}</span>`:`<span class="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn ml-1">+${p.ram_mb} ${en?'MB RAM':'МБ RAM'}</span>`}</div>
+      <div><div class="text-sm font-medium">${p.name} ${p.recommended?`<span class="wiz-tag">${en?'recommended':'рекомендуется'}</span>`:''} ${!p.available?`<span class="text-[10px] muted ml-1">${en?'soon':'скоро'}</span>`:''} ${p.light?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-ok/15 text-ok ml-1">${en?'light':'лёгкий'}</span>`:`<span class="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn ml-1">+${p.ram_mb} ${en?'MB RAM':'МБ RAM'}</span>`}</div>
       <div class="text-xs muted mt-0.5">${en?p.desc_en:p.desc_ru}</div>
       ${!p.light?`<div class="text-[10px] text-warn mt-0.5"><svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> ${en?p.cost_en:p.cost_ru}</div>`:''}</div></label>`).join('');
-    modal(`<h2 class="text-lg font-semibold mb-1">${en?'Choose protocols':'Выберите протоколы'}</h2>
+    wizModal(`<h2 class="text-lg font-semibold mb-1">${en?'Choose protocols':'Выберите протоколы'}</h2>
     <p class="muted text-xs mb-4">${en?'At least one. REALITY is recommended — works everywhere.':'Хотя бы один. REALITY рекомендуется — работает везде.'}</p>
     ${wizProgress(1)}
-    <form onsubmit="wizSaveProtocols(event)" class="space-y-2">${cards}
+    <form onsubmit="wizSaveProtocols(event)">${cards}
     <button type="submit" class="w-full py-2.5 rounded-lg bg-acc-dim text-white text-sm font-medium mt-3">${en?'Continue':'Продолжить'}</button></form>`);
   }else if(wizStep===2){
     // ШАГ 3: первый клиент — ОБЩАЯ форма (та же что при ручном добавлении, переиспользование)
-    const form=await clientFormHTML();
-    modal(`<h2 class="text-lg font-semibold mb-1">${en?'Create your first user':'Создайте первого пользователя'}</h2>
+    const form=(await clientFormHTML()).replaceAll(' ГБ</button>',en?' GB</button>':' ГБ</button>');
+    wizModal(`<h2 class="text-lg font-semibold mb-1">${en?'Create your first user':'Создайте первого пользователя'}</h2>
     <p class="muted text-xs mb-4">${en?'For example yourself. Just a name — no email needed.':'Например себя. Просто имя — email не нужен.'}</p>
     ${wizProgress(2)}
-    <form onsubmit="wizCreateClient(event)" class="space-y-3">
+    <form onsubmit="wizCreateClient(event)">
       ${form}
       <button type="submit" class="w-full py-2.5 rounded-lg bg-acc-dim text-white text-sm font-medium">${en?'Create':'Создать'}</button>
     </form>`);
@@ -1996,7 +2119,7 @@ async function renderWizard(s){
     // ШАГ 4+5: козыри (опционально) + чеклист
     const cl=await(await fetch(BASE+'/api/wizard/checklist')).json();
     const checks=(cl.checks||[]).map(c=>`<div class="flex items-center gap-2 text-sm"><span class="${c.ok?'text-ok':'text-warn'}">${c.ok?'✓':'○'}</span><span class="${c.ok?'':'muted'}">${en?c.msg_en:c.msg_ru}</span></div>`).join('');
-    modal(`<h2 class="text-lg font-semibold mb-1">${en?'Almost done!':'Почти готово!'}</h2>
+    wizModal(`<h2 class="text-lg font-semibold mb-1">${en?'Almost done!':'Почти готово!'}</h2>
     ${wizProgress(3)}
     <div class="space-y-1.5 mb-4 p-3 rounded-lg cell">${checks}</div>
     <div class="text-sm font-medium mb-2">${en?'Superpowers (optional, set up later in Settings):':'Козыри панели (опционально, настроить позже в Настройках):'}</div>
@@ -2059,9 +2182,56 @@ async function wizFinish(){
 }
 
 // ===== МОДАЛКИ УПРАВЛЕНИЯ =====
-function modal(html){let m=document.getElementById('modal');if(!m){m=document.createElement('div');m.id='modal';m.className='fixed inset-0 z-50 flex items-center justify-center p-4';m.style.background='rgba(0,0,0,.6)';m.onclick=e=>{if(e.target===m)m.remove();};document.body.appendChild(m);}m.innerHTML=`<div class="card p-6 w-full max-w-md max-h-[85vh] overflow-y-auto">${html}</div>`;applyExpert();}
-function closeModal(){const m=document.getElementById('modal');if(m)m.remove();}
-function toast(msg,ok=true){const t=document.createElement('div');t.className='fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm text-white';t.style.background=ok?'#00c878':'#ff3b6b';t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000);}
+function modal(html){
+  const notice=document.querySelectorAll('.notice')[0];
+  let m=document.getElementById('modal');
+  if(!m){
+    m=document.createElement('dialog');m.id='modal';
+    m.addEventListener('cancel',e=>{e.preventDefault();closeModal();});
+    m.onclick=e=>{if(e.target===m)closeModal();};
+    document.body.appendChild(m);
+  }
+  m.innerHTML=`<div class="card" tabindex="-1"><button type="button" class="sheet-close" aria-label="${locale==='en'?'Close':'Закрыть'}" onclick="closeModal()">×</button>${html}</div>`;
+  applyExpert();
+  const heading=m.querySelector?.('h2,h3');
+  if(heading){heading.id||='sheet-title';m.setAttribute('aria-labelledby',heading.id);}
+  else{m.removeAttribute?.('aria-labelledby');m.setAttribute?.('aria-label',locale==='en'?'Actions':'Действия');}
+  if(!m.open)m.showModal();
+  if(notice)m.appendChild(notice);
+  m.firstElementChild.focus({preventScroll:true});
+}
+function closeModal(){
+  const m=document.getElementById('modal');if(!m)return;
+  // The dialog belongs to the top layer; keep feedback visible after closing.
+  const notice=m.querySelector(':scope > .notice');
+  if(notice)document.body.appendChild(notice);
+  m.close();m.remove();
+}
+function toast(msg,ok=true){
+  const host=document.getElementById('modal')||document.body;
+  document.querySelector('.notice')?.remove();
+  const t=document.createElement('div');t.className=ok?'notice':'notice error';
+  t.setAttribute('role',ok?'status':'alert');t.textContent=msg;host.appendChild(t);
+  setTimeout(()=>t.remove(),ok?3200:6500);
+}
+// Native modal focus trapping keeps the underlying editor intact on cancel.
+function askPanel(message,initial=null){
+  const numeric=initial!==null;
+  if(typeof HTMLDialogElement==='undefined')return numeric?prompt(message,initial):confirm(message);
+  const dialog=document.createElement('dialog');dialog.className='decision';
+  dialog.setAttribute('aria-labelledby','decision-title');dialog.setAttribute('aria-describedby','decision-message');
+  dialog.innerHTML=`<form method="dialog"><h2 id="decision-title"></h2><p id="decision-message"></p>
+    ${numeric?'<input type="number" min="0" step="1" required autofocus aria-labelledby="decision-title">':''}
+    <footer><button type="button" class="cancel" ${numeric?'':'autofocus'}>${tr('Отмена','Cancel')}</button><button type="submit" class="accept" value="yes">${numeric?tr('Сохранить','Save'):tr('Подтвердить','Confirm')}</button></footer></form>`;
+  dialog.querySelector('h2').textContent=numeric?tr('Ёмкость ноды','Node capacity'):tr('Подтверждение','Confirmation');
+  dialog.querySelector('p').textContent=message;
+  const input=dialog.querySelector('input');if(numeric)input.value=initial;
+  dialog.querySelector('.cancel').onclick=()=>dialog.close();
+  return new Promise(resolve=>{
+    dialog.onclose=()=>{const yes=dialog.returnValue==='yes';dialog.remove();resolve(numeric?(yes?input.value:null):yes);};
+    document.body.appendChild(dialog);dialog.showModal();
+  });
+}
 
 // ОБЩАЯ форма создания пользователя (переиспользование: мастер установки + ручное добавление).
 // Один вид: имя, страна (если есть ноды), устройства/срок/трафик кнопками. Поля: name, country,
@@ -2132,7 +2302,7 @@ function copyCryptoLink(){
   navigator.clipboard.writeText(v);toast(locale==='en'?'Copied':'Скопировано');
 }
 async function doFailover(nodeId){
-  if(!confirm(locale==='en'?'Move all clients of this node to other live nodes now?':'Перевести всех клиентов этой ноды на другие живые ноды сейчас?'))return;
+  if(!await askPanel(locale==='en'?'Move all clients of this node to other live nodes now?':'Перевести всех клиентов этой ноды на другие живые ноды сейчас?'))return;
   const r=await fetch(BASE+'/api/failover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:nodeId})});
   if(r.ok){toast(locale==='en'?'Clients moved':'Клиенты переведены');loadScreen('nodes');loadScreen('bal');}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -2228,7 +2398,7 @@ function openBotConfig(){
 }
 async function restartBot(){
   const en=locale==='en';
-  if(!confirm(en?'Restart the Telegram bot?':'Перезапустить Telegram-бота?'))return;
+  if(!await askPanel(en?'Restart the Telegram bot?':'Перезапустить Telegram-бота?'))return;
   const r=await fetch(BASE+'/api/bot/restart',{method:'POST'});
   if(r.ok){toast(en?'Bot restarted':'Бот перезапущен');loadBotStatus();}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -2332,7 +2502,7 @@ function showRestoreReport(d,filename){
 async function confirmRestore(path){
   if(!path)return;
   const en=locale==='en';
-  if(!confirm(en?'Confirm restore? Panel will restart.':'Заменить текущие данные архивом? Изменения после даты копии будут потеряны. Панель перезапустится.'))return;
+  if(!await askPanel(en?'Confirm restore? Panel will restart.':'Заменить текущие данные архивом? Изменения после даты копии будут потеряны. Панель перезапустится.'))return;
   const r=await fetch(BASE+'/api/restore/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_path:path})});
   if(r.ok){
     toast(en?'Restore started…':'Восстановление запущено…');
@@ -2432,7 +2602,7 @@ async function createAPIKey(e){
   <button onclick="closeModal()" class="w-full mt-3 py-2 rounded-lg bg-acc-dim text-white text-sm">${locale==='en'?'Done':'Готово'}</button>`);
 }
 async function revokeAPIKey(id,name){
-  if(!confirm(t('apikeys_revoke_confirm')+(name?`\n${name}`:'')))return;
+  if(!await askPanel(t('apikeys_revoke_confirm')+(name?`\n${name}`:'')))return;
   const r=await fetch(BASE+'/api/apikeys/'+id,{method:'DELETE'});
   if(r.ok){toast(locale==='en'?'Revoked':'Отозван');loadAPIKeys();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -2542,7 +2712,7 @@ async function toggleTGProto(kind,on){
 }
 async function updateTelemt(){
   const en=locale==='en';
-  if(!confirm(en?'Install or update telemt?':'Установить или обновить telemt?'))return;
+  if(!await askPanel(en?'Install or update telemt?':'Установить или обновить telemt?'))return;
   toast(en?'Updating…':'Обновляю…');
   const r=await fetch(BASE+'/api/tgproxy/update',{method:'POST'});
   if(r.ok){const d=await r.json();toast((en?'Updated: ':'Обновлено: ')+d.version);loadProtocols();}
@@ -2613,7 +2783,7 @@ let expertMode=false;
 // нормализация значения настройки: '1'/1/true/'true'/'on' → true; ошибка/отсутствие ключа НЕ сбрасывает локальный флаг
 const truthySetting=(v)=>v===true||v===1||['1','true','on','yes'].includes(String(v).toLowerCase());
 async function toggleExpert(on){
-  if(on&&!confirm(locale==='en'?'Expert mode exposes advanced settings. Changing them may break connectivity. Continue?':'Экспертный режим открывает тонкие настройки. Их изменение может нарушить связь. Продолжить?'))
+  if(on&&!await askPanel(locale==='en'?'Expert mode exposes advanced settings. Changing them may break connectivity. Continue?':'Экспертный режим открывает тонкие настройки. Их изменение может нарушить связь. Продолжить?'))
     {document.getElementById('expert-toggle').checked=false;const tm=document.getElementById('expert-toggle-mob');if(tm)tm.checked=false;return;}
   ++expertModeRevision;
   expertMode=on;
@@ -2634,7 +2804,7 @@ async function deleteProtocol(tag){
   const warn = tag==='vless-reality'
     ? (en?'⚠️ This is the REQUIRED masking anchor (:443). Deleting it will break ALL hidden protocols (WS/VMess behind 443) and REALITY subscriptions. Are you sure?':'⚠️ Это ОБЯЗАТЕЛЬНЫЙ якорь маскировки (:443). Удаление сломает ВСЕ скрытые протоколы (WS/VMess за 443) и REALITY-подписки. Вы уверены?')
     : (en?'DELETE protocol completely? Its daemon (if separate) will be removed to save resources. Use the toggle to just disable.':'УДАЛИТЬ протокол полностью? Его демон (если отдельный) будет удалён для экономии ресурсов. Чтобы просто выключить — используйте переключатель.');
-  if(!confirm(warn))return;
+  if(!await askPanel(warn))return;
   const r=await fetch(BASE+'/api/inbounds/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag})});
   if(r.ok){toast(locale==='en'?'Deleted':'Удалено');loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -2845,7 +3015,7 @@ async function showPassport(id,kind,name){
   if(d.status==='running')passportPollTimer=setTimeout(()=>{if(document.getElementById('passport-output'))showPassport(id,kind,name);},5000);
 }
 async function runPassport(id,kind,name){
-  if(!confirm(passportWarning(kind)))return;
+  if(!await askPanel(passportWarning(kind)))return;
   const r=await fetch(BASE+'/api/nodes/passport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,kind})});
   if(!r.ok){toast(await r.text(),false);return;}
   showPassport(id,kind,name);
@@ -2858,7 +3028,7 @@ async function toggleNode(id,enabled){
 }
 async function deleteNodeUI(id,name){
   const en=locale==='en';
-  if(!confirm(en?'Delete node '+name+'? Clients will be reassigned to other nodes.':'Удалить ноду '+name+'? Клиенты будут переназначены на другие ноды.'))return;
+  if(!await askPanel(en?'Delete node '+name+'? Clients will be reassigned to other nodes.':'Удалить ноду '+name+'? Клиенты будут переназначены на другие ноды.'))return;
   const r=await fetch(BASE+'/api/nodes/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(en?'Node deleted':'Нода удалена');closeModal();show('nodes');}
   else toast(await r.text());
@@ -2894,7 +3064,7 @@ async function nodeVersions(id){
 }
 async function nodeUpdate(id,component,version){
   const en=locale==='en';
-  if(!confirm(en?'Update '+component+' to '+(version||'latest')+'? Node service restarts.':'Обновить '+component+' до '+(version||'последней')+'? Сервис ноды перезапустится.'))return;
+  if(!await askPanel(en?'Update '+component+' to '+(version||'latest')+'? Node service restarts.':'Обновить '+component+' до '+(version||'последней')+'? Сервис ноды перезапустится.'))return;
   const body=document.getElementById('nm-body');
   body.innerHTML='<span class="muted">'+(en?'Updating…':'Обновляю…')+'</span>';
   const r=await fetch(BASE+'/api/nodes/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,component:component,version:version})});
@@ -2903,7 +3073,7 @@ async function nodeUpdate(id,component,version){
 }
 async function nodeReboot(id,name){
   const en=locale==='en';
-  if(!confirm(en?'Reboot node '+name+'? It will be offline ~30-60s.':'Перезагрузить ноду '+name+'? Будет офлайн ~30-60с.'))return;
+  if(!await askPanel(en?'Reboot node '+name+'? It will be offline ~30-60s.':'Перезагрузить ноду '+name+'? Будет офлайн ~30-60с.'))return;
   const r=await fetch(BASE+'/api/nodes/reboot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});
   if(r.ok){toast(en?'Rebooting…':'Перезагружается…');closeModal();}
   else toast(await r.text(),false);
@@ -2985,14 +3155,14 @@ async function changeTransport(id,tr){
   const en=locale==='en';const msg=document.getElementById('nt-msg');
   // AWG — не xray-транспорт, а отдельный каскад: направляем на awg-cascade, а не /transport
   if(tr==='awg'){
-    if(!confirm(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
+    if(!await askPanel(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
     if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Starting AWG cascade…':'Поднимаю AWG-каскад…';}
     const r=await fetch(BASE+'/api/nodes/awg-cascade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action:'start'})});
     if(r.ok){toast(en?'AWG cascade started':'AWG-каскад поднят');closeModal();loadScreen('nodes');}
     else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
     return;
   }
-  if(!confirm(en?'Change tunnel transport to '+tr+'? Clients briefly reconnect.':'Сменить транспорт туннеля на '+tr+'? Клиенты кратко переподключатся.'))return;
+  if(!await askPanel(en?'Change tunnel transport to '+tr+'? Clients briefly reconnect.':'Сменить транспорт туннеля на '+tr+'? Клиенты кратко переподключатся.'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying…':'Применяю…';}
   const r=await fetch(BASE+'/api/nodes/transport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,transport:tr})});
   if(r.status===202){
@@ -3037,7 +3207,7 @@ async function pollNodeSurvey(id,name,cur){
 }
 async function startNodeSurvey(id,name,cur){
   const en=locale==='en';
-  if(!confirm(en?'Start transport survey? The node tunnel switches between candidates (~2-4 min), clients briefly reconnect. Original transport is restored afterwards.':'Запустить survey транспортов? Туннель ноды будет переключаться между кандидатами (~2-4 мин), клиенты кратко переподключатся. Оригинальный транспорт восстановится после.') )return;
+  if(!await askPanel(en?'Start transport survey? The node tunnel switches between candidates (~2-4 min), clients briefly reconnect. Original transport is restored afterwards.':'Запустить survey транспортов? Туннель ноды будет переключаться между кандидатами (~2-4 мин), клиенты кратко переподключатся. Оригинальный транспорт восстановится после.') )return;
   const btn=document.getElementById('sv-start');if(btn)btn.disabled=true;
   const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(!r.ok){const t=await r.text();toast(t,false);if(btn)btn.disabled=false;return;}
@@ -3087,14 +3257,14 @@ function renderSurvey(id,name,cur,d){
 }
 async function surveyUseTransport(id,tr){
   const en=locale==='en';
-  if(!confirm(en?'Switch node tunnel to '+tr+'?':'Переключить туннель ноды на '+tr+'?'))return;
+  if(!await askPanel(en?'Switch node tunnel to '+tr+'?':'Переключить туннель ноды на '+tr+'?'))return;
   const r=await fetch(BASE+'/api/nodes/transport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,transport:tr})});
   if(r.ok){toast(en?'Transport changed':'Транспорт изменён');surveyStopPoll();closeModal();loadScreen('nodes');}
   else toast(await r.text(),false);
 }
 async function surveyUseAWG(id){
   const en=locale==='en';
-  if(!confirm(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
+  if(!await askPanel(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
   const r=await fetch(BASE+'/api/nodes/awg-cascade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action:'start'})});
   if(r.ok){toast(en?'AWG cascade started':'AWG-каскад поднят');surveyStopPoll();closeModal();loadScreen('nodes');}
   else toast(await r.text(),false);
@@ -3128,7 +3298,7 @@ async function saveNodeTunnel(id){
   const p=document.getElementById('te-path');if(p)body.path=p.value;
   const sv=document.getElementById('te-svc');if(sv)body.service_name=sv.value;
   const rg=document.getElementById('te-regen');if(rg)body.regen_keys=rg.checked;
-  if(!confirm(en?'Apply tunnel changes to both ends? Clients briefly reconnect.':'Применить изменения туннеля к обоим концам? Клиенты кратко переподключатся.'))return;
+  if(!await askPanel(en?'Apply tunnel changes to both ends? Clients briefly reconnect.':'Применить изменения туннеля к обоим концам? Клиенты кратко переподключатся.'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying…':'Применяю…';}
   const r=await fetch(BASE+'/api/nodes/tunnel/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){toast(en?'Tunnel updated':'Туннель обновлён');closeModal();loadScreen('nodes');}
@@ -3216,7 +3386,7 @@ async function openNodeQuality(id,name){
 }
 async function resetNodeQuality(id){
   const en=locale==='en';
-  if(!confirm(en?'Reset quality history for this node? Downtime samples will be cleared, score starts fresh.':'Сбросить историю качества ноды? Down-сэмплы удалятся, score начнётся заново.'))return;
+  if(!await askPanel(en?'Reset quality history for this node? Downtime samples will be cleared, score starts fresh.':'Сбросить историю качества ноды? Down-сэмплы удалятся, score начнётся заново.'))return;
   const r=await fetch(BASE+'/api/nodes/quality/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(en?'Stats reset':'Статистика сброшена');closeModal();loadNodesQuality();}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -3242,9 +3412,9 @@ async function renderNodeQuality(period,id){
   }
   body.innerHTML=html;
 }
-function openNodeCapacity(id,name,cur){
+async function openNodeCapacity(id,name,cur){
   const en=locale==='en';
-  const v=prompt((en?'Node capacity (clients = 100% load). 0 = default.\n':'Ёмкость ноды (клиентов = 100% загрузки). 0 = по умолчанию.\n')+name, cur||0);
+  const v=await askPanel((en?'Node capacity (clients = 100% load). 0 = default.\n':'Ёмкость ноды (клиентов = 100% загрузки). 0 = по умолчанию.\n')+name, cur||0);
   if(v===null)return;
   const cap=parseInt(v,10);if(isNaN(cap)||cap<0){toast(en?'Invalid number':'Неверное число',false);return;}
   fetch(BASE+'/api/nodes/capacity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,capacity:cap})}).then(r=>{
@@ -3284,8 +3454,8 @@ async function changeXrayVersion(ver){
   const en=locale==='en';
   // ИНВАРИАНТ go.mod↔бинарь: НЕ-pinned версия может сломать gRPC wire-format (routing/hysteria)
   const pin=window.__xrayPinned||'';
-  if(pin&&ver!==pin&&!confirm(en?'⚠️ Version '+ver+' differs from pinned '+pin+' (go.mod) — possible wire-format incompatibility (routing/hysteria gRPC may break). Continue anyway?':'⚠️ Версия '+ver+' отличается от pinned '+pin+' (go.mod) — возможна несовместимость wire-format (gRPC routing/hysteria может сломаться). Всё равно продолжить?'))return;
-  if(!confirm(en?'Install Xray '+ver+' on master? Service restarts briefly.':'Установить Xray '+ver+' на мастер? Сервис кратко перезапустится.'))return;
+  if(pin&&ver!==pin&&!await askPanel(en?'⚠️ Version '+ver+' differs from pinned '+pin+' (go.mod) — possible wire-format incompatibility (routing/hysteria gRPC may break). Continue anyway?':'⚠️ Версия '+ver+' отличается от pinned '+pin+' (go.mod) — возможна несовместимость wire-format (gRPC routing/hysteria может сломаться). Всё равно продолжить?'))return;
+  if(!await askPanel(en?'Install Xray '+ver+' on master? Service restarts briefly.':'Установить Xray '+ver+' на мастер? Сервис кратко перезапустится.'))return;
   toast(en?'Installing Xray '+ver+'…':'Устанавливаю Xray '+ver+'…');
   const r=await fetch(BASE+'/api/system/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({component:'xray',version:ver})});
   if(r.ok){
@@ -3306,7 +3476,7 @@ function escHtml(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt
 // (старая openEventsModal удалена — дубль, L2635 содержит актуальную версию)
 async function doRollback(id){
   const en=locale==='en';
-  if(!confirm(en?'Rollback this change? All newer changes to the same entity will also be reverted.':'Откатить это изменение? Все более новые изменения той же сущности тоже будут отменены.'))return;
+  if(!await askPanel(en?'Rollback this change? All newer changes to the same entity will also be reverted.':'Откатить это изменение? Все более новые изменения той же сущности тоже будут отменены.'))return;
   const r=await fetch(BASE+'/api/events/rollback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){const d=await r.json();toast(en?'Rolled back ('+d.reverted+' changes)':'Откачено ('+d.reverted+' изменений)');openEventsModal();loadScreen('dash');}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -3508,7 +3678,7 @@ async function quickPanelUpdate(){
     const cur=d.current||'?';const latest=d.latest||'';
     modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><div id="panel-update-installed" class="text-xs muted mb-3">${en?'Current: ':'Текущая: '}<b>${escHtml(cur)}</b>${d.update_available?(' → '+escHtml(latest)):''}</div><p id="panel-update-progress" class="text-sm muted"></p>`);
     if(!d.update_available||!latest){const m=document.getElementById('panel-update-progress');if(m){m.style.color='var(--muted)';m.textContent=en?'Latest stable version is already installed.':'Установлена последняя стабильная версия.';}return;}
-    if(!confirm((en?'Update panel to '+latest+' (stable)? The panel restarts briefly.':'Обновить панель до '+latest+' (стабильная)? Панель кратко перезапустится.'))){closeModal();return;}
+    if(!await askPanel((en?'Update panel to '+latest+' (stable)? The panel restarts briefly.':'Обновить панель до '+latest+' (стабильная)? Панель кратко перезапустится.'))){closeModal();return;}
     await startPanelDownload('main',latest,en);
   }catch(e){panelUpdateShowError(e.message||String(e),en);}
 }
@@ -3796,7 +3966,7 @@ async function doctorReport(){
   modal(`<h2 class="text-lg font-semibold mb-2">Отчёт для комьюнити</h2><p class="muted text-xs mb-3">Скопируйте и приложите к issue. Не содержит паролей/ключей/клиентов.</p><pre class="text-[11px] p-3 rounded-lg overflow-auto max-h-96" style="background:var(--bg);border:1px solid var(--border)">${escHtml(text)}</pre><button onclick="navigator.clipboard.writeText(${JSON.stringify(text)});toast('Скопировано')" class="mt-3 px-3 py-1.5 rounded-lg cell border bd text-sm" style="color:var(--acc)">Копировать</button>`);
 }
 async function generateCamo(){
-  if(!confirm(locale==='en'?'Generate a new cover site? The current default will be replaced.':'Сгенерировать новый сайт-прикрытие? Текущий дефолтный будет заменён.'))return;
+  if(!await askPanel(locale==='en'?'Generate a new cover site? The current default will be replaced.':'Сгенерировать новый сайт-прикрытие? Текущий дефолтный будет заменён.'))return;
   toast(locale==='en'?'Generating…':'Генерация…',true);
   const r=await fetch(BASE+'/api/camo/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   if(r.ok){toast(locale==='en'?'New site generated!':'Новый сайт сгенерирован!',true);loadCamo();}
@@ -3815,7 +3985,7 @@ async function uploadCamo(file){
 }
 async function syncCamoNodes(){
   const en=locale==='en';const msg=document.getElementById('camo-sync-msg');
-  if(!confirm(en?'Push the custom cover site to all nodes?':'Разлить custom сайт-прикрытие на все ноды?'))return;
+  if(!await askPanel(en?'Push the custom cover site to all nodes?':'Разлить custom сайт-прикрытие на все ноды?'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Syncing…':'Синхронизация…';}
   const r=await fetch(BASE+'/api/camo/sync-nodes',{method:'POST'});
   const d=await r.json().catch(()=>({}));
@@ -3860,7 +4030,7 @@ async function showAllBanned(node){
 }
 async function unbanIP(ip,node){
   const en=locale==='en';
-  if(!confirm(en?'Unban '+ip+'?':'Разбанить '+ip+'?'))return;
+  if(!await askPanel(en?'Unban '+ip+'?':'Разбанить '+ip+'?'))return;
   const r=await fetch(BASE+'/api/fail2ban/unban',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:ip,node:node})});
   if(r.ok){toast(en?'Unbanned '+ip:'Разбанен '+ip);loadFail2ban();}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -3891,7 +4061,7 @@ async function loadVersions(){
 }
 async function updateComponent(name,ver){
   const en=locale==='en';
-  if(!confirm(en?'Update '+name+' to '+(ver||'latest')+'? Service restarts briefly.':'Обновить '+name+' до '+(ver||'последней')+'? Сервис кратко перезапустится.'))return;
+  if(!await askPanel(en?'Update '+name+' to '+(ver||'latest')+'? Service restarts briefly.':'Обновить '+name+' до '+(ver||'последней')+'? Сервис кратко перезапустится.'))return;
   toast(en?'Updating '+name+'…':'Обновляю '+name+'…');
   const r=await fetch(BASE+'/api/system/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({component:name,version:ver})});
   if(r.ok){toast(en?name+' updated':'Готово: '+name+' обновлён');loadVersions();}
@@ -3899,7 +4069,7 @@ async function updateComponent(name,ver){
 }
 async function restartService(svc){
   const msg=document.getElementById('restart-msg');
-  if(!confirm(locale==='en'?'Restart '+svc+'?':'Перезапустить '+svc+'?'))return;
+  if(!await askPanel(locale==='en'?'Restart '+svc+'?':'Перезапустить '+svc+'?'))return;
   const r=await fetch(BASE+'/api/system/restart',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service:svc})});
   if(r.ok){msg.style.color='var(--ok)';msg.textContent=locale==='en'?'Restarting '+svc+'…':'Перезапуск '+svc+'…';if(svc==='panel'||svc==='all'){setTimeout(()=>location.reload(),4000);}}
   else{msg.style.color='var(--bad)';msg.textContent=await r.text();}
@@ -3933,7 +4103,7 @@ async function loadExcludeApps(){
 async function saveExcludeApps(){
   if(excludeAppsBusy||!excludeAppsReady)return;
   const provider=document.getElementById('exclude-apps-provider').value.trim();
-  if(provider&&provider!==excludeAppsProvider&&!confirm(locale==='en'?'Happ ProviderID enables client callbacks to Happ with device details. Continue?':'Happ ProviderID включает обращения клиента к Happ со сведениями об устройстве. Продолжить?'))return;
+  if(provider&&provider!==excludeAppsProvider&&!await askPanel(locale==='en'?'Happ ProviderID enables client callbacks to Happ with device details. Continue?':'Happ ProviderID включает обращения клиента к Happ со сведениями об устройстве. Продолжить?'))return;
   excludeAppsBusy=true;
   const btn=document.getElementById('exclude-apps-save'),msg=document.getElementById('exclude-apps-msg');btn.disabled=true;
   try{
@@ -4161,7 +4331,7 @@ async function saveAlwaysRules(){
     if(!conflicts)throw Error('preview');
     renderAlwaysConflicts(conflicts);
     const warning=document.getElementById('always-conflicts').textContent;
-    if(warning&&!confirm(warning+'\n'+(en?'Save anyway?':'Всё равно сохранить?')))return;
+    if(warning&&!await askPanel(warning+'\n'+(en?'Save anyway?':'Всё равно сохранить?')))return;
   }catch(e){msg.textContent=en?'Preview failed. Not saved.':'Не удалось проверить правила. Изменения не сохранены.';msg.className='text-xs text-bad';return;}
   const r=await fetch(BASE+'/api/routing/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok){msg.textContent=await r.text();msg.className='text-xs text-bad';return;}
@@ -4313,7 +4483,7 @@ async function setClientAdsBlock(email,level){
   await loadScreen('clients');
 }
 async function deleteClient(email){
-  if(!confirm((locale==='en'?'Delete client ':'Удалить клиента ')+displayEmail(email)+'?'))return;
+  if(!await askPanel((locale==='en'?'Delete client ':'Удалить клиента ')+displayEmail(email)+'?'))return;
   const r=await fetch(BASE+'/api/clients/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(r.ok){toast(locale==='en'?'Client deleted':'Клиент удалён');loadScreen('clients');}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -4328,7 +4498,7 @@ async function loadAWG(){
 async function changeAWGVersion(ver){
   const en=locale==='en';
   const msg=ver==='2.0'?(en?'Switch to AWG 2.0? Masking is weaker (no S3/S4/random trailers) but routers (Keenetic etc.) support it. Server restarts, peer keys/IPs kept — clients must re-import configs.':'Переключить на AWG 2.0? Маскировка слабее (без S3/S4/random trailers), но поддерживается роутерами (Keenetic и др.). Сервер перезапустится, ключи/IP пиров сохранятся — клиентам нужно переимпортировать конфиги.'):(en?'Switch to AWG 3.1? Max masking, for Amnezia apps. Server restarts, clients must re-import configs.':'Переключить на AWG 3.1? Максимальная маскировка, для приложений Amnezia. Сервер перезапустится, клиентам нужно переимпортировать конфиги.');
-  if(!confirm(msg)){loadAWG();return;}
+  if(!await askPanel(msg)){loadAWG();return;}
   const r=await fetch(BASE+'/api/amnezia/enable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:true,version:ver})});
   if(r.ok){toast(en?'AmneziaWG switched to '+ver:'AmneziaWG переключён на '+ver);loadAWG();}
   else{toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);loadAWG();}
@@ -4372,7 +4542,7 @@ function showAWGPeerData(d){
   <button onclick="closeModal()" class="w-full mt-2 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);
 }
 async function deleteAWGPeer(email){
-  if(!confirm((locale==='en'?'Delete AWG peer ':'Удалить AWG-пир ')+displayEmail(email)+'?'))return;
+  if(!await askPanel((locale==='en'?'Delete AWG peer ':'Удалить AWG-пир ')+displayEmail(email)+'?'))return;
   const r=await fetch(BASE+'/api/amnezia/peer/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(r.ok){toast(locale==='en'?'Peer deleted':'Пир удалён');loadAWG();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -4545,7 +4715,7 @@ async function saveSquad(id){
 }
 async function deleteSquad(id){
   const en=locale==='en';
-  if(!confirm(en?'Delete group? Clients keep all protocols.':'Удалить группу? Клиенты получат все протоколы.'))return;
+  if(!await askPanel(en?'Delete group? Clients keep all protocols.':'Удалить группу? Клиенты получат все протоколы.'))return;
   const r=await fetch(BASE+'/api/squads/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(en?'Group deleted':'Группа удалена');loadSquads();}
 }
@@ -4735,7 +4905,7 @@ async function testNodeTunnel(id){
 async function retunnelNode(id){
   const en=locale==='en';const sel=document.getElementById('ns-tunnel');if(!sel)return;
   const t=sel.value;
-  if(!confirm(en?'Switch tunnel transport to '+t+'? Node re-provisions (~1 min), clients keep their subscriptions.':'Сменить транспорт туннеля на '+t+'? Нода пере-провижнится (~1 мин), подписки клиентов сохранятся.'))return;
+  if(!await askPanel(en?'Switch tunnel transport to '+t+'? Node re-provisions (~1 min), clients keep their subscriptions.':'Сменить транспорт туннеля на '+t+'? Нода пере-провижнится (~1 мин), подписки клиентов сохранятся.'))return;
   const r=await fetch(BASE+'/api/nodes/retunnel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,tunnel:t})});
   if(r.ok){window.__provisionWatch[id]=true;toast(en?'Transport switch started — watch progress':'Смена транспорта запущена — следите за прогрессом');closeModal();show('nodes');}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -4748,77 +4918,132 @@ async function saveNodeSettings(id){
   if(r.ok){toast(en?'Node saved':'Нода сохранена');closeModal();show('nodes');}
   else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}}
 }
+const metricPeriods=[['5m','5 мин'],['15m','15 мин'],['1h','1 час'],['6h','6 ч'],['12h','12 ч'],['24h','24 ч'],['7d','7 дней'],['30d','30 дней']];
+const resourceName=kind=>kind==='disk'?tr('Диск','Disk'):kind.toUpperCase();
+function metricValue(m,kind){
+  return kind==='disk'?m.disk_used_gb:kind==='ram'?m.ram_mb:kind==='cpu'?m.cpu_pct:m.net_rx+m.net_tx;
+}
+function metricLabel(v,kind){
+  if(kind==='traffic')return fmtBytes(v).join(' ');
+  return dashNum(v,kind==='cpu'?1:2)+(kind==='cpu'?'%':kind==='ram'?tr(' МБ',' MB'):tr(' ГБ',' GB'));
+}
+function resourceChart(d,kind){
+  const disk=kind==='disk',g=(disk?d.disk_graph:d.graph)||[];
+  if(!g.length)return `<p class="muted">${tr('Пока нет замеров','No samples yet')}</p>`;
+  const [avg,peak,total]=disk?[d.disk_avg_gb,d.disk_max_gb,d.disk_total_gb]:kind==='ram'?[d.ram_avg_mb,d.ram_max_mb,d.ram_total_mb]:[d.cpu_avg,d.cpu_max];
+  const count=disk?d.disk_samples:d.samples;
+  const label=v=>metricLabel(v,kind),points=g.map(m=>({ts:m.ts,val:metricValue(m,kind)}));
+  const x=t=>320*(t-d.since)/(d.until-d.since),y=v=>57-54*v/Math.max(1,peak);
+  const gap=15*Math.ceil(count/200);
+  const dots=points.filter((p,i)=>i===points.length-1||points[i+1].ts-p.ts>gap);
+  const stamp=t=>dashDate(t,d.until-d.since>86400?{day:'2-digit',month:'2-digit'}:{hour:'2-digit',minute:'2-digit'});
+  return `<div class="resource-head"><span>${tr('Среднее','Average')} ${label(avg)}</span><span>${tr('Пик','Peak')} ${label(peak)}</span></div>
+    <div class="metric-chart" data-kind="${kind}" tabindex="0" role="group" aria-label="${resourceName(kind)} · ${tr('Стрелки для просмотра значений','Use arrow keys to inspect samples')}">
+      <svg viewBox="0 0 320 60" width="100%" height="144" preserveAspectRatio="none" style="overflow:hidden">
+        <path class="metric-line" d="${smoothPath(points,x,y,gap)}" fill="none" stroke="var(--acc)" stroke-width="1.5"/>
+        ${dots.map(p=>`<circle cx="${x(p.ts)}" cy="${y(p.val)}" r="2" fill="var(--acc)"/>`).join('')}
+      </svg><div class="metric-guide" hidden><i></i></div><output class="metric-value" hidden></output>
+    </div><div class="resource-axis"><span>${stamp(d.since)}</span><span>${stamp(d.until)}</span></div>
+    <div class="resource-axis"><span>${tr('Замеров','Samples')}: ${count}</span>${total?`<span>${tr('Всего','Total')}: ${label(total)}</span>`:''}</div>`;
+}
+function refreshResources(period=resourcePeriod){
+  if(document.getElementById('resource-details').hidden)return;
+  resourcePeriod=period;
+  const select=document.getElementById('resource-period');
+  if(select.lang!==locale){
+    select.lang=locale;
+    select.replaceChildren(...metricPeriods.map(([p,ru])=>new Option(tr(ru,p),p)));
+  }
+  select.value=period;
+  renderMetrics(period,'resources');
+}
 let metricsPeriod='1h';
-async function openMetrics(kind){
+function openMetrics(kind,period=metricsPeriod){
   const en=locale==='en';
-  const periods=[['5m','5 мин'],['15m','15 мин'],['1h','1 час'],['6h','6 ч'],['12h','12 ч'],['24h','24 ч'],['7d','7 дней'],['30d','30 дней']];
-  const title=kind==='traffic'?(en?'Traffic':'Трафик'):kind==='ram'?'RAM':'CPU';
+  const title=kind==='traffic'?(en?'Traffic':'Трафик'):resourceName(kind);
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon" style="width:10px;height:10px"><use href="#ic-chart"/></svg> ${title}</h2>
   <p class="muted text-xs mb-3">${en?'Select period':'Выберите период'}</p>
-  <div class="flex flex-wrap gap-1.5 mb-4" id="mt-periods">${periods.map(p=>`<button onclick="setMetricsPeriod('${p[0]}','${kind}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd" data-p="${p[0]}">${en?p[0]:p[1]}</button>`).join('')}</div>
+  <div class="flex flex-wrap gap-1.5 mb-4" id="mt-periods">${metricPeriods.map(p=>`<button onclick="setMetricsPeriod('${p[0]}','${kind}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd" data-p="${p[0]}">${en?p[0]:p[1]}</button>`).join('')}</div>
   <div id="mt-body" class="text-sm"><span class="muted">${en?'Loading…':'Загрузка…'}</span></div>
   <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
-  setMetricsPeriod(metricsPeriod,kind);
+  setMetricsPeriod(period,kind);
 }
 function setMetricsPeriod(p,kind){
   metricsPeriod=p;
-  document.querySelectorAll('#mt-periods button').forEach(b=>{b.style.background=b.dataset.p===p?'var(--acc)':'';b.style.color=b.dataset.p===p?'#fff':'';});
+  document.querySelectorAll('#mt-periods button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.p===p));b.style.background=b.dataset.p===p?'var(--acc)':'';b.style.color=b.dataset.p===p?'#fff':'';});
   renderMetrics(p,kind);
 }
 async function renderMetrics(period,kind){
-  const en=locale==='en';const body=document.getElementById('mt-body');if(!body)return;
-  const d=await(await fetch(BASE+'/api/metrics?period='+period)).json();
-  if(!d.samples){body.innerHTML='<span class="muted">'+(en?'No data yet (collecting every 30s)':'Данных пока нет (сбор каждые 30с)')+'</span>';return;}
+  const en=locale==='en',inline=kind==='resources';
+  const body=document.getElementById(inline?'resource-charts':'mt-body');if(!body)return;
+  body.request?.abort();
+  const request=body.request=new AbortController();
+  if(body.dataset.period!==period)body.textContent=tr('Загрузка…','Loading…');
+  body.dataset.period=period;
+  let d;
+  try{
+    const response=await fetch(BASE+'/api/metrics?period='+period,{signal:request.signal});
+    if(!response.ok)throw Error(response.status);
+    d=await response.json();
+  }catch(e){
+    if(!request.signal.aborted)body.textContent=tr('История недоступна','History unavailable');
+    return;
+  }
+  if(request.signal.aborted||!body.isConnected)return;
+  if(kind!=='traffic'){
+    const kinds=inline?['cpu','ram','disk']:[kind];
+    body.innerHTML=kinds.map(k=>`<div class="resource-plot">${inline?`<button onclick="openMetrics('${k}',resourcePeriod)">${resourceName(k)} · ${tr('Подробнее','Details')} ›</button>`:''}${resourceChart(d,k)}</div>`).join('');
+    body.querySelectorAll('.metric-chart').forEach(chart=>{
+      const k=chart.dataset.kind;
+      bindMetricCursor(chart,k==='disk'?d.disk_graph:d.graph,k,d);
+    });
+    return;
+  }
+  if(!d.samples){body.innerHTML='<span class="muted">'+(en?'No data yet':'Данных пока нет')+'</span>';return;}
   const fb=(b)=>{const[v,u]=fmtBytes(b);return v+' '+u;};
-  let html='';
-  if(kind==='traffic'){
-    html=`<div class="grid grid-cols-3 gap-2 mb-3 text-center">
+  let html=`<div class="grid grid-cols-3 gap-2 mb-3 text-center">
       <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon" style="width:12px;height:12px"><use href="#ic-down"/></svg> ${en?'In':'Вход'}</div><div class="font-semibold">${fb(d.traffic_rx_bytes)}</div></div>
       <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon" style="width:12px;height:12px"><use href="#ic-up"/></svg> ${en?'Out':'Выход'}</div><div class="font-semibold">${fb(d.traffic_tx_bytes)}</div></div>
       <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Total':'Всего'}</div><div class="font-semibold" style="color:var(--acc)">${fb(d.traffic_total_bytes)}</div></div></div>`;
-  } else if(kind==='ram'){
-    html=`<div class="grid grid-cols-2 gap-2 mb-3 text-center">
-      <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Avg used':'Среднее'}</div><div class="font-semibold">${d.ram_avg_mb} МБ</div></div>
-      <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Max used':'Максимум'}</div><div class="font-semibold">${d.ram_max_mb} МБ</div></div></div>
-      <div class="text-xs muted mb-2">${en?'Total RAM':'Всего RAM'}: ${d.ram_total_mb} МБ</div>`;
-  } else {
-    html=`<div class="grid grid-cols-2 gap-2 mb-3 text-center">
-      <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Avg CPU':'Средняя'}</div><div class="font-semibold">${d.cpu_avg.toFixed(1)}%</div></div>
-      <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Max CPU':'Максимум'}</div><div class="font-semibold">${d.cpu_max.toFixed(1)}%</div></div></div>`;
-  }
   // sparkline график (SVG)
   const g=d.graph||[];
   if(g.length>1){
-    const val=kind==='traffic'?(m=>m.net_rx+m.net_tx):kind==='ram'?(m=>m.ram_mb):(m=>m.cpu_pct);
+    const val=m=>metricValue(m,kind);
     const vals=g.map(val);const mx=Math.max(...vals,1);const W=320,H=60;
     const pts=metricPath(vals,W,H,mx);
     html+=`<div class="metric-chart" tabindex="0" role="group" aria-label="${en?'Use arrow keys to inspect samples':'Стрелки для просмотра значений'}">
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="104"><path class="metric-line" d="${pts}" fill="none" stroke="var(--acc)" stroke-width="1.5"/></svg>
       <div class="metric-guide" hidden><i></i></div><output class="metric-value" hidden></output></div>
-    <div class="text-[10px] muted text-center mt-1">${d.samples} ${en?'samples':'замеров'} · ${en?'peak':'пик'} ${kind==='traffic'?'':(kind==='ram'?d.ram_max_mb:d.cpu_max.toFixed(1))+(kind==='ram'?' МБ':'%')}</div>`;
+    <div class="text-[10px] muted text-center mt-1">${d.samples} ${en?'samples':'замеров'}</div>`;
   }
   html+=`<div class="text-xs muted mt-2">${en?'Online avg':'Онлайн среднее'}: ${d.online_avg} · ${en?'max':'макс'}: ${d.online_max}</div>`;
   body.innerHTML=html;
   const chart=body.querySelector('.metric-chart');
   if(chart)bindMetricCursor(chart,g,kind);
 }
-function bindMetricCursor(chart,samples,kind){
+function bindMetricCursor(chart,samples,kind,d){
   const guide=chart.querySelector('.metric-guide'),tip=chart.querySelector('output');
-  const values=samples.map(p=>kind==='ram'?p.ram_mb:kind==='cpu'?p.cpu_pct:p.net_rx+p.net_tx);
-  const max=Math.max(1,...values),last=values.length-1;
+  const values=samples.map(p=>metricValue(p,kind));
+  const peak=d?(kind==='cpu'?d.cpu_max:kind==='ram'?d.ram_max_mb:d.disk_max_gb):Math.max(...values);
+  const max=Math.max(1,peak),last=values.length-1;
   let index=0;
   function select(i){
     index=Math.max(0,Math.min(last,i));
     const value=values[index],ts=samples[index].ts;
     const time=ts?dashDate(ts,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-    const label=kind==='cpu'?value+'%':kind==='ram'?value+tr(' МБ',' MB'):fmtBytes(value).join(' ');
+    const label=metricLabel(value,kind);
     tip.textContent=time+' · '+label;
     guide.hidden=tip.hidden=false;
-    const x=chart.clientWidth*index/last;
+    const x=chart.clientWidth*(d?(ts-d.since)/(d.until-d.since):index/last);
     guide.style.left=x+'px';guide.firstElementChild.style.top=(95-90*value/max)+'%';
     tip.style.left=Math.max(0,Math.min(x-tip.offsetWidth/2,chart.clientWidth-tip.offsetWidth))+'px';
   }
-  function point(e){const rect=chart.getBoundingClientRect();select(Math.round((e.clientX-rect.left)*last/rect.width))}
+  function point(e){
+    const rect=chart.getBoundingClientRect(),fraction=(e.clientX-rect.left)/rect.width;
+    if(!d)return select(Math.round(fraction*last));
+    const ts=d.since+fraction*(d.until-d.since);
+    select(samples.reduce((best,m,i)=>Math.abs(m.ts-ts)<Math.abs(samples[best].ts-ts)?i:best,0));
+  }
   chart.onpointerdown=e=>{if(e.pointerType==='touch')chart.setPointerCapture(e.pointerId);point(e)};
   chart.onpointermove=point;
   chart.onpointerleave=e=>{if(e.pointerType==='mouse')guide.hidden=tip.hidden=true};
@@ -4853,7 +5078,7 @@ async function saveNodeBilling(id,name){
   if(r.ok){toast(locale==='en'?'Saved':'Сохранено');openNodeBilling(id,name);}else toast((await r.text()),false);
 }
 async function resetNodeBilling(id,name){
-  if(!confirm(locale==='en'?'Reset node traffic counter?':'Сбросить счётчик трафика ноды?'))return;
+  if(!await askPanel(locale==='en'?'Reset node traffic counter?':'Сбросить счётчик трафика ноды?'))return;
   const r=await fetch(BASE+'/api/nodes/billing/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(locale==='en'?'Reset':'Сброшено');openNodeBilling(id,name);}else toast((await r.text()),false);
 }

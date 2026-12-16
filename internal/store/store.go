@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -389,6 +390,15 @@ const upsertSettingSQL = `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLIC
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.db.Exec(upsertSettingSQL, key, value)
 	return err
+}
+
+// MasterExpiry is shared by the dashboard and the bot. Zero means unset.
+func (s *Store) MasterExpiry() int64 {
+	v, err := strconv.ParseUint(strings.TrimSpace(s.GetSetting("master_expiry", "")), 10, 63)
+	if err != nil || v > 253402300799 {
+		return 0
+	}
+	return int64(v)
 }
 
 func (s *Store) GetSetting(key, def string) string {

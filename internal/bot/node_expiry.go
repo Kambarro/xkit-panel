@@ -19,7 +19,7 @@ func (b *Bot) nodeExpiryList(ctx context.Context, chat int64) {
 	now := time.Now().Unix()
 	var kbdRows [][][2]string
 	// мастер
-	mexp := masterExpiry(b.store.GetSetting("master_expiry", ""))
+	mexp := b.store.MasterExpiry()
 	rent := "бессрочно"
 	if mexp > 0 {
 		days := (mexp - now) / 86400
@@ -172,25 +172,9 @@ func (b *Bot) nodeExpiryCardOrList(ctx context.Context, chat int64, arg string) 
 
 // --- мастер: срок аренды (settings master_expiry — единый источник) ---
 
-// masterExpiry разбирает значение настройки (unix ts строкой). Пусто/мусор → 0.
-func masterExpiry(raw string) int64 {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
-	}
-	var v int64
-	for _, r := range raw {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		v = v*10 + int64(r-'0')
-	}
-	return v
-}
-
 // masterExpiryCard — карточка аренды мастера.
 func (b *Bot) masterExpiryCard(ctx context.Context, chat int64) {
-	mexp := masterExpiry(b.store.GetSetting("master_expiry", ""))
+	mexp := b.store.MasterExpiry()
 	now := time.Now().Unix()
 	cur := "бессрочно"
 	if mexp > 0 {
@@ -211,7 +195,7 @@ func (b *Bot) masterExpiryCard(ctx context.Context, chat int64) {
 
 // masterExpirySet — продлить срок аренды мастера (settings master_expiry).
 func (b *Bot) masterExpirySet(ctx context.Context, chat int64, days string) {
-	cur := masterExpiry(b.store.GetSetting("master_expiry", ""))
+	cur := b.store.MasterExpiry()
 	n := atoiSafe(days)
 	var exp int64
 	if n > 0 {

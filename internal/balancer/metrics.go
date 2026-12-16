@@ -80,6 +80,9 @@ func (c *Controller) DefaultSampler() MetricSampler {
 			m.RAMTotal = int(tot / 1024)
 			m.RAMMB = int((tot - avail) / 1024)
 		}
+		if used, total := sysinfo.RootDiskGB(); total > 0 {
+			m.DiskUsedGB, m.DiskTotalGB = &used, &total
+		}
 		// net кумулятивные
 		m.NetRx, m.NetTx, _ = sysinfo.NetDevTotals()
 		// онлайн

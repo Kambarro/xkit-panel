@@ -5,6 +5,7 @@ package systemapi
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -44,6 +45,8 @@ func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	// агрегаты
 	var cpuSum, cpuMax float64
+	var diskSum, diskMax, diskTotal float64
+	var diskCount int
 	var ramSum, ramMax int
 	var onlineSum, onlineMax int
 	var rxTotal, txTotal int64
@@ -54,6 +57,12 @@ func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 	for i := range samples {
 		m := &samples[i]
 		cpuSum += m.CPUPct
+		if m.DiskUsedGB != nil && m.DiskTotalGB != nil && *m.DiskTotalGB > 0 {
+			diskCount++
+			diskSum += *m.DiskUsedGB
+			diskMax = max(diskMax, *m.DiskUsedGB)
+			diskTotal = *m.DiskTotalGB
+		}
 		if m.CPUPct > cpuMax {
 			cpuMax = m.CPUPct
 		}
@@ -89,6 +98,28 @@ func (a *API) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 		"online_avg": int(avg(float64(onlineSum))), "online_max": onlineMax,
 		"ram_total_mb": lastRAMTotal(last),
 		"graph":        graph,
+	}
+	// Прореживаем диск отдельно: старые строки без statfs не должны вытеснять первые замеры.
+	if diskCount > 0 && network != "1" {
+		resp["disk_samples"] = diskCount
+		resp["disk_avg_gb"] = diskSum / float64(diskCount)
+		resp["disk_max_gb"] = diskMax
+		resp["disk_total_gb"] = diskTotal
+		var disk []store.MetricSample
+		step := (diskCount + 199) / 200
+		seen := 0
+		for i := len(samples) - 1; i >= 0; i-- {
+			m := samples[i]
+			if m.DiskUsedGB == nil || m.DiskTotalGB == nil || *m.DiskTotalGB <= 0 {
+				continue
+			}
+			if seen%step == 0 {
+				disk = append(disk, m)
+			}
+			seen++
+		}
+		slices.Reverse(disk)
+		resp["disk_graph"] = disk
 	}
 	if network == "1" {
 		points, err := a.Store.NetworkSamples(since, now)

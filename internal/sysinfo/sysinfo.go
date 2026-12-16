@@ -92,16 +92,18 @@ func ReadHardware() Hardware {
 			h.LoadAvg15, _ = strconv.ParseFloat(f[2], 64)
 		}
 	}
-	// диск через statfs
-	var st syscall.Statfs_t
-	if syscall.Statfs("/", &st) == nil {
-		total := uint64(st.Blocks) * uint64(st.Bsize)
-		free := uint64(st.Bavail) * uint64(st.Bsize)
-		h.DiskTotalGB = float64(total) / 1e9
-		h.DiskFreeGB = float64(free) / 1e9
-		h.DiskUsedGB = h.DiskTotalGB - h.DiskFreeGB
-	}
+	h.DiskUsedGB, h.DiskTotalGB = RootDiskGB()
+	h.DiskFreeGB = h.DiskTotalGB - h.DiskUsedGB
 	return h
+}
+
+// RootDiskGB возвращает нулевую ёмкость, если измерение недоступно.
+func RootDiskGB() (used, total float64) {
+	var st syscall.Statfs_t
+	if syscall.Statfs("/", &st) != nil || st.Bavail > st.Blocks {
+		return 0, 0
+	}
+	return float64(st.Blocks-st.Bavail) * float64(st.Bsize) / 1e9, float64(st.Blocks) * float64(st.Bsize) / 1e9
 }
 
 // ReadCPUPct — грубая загрузка CPU по /proc/stat (дельта за 100мс). Linux.

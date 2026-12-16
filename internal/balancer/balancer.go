@@ -75,6 +75,29 @@ func (b *Balancer) policy() store.BalancerSettings {
 }
 
 // pick chooses among matching live nodes first; fallback uses the entire remaining pool.
+// ForecastSnapshot previews a fresh placement, never changing active sessions.
+func ForecastSnapshot(nodes []store.Node, loads map[string]NodeLoad, bs store.BalancerSettings) map[string]string {
+	if loads == nil {
+		return nil
+	}
+	out := make(map[string]string)
+	groups := map[string][]store.Node{"any": nodes}
+	for _, n := range nodes {
+		if !store.AnyCountry(n.Country) {
+			groups[n.Country] = append(groups[n.Country], n)
+		}
+	}
+	for country, ns := range groups {
+		if n := pick(ns, country, loads, bs, false); n != nil {
+			out[country] = n.Name
+			if n.Name == "" {
+				out[country] = n.ID
+			}
+		}
+	}
+	return out
+}
+
 func pick(nodes []store.Node, country string, loads map[string]NodeLoad, bs store.BalancerSettings, fallback bool) *store.Node {
 	var best *store.Node
 	for i := range nodes {
