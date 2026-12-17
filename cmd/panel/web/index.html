@@ -126,9 +126,7 @@ tailwind.config = {
   .badge-dim{background:var(--cell);color:var(--muted);border:1px solid var(--border)}
   .badge-neon{background:rgba(0,229,255,.07);color:var(--acc);border:1px solid rgba(0,229,255,.3)}
   .icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;flex-shrink:0}
-.iconbtn{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--muted);transition:.2s;flex-shrink:0}
-  .iconbtn:hover{color:var(--acc);border-color:var(--acc);box-shadow:var(--glow)}
-  .iconbtn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
   .node-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border-radius:7px;font-size:12px;color:var(--text);cursor:pointer;text-align:left}
   .node-menu-item:hover{background:var(--cell);color:var(--acc)}
   /* подсказка «?» для не-технарей: кружок с вопросом, тап/hover/focus → tooltip */
@@ -190,7 +188,7 @@ tailwind.config = {
   .dash-node-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   .dash-node-name{font-weight:600;font-size:13px;overflow-wrap:anywhere;min-width:0}
   .dash-node .cc{font-size:10px;padding:1px 5px;border-radius:5px;background:rgba(0,229,255,.08);color:var(--acc);border:1px solid rgba(0,229,255,.25)}
-  .dash-node .iconbtn{margin-left:auto}
+  .dash-node .action-tile{margin-left:auto}
   .dash-node-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .dash-node-metrics>div{min-width:0;padding:5px 8px;border-left:1px solid var(--border)}
   .dash-node-metrics small{font-size:11px;color:var(--muted);display:block}
@@ -579,17 +577,19 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
 .bal-node{display:inline-flex;align-items:center;min-height:40px;color:var(--acc);text-align:left;overflow-wrap:anywhere;gap:8px}
 #country-groups .bal-node{width:100%;min-height:44px;justify-content:space-between}
 .bal-node:hover,.bal-node:focus-visible{background:var(--acc-fill);text-decoration:underline}
-#node-page .back,#protocols-list button[onclick^="openEditProtocol"]{min-width:44px;min-height:44px;border:1px solid var(--acc-line);background:var(--acc-fill);color:var(--acc);border-radius:11px;padding:8px 11px}
+#node-page .back{min-width:44px;min-height:44px;border:1px solid var(--acc-line);background:var(--acc-fill);color:var(--acc);border-radius:11px;padding:8px 11px}
 #node-page .back{font-weight:650;font-size:16px;margin-bottom:12px;padding-inline:18px;border-color:var(--acc)}
-#clients .client-controls,#clients .client-tools{display:flex;align-items:center;gap:0}
+#clients .client-controls,.action-group{display:flex;align-items:center;gap:0}
 #clients .client-controls{justify-content:space-between;margin:2px -5px 5px}
 /* Compact 32px tiles with a 44px touch target. */
-#clients :is(.client-country,.client-tools button){display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;position:relative;white-space:nowrap;color:var(--acc);font:600 12px system-ui;isolation:isolate}
-#clients :is(.client-country,.client-tools button)::before{content:'';position:absolute;inset:6px;border-radius:9px;z-index:-1;background:var(--cell);border:1px solid var(--border)}
-#clients .client-tools .client-trash{color:var(--bad)}
-#clients :is(.client-country,.client-tools button):is(:hover,:focus-visible)::before{border-color:currentColor;background:var(--acc-fill)}
-#clients :is(.client-country,.client-tools button) svg{width:16px;height:16px}
-#protocols-list button[onclick^="openEditProtocol"] svg{width:19px!important;height:19px!important;vertical-align:middle;color:var(--acc)}
+button.action-tile{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;position:relative;white-space:nowrap;color:var(--acc);font:600 12px system-ui;isolation:isolate}
+button.action-tile::before{content:'';position:absolute;inset:6px;border-radius:9px;z-index:-1;background:var(--cell);border:1px solid var(--border)}
+button.action-tile.action-trash{color:var(--bad)}
+button.action-tile:is(:hover,:focus-visible)::before{border-color:currentColor;background:var(--acc-fill)}
+button.action-tile svg{width:16px;height:16px}
+.action-group{flex:none}
+.action-tile.action-labeled{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;padding-inline:14px}
+.action-group[data-expert]{margin-inline-start:auto}
 .metric-chart{position:relative;cursor:crosshair;touch-action:pan-y;margin-top:34px}
 .metric-chart svg{display:block;overflow:visible}
 .metric-guide{position:absolute;inset-block:0;width:1px;background:var(--muted);pointer-events:none}
@@ -726,7 +726,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <label class="flex items-center gap-1 cursor-pointer text-[10px] muted md:hidden whitespace-nowrap py-1.5 px-1" title="Экспертный режим"><input type="checkbox" id="expert-toggle-mob" onchange="toggleExpert(this.checked)" class="w-3 h-3 accent-[var(--acc)]"><span data-i18n="ncExpert">Эксперт</span></label>
         <button aria-label="Theme" onclick="toggleTheme()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0"><svg class="icon"><use href="#ic-moon"/></svg></button>
         <button onclick="toggleLang()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0 whitespace-nowrap inline-flex items-center gap-1"><svg class="icon"><use href="#ic-globe"/></svg><span id="locale-tag">{{.Locale}}</span></button>
-        <button aria-label="Settings" onclick="show('settings')" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0" title="Настройки"><svg class="icon"><use href="#ic-settings"/></svg></button>
+        <button aria-label="Settings" onclick="show('settings')" class="action-tile action-settings" title="Настройки"><svg class="icon"><use href="#ic-settings"/></svg></button>
       </div>
     </div>
 
@@ -1269,9 +1269,9 @@ function toggleNodeMenu(ev,id){
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>',en?'Survey transports':'Survey транспортов',`openNodeSurvey('${id}','${n.name||id}','${n.tunnel||''}')`,true],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',en?'Tunnel fields':'Поля туннеля',`openNodeTunnelEdit('${id}','${n.name||id}')`,true],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',en?'AWG cascade':'AWG-каскад',`openAWGCascade('${id}','${n.name||id}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6"/></svg>',en?'Settings':'Настройки',`openNodeSettingsModal('${id}','${n.name||id}',${n.priority||1},${n.price||0},'${n.country||''}')`],
+    ['<svg class="icon"><use href="#ic-settings"/></svg>',en?'Settings':'Настройки',`openNodeSettingsModal('${id}','${n.name||id}',${n.priority||1},${n.price||0},'${n.country||''}')`],
     ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',en?'Failover':'Failover',`doFailover('${id}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>',en?'Delete node':'Удалить ноду',`deleteNodeUI('${id}','${n.name||id}')`],
+    ['<svg class="icon"><use href="#ic-trash"/></svg>',en?'Delete node':'Удалить ноду',`deleteNodeUI('${id}','${n.name||id}')`],
   ];
   m.innerHTML=items.filter(it=>!it[3]||expertMode).map(([ic,label,fn])=>`<button class="node-menu-item" onclick="this.parentElement.classList.add('hidden');${fn}"><span>${ic}</span>${label}</button>`).join('');
   m.classList.remove('hidden');
@@ -1316,15 +1316,24 @@ function clientCountryButton(c){
   const auto=!code||code==='ANY';
   const label=escHtml(tr('Сменить страну: ','Change country: ')+(auto?tr('автовыбор','Any'):code));
   const badge=auto?'<svg class="icon" aria-hidden="true"><use href="#ic-globe"/></svg>':escHtml(code);
-  return `<button type="button" class="client-country" data-email="${escHtml(c.email)}" data-country="${escHtml(c.country||'')}" title="${label}" aria-label="${label}" onclick="openClientCountry(this.dataset.email,this.dataset.country)">${badge}</button>`;
+  return `<button type="button" class="action-tile client-country" data-email="${escHtml(c.email)}" data-country="${escHtml(c.country||'')}" title="${label}" aria-label="${label}" onclick="openClientCountry(this.dataset.email,this.dataset.country)">${badge}</button>`;
+}
+// One presentation for compact commands. Only fixed handler names are used;
+// all dynamic values stay in escaped data attributes, never in executable JS.
+function actionTile(icon,handler,params,label,{extra='',text=false}={}){
+  const fields=Object.entries(params);
+  const attrs=fields.map(([key,value])=>`data-${key}="${escHtml(value)}"`).join(' ');
+  const args=fields.map(([key])=>`this.dataset.${key}`).join(',');
+  const title=escHtml(label);
+  return `<button type="button" class="action-tile action-${icon} ${extra}${text?' action-labeled':''}" ${attrs} title="${title}" aria-label="${title}" onclick="${handler}(${args})"><svg class="icon" aria-hidden="true"><use href="#ic-${icon}"/></svg>${text?title:''}</button>`;
 }
 function clientActions(c){
-  const email=escHtml(c.email);
-  return `<div class="client-tools">${[
+  const params={email:c.email};
+  return `<div class="action-group client-tools">${[
     ['settings','openClientSettings',tr('Настройки','Settings')],
     ['link','openSub',tr('Подписка','Subscription')],
     ['trash','deleteClient',tr('Удалить','Delete')]
-  ].map(([icon,action,label])=>`<button type="button" class="client-${icon}" data-email="${email}" title="${label}" aria-label="${label}" onclick="${action}(this.dataset.email)"><svg class="icon" aria-hidden="true"><use href="#ic-${icon}"/></svg></button>`).join('')}</div>`;
+  ].map(([icon,handler,label])=>actionTile(icon,handler,params,label,{extra:'client-'+icon})).join('')}</div>`;
 }
 // Технический email нужен Xray; человеку показываем имя или только local-part.
 const displayEmail=(email,name='')=>name||String(email||'').split('@')[0];
@@ -1680,7 +1689,7 @@ function renderDashNodes(nodes){
     const quality=n.quality_at?`${Math.round(n.quality_score||0)} / 100 · ${stale?tr('устарело · ','stale · '):''}${agoStr(n.quality_at)}`:tr('Нет замеров','No measurements');
     return `<article class="dash-node" data-dash-node="${escHtml(n.id)}">
       <header class="dash-node-head"><strong class="dash-node-name">${escHtml(n.name||n.id)}</strong>${n.country?`<span class="cc">${escHtml(n.country)}</span>`:''}
-        <span class="dash-node-status ${state}">${labels[state]}</span><button type="button" class="iconbtn" data-dash-manage="${i}" aria-label="${tr('Управление нодой','Manage node')}" title="${tr('Управление нодой','Manage node')}">⋯</button></header>
+        <span class="dash-node-status ${state}">${labels[state]}</span><button type="button" class="action-tile action-settings" data-dash-manage="${i}" aria-label="${tr('Управление нодой','Manage node')}" title="${tr('Управление нодой','Manage node')}"><svg class="icon" aria-hidden="true"><use href="#ic-settings"/></svg></button></header>
       <div class="dash-node-metrics">
         <div><small>${tr('Онлайн','Online')}</small><b>${count}</b>${measured?`<div class="load" role="meter" aria-label="${tr('Загрузка по клиентам','Client capacity used')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${load}"><i style="width:${load}%;background:${color}"></i></div>`:''}</div>
         <div><small>${tr('Задержка','Latency')}</small><b>${latency}</b></div>
@@ -1859,8 +1868,8 @@ async function loadScreen(id){
       <span class="client-meta">${clientActivityBadge(c)}<span>${trafficPeriodTag()} ${trafficCell(c)}</span></span></summary>
       <div class="flex items-center justify-between mb-1"><span class="font-mono text-xs"><small class="directory-facts"></small>${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="client-controls">${clientCountryButton(c)}${clientActions(c)}</div></details></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';indexDirectory(d);paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
-    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td></tr>`).join('')}</tbody></table>`;
-    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center"><button onclick="openNodeHub('${n.id}','${n.name}')" class="iconbtn" title="Настройки и управление"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
+    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${actionTile('settings','openNodeHub',{id:n.id,name:n.name||n.id},tr('Настройки ноды','Node settings'))}</div></td></tr>`).join('')}</tbody></table>`;
+    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${actionTile('settings','openNodeHub',{id:n.id,name:n.name||n.id},tr('Настройки ноды','Node settings'))}</div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
   if(id==='protocols'){loadProtocols();loadAWG();}
   if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
@@ -2679,7 +2688,10 @@ async function loadProtocols(){
           <div class="w-11 h-6 rounded-full switch"></div>
           <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
         </label>
-        ${p.tag!=='api-in'&&p.tag!=='api'?`<button data-expert style="display:none;color:var(--acc)" onclick="openEditProtocol('${p.tag}')" class="text-xs px-1.5 shrink-0" title="${en?'Edit (advanced)':'Редактировать'}"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button data-expert style="display:none" onclick="deleteProtocol('${p.tag}')" class="text-xs text-bad px-2 shrink-0">✕</button>`:''}
+        ${p.tag!=='api-in'&&p.tag!=='api'?`<div class="action-group" data-expert style="display:none">
+          ${actionTile('settings','openEditProtocol',{tag:p.tag},tr('Настройки протокола','Protocol settings'))}
+          ${actionTile('trash','deleteProtocol',{tag:p.tag},tr('Удалить протокол','Delete protocol'))}
+        </div>`:''}
       </div>`;}).join('')+awgRow(awg)+tgRows(tg)||`<div class="muted text-sm">${en?'No protocols':'Протоколов нет'}</div>`;
   applyExpert();
   }catch(e){}
@@ -2759,7 +2771,7 @@ async function updateTelemt(){
 async function openAWGPeers(){
   const en=locale==='en';
   const d=await(await fetch(BASE+'/api/amnezia')).json();
-  const rows=(d.peers||[]).map(p=>`<div class="flex items-center gap-2 p-2 rounded cell text-xs"><span class="font-mono">${displayEmail(p.email)}</span><span class="muted">${p.address}</span><button onclick="deleteAWGPeer('${p.email}')" class="ml-auto text-bad" title="${en?'delete peer':'удалить пир'}">✕</button></div>`).join('')||`<div class="muted text-xs">${en?'No peers — created automatically when clients open subscription':'Пиров нет — создаются автоматически при открытии подписки клиентом'}</div>`;
+  const rows=(d.peers||[]).map(p=>`<div class="flex items-center gap-2 p-2 rounded cell text-xs"><span class="font-mono min-w-0 break-all">${displayEmail(p.email)}</span><span class="muted break-all">${escHtml(p.address)}</span>${actionTile('trash','deleteAWGPeer',{email:p.email},tr('Удалить пир','Delete peer'),{extra:'ml-auto'})}</div>`).join('')||`<div class="muted text-xs">${en?'No peers — created automatically when clients open subscription':'Пиров нет — создаются автоматически при открытии подписки клиентом'}</div>`;
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> AmneziaWG ${en?'peers':'пиры'}</h2>
   <p class="muted text-xs mb-3">${en?'Config/QR — in each client subscription (/<sub>/amnezia).':'Конфиг/QR — в подписке каждого клиента (/<sub>/amnezia).'}</p>
   <div class="space-y-2 mb-3">${rows}</div>
@@ -2929,7 +2941,7 @@ async function openNodeManage(id,name){
     <button data-expert style="display:none" onclick="openNodePassport('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'VPS passport':'Паспорт VPS'}</button>
     <button onclick="toggleNode('${id}',${!enabled})" class="px-3 py-2 rounded-lg cell text-xs ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
     <button onclick="nodeReboot('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs text-bad"><svg class="icon"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
-    <button onclick="deleteNodeUI('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs text-bad"><svg class="icon"><use href="#ic-power"/></svg> ${en?'Delete node':'Удалить ноду'}</button>
+      ${actionTile('trash','deleteNodeUI',{id,name},tr('Удалить ноду','Delete node'),{text:true})}
   </div>
   <div id="nm-body" class="text-sm"></div>
   <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
@@ -3013,7 +3025,7 @@ async function openNodeHub(id,name){
       <button onclick="toggleNode(${idArg},${!enabled})" class="${btn} ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
       <button data-expert style="display:none;color:var(--warn)" onclick="doFailover(${idArg})" class="${btn}">${en?'Move clients':'Перевести клиентов'}</button>
       <button data-expert style="display:none" onclick="nodeReboot(${idArg},${nameArg})" class="${btn} text-bad"><svg class="icon" style="width:12px;height:12px"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
-      <button onclick="deleteNodeUI(${idArg},${nameArg})" class="${btn} text-bad">${en?'Delete node':'Удалить ноду'}</button>
+      ${actionTile('trash','deleteNodeUI',{id,name},tr('Удалить ноду','Delete node'),{text:true})}
     </div>
   </div>
 
@@ -4715,8 +4727,9 @@ async function loadSquads(){
   const en=locale==='en';const box=document.getElementById('squads-list');if(!box)return;
   const d=await(await fetch(BASE+'/api/squads')).json();
   const squads=Array.isArray(d)?d:(d.squads||[]);
-  box.innerHTML=squads.map(sq=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm">${sq.name}</span><div class="flex gap-2"><button onclick='openSquadEdit(${JSON.stringify(sq)})' class="text-xs" style="color:var(--acc)"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg></button><button onclick="deleteSquad('${sq.id}')" class="text-xs text-bad">✕</button></div></div><div class="text-xs muted">${(sq.inbounds||[]).join(', ')||(en?'all protocols':'все протоколы')} · ${sq.clients||0} ${en?'clients':'клиент.'} ${sq.auto_add?'· auto':''}</div></div>`).join('')||`<div class="muted text-sm">${en?'No groups — clients get all protocols':'Групп нет — клиенты получают все протоколы'}</div>`;
+  box.innerHTML=squads.map(sq=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm min-w-0 break-all">${escHtml(sq.name)}</span><div class="action-group">${actionTile('settings','editSquadData',{group:JSON.stringify(sq)},tr('Настройки группы','Group settings'))}${actionTile('trash','deleteSquad',{id:sq.id},tr('Удалить группу','Delete group'))}</div></div><div class="text-xs muted">${(sq.inbounds||[]).join(', ')||(en?'all protocols':'все протоколы')} · ${sq.clients||0} ${en?'clients':'клиент.'} ${sq.auto_add?'· auto':''}</div></div>`).join('')||`<div class="muted text-sm">${en?'No groups — clients get all protocols':'Групп нет — клиенты получают все протоколы'}</div>`;
 }
+function editSquadData(group){return openSquadEdit(JSON.parse(group));}
 async function openSquadEdit(sq){
   const en=locale==='en';sq=sq||{};
   const ibs=await(await fetch(BASE+'/api/inbounds')).json();
