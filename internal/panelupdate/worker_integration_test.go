@@ -101,6 +101,7 @@ if op=='stop':
 if op in ('start','restart'):
  b=json.loads(subprocess.check_output([os.environ['H_BIN'],'--build-info'],text=True))
  if os.environ.get('H_FAIL_NEWSTART')=='1' and b['channel']=='dev':sys.exit(23)
+ if os.environ.get('H_FAIL_VERSION')==b['version']:sys.exit(23)
  state.write_text('active');sys.exit(0)
 if op in ('daemon-reload','reload'):sys.exit(0)
 sys.exit(72)

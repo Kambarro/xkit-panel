@@ -198,7 +198,7 @@ func verifyReleaseFile(tag, assetName, filePath string) error {
 	base := fmt.Sprintf("https://github.com/kambarro/xkit-panel/releases/download/%s", tag)
 	sumsPath := filepath.Join(dir, "SHA256SUMS")
 	sigPath := filepath.Join(dir, "SHA256SUMS.sig")
-	signersPath := filepath.Join(dir, "allowed_signers")
+
 	for _, dl := range []struct{ url, path string }{
 		{base + "/SHA256SUMS", sumsPath},
 		{base + "/SHA256SUMS.sig", sigPath},
@@ -207,7 +207,18 @@ func verifyReleaseFile(tag, assetName, filePath string) error {
 			return fmt.Errorf("скачивание %s: %v: %s", filepath.Base(dl.path), err, out)
 		}
 	}
-	// ключ подписи — встроен в бинарь (не скачиваем: иначе MITM подменит и ключ)
+	return VerifyLocalRelease(assetName, filePath, sumsPath, sigPath)
+}
+
+// VerifyLocalRelease checks the signed manifest with the embedded release key.
+// Never write a trust anchor into the directory holding downloaded files.
+func VerifyLocalRelease(assetName, filePath, sumsPath, sigPath string) error {
+	dir, err := os.MkdirTemp("", "xkit-anchor-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	signersPath := filepath.Join(dir, "allowed_signers")
 	if err := os.WriteFile(signersPath, []byte(allowedSigners), 0600); err != nil {
 		return err
 	}
