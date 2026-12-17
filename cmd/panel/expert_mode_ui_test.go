@@ -170,13 +170,12 @@ func TestExpertModeStructure(t *testing.T) {
 			t.Errorf("openNodeHub expert control missing data-expert: %s", exp)
 		}
 	}
-	for _, basic := range []string{
-		`data-expert style="display:none" onclick="toggleNode(${idArg},${!enabled})"`,
-		`data-expert style="display:none" onclick="deleteNodeUI(${idArg}`,
-	} {
-		if strings.Contains(hub, basic) {
-			t.Errorf("openNodeHub basic management must NOT be data-expert: %s", basic)
-		}
+	if strings.Contains(hub, `data-expert style="display:none" onclick="toggleNode(${idArg},${!enabled})"`) {
+		t.Error("node toggle must remain available outside expert mode")
+	}
+	management := strings.Index(hub, `onclick="toggleNode(`)
+	if management < 0 || !strings.Contains(hub[management:], `actionTile('trash','deleteNodeUI',{id,name},tr('Удалить ноду','Delete node'),{text:true})`) {
+		t.Error("node removal must be a labeled action in basic management")
 	}
 	// транспорт/MTU/survey-секция целиком expert (единственный ${sec}-div с data-expert).
 	if !strings.Contains(hub, `data-expert style="display:none" class="${sec}">`) {
@@ -198,8 +197,9 @@ func TestExpertModeStructure(t *testing.T) {
 	if !strings.Contains(addN, `data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type'`) {
 		t.Error("add-node transport selector not gated data-expert")
 	}
-	if !strings.Contains(addN, `<option value="xhttp-reality">`) {
-		t.Error("recommended default transport option removed")
+	// TestNodeTunnelChoices runs the generator and checks the first option in both locales.
+	if !strings.Contains(addN, `<select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select>`) {
+		t.Error("add-node form must use the shared provisioning options")
 	}
 
 	// 11. openClientSettings: client MTU-блок → expert; value из me.mtu (сохранённый override).

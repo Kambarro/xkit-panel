@@ -34,7 +34,7 @@ const known=['sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off'];
 for(const enabled of [false,true])for(const state of ['active','recent','idle','unknown',undefined]){
  const expected=clientBarClass({enabled,activity:{state}}).split(' ').sort();
  const classes=new Set(['sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off','unrelated-class']);
- const row={classList:{remove:(...names)=>names.forEach(n=>classes.delete(n)),add:(...names)=>names.forEach(n=>classes.add(n))}};
+ const row={classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)}};
  setClientBar(row,enabled,state);
  assert.deepEqual(known.filter(n=>classes.has(n)).sort(),expected,'live updates and initial render must agree');
  assert.ok(classes.has('unrelated-class'));

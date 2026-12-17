@@ -6,29 +6,26 @@ import (
 	"testing"
 )
 
-func TestNodeSettingsTestButtonOpensSurvey(t *testing.T) {
-	data, err := webFS.ReadFile("web/index.html")
-	if err != nil {
-		t.Fatal(err)
+func TestNodeHubSurveyAndDiagnostics(t *testing.T) {
+	html := nodeControlsHTML(t)
+	hub := fnBody(html, "async function openNodeHub(", "let passportPollTimer")
+	re := regexp.MustCompile(`<button\b[^>]*onclick="openNodeSurvey\([^>]+>`)
+	if len(re.FindAllString(hub, -1)) != 1 || !strings.Contains(hub, `onclick="testTunnel(`) {
+		t.Fatal("node hub must retain both transport survey and tunnel check")
 	}
-	html := string(data)
-	start := strings.Index(html, "function openNodeSettingsModal(")
-	end := strings.Index(html[start:], "let __countries=")
-	if start < 0 || end < 0 {
-		t.Fatal("не найден блок настроек ноды")
+	for _, id := range []string{"ns-tunnel", "ns-capacity", "nt-mtu", "nm-body", "ns-name"} {
+		attr := `id="` + id + `"`
+		if !strings.Contains(hub, attr) || strings.Count(html, attr) != 1 {
+			t.Errorf("expected one hub control %s", id)
+		}
 	}
-	settings := html[start : start+end]
-	re := regexp.MustCompile(`<button\b[^>]*>\$\{en\?'Test':'Тест'\}</button>`)
-	buttons := re.FindAllString(settings, -1)
-	if len(buttons) != 1 {
-		t.Fatalf("ожидалась одна кнопка «Тест», найдено %d", len(buttons))
+	for _, legacy := range []string{"toggleNodeMenu", "openNodeManage", "openNodeSettingsModal", "openNodeSettings", "testNodeTunnel", "retunnelNode", "openNodeCapacity", "openNodeTransport"} {
+		if strings.Contains(html, "function "+legacy+"(") {
+			t.Errorf("obsolete entry point %s", legacy)
+		}
 	}
-	button := buttons[0]
-	if !strings.Contains(button, `onclick="openNodeSurvey(`) {
-		t.Errorf("кнопка «Тест» не открывает survey: %s", button)
-	}
-	if strings.Contains(button, "testNodeTunnel(") {
-		t.Errorf("кнопка «Тест» всё ещё вызывает старый inline-тест: %s", button)
+	if strings.Contains(html, `[id^="nm-"]`) {
+		t.Fatal("global menu listener also hides diagnostic results")
 	}
 }
 

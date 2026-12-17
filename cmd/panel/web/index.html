@@ -74,8 +74,7 @@ tailwind.config = {
     --acc-line:rgba(11,110,153,.32);--acc-fill:rgba(11,110,153,.07);--acc-glow:rgba(11,110,153,.65);--acc-halo:rgba(11,110,153,.22)}
   [data-theme="light"] *{text-shadow:none!important}
   [data-theme="light"] .neon-grad{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;color:var(--acc2)!important}
-  [data-theme="light"] .client-enabled{background:rgba(10,125,79,.05)}
-  [data-theme="light"] .client-disabled{background:rgba(200,30,58,.05)}
+
   [data-theme="light"] .switch{background:rgba(200,30,58,.18);box-shadow:inset 0 0 8px rgba(200,30,58,.12)}
   [data-theme="light"] .peer:checked~.switch{background:rgba(10,125,79,.22);box-shadow:inset 0 0 8px rgba(10,125,79,.16)}
   body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden;background-image:radial-gradient(circle at 12% 0%,rgba(0,229,255,.05),transparent 42%),radial-gradient(circle at 88% 100%,rgba(176,38,255,.05),transparent 42%);background-attachment:fixed}
@@ -84,8 +83,7 @@ tailwind.config = {
   section{min-width:0}
   .card{background:var(--card);border:1px solid var(--border);border-radius:12px;min-width:0}
   .cell{background:var(--cell)}
-  .client-enabled{border-left:3px solid var(--ok)!important;background:rgba(0,255,163,.035)}
-  .client-disabled{border-left:3px solid var(--bad)!important;background:rgba(255,59,107,.035);opacity:.68}
+
   /* Статусная подсветка карточек/строк: цвет и свечение берутся из токенов выше */
   .sbar{border-radius:10px}
   .sbar-ok{border-color:var(--ok-line)!important;background:var(--ok-fill);box-shadow:inset 14px 0 24px -20px var(--ok-glow),0 0 12px -6px var(--ok-halo)}
@@ -113,8 +111,7 @@ tailwind.config = {
   .nav-item.active svg{filter:drop-shadow(0 0 4px var(--acc))}
   .nav-item svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
   .neon-grad{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
-  .card-glow{position:relative;overflow:hidden}
-  .card-glow::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--acc),var(--acc2));opacity:.6}
+
   .btn-neon{transition:.2s}
   .btn-neon:hover{border-color:var(--acc)!important;box-shadow:var(--glow)}
   .logo-mark{filter:drop-shadow(0 0 5px rgba(0,229,255,.35))}
@@ -127,8 +124,7 @@ tailwind.config = {
   .badge-neon{background:rgba(0,229,255,.07);color:var(--acc);border:1px solid rgba(0,229,255,.3)}
   .icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;flex-shrink:0}
 
-  .node-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border-radius:7px;font-size:12px;color:var(--text);cursor:pointer;text-align:left}
-  .node-menu-item:hover{background:var(--cell);color:var(--acc)}
+
   /* подсказка «?» для не-технарей: кружок с вопросом, тап/hover/focus → tooltip */
   .hint-q{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--cell);border:1px solid var(--border);color:var(--muted);font-size:11px;cursor:help;position:relative;vertical-align:middle;margin-left:4px;user-select:none}
   .hint-q:hover,.hint-q:focus{color:var(--acc);border-color:var(--acc);outline:none}
@@ -343,7 +339,7 @@ html[data-theme=dark] :is(main,#modal) :is(.card,.dash-kpi,.dash-doctor){backgro
 .side-res-bar i{width:0;border-radius:6px;transition:width .25s}
 .side-res-bar #side-ram-bar{background:var(--acc2);box-shadow:0 0 9px var(--acc2)}
 .side-res-bar #side-disk-bar{background:var(--ok);box-shadow:0 0 9px var(--ok)}
-#dash .dash-kpis,#dash .dash-cols{gap:var(--gap);margin-bottom:var(--gap);align-items:start}
+#dash .dash-cols{gap:var(--gap);margin-bottom:var(--gap);align-items:start}
 #dash .dash-kpi{text-align:left;padding:12px 14px;border-radius:16px;align-self:stretch}
 .dash-kpi::before{display:none}
 #dash .dash-kpi:nth-child(1),#dash .widget:first-child{border-color:var(--acc-line)}
@@ -371,7 +367,7 @@ html[data-theme=dark] :is(main,#modal) :is(.card,.dash-kpi,.dash-doctor){backgro
 #sidebar .sidebar-toggle{right:1px;top:18px}
 #nav .nav-item{min-height:36px;padding-block:5px}}
 @media(max-width:1080px){#dash .dash-cols{grid-template-columns:1fr}
-#dash .dash-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}
 @media(max-width:767px){
  #sidebar,#topbar:before{display:none}
 #main-content{padding:0 12px calc(88px + env(safe-area-inset-bottom))}
@@ -577,8 +573,7 @@ body:has(#dash:not(.hidden)) #rail-stats{display:none}
 .bal-node{display:inline-flex;align-items:center;min-height:40px;color:var(--acc);text-align:left;overflow-wrap:anywhere;gap:8px}
 #country-groups .bal-node{width:100%;min-height:44px;justify-content:space-between}
 .bal-node:hover,.bal-node:focus-visible{background:var(--acc-fill);text-decoration:underline}
-#node-page .back{min-width:44px;min-height:44px;border:1px solid var(--acc-line);background:var(--acc-fill);color:var(--acc);border-radius:11px;padding:8px 11px}
-#node-page .back{font-weight:650;font-size:16px;margin-bottom:12px;padding-inline:18px;border-color:var(--acc)}
+#node-page .back{min-width:44px;min-height:44px;border:1px solid var(--acc);background:var(--acc-fill);color:var(--acc);border-radius:11px;padding:8px 18px;font-weight:650;font-size:16px;margin-bottom:12px}
 #clients .client-controls,.action-group{display:flex;align-items:center;gap:0}
 #clients .client-controls{justify-content:space-between;margin:2px -5px 5px}
 /* Compact 32px tiles with a 44px touch target. */
@@ -586,7 +581,8 @@ button.action-tile{display:inline-grid;place-items:center;flex:none;width:44px;h
 button.action-tile::before{content:'';position:absolute;inset:6px;border-radius:9px;z-index:-1;background:var(--cell);border:1px solid var(--border)}
 button.action-tile.action-trash{color:var(--bad)}
 button.action-tile:is(:hover,:focus-visible)::before{border-color:currentColor;background:var(--acc-fill)}
-button.action-tile svg{width:16px;height:16px}
+.icon.icon-sm{width:12px;height:12px}
+.icon.icon-xs{width:10px;height:10px}
 .action-group{flex:none}
 .action-tile.action-labeled{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;padding-inline:14px}
 .action-group[data-expert]{margin-inline-start:auto}
@@ -626,7 +622,8 @@ body:has(dialog[open]){overflow:hidden}
 #modal:has(#node-page) .sheet-close{display:none}
 #modal h2,dialog.decision h2{font-size:18px;line-height:1.35;font-weight:650;text-wrap:pretty}
 #modal :is(button,input,select,textarea),dialog.decision :is(button,input){max-width:100%;border-radius:10px;font:inherit;font-size:14px}
-#modal :is(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea),dialog.decision input{min-height:44px;min-width:0;background:var(--cell);color:var(--text);border:1px solid var(--border);padding:10px 12px}
+#modal :is(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea),dialog.decision input{min-height:44px;min-width:0;background:var(--field-bg,var(--cell));color:var(--text);border:1px solid var(--border);padding:10px 12px}
+#modal .panel-field{width:100%;--field-bg:var(--bg)}
 #modal :is(input,select,button,textarea):focus-visible,dialog.decision :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #modal button,dialog.decision button,.dir-reverse{min-height:44px;cursor:pointer;line-height:1.35;white-space:normal}
 #modal button:disabled{opacity:.52;cursor:not-allowed}
@@ -1253,30 +1250,7 @@ Object.assign(I18N.en, {
 function toggleLang(){locale=locale==='ru'?'en':'ru';applyLang();fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale})});const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();if(cur&&cur.id==='clients')loadScreen('clients');}
 function toggleTheme(){const h=document.documentElement;const t=h.dataset.theme==='dark'?'light':'dark';h.dataset.theme=t;fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:t})});}
 
-function toggleNodeMenu(ev,id){
-  ev.stopPropagation();
-  const m=ev.currentTarget&&ev.currentTarget.nextElementSibling;if(!m)return;
-  const en=locale==='en';
-  document.querySelectorAll('[id^="nm-"]').forEach(x=>{if(x!==m)x.classList.add('hidden');});
-  if(!m.classList.contains('hidden')){m.classList.add('hidden');return;}
-  const n=(window.__nodesCache||[]).find(x=>x.id===id)||{};
-  const items=[
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',en?'Billing':'Биллинг',`openNodeBilling('${id}','${n.name||id}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M12 3v18M3 12h18"/></svg>',en?'Capacity':'Ёмкость',`openNodeCapacity('${id}','${n.name||id}',${n.capacity||0})`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',en?'Quality':'Качество',`openNodeQuality('${id}','${n.name||id}')`],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',en?'Agent metrics':'Метрики (агент)',`openNodeAgent('${id}','${n.name||id}')`],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>',en?'Transport':'Транспорт',`openNodeTransport('${id}','${n.name||id}','${n.tunnel||''}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>',en?'Survey transports':'Survey транспортов',`openNodeSurvey('${id}','${n.name||id}','${n.tunnel||''}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',en?'Tunnel fields':'Поля туннеля',`openNodeTunnelEdit('${id}','${n.name||id}')`,true],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',en?'AWG cascade':'AWG-каскад',`openAWGCascade('${id}','${n.name||id}')`,true],
-    ['<svg class="icon"><use href="#ic-settings"/></svg>',en?'Settings':'Настройки',`openNodeSettingsModal('${id}','${n.name||id}',${n.priority||1},${n.price||0},'${n.country||''}')`],
-    ['<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',en?'Failover':'Failover',`doFailover('${id}')`,true],
-    ['<svg class="icon"><use href="#ic-trash"/></svg>',en?'Delete node':'Удалить ноду',`deleteNodeUI('${id}','${n.name||id}')`],
-  ];
-  m.innerHTML=items.filter(it=>!it[3]||expertMode).map(([ic,label,fn])=>`<button class="node-menu-item" onclick="this.parentElement.classList.add('hidden');${fn}"><span>${ic}</span>${label}</button>`).join('');
-  m.classList.remove('hidden');
-}
-document.addEventListener('click',()=>document.querySelectorAll('[id^="nm-"]').forEach(x=>x.classList.add('hidden')));
+
 
 function applyExpert(){document.querySelectorAll('[data-expert]').forEach(el=>el.style.display=expertMode?'':'none');document.querySelectorAll('[data-noexpert]').forEach(el=>el.style.display=expertMode?'none':'');const t=document.getElementById('expert-toggle');if(t)t.checked=expertMode;const tm=document.getElementById('expert-toggle-mob');if(tm)tm.checked=expertMode;}
 let expertModeRevision=0,expertModePending=0;
@@ -1670,6 +1644,9 @@ function nodeBarClass(n){
   if(s==='down')return 'sbar sbar-bad';
   return 'sbar sbar-off';
 }
+function nodeSettingsButton(n,label=tr('Настройки ноды','Node settings')){
+  return actionTile('settings','openNodeHub',{id:n.id,name:n.name||n.id},label);
+}
 function renderDashNodes(nodes){
 
   const el=document.getElementById('dash-nodes');if(!el)return;
@@ -1678,7 +1655,7 @@ function renderDashNodes(nodes){
   const badge=document.getElementById('dash-nodes-alive');
   if(badge){badge.textContent=alive+'/'+nodes.length;badge.className='nav-badge'+(nodes.length&&alive===nodes.length?' ok':'');}
   const labels={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Нестабильна','Degraded'),unknown:tr('Не проверена','Not checked')};
-  el.innerHTML=nodes.length?nodes.map((n,i)=>{
+  el.innerHTML=nodes.length?nodes.map(n=>{
     const state=nodeDashState(n),load=Math.max(0,Math.min(100,Number(n.load)||0));
     const color=load>=80?'var(--bad)':load>=60?'var(--warn)':'var(--ok)';
     const traffic=Number.isFinite(n.traffic_today_bytes)?fmtBytes(n.traffic_today_bytes).join(' '):'—';
@@ -1689,7 +1666,7 @@ function renderDashNodes(nodes){
     const quality=n.quality_at?`${Math.round(n.quality_score||0)} / 100 · ${stale?tr('устарело · ','stale · '):''}${agoStr(n.quality_at)}`:tr('Нет замеров','No measurements');
     return `<article class="dash-node" data-dash-node="${escHtml(n.id)}">
       <header class="dash-node-head"><strong class="dash-node-name">${escHtml(n.name||n.id)}</strong>${n.country?`<span class="cc">${escHtml(n.country)}</span>`:''}
-        <span class="dash-node-status ${state}">${labels[state]}</span><button type="button" class="action-tile action-settings" data-dash-manage="${i}" aria-label="${tr('Управление нодой','Manage node')}" title="${tr('Управление нодой','Manage node')}"><svg class="icon" aria-hidden="true"><use href="#ic-settings"/></svg></button></header>
+        <span class="dash-node-status ${state}">${labels[state]}</span>${nodeSettingsButton(n,tr('Управление нодой','Manage node'))}</header>
       <div class="dash-node-metrics">
         <div><small>${tr('Онлайн','Online')}</small><b>${count}</b>${measured?`<div class="load" role="meter" aria-label="${tr('Загрузка по клиентам','Client capacity used')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${load}"><i style="width:${load}%;background:${color}"></i></div>`:''}</div>
         <div><small>${tr('Задержка','Latency')}</small><b>${latency}</b></div>
@@ -1699,9 +1676,7 @@ function renderDashNodes(nodes){
         <p>${tr('Доступность 50%, задержка 30%, загрузка по клиентам 20%.','Availability 50%, latency 30%, client load 20%.')}</p></details>
     </article>`;
   }).join(''):'<div class="muted text-sm">'+tr('Нод нет','No nodes')+'</div>';
-  el.querySelectorAll('[data-dash-manage]').forEach(b=>b.addEventListener('click',()=>{
-    const n=nodes[Number(b.dataset.dashManage)];openNodeHub(n.id,n.name||n.id);
-  }));
+
 }
 function updateActivityCount(d){
   const known=d?.clients_activity_known||0,unknown=d?.clients_activity_unknown||0;
@@ -1716,9 +1691,14 @@ function setClientActivityBadge(el,activity){
   const state=activity?.state;
   const key=Object.hasOwn(labels,state)?state:'unknown';
   const last=activity?.last_active_at;
-  el.className='client-activity '+key;
-  el.textContent=labels[key]+(key!=='disabled'&&last?' · '+agoStr(last):'');
-  el.title=last?tr('Последний рост счётчика: ','Last observed traffic: ')+new Date(last*1000).toLocaleString(locale):'';
+  const text=labels[key]+(key!=='disabled'&&last?' · '+agoStr(last):'');
+  if(el.className!=='client-activity '+key)el.className='client-activity '+key;
+  if(el.textContent!==text)el.textContent=text;
+  const stamp=locale+':'+(last||0);
+  if(el.dataset.stamp!==stamp){
+    el.dataset.stamp=stamp;
+    el.title=last?tr('Последний рост счётчика: ','Last observed traffic: ')+new Date(last*1000).toLocaleString(locale):'';
+  }
 }
 function clientActivityBadge(c){return `<small class="client-activity" data-client-activity="${escHtml(c.email)}" data-client-enabled="${c.enabled?1:0}"></small>`;}
 function clientBarClass(c){
@@ -1738,16 +1718,20 @@ function paintClientActivity(statuses){
     const row=el.closest('tr')||el.closest('[data-client-card]');
     if(row)setClientBar(row,el.dataset.clientEnabled!=='0',st?.state);
   });
-  for(const c of directory)c.state=!c.enabled?'disabled':statuses[c.email]?.state||'unknown';
-  filterDirectory();
+  // Always initialize new rows. Expiry depends on the clock, not on activity.
+  let changed=false,initial=directory.length===0;
+  for(const c of directory){
+    const state=!c.enabled?'disabled':statuses[c.email]?.state||'unknown';
+    if(c.state===undefined)initial=true;
+    if(c.state!==state){changed=true;c.state=state;}
+  }
+  const filter=document.getElementById('directory-filter').value;
+  if(initial||filter==='expiry'||(changed&&(filter||document.getElementById('directory-sort').value==='activity')))filterDirectory();
 }
 function setClientBar(row,enabled,state){
   if(!row)return;
-  row.classList.remove('sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off');
-  row.classList.add('sbar');
-  if(!enabled){row.classList.add('sbar-bad','sbar-off');return;}
-  if(state==='active')row.classList.add('sbar-ok');
-  else if(state==='recent')row.classList.add('sbar-warn');
+  const classes=clientBarClass({enabled,activity:{state}}).split(' ');
+  for(const name of ['sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off'])row.classList.toggle(name,classes.includes(name));
 }
 function stopClientActivity(){
   if(clientActivityTimer!==null){clearInterval(clientActivityTimer);clientActivityTimer=null;}
@@ -1868,10 +1852,10 @@ async function loadScreen(id){
       <span class="client-meta">${clientActivityBadge(c)}<span>${trafficPeriodTag()} ${trafficCell(c)}</span></span></summary>
       <div class="flex items-center justify-between mb-1"><span class="font-mono text-xs"><small class="directory-facts"></small>${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="client-controls">${clientCountryButton(c)}${clientActions(c)}</div></details></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';indexDirectory(d);paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
-    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${actionTile('settings','openNodeHub',{id:n.id,name:n.name||n.id},tr('Настройки ноды','Node settings'))}</div></td></tr>`).join('')}</tbody></table>`;
-    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${actionTile('settings','openNodeHub',{id:n.id,name:n.name||n.id},tr('Настройки ноды','Node settings'))}</div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
+    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></td></tr>`).join('')}</tbody></table>`;
+    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
-  if(id==='protocols'){loadProtocols();loadAWG();}
+  if(id==='protocols')loadProtocols();
   if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
   if(id==='settings'){initExpertMode();}
   applyExpert();
@@ -2018,7 +2002,7 @@ function filterDirectory(){
 }
 function indexDirectory(clients){
   const rows=document.querySelectorAll('[data-client-row]'),cards=document.querySelectorAll('[data-client-card]');
-  directory=clients.map((c,i)=>({...c,views:[rows[i],cards[i]]}));
+  directory=clients.map((c,i)=>({...c,state:undefined,views:[rows[i],cards[i]]}));
 }
 function metricPath(values,width,height,max){
   return smoothPath(values.map((val,ts)=>({ts,val})),i=>i*width/(values.length-1),v=>height-3-v/max*(height-6),Infinity);
@@ -2117,7 +2101,7 @@ async function checkSetup(){
 function wizModal(content){
   modal(`<div class="wiz-shell"><div class="wiz-brand">${locale==='en'?'Setup':'Настройка'}</div>${content}</div>`);
 }
-function dismissSetup(){closeModal();}
+
 async function openWizard(s){
   const en=locale==='en';
   // определим текущий шаг
@@ -2145,7 +2129,7 @@ async function renderWizard(s){
       <input type="checkbox" name="proto" value="${p.id}" ${p.recommended?'checked':''} ${!p.available?'disabled':''} class="mt-1">
       <div><div class="text-sm font-medium">${p.name} ${p.recommended?`<span class="wiz-tag">${en?'recommended':'рекомендуется'}</span>`:''} ${!p.available?`<span class="text-[10px] muted ml-1">${en?'soon':'скоро'}</span>`:''} ${p.light?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-ok/15 text-ok ml-1">${en?'light':'лёгкий'}</span>`:`<span class="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn ml-1">+${p.ram_mb} ${en?'MB RAM':'МБ RAM'}</span>`}</div>
       <div class="text-xs muted mt-0.5">${en?p.desc_en:p.desc_ru}</div>
-      ${!p.light?`<div class="text-[10px] text-warn mt-0.5"><svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> ${en?p.cost_en:p.cost_ru}</div>`:''}</div></label>`).join('');
+      ${!p.light?`<div class="text-[10px] text-warn mt-0.5"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> ${en?p.cost_en:p.cost_ru}</div>`:''}</div></label>`).join('');
     wizModal(`<h2 class="text-lg font-semibold mb-1">${en?'Choose protocols':'Выберите протоколы'}</h2>
     <p class="muted text-xs mb-4">${en?'At least one. REALITY is recommended — works everywhere.':'Хотя бы один. REALITY рекомендуется — работает везде.'}</p>
     ${wizProgress(1)}
@@ -2286,16 +2270,15 @@ async function clientFormHTML(){
   const en=locale==='en';
   const countries=await(await fetch(BASE+'/api/countries')).json().catch(()=>[]);
   const cList=Array.isArray(countries)?countries:(countries.countries||[]);
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
-  const countryField=cList.length?`<div><label class="block text-sm mb-1">${en?'Exit country':'Страна выхода'} ${hint(en?'Where the user exits to the internet. The user sees only the master address; the panel routes to this country.':'Откуда пользователь выходит в интернет. Он видит только адрес мастера; панель направит в эту страну.')}</label><select name="country" class="w-full px-3 py-2 text-sm rounded-lg" ${sty}><option value="any">🌐 Any — ${en?'best node of all':'лучшая нода из всех'}</option>${cList.map(c=>`<option value="${c.country}">${flag(c.country)} ${c.country}</option>`).join('')}</select></div>`:`<div class="p-2.5 rounded-lg cell text-xs muted">${en?'Solo mode: the user exits from this server. Countries appear when you add nodes.':'Соло-режим: пользователь выходит с этого сервера. Страны появятся, когда добавите ноды.'}</div>`;
+  const countryField=cList.length?`<div><label class="block text-sm mb-1">${en?'Exit country':'Страна выхода'} ${hint(en?'Where the user exits to the internet. The user sees only the master address; the panel routes to this country.':'Откуда пользователь выходит в интернет. Он видит только адрес мастера; панель направит в эту страну.')}</label><select name="country" class="panel-field"><option value="any">🌐 Any — ${en?'best node of all':'лучшая нода из всех'}</option>${cList.map(c=>`<option value="${c.country}">${flag(c.country)} ${c.country}</option>`).join('')}</select></div>`:`<div class="p-2.5 rounded-lg cell text-xs muted">${en?'Solo mode: the user exits from this server. Countries appear when you add nodes.':'Соло-режим: пользователь выходит с этого сервера. Страны появятся, когда добавите ноды.'}</div>`;
   // pick: кнопки-пресеты + необязательное поле «своё число» (max>0).
   const pick=(field,vals,def,fmt,max,customPh)=>`<div data-field="${field}"><div class="grid grid-cols-4 gap-2">${vals.map(v=>`<button type="button" onclick="wizPick(this,'${field}')" data-v="${v}" class="wiz-pick py-2 rounded-lg cell text-xs" style="${v===def?'border:1px solid var(--acc);color:var(--acc)':''}">${fmt(v)}</button>`).join('')}</div>${max?`<div class="flex items-center gap-2 mt-2"><input type="number" min="0" max="${max}" oninput="wizCustom(this,'${field}')" class="px-2 py-1.5 rounded-lg text-xs" style="width:7rem;background:var(--bg);border:1px solid var(--border);color:var(--text)" placeholder="${customPh}"><span class="muted text-xs">${customPh}</span></div>`:''}<input type="hidden" name="${field}" value="${def}"></div>`;
-  return `<div><label class="block text-sm mb-1">${en?'Name':'Имя'} ${hint(en?'Any name in latin letters/digits, e.g. alex or phone1. No email needed.':'Любое имя латиницей/цифрами, например alex или phone1. Email не нужен.')}</label><input name="name" required class="w-full px-3 py-2 text-sm rounded-lg" ${sty} placeholder="alex"></div>
+  return `<div><label class="block text-sm mb-1">${en?'Name':'Имя'} ${hint(en?'Any name in latin letters/digits, e.g. alex or phone1. No email needed.':'Любое имя латиницей/цифрами, например alex или phone1. Email не нужен.')}</label><input name="name" required class="panel-field" placeholder="alex"></div>
   ${countryField}
   <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint(en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n,100,en?'custom':'своё число')}</div>
   <div><label class="block text-sm mb-1">${en?'Duration':'Срок'}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'),3650,en?'custom':'своё число')}</div>
   <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+' ГБ')}</div>
-  <div><label class="block text-sm mb-1">${en?'Comment (optional)':'Комментарий (необязательно)'} ${hint(en?'Internal note, client does not see it.':'Внутренняя заметка, клиент её не видит.')}</label><input name="note" maxlength="500" class="w-full px-3 py-2 text-sm rounded-lg" ${sty} placeholder="${en?'e.g. pays until March':'например: платит до марта'}"></div>`;
+  <div><label class="block text-sm mb-1">${en?'Comment (optional)':'Комментарий (необязательно)'} ${hint(en?'Internal note, client does not see it.':'Внутренняя заметка, клиент её не видит.')}</label><input name="note" maxlength="500" class="panel-field" placeholder="${en?'e.g. pays until March':'например: платит до марта'}"></div>`;
 }
 // общий сбор тела запроса из формы (мастер + ручное добавление)
 function clientFormBody(f){
@@ -2310,7 +2293,7 @@ async function openCreateClient(){
   modal(`<h2 class="text-lg font-semibold mb-4">${en?'Create user':'Создать пользователя'}</h2>
   <form onsubmit="createClient(event)" class="space-y-3">
     ${form}
-    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Create':'Создать'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Create':'Создать'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function createClient(e){
@@ -2357,24 +2340,29 @@ async function doFailover(nodeId){
 // подсказка «?» рядом с полем (для не-технарей): тап/hover → простое объяснение.
 function hint(text){return `<span class="hint-q" tabindex="0" data-tip="${text.replace(/"/g,'&quot;')}">?</span>`;}
 const COUNTRIES=[["DE","🇩🇪","Germany","Германия"],["NL","🇳🇱","Netherlands","Нидерланды"],["US","🇺🇸","USA","США"],["FI","🇫🇮","Finland","Финляндия"],["FR","🇫🇷","France","Франция"],["GB","🇬🇧","UK","Британия"],["PL","🇵🇱","Poland","Польша"],["SE","🇸🇪","Sweden","Швеция"],["TR","🇹🇷","Turkey","Турция"],["KZ","🇰🇿","Kazakhstan","Казахстан"]];
+// Provisioning accepts 'reality'; switching an existing node uses 'tcp-reality'.
+function nodeTunnelOptions(tcp){
+  return [
+    ['xhttp-reality',`XHTTP + REALITY (${locale==='en'?'recommended':'рекомендуется'})`],
+    [tcp,'TCP + REALITY'],['ws-tls','WebSocket + TLS'],
+    ['hysteria2','Hysteria2 (UDP)'],['awg','AmneziaWG']
+  ].map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
+}
 function openAddNode(){
   const en=locale==='en';
   setTimeout(async()=>{await loadCountries();const dl=document.getElementById('country-list-add');if(dl)dl.innerHTML=__countries.map(c=>`<option value="${c.code}">${c.ru} / ${c.en}</option>`).join('');},0);
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   modal(`<h2 class="text-lg font-semibold mb-1">${en?'Add node':'Добавить ноду'}</h2>
   <p class="muted text-xs mb-4">${en?'A node is a server in another country. The panel sets it up automatically — just paste the IP and password from your hosting.':'Нода — это сервер в другой стране. Панель настроит его сама — просто вставьте IP и пароль от хостинга.'}</p>
   <form onsubmit="addNode(event)" class="space-y-3">
-    <div><label class="block text-sm mb-1">${en?'Node name (optional)':'Имя ноды (необязательно)'} ${hint(en?'A clear name for the nodes list and rental notifications, e.g. Frankfurt-1. Empty = country and server address.':'Понятное имя для списка нод и уведомлений об аренде, например Frankfurt-1. Пусто = страна и адрес сервера.')}</label><input name="name" class="${inp}" ${sty} placeholder="Frankfurt-1"></div>
-    <div><label class="block text-sm mb-1">${en?'Server IP or domain':'IP или домен сервера'} ${hint(en?'Server address from your hosting email. You can add an SSH port after a colon: 1.2.3.4:2222 (default 22).':'Адрес сервера из письма хостинга. Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)')}</label><input name="host" required class="${inp}" ${sty} placeholder="1.2.3.4"></div>
-    <div><label class="block text-sm mb-1">${en?'Root password':'Пароль root'} ${hint(en?'The server password from your hosting email. The panel uses it once to install everything, then stores it securely.':'Пароль сервера из письма хостинга. Панель использует его один раз чтобы всё установить.')}</label><input name="ssh_pass" type="password" required class="${inp}" ${sty} placeholder="${en?'server password':'пароль сервера'}"></div>
-    <div><label class="block text-sm mb-1">${en?'Country':'Страна'} ${hint(en?'Where the server physically is. Affects speed and which sites open. Pick the country you want to exit from.':'Где физически находится сервер. Влияет на скорость и какие сайты открываются. Выберите страну выхода.')}</label><input name="country" id="add-node-country" required class="${inp}" ${sty} list="country-list-add" autocomplete="off" placeholder="${en?'DE, Germany, Германия…':'DE, Germany, Германия…'}"><datalist id="country-list-add"></datalist></div>
-    <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'How the master talks to this node. XHTTP — best anti-DPI (recommended). REALITY — universal. Change later by re-adding the node.':'Как мастер общается с этой нодой. XHTTP — лучший анти-DPI (рекомендуется). REALITY — универсальный.')}</label><select name="tunnel" class="${inp}" ${sty}><option value="xhttp-reality">XHTTP + REALITY (${en?'recommended':'рекомендуется'})</option><option value="reality">TCP + REALITY</option><option value="ws-tls">WebSocket + TLS</option><option value="hysteria2">Hysteria2 (UDP)</option>
-        <option value="awg">AmneziaWG</option></select></div>
-    <div><label class="block text-sm mb-1">${en?'Rental end date (optional)':'Дата окончания аренды (необязательно)'}</label><input name="expiry_date" type="date" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Or rental days (optional)':'Или срок аренды в днях (необязательно)'} ${hint(en?'If you rent the server for a limited time, set how many days. When it expires the panel switches clients to other nodes automatically. Leave empty if the server is yours forever.':'Если сервер арендован на время — укажите сколько дней. По истечении панель сама переключит клиентов на другие ноды. Пусто = сервер ваш навсегда.')}</label><input name="expiry_days" type="number" min="0" class="${inp}" ${sty} placeholder="${en?'days, empty = forever':'дней, пусто = бессрочно'}"></div>
+    <div><label class="block text-sm mb-1">${en?'Node name (optional)':'Имя ноды (необязательно)'} ${hint(en?'A clear name for the nodes list and rental notifications, e.g. Frankfurt-1. Empty = country and server address.':'Понятное имя для списка нод и уведомлений об аренде, например Frankfurt-1. Пусто = страна и адрес сервера.')}</label><input name="name" class="panel-field" placeholder="Frankfurt-1"></div>
+    <div><label class="block text-sm mb-1">${en?'Server IP or domain':'IP или домен сервера'} ${hint(en?'Server address from your hosting email. You can add an SSH port after a colon: 1.2.3.4:2222 (default 22).':'Адрес сервера из письма хостинга. Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)')}</label><input name="host" required class="panel-field" placeholder="1.2.3.4"></div>
+    <div><label class="block text-sm mb-1">${en?'Root password':'Пароль root'} ${hint(en?'The server password from your hosting email. The panel uses it once to install everything, then stores it securely.':'Пароль сервера из письма хостинга. Панель использует его один раз чтобы всё установить.')}</label><input name="ssh_pass" type="password" required class="panel-field" placeholder="${en?'server password':'пароль сервера'}"></div>
+    <div><label class="block text-sm mb-1">${en?'Country':'Страна'} ${hint(en?'Where the server physically is. Affects speed and which sites open. Pick the country you want to exit from.':'Где физически находится сервер. Влияет на скорость и какие сайты открываются. Выберите страну выхода.')}</label><input name="country" id="add-node-country" required class="panel-field" list="country-list-add" autocomplete="off" placeholder="${en?'DE, Germany, Германия…':'DE, Germany, Германия…'}"><datalist id="country-list-add"></datalist></div>
+    <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'How the master talks to this node. XHTTP — best anti-DPI (recommended). REALITY — universal. Change later by re-adding the node.':'Как мастер общается с этой нодой. XHTTP — лучший анти-DPI (рекомендуется). REALITY — универсальный.')}</label><select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select></div>
+    <div><label class="block text-sm mb-1">${en?'Rental end date (optional)':'Дата окончания аренды (необязательно)'}</label><input name="expiry_date" type="date" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Or rental days (optional)':'Или срок аренды в днях (необязательно)'} ${hint(en?'If you rent the server for a limited time, set how many days. When it expires the panel switches clients to other nodes automatically. Leave empty if the server is yours forever.':'Если сервер арендован на время — укажите сколько дней. По истечении панель сама переключит клиентов на другие ноды. Пусто = сервер ваш навсегда.')}</label><input name="expiry_days" type="number" min="0" class="panel-field" placeholder="${en?'days, empty = forever':'дней, пусто = бессрочно'}"></div>
     <p class="muted text-xs">${en?'Price & priority are tuned automatically by the balancer — no need to set them.':'Цену и приоритет балансировщик настроит сам — задавать не нужно.'}</p>
-    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Add node':'Добавить ноду'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Add node':'Добавить ноду'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function addNode(e){
@@ -2403,7 +2391,7 @@ function openChangePass(){
   <form onsubmit="changePass(event)" class="space-y-3">
     <div><label class="block text-sm mb-1">${locale==='en'?'Current password':'Текущий пароль'}</label><input name="current" type="password" required class="w-full px-3 py-2 text-sm rounded-lg" style="background:var(--bg);border:1px solid var(--border);color:var(--text)"></div>
     <div><label class="block text-sm mb-1">${locale==='en'?'New password':'Новый пароль'}</label><div class="flex gap-2"><input name="new" type="password" required minlength="8" class="flex-1 px-3 py-2 text-sm rounded-lg" style="background:var(--bg);border:1px solid var(--border);color:var(--text)"><button type="button" onclick="fillGenPass()" class="px-3 py-2 rounded-lg cell text-sm btn-neon whitespace-nowrap" style="color:var(--acc);border:1px solid var(--border)" title="${locale==='en'?'Generate strong password':'Сгенерировать надёжный пароль'}"><svg class="icon"><use href="#ic-rocket"/></svg> ${locale==='en'?'Generate':'Сгенерировать'}</button></div><div id="gen-pass-hint" class="hidden text-xs mt-1.5 font-mono break-all" style="color:var(--ok)"></div></div>
-    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${locale==='en'?'Change':'Сменить'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${locale==='en'?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${locale==='en'?'Change':'Сменить'}</button><button type="button" onclick="closeModal()" class="cell">${locale==='en'?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function changePass(e){
@@ -2431,15 +2419,13 @@ async function loadBotStatus(){
 }
 function openBotConfig(){
   const en=locale==='en';
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-bot"/></svg> ${en?'Telegram bot':'Telegram-бот'}</h2>
   <p class="muted text-xs mb-4">${en?'Manage the panel from Telegram: create users, view status, send subscriptions. No terminal needed.':'Управляйте панелью из Telegram: создавайте пользователей, смотрите статус, отправляйте подписки. Без терминала.'}</p>
   <form onsubmit="saveBotConfig(event)" class="space-y-3">
-    <div><label class="block text-sm mb-1">${en?'Bot token':'Токен бота'} ${hint(en?'Create a bot via @BotFather in Telegram (command /newbot), it gives a token like 123456789:AA... Paste it here.':'Создайте бота через @BotFather в Telegram (команда /newbot), он даст токен вида 123456789:AA... Вставьте его сюда.')}</label><input name="token" type="password" class="${inp}" ${sty} placeholder="123456789:AA..."></div>
-    <div><label class="block text-sm mb-1">${en?'Your Telegram ID':'Ваш Telegram ID'} ${hint(en?'Your numeric chat ID so only you can control the bot. Find it via @userinfobot in Telegram.':'Ваш числовой ID, чтобы только вы управляли ботом. Узнайте через @userinfobot в Telegram.')}</label><input name="admin" class="${inp}" ${sty} placeholder="123456789"></div>
+    <div><label class="block text-sm mb-1">${en?'Bot token':'Токен бота'} ${hint(en?'Create a bot via @BotFather in Telegram (command /newbot), it gives a token like 123456789:AA... Paste it here.':'Создайте бота через @BotFather в Telegram (команда /newbot), он даст токен вида 123456789:AA... Вставьте его сюда.')}</label><input name="token" type="password" class="panel-field" placeholder="123456789:AA..."></div>
+    <div><label class="block text-sm mb-1">${en?'Your Telegram ID':'Ваш Telegram ID'} ${hint(en?'Your numeric chat ID so only you can control the bot. Find it via @userinfobot in Telegram.':'Ваш числовой ID, чтобы только вы управляли ботом. Узнайте через @userinfobot в Telegram.')}</label><input name="admin" class="panel-field" placeholder="123456789"></div>
     <p class="muted text-xs">${en?'Leave token empty and save to disable the bot.':'Оставьте токен пустым и сохраните чтобы отключить бота.'}</p>
-    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save & start':'Сохранить и запустить'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save & start':'Сохранить и запустить'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function restartBot(){
@@ -2469,21 +2455,19 @@ async function loadBackupStatus(){
 async function openBackupConfig(){
   const en=locale==='en';
   const r=await fetch(BASE+'/api/backup');const d=r.ok?await r.json():{};
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
-  const list=(d.backups||[]).map(b=>`<div class="flex items-center justify-between p-2 rounded cell text-xs"><span class="font-mono">${b.name.replace('xkit-panel-backup-','').replace('.tar.gz','')}</span><span class="muted">${(b.size/1024).toFixed(0)} KB</span><a href="${BASE}/api/backup/download?name=${b.name}" class="text-acc" download><svg class="icon" style="width:12px;height:12px"><use href="#ic-down"/></svg></a></div>`).join('')||`<div class="muted text-xs">${en?'No backups yet':'Бэкапов пока нет'}</div>`;
+  const list=(d.backups||[]).map(b=>`<div class="flex items-center justify-between p-2 rounded cell text-xs"><span class="font-mono">${b.name.replace('xkit-panel-backup-','').replace('.tar.gz','')}</span><span class="muted">${(b.size/1024).toFixed(0)} KB</span><a href="${BASE}/api/backup/download?name=${b.name}" class="text-acc" download><svg class="icon icon-sm"><use href="#ic-down"/></svg></a></div>`).join('')||`<div class="muted text-xs">${en?'No backups yet':'Бэкапов пока нет'}</div>`;
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-save"/></svg> ${en?'Backups':'Бэкапы'}</h2>
   <p class="muted text-xs mb-4">${en?'Full panel backup: clients, nodes, settings, TLS keys. Sent to your Telegram bot. This is your emergency move kit — restore on a new server and clients keep working.':'Полный бэкап панели: клиенты, ноды, настройки, TLS-ключи. Отправляется в ваш Telegram-бот. Это набор для аварийного переезда — восстановите на новом сервере и клиенты продолжат работать.'}</p>
   <form onsubmit="saveBackupConfig(event)" class="space-y-3">
     <div class="grid grid-cols-2 gap-3">
-      <div><label class="block text-sm mb-1">${en?'Every (hours)':'Каждые (часов)'} ${hint(en?'How often to create a backup automatically. 24 = once a day.':'Как часто автоматически создавать бэкап. 24 = раз в день.')}</label><input name="backup_interval_h" type="number" min="1" value="${d.interval_h||24}" class="${inp}" ${sty}></div>
-      <div><label class="block text-sm mb-1">${en?'Keep (days)':'Хранить (дней)'} ${hint(en?'Backups older than this are deleted, but a minimum number of copies is always kept.':'Бэкапы старше этого срока удаляются, но минимум копий всегда хранится.')}</label><input name="backup_keep_days" type="number" min="1" value="${d.keep_days||14}" class="${inp}" ${sty}></div>
+      <div><label class="block text-sm mb-1">${en?'Every (hours)':'Каждые (часов)'} ${hint(en?'How often to create a backup automatically. 24 = once a day.':'Как часто автоматически создавать бэкап. 24 = раз в день.')}</label><input name="backup_interval_h" type="number" min="1" value="${d.interval_h||24}" class="panel-field"></div>
+      <div><label class="block text-sm mb-1">${en?'Keep (days)':'Хранить (дней)'} ${hint(en?'Backups older than this are deleted, but a minimum number of copies is always kept.':'Бэкапы старше этого срока удаляются, но минимум копий всегда хранится.')}</label><input name="backup_keep_days" type="number" min="1" value="${d.keep_days||14}" class="panel-field"></div>
     </div>
     <div class="grid grid-cols-2 gap-3">
-      <div><label class="block text-sm mb-1">${en?'Min copies':'Минимум копий'} ${hint(en?'Always keep at least this many backups even if they are old.':'Всегда хранить минимум столько бэкапов, даже если они старые.')}</label><input name="backup_keep_min" type="number" min="1" value="${d.keep_min||3}" class="${inp}" ${sty}></div>
-      <div><label class="block text-sm mb-1">${en?'Send to Telegram':'Слать в Telegram'} ${hint(en?'Send each backup as a file to your Telegram bot. Requires the bot to be configured.':'Отправлять каждый бэкап файлом в ваш Telegram-бот. Нужно настроить бота.')}</label><select name="backup_tg_send" class="${inp}" ${sty}><option value="1" ${d.tg_send?'selected':''}>${en?'Yes':'Да'}</option><option value="0" ${!d.tg_send?'selected':''}>${en?'No':'Нет'}</option></select></div>
+      <div><label class="block text-sm mb-1">${en?'Min copies':'Минимум копий'} ${hint(en?'Always keep at least this many backups even if they are old.':'Всегда хранить минимум столько бэкапов, даже если они старые.')}</label><input name="backup_keep_min" type="number" min="1" value="${d.keep_min||3}" class="panel-field"></div>
+      <div><label class="block text-sm mb-1">${en?'Send to Telegram':'Слать в Telegram'} ${hint(en?'Send each backup as a file to your Telegram bot. Requires the bot to be configured.':'Отправлять каждый бэкап файлом в ваш Telegram-бот. Нужно настроить бота.')}</label><select name="backup_tg_send" class="panel-field"><option value="1" ${d.tg_send?'selected':''}>${en?'Yes':'Да'}</option><option value="0" ${!d.tg_send?'selected':''}>${en?'No':'Нет'}</option></select></div>
     </div>
-    <div class="flex gap-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button type="button" onclick="createBackup()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Backup now':'Бэкап сейчас'}</button></div>
+    <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="createBackup()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Backup now':'Бэкап сейчас'}</button></div>
     <div class="space-y-1 pt-2"><div class="text-sm font-medium">${en?'Backups':'Бэкапы'}</div>${list}</div>
     <button type="button" onclick="openRestoreUpload()" class="w-full py-2 rounded-lg cell border bd text-sm" style="color:var(--acc)">📦 ${en?'Restore from archive':'Восстановить из архива'}</button>
     <button type="button" onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
@@ -2540,7 +2524,7 @@ function showRestoreReport(d,filename){
     ${d.nodes>0&&d.has_node_key===false?`<div class="text-xs" style="color:var(--warn)">⚠️ ${en?'Missing node management key':'Нет ключа управления нодами'}</div>`:''}
     ${warns?`<div class="p-3 rounded cell border" style="border-color:var(--warn)"><b class="text-sm" style="color:var(--warn)">${en?'Warnings':'Предупреждения'}</b><ul class="mt-2 space-y-1">${warns}</ul></div>`:''}
     <div class="flex gap-2 mt-4">
-      <button data-archive-path="${escHtml(d.archive_path||'')}" onclick="confirmRestore(this.dataset.archivePath)" ${d.has_db&&d.archive_path?'':'disabled'} class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm disabled:opacity-50">${en?'Restore':'Восстановить'}</button>
+      <button data-archive-path="${escHtml(d.archive_path||'')}" onclick="confirmRestore(this.dataset.archivePath)" ${d.has_db&&d.archive_path?'':'disabled'} class="flex-1 bg-acc-dim disabled:opacity-50">${en?'Restore':'Восстановить'}</button>
       <button onclick="closeModal()" class="flex-1 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button>
     </div>
   </div>`);
@@ -2576,15 +2560,13 @@ async function loadWebhookStatus(){
 async function openWebhookConfig(){
   const en=locale==='en';
   const r=await fetch(BASE+'/api/webhook');const d=r.ok?await r.json():{};
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-globe"/></svg> Webhook</h2>
   <p class="muted text-xs mb-4">${en?'Panel events → your URL (shop bot, Uptime-Kuma, billing). POST JSON signed with HMAC-SHA256 (X-XKIT-Signature). 3 retries.':'События панели → ваш URL (бот магазина, Uptime-Kuma, биллинг). POST JSON с подписью HMAC-SHA256 (X-XKIT-Signature). 3 попытки.'}</p>
   <form onsubmit="saveWebhook(event)" class="space-y-3">
-    <div><label class="block text-sm mb-1">URL ${hint(en?'Leave empty to disable.':'Пусто = выключено.')}</label><input name="url" type="url" value="${d.url||''}" placeholder="https://…" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Secret (HMAC)':'Секрет (HMAC)'} ${hint(en?'Shared secret to verify the signature.':'Общий секрет для проверки подписи.')}</label><input name="secret" type="text" value="${d.secret||''}" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Events (CSV, empty=all)':'События (CSV, пусто=все)'} ${hint(en?'E.g. client,nodes,ip_limit. Empty = every event.':'Напр. client,nodes,ip_limit. Пусто = все события.')}</label><input name="events" type="text" value="${d.events||''}" placeholder="client,nodes,backup" class="${inp}" ${sty}></div>
-    <div class="flex gap-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button type="button" onclick="testWebhook()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Send test':'Тест'}</button></div>
+    <div><label class="block text-sm mb-1">URL ${hint(en?'Leave empty to disable.':'Пусто = выключено.')}</label><input name="url" type="url" value="${d.url||''}" placeholder="https://…" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Secret (HMAC)':'Секрет (HMAC)'} ${hint(en?'Shared secret to verify the signature.':'Общий секрет для проверки подписи.')}</label><input name="secret" type="text" value="${d.secret||''}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Events (CSV, empty=all)':'События (CSV, пусто=все)'} ${hint(en?'E.g. client,nodes,ip_limit. Empty = every event.':'Напр. client,nodes,ip_limit. Пусто = все события.')}</label><input name="events" type="text" value="${d.events||''}" placeholder="client,nodes,backup" class="panel-field"></div>
+    <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="testWebhook()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Send test':'Тест'}</button></div>
     <button type="button" onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
   </form>`);
 }
@@ -2791,8 +2773,6 @@ async function openEditProtocol(tag){
   const r=await fetch(BASE+'/api/inbounds/get?tag='+encodeURIComponent(tag));
   if(!r.ok){toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);return;}
   const d=await r.json();
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const netOpts=['tcp','xhttp','ws'].map(n=>`<option value="${n}" ${d.network===n?'selected':''}>${netLabel(n)}</option>`).join('')+(d.network==='grpc'?`<option value="grpc" selected>${netLabel('grpc')} (${locale==='en'?'deprecated':'устарел'})</option>`:'');
   // REALITY только tcp/xhttp (Xray-core code; grpc deprecated в 26.x — не предлагаем новым). WS → только TLS. SS → своё шифрование.
   const secAllowed = d.protocol==='shadowsocks' ? ['ss2022']
@@ -2800,25 +2780,25 @@ async function openEditProtocol(tag){
     : (d.network==='ws'||d.network==='httpupgrade') ? ['tls']
     : ['reality','tls'];
   const secOpts=secAllowed.map(x=>`<option value="${x}" ${d.security===x?'selected':''}>${secLabel(x)}</option>`).join('');
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg> ${en?'Edit protocol':'Редактировать протокол'}: ${d.tag}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-edit"/></svg> ${en?'Edit protocol':'Редактировать протокол'}: ${d.tag}</h2>
   <p class="muted text-xs mb-4">${en?'Advanced settings. Clients are preserved; subscriptions update live.':'Продвинутые настройки. Клиенты сохраняются; подписки обновляются на лету.'}</p>
   ${d.hidden?`<div class="p-2 rounded-lg mb-3 text-xs" style="background:rgba(0,200,120,.08);border:1px solid var(--ok);color:var(--ok)">🟢 ${en?'This protocol is hidden behind 443 — clients always connect to domain:443. The internal port below is cosmetic and locked.':'Протокол спрятан за 443 — клиенты всегда подключаются к домен:443. Внутренний порт ниже — косметика, менять нельзя.'}</div>`:''}
   <form onsubmit="saveEditProtocol(event,'${tag}')" class="space-y-3">
     <div class="grid grid-cols-2 gap-3">
-      <div><label class="block text-sm mb-1">${en?'Port':'Порт'}${d.hidden?(en?' (internal, cosmetic)':' (внутренний, косметика)'):''}</label><input name="port" type="number" value="${d.port}" class="${inp} ${d.hidden?'opacity-60':''}" ${sty} ${d.hidden?'readonly':''}></div>
-      <div><label class="block text-sm mb-1">${en?'Protocol':'Протокол'}</label><input value="${protoLabel(d.protocol)}" disabled class="${inp} opacity-60" ${sty}></div>
+      <div><label class="block text-sm mb-1">${en?'Port':'Порт'}${d.hidden?(en?' (internal, cosmetic)':' (внутренний, косметика)'):''}</label><input name="port" type="number" value="${d.port}" class="panel-field ${d.hidden?'opacity-60':''}" ${d.hidden?'readonly':''}></div>
+      <div><label class="block text-sm mb-1">${en?'Protocol':'Протокол'}</label><input value="${protoLabel(d.protocol)}" disabled class="panel-field opacity-60"></div>
     </div>
     <div class="grid grid-cols-2 gap-3">
-      <div><label class="block text-sm mb-1">${en?'Transport':'Транспорт'}</label><select name="network" class="${inp}" ${sty} onchange="updateSecOpts(this)">${netOpts}</select></div>
-      <div><label class="block text-sm mb-1">${en?'Security':'Защита'}</label><select name="security" class="${inp}" ${sty}>${secOpts}</select></div>
+      <div><label class="block text-sm mb-1">${en?'Transport':'Транспорт'}</label><select name="network" class="panel-field" onchange="updateSecOpts(this)">${netOpts}</select></div>
+      <div><label class="block text-sm mb-1">${en?'Security':'Защита'}</label><select name="security" class="panel-field">${secOpts}</select></div>
     </div>
-    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой camo-сайт (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой camo'})" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">SNI ${hint(en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="${inp}" ${sty}></div>
-    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = рандомизация per-connection (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="${inp}" ${sty}>${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
-    <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint(en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="${inp}" ${sty}></div>
+    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой camo-сайт (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой camo'})" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">SNI ${hint(en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="panel-field"></div>
+    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = рандомизация per-connection (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="panel-field">${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
+    <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint(en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="panel-field"></div>
     <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="regen"> ${en?'Regenerate REALITY keys (clients must re-import)':'Перегенерировать ключи REALITY (клиентам нужен ре-импорт)'}</label>
     <div class="muted text-xs">${d.clients} ${en?'clients preserved':'клиентов сохранено'}${d.reality_pub?' · pub: <span class="font-mono">'+d.reality_pub.slice(0,16)+'…</span>':''}</div>
-    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function saveEditProtocol(e,tag){
@@ -2858,11 +2838,7 @@ async function deleteProtocol(tag){
   if(r.ok){toast(locale==='en'?'Deleted':'Удалено');loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
-function protoCostHint(v){
-  const en=locale==='en';const el=document.getElementById('proto-cost');if(!el)return;
-  if(v==='hysteria'){el.className='text-[10px] text-warn';el.textContent='<svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> '+(en?'Separate daemon ~30 MB RAM + CPU (QUIC). Enable only if needed.':'Отдельный демон ~30 МБ RAM + CPU (QUIC). Включайте если нужен.');}
-  else{el.className='text-[10px] text-ok';el.textContent='✓ '+(en?'Inside Xray — minimal load':'Внутри Xray — минимальная нагрузка');}
-}
+
 async function openAddProtocol(realityTarget=''){
   window.__maskTarget=realityTarget;
   const en=locale==='en';
@@ -2877,12 +2853,12 @@ async function openAddProtocol(realityTarget=''){
       <input type="checkbox" name="proto" value="${p.id}" ${have?'checked disabled':''} ${!p.available?'disabled':''} class="mt-1">
       <div><div class="text-sm font-medium">${p.name} ${p.recommended?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim text-white ml-1">${en?'recommended':'рекомендуется'}</span>`:''} ${have?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-ok/15 text-ok ml-1">${en?'added':'добавлен'}</span>`:''} ${p.light?`<span class="text-[10px] px-1.5 py-0.5 rounded bg-ok/15 text-ok ml-1">${en?'light':'лёгкий'}</span>`:`<span class="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn ml-1">+${p.ram_mb} ${en?'MB RAM':'МБ RAM'}</span>`}</div>
       <div class="text-xs muted mt-0.5">${en?p.desc_en:p.desc_ru}</div>
-      ${!p.light?`<div class="text-[10px] text-warn mt-0.5"><svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> ${en?p.cost_en:p.cost_ru}</div>`:''}</div></label>`;
+      ${!p.light?`<div class="text-[10px] text-warn mt-0.5"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> ${en?p.cost_en:p.cost_ru}</div>`:''}</div></label>`;
   }).join('');
   modal(`<h2 class="text-lg font-semibold mb-1">${en?'Add protocols':'Добавить протоколы'}</h2>
   <p class="muted text-xs mb-4">${en?'Just tick the boxes — transport, port and keys are set automatically. Same as the setup wizard.':'Просто отметьте галочками — транспорт, порт и ключи автоматически. Как в мастере установки.'}</p>
   <form onsubmit="saveProtocolPresets(event)" class="space-y-2">${cards}
-  <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Add selected':'Добавить выбранные'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div></form>`);
+  <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Add selected':'Добавить выбранные'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div></form>`);
 }
 async function saveProtocolPresets(e){
   e.preventDefault();
@@ -2928,25 +2904,7 @@ function useMaskTarget(sni){
   toast((locale==='en'?'Target selected: ':'Цель выбрана: ')+sni+' — '+(locale==='en'?'will be applied to REALITY':'будет применена к REALITY'));
 }
 
-// ===== СТРАНА КЛИЕНТА (закрепление предпочтительной) =====
-async function openNodeManage(id,name){
-  const en=locale==='en';
-  const nd=await(await fetch(BASE+'/api/nodes')).json();
-  const node=(Array.isArray(nd)?nd:[]).find(n=>n.id===id)||{};
-  const enabled=node.enabled!==false;
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-tools"/></svg> ${en?'Node management':'Управление нодой'}: ${name}</h2>
-  <div class="flex flex-wrap gap-2 mb-4 mt-3">
-    <button onclick="nodeCheck('${id}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'Health check':'Проверка'}</button>
-    <button onclick="nodeVersions('${id}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-package"/></svg> ${en?'Versions':'Версии'}</button>
-    <button data-expert style="display:none" onclick="openNodePassport('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'VPS passport':'Паспорт VPS'}</button>
-    <button onclick="toggleNode('${id}',${!enabled})" class="px-3 py-2 rounded-lg cell text-xs ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
-    <button onclick="nodeReboot('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs text-bad"><svg class="icon"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
-      ${actionTile('trash','deleteNodeUI',{id,name},tr('Удалить ноду','Delete node'),{text:true})}
-  </div>
-  <div id="nm-body" class="text-sm"></div>
-  <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
-  applyExpert();
-}
+
 async function openNodeHub(id,name){
   const en=locale==='en';
   const nd=await(await fetch(BASE+'/api/nodes')).json();
@@ -2955,8 +2913,6 @@ async function openNodeHub(id,name){
   const nodeArg=v=>escHtml(JSON.stringify(String(v??'')));
   const idArg=nodeArg(id),nameArg=nodeArg(name),tunnelArg=nodeArg(n.tunnel);
   const expVal=n.expiry?new Date(n.expiry*1000).toISOString().slice(0,10):'';
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const trLabel=nodeTunnelLabel(n);
   const sec='mt-4 pt-3 border-t bd';
   const btn='px-3 py-2 rounded-lg cell text-xs btn-neon';
@@ -2966,15 +2922,15 @@ async function openNodeHub(id,name){
   <div class="${sec}">
     <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Settings':'Настройки'}</div>
     <div class="space-y-2">
-      <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="${inp}" ${sty} value="${escHtml(name)}"></div>
+      <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="panel-field" value="${escHtml(name)}"></div>
       <div data-expert style="display:none" class="grid grid-cols-2 gap-2">
-      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower = preferred by balancer':'Меньше = приоритет у балансировщика'}">ⓘ</span></label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${n.priority||1}"></div>
-      <div><label class="text-xs muted">${en?'Price':'Цена'} <span title="${en?'Cost weight for balancing':'Вес стоимости для балансировки'}">ⓘ</span></label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${n.price||0}"></div>
+      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower = preferred by balancer':'Меньше = приоритет у балансировщика'}">ⓘ</span></label><input id="ns-priority" type="number" min="1" class="panel-field" value="${n.priority||1}"></div>
+      <div><label class="text-xs muted">${en?'Price':'Цена'} <span title="${en?'Cost weight for balancing':'Вес стоимости для балансировки'}">ⓘ</span></label><input id="ns-price" type="number" min="0" step="0.01" class="panel-field" value="${n.price||0}"></div>
       </div>
-      <div data-expert style="display:none"><label class="text-xs muted">${en?'Capacity (clients = 100% load, 0 = global)':'Ёмкость (клиентов = 100% загрузки, 0 = глобально)'} <span title="${en?'Max clients before balancer skips this node':'Максимум клиентов, после которого балансировщик пропускает ноду'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"></div>
-      <div><label class="text-xs muted">${en?'Country':'Страна'}</label><input id="ns-country" class="${inp}" ${sty} value="${escHtml(n.country||'')}" list="country-list" autocomplete="off"><datalist id="country-list"></datalist></div>
-      <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="${inp}" ${sty} value="${expVal}"></div>
-      <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="${inp}" ${sty}>${escHtml(n.note||'')}</textarea></div>
+      <div data-expert style="display:none"><label class="text-xs muted">${en?'Capacity (clients = 100% load, 0 = global)':'Ёмкость (клиентов = 100% загрузки, 0 = глобально)'} <span title="${en?'Max clients before balancer skips this node':'Максимум клиентов, после которого балансировщик пропускает ноду'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="panel-field" value="${n.capacity||0}"></div>
+      <div><label class="text-xs muted">${en?'Country':'Страна'}</label><input id="ns-country" class="panel-field" value="${escHtml(n.country||'')}" list="country-list" autocomplete="off"><datalist id="country-list"></datalist></div>
+      <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="panel-field" value="${expVal}"></div>
+      <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="panel-field">${escHtml(n.note||'')}</textarea></div>
       <p id="ns-msg" class="text-xs"></p>
       <button onclick="saveNodeSettings(${idArg})" class="w-full py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save settings':'Сохранить настройки'}</button>
     </div>
@@ -2983,12 +2939,8 @@ async function openNodeHub(id,name){
   <div data-expert style="display:none" class="${sec}">
     <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Transport master → node':'Транспорт мастер → нода'}</div>
     <div class="flex gap-2">
-      <select id="ns-tunnel" class="${inp} flex-1" ${sty}>
-        <option value="xhttp-reality">XHTTP + REALITY (${en?'recommended':'рекомендуется'})</option>
-        <option value="tcp-reality">TCP + REALITY</option>
-        <option value="ws-tls">WebSocket + TLS</option>
-        <option value="hysteria2">Hysteria2 (UDP)</option>
-        <option value="awg">AmneziaWG</option>
+      <select id="ns-tunnel" class="panel-field flex-1">
+        ${nodeTunnelOptions('tcp-reality')}
       </select>
       <button onclick="changeTransport(${idArg},document.getElementById('ns-tunnel').value)" class="${btn}" style="color:var(--warn)">${en?'Apply':'Сменить'}</button>
     </div>
@@ -3006,15 +2958,15 @@ async function openNodeHub(id,name){
   <div class="${sec}">
   <div class="text-xs font-semibold mb-2" style="color:var(--acc)">${en?'Diagnostics':'Диагностика'}</div>
   <div class="flex flex-wrap gap-2">
-  <button onclick="testTunnel(${idArg},${nameArg})" class="${btn}"><svg class="icon" style="width:12px;height:12px"><use href="#ic-link"/></svg> ${en?'Test tunnel':'Тест туннеля'}</button>
+  <button onclick="testTunnel(${idArg},${nameArg})" class="${btn}"><svg class="icon icon-sm"><use href="#ic-link"/></svg> ${en?'Test tunnel':'Тест туннеля'}</button>
   <button onclick="nodeCheck(${idArg})" class="${btn}">${en?'Health':'Проверка'}</button>
   <button data-expert style="display:none" onclick="nodeVersions(${idArg})" class="${btn}">${en?'Versions':'Версии'}</button>
   <button onclick="openNodeQuality(${idArg},${nameArg})" class="${btn}">${en?'Quality':'Качество'}</button>
-  <button data-expert onclick="openNodeAgent(${idArg},${nameArg})" class="${btn}">${en?'Agent':'Агент'}</button>
-  <button data-expert onclick="openNodeBilling(${idArg},${nameArg})" class="${btn}">${en?'Billing':'Биллинг'}</button>
-  <button data-expert onclick="openAWGCascade(${idArg},${nameArg})" class="${btn}">AWG</button>
-  <button data-expert onclick="openNodePassport(${idArg},${nameArg})" class="${btn}">${en?'VPS passport':'Паспорт VPS'}</button>
-  <button data-expert onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
+  <button data-expert style="display:none" onclick="openNodeAgent(${idArg},${nameArg})" class="${btn}">${en?'Agent':'Агент'}</button>
+  <button data-expert style="display:none" onclick="openNodeBilling(${idArg},${nameArg})" class="${btn}">${en?'Billing':'Биллинг'}</button>
+  <button data-expert style="display:none" onclick="openAWGCascade(${idArg},${nameArg})" class="${btn}">AWG</button>
+  <button data-expert style="display:none" onclick="openNodePassport(${idArg},${nameArg})" class="${btn}">${en?'VPS passport':'Паспорт VPS'}</button>
+  <button data-expert style="display:none" onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
   </div>
   <div id="nm-body" class="text-sm mt-2"></div>
   </div>
@@ -3024,7 +2976,7 @@ async function openNodeHub(id,name){
     <div class="flex flex-wrap gap-2">
       <button onclick="toggleNode(${idArg},${!enabled})" class="${btn} ${enabled?'text-warn':'text-ok'}">${enabled?'⏸ '+(en?'Disable':'Выключить'):'▶ '+(en?'Enable':'Включить')}</button>
       <button data-expert style="display:none;color:var(--warn)" onclick="doFailover(${idArg})" class="${btn}">${en?'Move clients':'Перевести клиентов'}</button>
-      <button data-expert style="display:none" onclick="nodeReboot(${idArg},${nameArg})" class="${btn} text-bad"><svg class="icon" style="width:12px;height:12px"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
+      <button data-expert style="display:none" onclick="nodeReboot(${idArg},${nameArg})" class="${btn} text-bad"><svg class="icon icon-sm"><use href="#ic-power"/></svg> ${en?'Reboot':'Перезагрузка'}</button>
       ${actionTile('trash','deleteNodeUI',{id,name},tr('Удалить ноду','Delete node'),{text:true})}
     </div>
   </div>
@@ -3127,25 +3079,7 @@ async function nodeReboot(id,name){
   if(r.ok){toast(en?'Rebooting…':'Перезагружается…');closeModal();}
   else toast(await r.text(),false);
 }
-function openNodeTransport(id,name,cur){
-  const en=locale==='en';
-  const opts=[['xhttp-reality','XHTTP + REALITY ('+(en?'recommended':'рекомендуется')+')'],['tcp-reality','TCP + REALITY'],['ws-tls','WebSocket + TLS'],['hysteria2','Hysteria2 (UDP)'],['awg','AmneziaWG']];
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-refresh"/></svg> ${en?'Connection type':'Тип подключения'}: ${name}</h2>
-  <p class="muted text-xs mb-3">${en?'How the master connects to this node. Changes live (node inbound + master outbound regenerated).':'Как мастер подключается к ноде. Меняется на лету (перегенерируется inbound ноды + outbound мастера).'}</p>
-  <div class="space-y-2">${opts.map(o=>`<button onclick="changeTransport('${id}','${o[0]}')" class="w-full text-left px-3 py-2 rounded-lg cell text-sm ${cur===o[0]?'border-acc':''}" style="${cur===o[0]?'border:1px solid var(--acc)':''}">${o[1]} ${cur===o[0]?'✓':''}</button>`).join('')}</div>
-  <div class="mt-3 p-2 rounded-lg cell">
-    <div class="text-xs font-medium mb-1"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'master → node':'мастер → нода'} <span class="muted">(${en?'both ends':'оба конца'})</span></div>
-    <div class="flex gap-2 items-center">
-      <input id="nt-mtu" type="number" min="1000" max="1420" class="flex-1 px-2 py-1 rounded cell text-sm" placeholder="1280">
-      <button onclick="probeNodeMTU('${id}')" class="px-2 py-1 rounded cell text-xs" style="color:var(--acc)">${en?'Auto':'Подобрать'}</button>
-      <button onclick="saveNodeMTU('${id}')" class="px-2 py-1 rounded cell text-xs" style="color:var(--acc)">${en?'Apply':'Применить'}</button>
-    </div>
-    <div id="nt-mtu-msg" class="text-[10px] muted mt-1">${en?'0 = default. Lower helps on mobile/PPPoE.':'0 = дефолт. Меньше помогает на мобилках/PPPoE.'}</div>
-  </div>
-  <p id="nt-msg" class="text-xs mt-2"></p>
-  <button onclick="closeModal()" class="mt-3 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
-  loadNodeMTU(id);
-}
+
 async function loadNodeMTU(id){
   const [d,nd]=await Promise.all([
     fetch(BASE+'/api/mtu').then(r=>r.json()),
@@ -3235,8 +3169,8 @@ async function openNodeSurvey(id,name,cur){
   <p class="muted text-xs mb-3">${en?'Benchmarks ALL cascade transports full-path (master→node→internet, 16 MiB). Each candidate is applied, measured, then cleaned up; the original transport is restored at the end. Clients briefly reconnect during the survey.':'Замеряет ВСЕ транспорты каскада по полному пути (мастер→нода→интернет, 16 MiB). Каждый кандидат применяется, замеряется и убирается; в конце восстанавливается оригинальный транспорт. Клиенты кратко переподключаются во время survey.'}</p>
   <div id="sv-body"><span class="muted text-sm">${en?'Loading…':'Загрузка…'}</span></div>
   <div class="flex gap-2 mt-3">
-    <button id="sv-start" onclick="startNodeSurvey('${id}','${name}','${cur}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Start survey':'Запустить survey'}</button>
-    <button onclick="surveyStopPoll();closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
+    <button id="sv-start" onclick="startNodeSurvey('${id}','${name}','${cur}')" class="flex-1 bg-acc-dim">${en?'Start survey':'Запустить survey'}</button>
+    <button onclick="surveyStopPoll();closeModal()" class="cell">${en?'Close':'Закрыть'}</button>
   </div>`);
   // покажем последний отчёт если есть
   try{
@@ -3322,23 +3256,21 @@ async function openNodeTunnelEdit(id,name){
   const en=locale==='en';
   const d=await(await fetch(BASE+'/api/nodes/tunnel?id='+encodeURIComponent(id))).json();
   if(d.error){toast(d.error,false);return;}
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
-  const pathField=(d.is_ws)?`<div><label class="text-xs muted">${d.transport==='xhttp-reality'?'XHTTP path':'WS path'}</label><input id="te-path" class="${inp}" ${sty} value="${d.path||'/tunnel'}"></div>`:'';
-  const svcField=(d.is_grpc)?`<div><label class="text-xs muted">gRPC serviceName</label><input id="te-svc" class="${inp}" ${sty} value="${d.service_name||'tunnel'}"></div>`:'';
+  const pathField=(d.is_ws)?`<div><label class="text-xs muted">${d.transport==='xhttp-reality'?'XHTTP path':'WS path'}</label><input id="te-path" class="panel-field" value="${d.path||'/tunnel'}"></div>`:'';
+  const svcField=(d.is_grpc)?`<div><label class="text-xs muted">gRPC serviceName</label><input id="te-svc" class="panel-field" value="${d.service_name||'tunnel'}"></div>`:'';
   const regenField=(d.is_reality)?`<label class="flex items-center gap-2 text-xs"><input id="te-regen" type="checkbox"> ${en?'Regenerate REALITY keys':'Перегенерировать REALITY-ключи'}</label>`:'';
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon" style="width:10px;height:10px"><use href="#ic-edit"/></svg> ${en?'Tunnel fields':'Поля туннеля'}: ${name}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-edit"/></svg> ${en?'Tunnel fields':'Поля туннеля'}: ${name}</h2>
   <p class="muted text-xs mb-3">${en?'Advanced. Applied to BOTH ends atomically (node inbound + master outbound), rollback on failure. Transport: ':'Продвинутый. Применяется к ОБОИМ концам атомарно (inbound ноды + outbound мастера), откат при провале. Транспорт: '}<b>${d.transport}</b></p>
   <div class="space-y-3">
-    <div><label class="text-xs muted">${en?'Port':'Порт'}</label><input id="te-port" type="number" min="1" max="65535" class="${inp}" ${sty} value="${d.port}"></div>
-    <div><label class="text-xs muted">SNI / ${en?'domain':'домен'}</label><input id="te-sni" class="${inp}" ${sty} value="${d.sni||''}"></div>
+    <div><label class="text-xs muted">${en?'Port':'Порт'}</label><input id="te-port" type="number" min="1" max="65535" class="panel-field" value="${d.port}"></div>
+    <div><label class="text-xs muted">SNI / ${en?'domain':'домен'}</label><input id="te-sni" class="panel-field" value="${d.sni||''}"></div>
     ${pathField}${svcField}${regenField}
     <div class="p-2 rounded cell text-xs muted">${en?'MTU is edited in the transport modal (<svg class="icon"><use href="#ic-refresh"/></svg>).':'MTU редактируется в модалке транспорта (<svg class="icon"><use href="#ic-refresh"/></svg>).'}</div>
   </div>
   <p id="te-msg" class="text-xs mt-2"></p>
   <div class="flex gap-2 mt-3">
-    <button onclick="saveNodeTunnel('${id}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Apply to both ends':'Применить к обоим концам'}</button>
-    <button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
+    <button onclick="saveNodeTunnel('${id}')" class="flex-1 bg-acc-dim">${en?'Apply to both ends':'Применить к обоим концам'}</button>
+    <button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button>
   </div>`);
 }
 async function saveNodeTunnel(id){
@@ -3368,8 +3300,8 @@ async function openAWGCascade(id,name){
   <div class="flex gap-2">
     ${on
       ?`<button onclick="toggleAWGCascade('${id}','stop')" class="flex-1 py-2 rounded-lg cell text-sm text-bad">${en?'Turn OFF':'Выключить'}</button>`
-      :`<button onclick="toggleAWGCascade('${id}','start')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Turn ON':'Включить'}</button>`}
-    <button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
+      :`<button onclick="toggleAWGCascade('${id}','start')" class="flex-1 bg-acc-dim">${en?'Turn ON':'Включить'}</button>`}
+    <button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button>
   </div>
   <p id="awgc-msg" class="text-xs mt-2"></p>`);
 }
@@ -3385,7 +3317,7 @@ async function openNodeAgent(id,name){
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-cpu"/></svg> ${en?'Node internals':'Метрики ноды'}: ${name}</h2>
   <p class="muted text-xs mb-3">${en?'Inside the node via lightweight agent (SSH, no public API).':'Изнутри ноды через лёгкий агент (SSH, без публичного API).'}</p>
   <div id="na-body" class="text-sm"><span class="muted">${en?'Loading…':'Загрузка…'}</span></div>
-  <div class="flex gap-2 mt-4"><button onclick="installAgent('${id}','${name}')" class="flex-1 py-2 rounded-lg cell text-xs">${en?'Install/reinstall agent':'Установить агент'}</button><button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
+  <div class="flex gap-2 mt-4"><button onclick="installAgent('${id}','${name}')" class="flex-1 py-2 rounded-lg cell text-xs">${en?'Install/reinstall agent':'Установить агент'}</button><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
   loadNodeAgent(id);
 }
 async function loadNodeAgent(id){
@@ -3399,7 +3331,7 @@ async function loadNodeAgent(id){
     <div class="p-2 rounded cell"><div class="text-xs muted">CPU</div><div class="font-semibold">${(d.cpu_pct||0).toFixed(1)}% · ${d.cpu_cores||'?'} ${en?(d.cpu_cores===1?'core':'cores'):(d.cpu_cores===1?'ядро':(d.cpu_cores>=2&&d.cpu_cores<=4?'ядра':'ядер'))}</div><div class="text-[10px] muted">${d.cpu_model||''} ${d.cpu_mhz?(d.cpu_mhz/1000).toFixed(2)+tr(' ГГц',' GHz'):''}</div></div>
     <div class="p-2 rounded cell"><div class="text-xs muted">RAM</div><div class="font-semibold">${d.ram_used_mb||0} / ${d.ram_total_mb||0} МБ</div></div>
     <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Disk':'Диск'}</div><div class="font-semibold">${(d.disk_used_gb||0).toFixed(1)} / ${(d.disk_total_gb||0).toFixed(0)} ГБ</div><div class="text-[10px] muted">${en?'free':'свободно'} ${(d.disk_free_gb||0).toFixed(0)} ГБ</div></div>
-    <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Network':'Сеть'}</div><div class="font-semibold text-xs"><svg class="icon" style="width:12px;height:12px"><use href="#ic-down"/></svg> ${rate(d.net_rx_sec)} <svg class="icon" style="width:12px;height:12px"><use href="#ic-up"/></svg> ${rate(d.net_tx_sec)}</div><div class="text-[10px] muted">${en?'total':'всего'} ${fb((d.net_rx_bytes||0)+(d.net_tx_bytes||0))}</div></div>
+    <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Network':'Сеть'}</div><div class="font-semibold text-xs"><svg class="icon icon-sm"><use href="#ic-down"/></svg> ${rate(d.net_rx_sec)} <svg class="icon icon-sm"><use href="#ic-up"/></svg> ${rate(d.net_tx_sec)}</div><div class="text-[10px] muted">${en?'total':'всего'} ${fb((d.net_rx_bytes||0)+(d.net_tx_bytes||0))}</div></div>
   </div>
   <div class="text-[10px] muted mt-2">uptime ${Math.floor((d.uptime_sec||0)/3600)} ч · load ${ (d.loadavg1||0).toFixed(2)}</div>`;
 }
@@ -3427,7 +3359,7 @@ let nqPeriod='24h';
 async function openNodeQuality(id,name){
   const en=locale==='en';
   const periods=[['5m','5 мин'],['1h','1 час'],['6h','6 ч'],['24h','24 ч'],['7d','7 дней'],['30d','30 дней']];
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon" style="width:10px;height:10px"><use href="#ic-chart"/></svg> ${en?'Quality':'Качество'}: ${name}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-chart"/></svg> ${en?'Quality':'Качество'}: ${name}</h2>
   <div class="flex flex-wrap gap-1.5 mb-3 mt-2" id="nq-periods">${periods.map(p=>`<button onclick="setNqPeriod('${p[0]}','${id}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd" data-p="${p[0]}">${en?p[0]:p[1]}</button>`).join('')}</div>
   <div id="nq-body" class="text-sm"><span class="muted">${en?'Loading…':'Загрузка…'}</span></div>
   <div class="flex gap-2 mt-4"><button onclick="resetNodeQuality('${id}')" class="px-3 py-2 rounded-lg cell text-xs border bd" style="color:var(--warn)">${en?'Reset stats':'Сбросить статистику'}</button><button onclick="closeModal()" class="flex-1 px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
@@ -3461,16 +3393,7 @@ async function renderNodeQuality(period,id){
   }
   body.innerHTML=html;
 }
-async function openNodeCapacity(id,name,cur){
-  const en=locale==='en';
-  const v=await askPanel((en?'Node capacity (clients = 100% load). 0 = default.\n':'Ёмкость ноды (клиентов = 100% загрузки). 0 = по умолчанию.\n')+name, cur||0);
-  if(v===null)return;
-  const cap=parseInt(v,10);if(isNaN(cap)||cap<0){toast(en?'Invalid number':'Неверное число',false);return;}
-  fetch(BASE+'/api/nodes/capacity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,capacity:cap})}).then(r=>{
-    if(r.ok){toast(en?'Capacity saved':'Ёмкость сохранена');loadScreen('nodes');}
-    else r.text().then(t=>toast(t,false));
-  });
-}
+
 async function loadFirewall(){
   const d=await(await fetch(BASE+'/api/firewall')).json();
   const el=document.getElementById('fw-ports');if(el){el.innerHTML=(d.needed||[]).map(p=>'<span class="pill text-[10px] px-2 py-0.5 rounded cell">'+p.port+'/'+p.proto+'</span>').join('')||'<span class="muted text-xs">—</span>';}
@@ -3489,7 +3412,7 @@ async function openXrayVersions(){
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-package"/></svg> ${en?'Xray version':'Версия Xray'}</h2>
   <p class="muted text-xs mb-3">${en?'Click a version to install on the master. Service restarts briefly, clients restore automatically.':'Нажмите версию чтобы установить на мастер. Сервис кратко перезапустится, клиенты восстановятся автоматически.'}</p>
   <div id="xray-ver-body"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
-  <div class="flex gap-2 mt-3"><button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
+  <div class="flex gap-2 mt-3"><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
   const d=await(await fetch(BASE+'/api/system/xray-versions')).json();
   const cur=d.current||'?';
   window.__xrayPinned=d.pinned||'';
@@ -4100,7 +4023,7 @@ async function loadVersions(){
   el.innerHTML=(d.components||[]).map(c=>{
     const canUpdate=c.name==='xray'||c.name==='nginx';
     let badge=c.update_available?'<span class="badge-neon text-[10px] px-2 py-0.5 rounded">'+(en?'update':'обновление')+' '+c.latest+'</span>':'<span class="text-[10px] px-2 py-0.5 rounded" style="background:rgba(0,255,163,.1);color:var(--ok);border:1px solid rgba(0,255,163,.3)">'+(en?'current':'актуально')+'</span>';
-    let crit=c.critical_note?'<div class="text-xs mt-1" style="color:var(--bad)"><svg class="icon" style="width:12px;height:12px"><use href="#ic-alert"/></svg> '+c.critical_note+'</div>':'';
+    let crit=c.critical_note?'<div class="text-xs mt-1" style="color:var(--bad)"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> '+c.critical_note+'</div>':'';
     let srcNote=c.name==='nginx'?'<div class="text-[10px] muted mt-1">'+(en?'Source: nginx.org stable repo (NGINX2Root-safe). Reload preserves config.':'Источник: nginx.org stable (NGINX2Root-safe). Перезагрузка сохраняет конфиг.')+'</div>':'';
     if(c.name==='hysteria2 (via xray)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'Hysteria2 runs inside xray-core — version follows xray, updates with it.':'Hysteria2 работает внутри xray-core — версия следует за xray, обновляется вместе с ним.')+'</div>';
     if(c.name==='AmneziaWG (встроена)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'AmneziaWG is embedded in the panel (amneziawg-go library) — updates with the panel.':'AmneziaWG встроена в панель (библиотека amneziawg-go) — обновляется вместе с панелью.')+'</div>';
@@ -4426,12 +4349,11 @@ async function moveAssignment(email,country){
   const en=locale==='en';
   const d=await(await fetch(BASE+'/api/countries')).json();
   const opts=(Array.isArray(d)?d:[]).map(c=>c.country);
-  const inp='w-full px-3 py-2 text-sm rounded-lg';const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   modal(`<h2 class="text-lg font-semibold mb-3">↔ ${en?'Move client':'Перенести клиента'}: ${displayEmail(email)}</h2>
   <p class="muted text-xs mb-2">${en?'Current country':'Текущая страна'}: ${country||'any'}</p>
-  <select id="mv-country" class="${inp}" ${sty}><option value="any">Any</option>${opts.map(c=>`<option value="${c}" ${c===country?'selected':''}>${c}</option>`).join('')}</select>
+  <select id="mv-country" class="panel-field"><option value="any">Any</option>${opts.map(c=>`<option value="${c}" ${c===country?'selected':''}>${c}</option>`).join('')}</select>
   <p id="mv-msg" class="text-xs mt-2"></p>
-  <div class="flex gap-2 mt-3"><button onclick="doMoveAssignment('${email}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Move':'Перенести'}</button><button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
+  <div class="flex gap-2 mt-3"><button onclick="doMoveAssignment('${email}')" class="flex-1 bg-acc-dim">${en?'Move':'Перенести'}</button><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
 }
 async function doMoveAssignment(email){
   const en=locale==='en';const msg=document.getElementById('mv-msg');
@@ -4511,7 +4433,7 @@ async function openClientCountry(email,current){
     <select name="country" class="w-full px-3 py-2 text-sm rounded-lg" style="background:var(--bg);border:1px solid var(--border);color:var(--text)">
       <option value="any">🌐 Any — ${en?'best node of all':'лучшая нода из всех'}</option>${opts}
     </select>
-    <div class="flex gap-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function saveClientCountry(e,email){
@@ -4539,24 +4461,21 @@ async function deleteClient(email){
 }
 
 // ===== AMNEZIAWG: сервер-переключатель + пиры клиентов =====
-async function loadAWG(){
-  // AWG теперь строка в общем списке протоколов — перерисовываем его.
-  await loadProtocols();
-}
+
 
 async function changeAWGVersion(ver){
   const en=locale==='en';
   const msg=ver==='2.0'?(en?'Switch to AWG 2.0? Masking is weaker (no S3/S4/random trailers) but routers (Keenetic etc.) support it. Server restarts, peer keys/IPs kept — clients must re-import configs.':'Переключить на AWG 2.0? Маскировка слабее (без S3/S4/random trailers), но поддерживается роутерами (Keenetic и др.). Сервер перезапустится, ключи/IP пиров сохранятся — клиентам нужно переимпортировать конфиги.'):(en?'Switch to AWG 3.1? Max masking, for Amnezia apps. Server restarts, clients must re-import configs.':'Переключить на AWG 3.1? Максимальная маскировка, для приложений Amnezia. Сервер перезапустится, клиентам нужно переимпортировать конфиги.');
-  if(!await askPanel(msg)){loadAWG();return;}
+  if(!await askPanel(msg)){loadProtocols();return;}
   const r=await fetch(BASE+'/api/amnezia/enable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:true,version:ver})});
-  if(r.ok){toast(en?'AmneziaWG switched to '+ver:'AmneziaWG переключён на '+ver);loadAWG();}
-  else{toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);loadAWG();}
+  if(r.ok){toast(en?'AmneziaWG switched to '+ver:'AmneziaWG переключён на '+ver);loadProtocols();}
+  else{toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);loadProtocols();}
 }
 
 async function toggleAWG(enabled){
   const r=await fetch(BASE+'/api/amnezia/enable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,port:443})});
-  if(r.ok){toast(enabled?(locale==='en'?'AmneziaWG started':'AmneziaWG запущен'):(locale==='en'?'AmneziaWG stopped':'AmneziaWG остановлен'));loadAWG();}
-  else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);loadAWG();}
+  if(r.ok){toast(enabled?(locale==='en'?'AmneziaWG started':'AmneziaWG запущен'):(locale==='en'?'AmneziaWG stopped':'AmneziaWG остановлен'));loadProtocols();}
+  else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);loadProtocols();}
 }
 async function openAddAWGPeer(){
   const en=locale==='en';
@@ -4566,20 +4485,16 @@ async function openAddAWGPeer(){
   <p class="muted text-xs mb-4">${en?'Create AWG config for a client. Keys and IP assigned automatically.':'Создать AWG-конфиг для клиента. Ключи и IP назначаются автоматически.'}</p>
   <form onsubmit="saveAWGPeer(event)" class="space-y-3">
     <select name="email" class="w-full px-3 py-2 text-sm rounded-lg" style="background:var(--bg);border:1px solid var(--border);color:var(--text)">${opts}</select>
-    <div class="flex gap-2"><button type="submit" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Create':'Создать'}</button><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Cancel':'Отмена'}</button></div>
+    <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Create':'Создать'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
 }
 async function saveAWGPeer(e){
   e.preventDefault();const f=new FormData(e.target);
   const r=await fetch(BASE+'/api/amnezia/peer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email')})});
-  if(r.ok){const d=await r.json();closeModal();showAWGPeerData(d);loadAWG();}
+  if(r.ok){const d=await r.json();closeModal();showAWGPeerData(d);loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
-async function showAWGPeer(email){
-  const r=await fetch(BASE+'/api/amnezia/peer?email='+encodeURIComponent(email));
-  if(r.ok){showAWGPeerData(await r.json());}
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
-}
+
 function showAWGPeerData(d){
   const en=locale==='en';
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> ${displayEmail(d.email)}</h2>
@@ -4593,15 +4508,13 @@ function showAWGPeerData(d){
 async function deleteAWGPeer(email){
   if(!await askPanel((locale==='en'?'Delete AWG peer ':'Удалить AWG-пир ')+displayEmail(email)+'?'))return;
   const r=await fetch(BASE+'/api/amnezia/peer/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
-  if(r.ok){toast(locale==='en'?'Peer deleted':'Пир удалён');loadAWG();}
+  if(r.ok){toast(locale==='en'?'Peer deleted':'Пир удалён');loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 
 // ===== КАРТОЧКА НАСТРОЕК КЛИЕНТА (P0: HWID-устройства, автопродление, invite-link) =====
 async function openClientSettings(email){
   const en=locale==='en';
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const [dev,ar,allCl]=await Promise.all([
     fetch(BASE+'/api/clients/devices?email='+encodeURIComponent(email)).then(r=>r.json()),
     fetch(BASE+'/api/clients/autorenew?email='+encodeURIComponent(email)).then(r=>r.json()),
@@ -4630,7 +4543,7 @@ async function openClientSettings(email){
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2">📅 ${en?'Expiry':'Срок действия'} <span class="muted text-xs">${expiryLabel}</span></div>
       <div class="flex gap-2">
-        <input id="cl-days-left" type="number" min="0" max="3650" value="${daysLeft}" class="${inp}" ${sty}>
+        <input id="cl-days-left" type="number" min="0" max="3650" value="${daysLeft}" class="panel-field">
         <button onclick="applyClientDays('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs whitespace-nowrap">${en?'Apply':'Применить'}</button>
         <button onclick="renewClientNoExpiry('${email}')" class="px-3 py-2 rounded-lg cell text-xs whitespace-nowrap" title="${en?'forever':'бессрочно'}">♾</button>
       </div>
@@ -4639,7 +4552,7 @@ async function openClientSettings(email){
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2">📊 ${en?'Traffic limit':'Лимит трафика'} <span class="muted text-xs">${fmtUsed(curUsed)} / ${fmtGB(curQuota)}</span></div>
       <div class="flex gap-2 mb-2">
-        <input id="cl-quota" type="number" min="0" max="102400" placeholder="${en?'GB, 0 = unlimited':'ГБ, 0 = безлимит'}" class="${inp}" ${sty}>
+        <input id="cl-quota" type="number" min="0" max="102400" placeholder="${en?'GB, 0 = unlimited':'ГБ, 0 = безлимит'}" class="panel-field">
         <button onclick="saveClientQuota('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs whitespace-nowrap">${en?'Save':'Сохранить'}</button>
       </div>
       <div class="flex flex-wrap gap-1 mb-2">
@@ -4653,17 +4566,17 @@ async function openClientSettings(email){
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2">📝 ${en?'Comment':'Комментарий'}</div>
-      <textarea id="cl-note" maxlength="500" rows="2" class="${inp}" ${sty} placeholder="${en?'note (max 500)':'заметка (макс. 500)'}">${curNote.replace(/</g,'&lt;')}</textarea>
+      <textarea id="cl-note" maxlength="500" rows="2" class="panel-field" placeholder="${en?'note (max 500)':'заметка (макс. 500)'}">${curNote.replace(/</g,'&lt;')}</textarea>
       <button onclick="saveClientNote('${email}')" class="mt-2 px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-down"/></svg> ${en?'Device limit (HWID)':'Лимит устройств (HWID)'} <span class="muted text-xs">${dev.count}/${dev.limit||'∞'}</span></div>
-      <div class="flex gap-2 mb-2"><input id="hwid-lim" type="number" min="0" value="${dev.limit||0}" class="${inp}" ${sty} placeholder="0 = ${en?'unlimited':'безлимит'}"><button onclick="saveHWIDLimit('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button></div>
+      <div class="flex gap-2 mb-2"><input id="hwid-lim" type="number" min="0" value="${dev.limit||0}" class="panel-field" placeholder="0 = ${en?'unlimited':'безлимит'}"><button onclick="saveHWIDLimit('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button></div>
       <div class="space-y-1">${devList}</div>
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-refresh"/></svg> ${en?'Auto-renewal':'Автопродление'}</div>
-      <div class="flex gap-2 mb-2"><select id="ar-mode" class="${inp}" ${sty}>${arOpts}</select><input id="ar-days" type="number" min="1" value="${ar.days||30}" class="${inp}" ${sty} style="max-width:80px"></div>
+      <div class="flex gap-2 mb-2"><select id="ar-mode" class="panel-field">${arOpts}</select><input id="ar-days" type="number" min="1" value="${ar.days||30}" class="panel-field" style="max-width:80px"></div>
       <label class="flex items-center gap-2 text-xs mb-2"><input id="ar-reset" type="checkbox" ${ar.reset_traffic?'checked':''}> ${en?'Reset traffic on renewal':'Сбрасывать трафик при продлении'}</label>
       <button onclick="saveAutoRenew('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
       ${ar.next_renew?`<div class="muted text-xs mt-1">${en?'Next':'Следующее'}: ${new Date(ar.next_renew*1000).toLocaleDateString()}</div>`:''}
@@ -4690,7 +4603,7 @@ async function openClientSettings(email){
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client → master':'клиент → мастер'}</div>
       <p class="muted text-xs mb-2">${en?'Lower helps on mobile/PPPoE. Flows into subscription/conf/QR. 0 = default.':'Меньше помогает на мобилках/PPPoE. Течёт в подписку/conf/QR. 0 = дефолт.'}</p>
       <div class="flex gap-2 items-center">
-        <input id="cl-mtu" type="number" min="1000" max="1420" class="${inp}" ${sty} placeholder="1280" value="${curMTU||''}">
+        <input id="cl-mtu" type="number" min="1000" max="1420" class="panel-field" placeholder="1280" value="${curMTU||''}">
         <button onclick="probeClientMTU('${email}')" class="px-2 py-2 rounded-lg cell text-xs" style="color:var(--acc)">${en?'Auto':'Подобрать'}</button>
         <button onclick="saveClientMTU('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
       </div>
@@ -4735,21 +4648,20 @@ async function openSquadEdit(sq){
   const ibs=await(await fetch(BASE+'/api/inbounds')).json();
   const list=(ibs.inbounds||ibs||[]).filter(p=>p.tag!=='api-in'&&p.tag!=='api');
   const sel=new Set(sq.inbounds||[]);
-  const inp='w-full px-3 py-2 text-sm rounded-lg';const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   modal(`<h2 class="text-lg font-semibold mb-3"><svg class="icon"><use href="#ic-users"/></svg> ${sq.id?(en?'Edit group':'Группа'):(en?'New group':'Новая группа')}</h2>
   <div class="space-y-3">
-    <div><label class="text-xs muted">${en?'Name':'Название'}</label><input id="sq-name" class="${inp}" ${sty} value="${sq.name||''}" placeholder="${en?'Family / Routers / Other':'Семья / Роутеры / Прочие'}"></div>
+    <div><label class="text-xs muted">${en?'Name':'Название'}</label><input id="sq-name" class="panel-field" value="${escHtml(sq.name||'')}" placeholder="${en?'Family / Routers / Other':'Семья / Роутеры / Прочие'}"></div>
     <div><label class="text-xs muted">${en?'Protocols in group':'Протоколы группы'}</label>
       <div class="space-y-1 mt-1">${list.map(p=>`<label class="flex items-center gap-2 text-xs p-1 rounded cell"><input type="checkbox" class="sq-ib-cb" value="${p.tag}" ${sel.has(p.tag)?'checked':''}><span class="font-mono">${p.tag}</span><span class="muted">${p.protocol} :${p.port}</span></label>`).join('')}</div>
     </div>
     <label class="flex items-center gap-2 text-xs"><input id="sq-autoadd" type="checkbox" ${sq.auto_add!==false?'checked':''}> ${en?'Auto-add new protocols':'Авто-добавление новых протоколов'}</label>
     <div class="grid grid-cols-2 gap-2">
-      <div><label class="text-xs muted">${en?'Quota GB':'Квота ГБ'}</label><input id="sq-quota" type="number" min="0" class="${inp}" ${sty} value="${sq.quota_gb||0}"></div>
-      <div><label class="text-xs muted">${en?'Expiry days':'Срок дней'}</label><input id="sq-expiry" type="number" min="0" class="${inp}" ${sty} value="${sq.expiry_days||0}"></div>
+      <div><label class="text-xs muted">${en?'Quota GB':'Квота ГБ'}</label><input id="sq-quota" type="number" min="0" class="panel-field" value="${sq.quota_gb||0}"></div>
+      <div><label class="text-xs muted">${en?'Expiry days':'Срок дней'}</label><input id="sq-expiry" type="number" min="0" class="panel-field" value="${sq.expiry_days||0}"></div>
     </div>
   </div>
   <p id="sq-msg" class="text-xs mt-2"></p>
-  <div class="flex gap-2 mt-3"><button onclick="saveSquad('${sq.id||''}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
+  <div class="flex gap-2 mt-3"><button onclick="saveSquad('${sq.id||''}')" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
 }
 async function saveSquad(id){
   const en=locale==='en';const msg=document.getElementById('sq-msg');
@@ -4872,47 +4784,7 @@ async function testTunnel(id,name){
   <div class="space-y-1.5 mb-4">${rows}</div>
   <button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);
 }
-function openNodeSettings(id){
-  const n=(window.__nodesCache||[]).find(x=>x.id===id);
-  if(n){openNodeSettingsModal(id,n.name||id,n.priority||1,n.price||0,n.country||'');}
-  else{show('nodes');setTimeout(()=>openNodeSettings(id),500);}
-}
-function openNodeSettingsModal(id,name,priority,price,country){
-  const en=locale==='en';const inp='w-full px-3 py-2 text-sm rounded-lg';const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
-  const n=(window.__nodesCache||[]).find(x=>x.id===id)||{};
-  const expVal=n.expiry?new Date(n.expiry*1000).toISOString().slice(0,10):'';
-  setTimeout(()=>{const ts=document.getElementById('ns-tunnel');if(ts&&n.tunnel)ts.value=n.tunnel;loadCountries();},0);
-  modal(`<h2 class="text-lg font-semibold mb-3"><svg class="icon"><use href="#ic-settings"/></svg> ${en?'Node settings':'Настройки ноды'}: ${name}</h2>
-  <div class="space-y-3">
-    <div><label class="text-xs muted">${en?'Name':'Имя'}</label><input id="ns-name" class="${inp}" ${sty} value="${name}"></div>
-    <div class="grid grid-cols-2 gap-2">
-      <div><label class="text-xs muted">${en?'Priority (1 = first)':'Приоритет (1 = первый)'} <span title="${en?'Lower number = earlier in selection order. Tie-breaker: cheaper node wins.':'Меньше число — раньше в очереди выбора. При равенстве выбирается более дешёвая нода.'}" style="cursor:help">❔</span></label><input id="ns-priority" type="number" min="1" class="${inp}" ${sty} value="${priority}"><small class="muted" style="font-size:10px">${en?'Lower = picked first':'Меньше = выбирается раньше'}</small></div>
-      <div><label class="text-xs muted">${en?'Price (for balance)':'Цена (для баланса)'} <span title="${en?'Tie-breaker when priorities are equal: the cheaper node is chosen. Also used for cost accounting.':'При одинаковом приоритете выбирается более дешёвая нода. Также для учёта расходов.'}" style="cursor:help">❔</span></label><input id="ns-price" type="number" min="0" step="0.01" class="${inp}" ${sty} value="${price}"><small class="muted" style="font-size:10px">${en?'Cheaper wins on equal priority':'Дешевле — при равном приоритете'}</small></div>
-    </div>
-    <div><label class="text-xs muted">${en?'Capacity (clients = 100% load)':'Ёмкость (клиентов = 100% загрузки)'} <span title="${en?'How many clients fill this node to 100%. Load = clients / capacity. When load reaches the balancer threshold, new clients go to another node. 0 = global default.':'Сколько клиентов заполняют ноду на 100%. Загрузка = клиенты / ёмкость. Когда загрузка достигает порога балансировщика, новые клиенты уходят на другую ноду. 0 = глобальное значение по умолчанию.'}" style="cursor:help">❔</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="${inp}" ${sty} value="${n.capacity||0}"><small class="muted" style="font-size:10px">${en?'0 = global default · over threshold → another node':'0 = глобальная · выше порога → другая нода'}</small></div>
-    <div><label class="text-xs muted">${en?'Country (type code, Russian or English name)':'Страна (введите код, название по-русски или английски)'}</label><input id="ns-country" class="${inp}" ${sty} value="${country}" list="country-list" autocomplete="off" placeholder="${en?'NL, Нидерланды, Netherlands…':'NL, Нидерланды, Netherlands…'}"><datalist id="country-list"></datalist></div>
-    <div><label class="text-xs muted">${en?'Connection type':'Тип подключения'}</label>
-      <div class="flex gap-2">
-        <select id="ns-tunnel" class="${inp} flex-1" ${sty}>
-          <option value="xhttp-reality">XHTTP + REALITY (${en?'recommended':'рекомендуется'})</option>
-          <option value="reality">TCP + REALITY</option>
-          <option value="ws-tls">WebSocket + TLS</option>
-          <option value="hysteria2">Hysteria2 (UDP)</option>
-        <option value="awg">AmneziaWG</option>
-        </select>
-        <button onclick="openNodeSurvey('${id}','${name}','${n.tunnel||''}')" class="px-3 py-2 rounded-lg cell text-xs btn-neon" style="color:var(--acc)" title="${en?'Survey all cascade transports':'Survey всех транспортов каскада'}">${en?'Test':'Тест'}</button>
-        <button onclick="retunnelNode('${id}')" class="px-3 py-2 rounded-lg cell text-xs btn-neon" style="color:var(--warn)" title="${en?'Switch transport (re-provisions node, clients keep working)':'Сменить транспорт (пере-провижн ноды, клиенты сохраняются)'}">${en?'Switch':'Сменить'}</button>
-      </div>
-      <p class="text-[10px] muted mt-1">${en?'Test = benchmark all cascade transports. Switch = change how the master talks to this node (clients keep working).':'Тест = замерить все транспорты каскада. Сменить = как мастер общается с нодой (клиенты продолжат работать).'}</p>
-      <div id="ns-tunnel-result" class="text-[10px] mt-1"></div>
-    </div>
-    <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда заканчивается (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="${inp}" ${sty} value="${expVal}"></div>
-    <div><label class="text-xs muted">${en?'Note (for yourself)':'Заметка (для себя)'}</label><textarea id="ns-note" rows="2" class="${inp}" ${sty} placeholder="${en?'e.g. Hetzner CX22, renews 1st monthly':'напр. Hetzner CX22, продление 1-го числа'}">${n.note||''}</textarea></div>
-    <p class="muted text-xs">${en?'Country change updates routing. When rental expires, the node turns off and clients move to another.':'Смена страны обновляет маршруты. Когда аренда истекает — нода выключается, клиенты переходят на другую.'}</p>
-  </div>
-  <p id="ns-msg" class="text-xs mt-2"></p>
-  <div class="flex gap-2 mt-3"><button onclick="saveNodeSettings('${id}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button onclick="closeModal()" class="px-4 py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div>`);
-}
+
 
 
 let __countries=[];
@@ -4941,25 +4813,7 @@ function normalizeCountry(v){
   return up;
 }
 
-async function testNodeTunnel(id){
-  const en=locale==='en';const el=document.getElementById('ns-tunnel-result');
-  if(el){el.style.color='var(--muted)';el.textContent=en?'Testing…':'Тестирую…';}
-  const r=await fetch(BASE+'/api/nodes/test-tunnel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  const d=await r.json();
-  if(el){
-    const checks=(d.checks||[]).map(c=>(c.ok?'✓ ':'✗ ')+c.name+': '+c.msg).join('<br>');
-    el.innerHTML=checks;
-    el.style.color=(d.ok||d.all_ok)?'var(--ok)':'var(--warn)';
-  }
-}
-async function retunnelNode(id){
-  const en=locale==='en';const sel=document.getElementById('ns-tunnel');if(!sel)return;
-  const t=sel.value;
-  if(!await askPanel(en?'Switch tunnel transport to '+t+'? Node re-provisions (~1 min), clients keep their subscriptions.':'Сменить транспорт туннеля на '+t+'? Нода пере-провижнится (~1 мин), подписки клиентов сохранятся.'))return;
-  const r=await fetch(BASE+'/api/nodes/retunnel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,tunnel:t})});
-  if(r.ok){window.__provisionWatch[id]=true;toast(en?'Transport switch started — watch progress':'Смена транспорта запущена — следите за прогрессом');closeModal();show('nodes');}
-  else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
-}
+
 
 async function saveNodeSettings(id){
   const en=locale==='en';const msg=document.getElementById('ns-msg');
@@ -5011,7 +4865,7 @@ let metricsPeriod='1h';
 function openMetrics(kind,period=metricsPeriod){
   const en=locale==='en';
   const title=kind==='traffic'?(en?'Traffic':'Трафик'):resourceName(kind);
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon" style="width:10px;height:10px"><use href="#ic-chart"/></svg> ${title}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-chart"/></svg> ${title}</h2>
   <p class="muted text-xs mb-3">${en?'Select period':'Выберите период'}</p>
   <div class="flex flex-wrap gap-1.5 mb-4" id="mt-periods">${metricPeriods.map(p=>`<button onclick="setMetricsPeriod('${p[0]}','${kind}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd" data-p="${p[0]}">${en?p[0]:p[1]}</button>`).join('')}</div>
   <div id="mt-body" class="text-sm"><span class="muted">${en?'Loading…':'Загрузка…'}</span></div>
@@ -5227,8 +5081,8 @@ async function renderMetrics(period,kind){
   if(!d.samples){body.innerHTML='<span class="muted">'+(en?'No data yet':'Данных пока нет')+'</span>';return;}
   const fb=(b)=>{const[v,u]=fmtBytes(b);return v+' '+u;};
   let html=`<div class="grid grid-cols-3 gap-2 mb-3 text-center">
-      <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon" style="width:12px;height:12px"><use href="#ic-down"/></svg> ${en?'In':'Вход'}</div><div class="font-semibold">${fb(d.traffic_rx_bytes)}</div></div>
-      <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon" style="width:12px;height:12px"><use href="#ic-up"/></svg> ${en?'Out':'Выход'}</div><div class="font-semibold">${fb(d.traffic_tx_bytes)}</div></div>
+      <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon icon-sm"><use href="#ic-down"/></svg> ${en?'In':'Вход'}</div><div class="font-semibold">${fb(d.traffic_rx_bytes)}</div></div>
+      <div class="p-2 rounded cell"><div class="text-xs muted"><svg class="icon icon-sm"><use href="#ic-up"/></svg> ${en?'Out':'Выход'}</div><div class="font-semibold">${fb(d.traffic_tx_bytes)}</div></div>
       <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Total':'Всего'}</div><div class="font-semibold" style="color:var(--acc)">${fb(d.traffic_total_bytes)}</div></div></div>`;
   // sparkline график (SVG)
   const g=d.graph||[];
@@ -5277,8 +5131,6 @@ function bindMetricCursor(chart,samples,kind,d){
 }
 async function openNodeBilling(id,name){
   const en=locale==='en';
-  const inp='w-full px-3 py-2 text-sm rounded-lg';
-  const sty='style="background:var(--bg);border:1px solid var(--border);color:var(--text)"';
   const b=await(await fetch(BASE+'/api/nodes/billing?id='+encodeURIComponent(id))).json();
   const usedGB=(b.used_bytes/1073741824).toFixed(2);
   const pct=b.pct||0;
@@ -5287,11 +5139,11 @@ async function openNodeBilling(id,name){
   <p class="muted text-xs mb-3">${en?'Traffic budget vs hoster billing — avoid surprise bills.':'Трафик-бюджет под биллинг хостера — без счетов-сюрпризов.'}</p>
   ${b.limit_gb>0?`<div class="mb-3"><div class="flex justify-between text-xs mb-1"><span>${usedGB} GB / ${b.limit_gb} GB</span><span>${pct.toFixed(1)}%</span></div><div class="h-2 rounded-full" style="background:var(--border)"><div class="h-2 rounded-full" style="width:${Math.min(100,pct)}%;background:${barColor}"></div></div><div class="text-xs mt-1">${b.limited?tr('Лимит: новые назначения приостановлены','Limit: new assignments paused'):tr('Предупреждения: 80% и 100%','Alerts: 80% and 100%')}</div></div>`:`<div class="muted text-xs mb-3">${en?'No limit set':'Лимит не задан'}</div>`}
   <div class="space-y-3">
-    <div><label class="block text-sm mb-1">${en?'Limit (GB, 0=unlimited)':'Лимит (GB, 0=безлимит)'}</label><input id="nb-limit" type="number" min="0" value="${b.limit_gb||0}" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Stop assigning at (%)':'Не назначать клиентов при расходе (%)'}</label><input id="nb-threshold" type="number" required min="1" max="100" value="${b.threshold||100}" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Reset day (1-28)':'День сброса (1-28)'}</label><input id="nb-day" type="number" min="1" max="28" value="${b.reset_day||1}" class="${inp}" ${sty}></div>
-    <div><label class="block text-sm mb-1">${en?'Consumption multiplier':'Множитель расхода'} ${hint(en?'×2 = expensive node eats client quota twice as fast; ×0.5 = cheap.':'×2 = дорогая нода ест квоту клиента вдвое быстрее; ×0.5 = дешёвая.')}</label><input id="nb-mult" type="number" step="0.5" min="0.5" value="${b.multiplier||1}" class="${inp}" ${sty}></div>
-    <div class="flex gap-2"><button onclick="saveNodeBilling('${id}','${name}')" class="flex-1 py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save':'Сохранить'}</button><button onclick="resetNodeBilling('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-sm text-warn">${en?'Reset traffic':'Сбросить трафик'}</button></div>
+    <div><label class="block text-sm mb-1">${en?'Limit (GB, 0=unlimited)':'Лимит (GB, 0=безлимит)'}</label><input id="nb-limit" type="number" min="0" value="${b.limit_gb||0}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Stop assigning at (%)':'Не назначать клиентов при расходе (%)'}</label><input id="nb-threshold" type="number" required min="1" max="100" value="${b.threshold||100}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Reset day (1-28)':'День сброса (1-28)'}</label><input id="nb-day" type="number" min="1" max="28" value="${b.reset_day||1}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Consumption multiplier':'Множитель расхода'} ${hint(en?'×2 = expensive node eats client quota twice as fast; ×0.5 = cheap.':'×2 = дорогая нода ест квоту клиента вдвое быстрее; ×0.5 = дешёвая.')}</label><input id="nb-mult" type="number" step="0.5" min="0.5" value="${b.multiplier||1}" class="panel-field"></div>
+    <div class="flex gap-2"><button onclick="saveNodeBilling('${id}','${name}')" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button onclick="resetNodeBilling('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-sm text-warn">${en?'Reset traffic':'Сбросить трафик'}</button></div>
     <button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
   </div>`);
 }
