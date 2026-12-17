@@ -1,0 +1,39 @@
+package doctorapi
+
+import (
+	"os"
+	"testing"
+)
+
+func TestFail2banCheckReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, tc := range []struct {
+		name, service, jail, status string
+		fix                         bool
+	}{
+		{"missing", "", "", "warn", true},
+		{"inactive", "3", "0", "warn", true},
+		{"custom", "0", "1", "warn", false},
+		{"running", "0", "0", "ok", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.service != "" {
+				for name, body := range map[string]string{
+					"systemctl": `[ "$*" = "is-active --quiet fail2ban" ] || exit 9
+exit ` + tc.service,
+					"fail2ban-client": `[ "$*" = "status sshd" ] || exit 9
+exit ` + tc.jail,
+				} {
+					if err := os.WriteFile(dir+"/"+name, []byte("#!/bin/sh\n"+body), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			c := fail2banCheck()
+			if c.ID != "f2b" || c.Status != tc.status || c.Fixable != tc.fix {
+				t.Fatalf("%+v", c)
+			}
+		})
+	}
+}

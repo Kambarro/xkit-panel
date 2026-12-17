@@ -58,7 +58,7 @@ port    = 22
 mode    = aggressive
 `
 
-// f2bSetupScript — bash-скрипт установки/настройки fail2ban (мастер или нода по SSH).
+// F2bSetupScript — только для ноды по SSH.
 // Идемпотентен: ставит если нет, пишет jail.local, рестартует.
 func F2bSetupScript() string {
 	return `command -v fail2ban-client >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fail2ban >/dev/null 2>&1; }
@@ -68,16 +68,6 @@ systemctl enable fail2ban >/dev/null 2>&1
 systemctl restart fail2ban >/dev/null 2>&1
 sleep 2
 fail2ban-client status >/dev/null 2>&1 && echo F2B_OK || echo F2B_FAIL`
-}
-
-// InitFail2ban — установка/настройка fail2ban на мастере при старте панели (идемпотентно).
-func (a *API) InitFail2ban() {
-	out, err := exec.Command("bash", "-c", F2bSetupScript()).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "F2B_OK") {
-		a.Store.AddEvent("fail2ban", "warn", "fail2ban не настроен на мастере: "+strings.TrimSpace(string(out)), "{}")
-		return
-	}
-	a.Store.AddEvent("fail2ban", "ok", "fail2ban настроен на мастере (sshd: 5 попыток → 5м/1ч/навсегда)", "{}")
 }
 
 // f2bStatus — статус jail + бан-лист (через fail2ban-client).

@@ -11,11 +11,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/doctorapi"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 // DoctorCheck — тип проверки; алиас, чтобы код нод/диагностики не переписывать.
@@ -31,6 +34,7 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		AgentPort:    agentPort,
 		NeededPorts:  s.neededPorts,
 		SyncFirewall: s.syncFirewall,
+		FixFail2ban:  s.fixFail2ban,
 		FixReality:   s.fixReality,
 		FixHysteria2: s.fixHysteria2,
 		Hy2Smoke:     s.doctorHy2Smoke,
@@ -40,6 +44,16 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		Congestion:   currentCongestionControl,
 		ApplyBBR:     applyBBR,
 	})
+}
+
+func (s *Server) fixFail2ban(r *http.Request) error {
+	if s.auth == nil || r.Context().Value(apiKeyCtxKey{}) != nil {
+		return os.ErrPermission
+	}
+	if user := s.auth.User(r); user == "" || user != s.auth.AdminUsername() {
+		return os.ErrPermission
+	}
+	return securityapi.SetupMasterFail2ban(systemapi.SSHPortFromFile(), true)
 }
 
 func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {

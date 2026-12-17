@@ -23,9 +23,6 @@ func (s *Server) securityAPI() *securityapi.API {
 	})
 }
 
-// InitFail2ban — установка/настройка fail2ban на мастере при старте панели.
-func (s *Server) InitFail2ban() { s.securityAPI().InitFail2ban() }
-
 func (s *Server) fail2banStatus(w http.ResponseWriter, r *http.Request) {
 	s.securityAPI().Fail2banStatus(w, r)
 }

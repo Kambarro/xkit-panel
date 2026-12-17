@@ -5,6 +5,7 @@
 package doctorapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,6 +29,7 @@ type API struct {
 	AgentPort    int
 	NeededPorts  func() map[int]string
 	SyncFirewall func()
+	FixFail2ban  func(r *http.Request) error
 	FixReality   func(r *http.Request) error
 	FixHysteria2 func(tag string) error
 	Hy2Smoke     func() []Check
@@ -131,6 +133,21 @@ type Check struct {
 
 func (a *API) Run(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, a.Checks())
+}
+
+func fail2banCheck() Check {
+	c := Check{ID: "f2b", Name: "Fail2ban", Status: "warn"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	switch {
+	case exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "fail2ban").Run() != nil:
+		c.Detail, c.Fixable, c.FixLabel = "Не работает", true, "Установить/запустить"
+	case exec.CommandContext(ctx, "fail2ban-client", "status", "sshd").Run() != nil:
+		c.Detail = "Служба активна, но jail sshd недоступен. Проверьте настройки вручную."
+	default:
+		c.Status, c.Detail = "ok", "Работает, jail sshd активен"
+	}
+	return c
 }
 
 func (a *API) Checks() []Check {
@@ -255,12 +272,7 @@ func (a *API) Checks() []Check {
 		add("ufw", "Firewall (UFW)", "warn", "Не активен", true, "Включить")
 	}
 
-	// 9. fail2ban
-	if out, err := exec.Command("systemctl", "is-active", "fail2ban").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
-		add("f2b", "Fail2ban", "ok", "Работает", false, "")
-	} else {
-		add("f2b", "Fail2ban", "warn", "Не работает", true, "Установить/запустить")
-	}
+	checks = append(checks, fail2banCheck())
 
 	// 10. Disk space
 	if out, err := exec.Command("df", "--output=avail", "-B1", "/").Output(); err == nil {
@@ -376,8 +388,17 @@ func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 		a.syncFirewall()
 		result = "UFW synced"
 	case "f2b":
-		out, e := exec.Command("bash", "-c", "command -v fail2ban-client >/dev/null || apt-get install -y -qq fail2ban; systemctl enable --now fail2ban").CombinedOutput()
-		result, err = string(out), e
+		if a.FixFail2ban == nil {
+			http.Error(w, "недоступно", http.StatusForbidden)
+			return
+		}
+		err = a.FixFail2ban(r)
+		if err == os.ErrPermission {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "нужна сессия владельца"})
+			return
+		}
 	case "geo":
 		out, e := exec.Command("bash", "-c", "mkdir -p /usr/local/share/xray; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat -o /usr/local/share/xray/geoip.dat; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat -o /usr/local/share/xray/geosite.dat").CombinedOutput()
 		result, err = string(out), e

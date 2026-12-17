@@ -34,6 +34,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/routing"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/subscription"
 	"github.com/kambarro/xkit-panel/internal/systemapi"
@@ -62,6 +63,15 @@ func main() {
 		switch os.Args[1] {
 		case "reset-password", "admin-url", "status", "restore", "help", "--help", "-h":
 			runRescueCLI(os.Args[1])
+			return
+		case "--bootstrap-fail2ban":
+			// До первого запуска панели из install.sh; действующей установке доступен только Doctor.
+			if _, err := os.Lstat("/var/lib/xkit-panel/panel.db"); !os.IsNotExist(err) || len(os.Args) != 3 {
+				os.Exit(2)
+			}
+			if err := securityapi.SetupMasterFail2ban(os.Args[2], false); err != nil {
+				log.Fatal(err)
+			}
 			return
 		case "--rollback-watchdog":
 			// Detached-сторож авто-отката (задача 1.3.0). Запускается панелью
@@ -195,7 +205,6 @@ func main() {
 	// Базовая политика deny incoming + ssh/http/https, сверка портов с активными протоколами.
 	// Внешние ufw-команды не задерживают открытие HTTP после self-update.
 	go srv.InitFirewall()
-	go srv.InitFail2ban()
 	srv.SetContext(context.Background())
 	go srv.InitTGProxy()
 

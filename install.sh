@@ -41,6 +41,14 @@ if [[ "${1:-}" == "--restore" ]]; then
   echo "Архив: $RESTORE_ARCHIVE"
 fi
 
+# Fail2ban: preflight
+F2B_FRESH=0
+if [[ -z "$RESTORE_ARCHIVE" && $# == 0 && ! -e "$DATA_DIR" && ! -L "$DATA_DIR" &&
+      ! -e "$INSTALL_DIR/xkit-panel" && ! -L "$INSTALL_DIR/xkit-panel" &&
+      ! -e /etc/systemd/system/xkit-panel.service && ! -L /etc/systemd/system/xkit-panel.service ]]; then
+  F2B_FRESH=1
+fi
+
 # === МИНИМУМ вопросов: только домен/IP ===
 # УРОК XKIT (input_clean): read -r без readline оставляет DEL/BS/escape-хвосты после
 # правки ввода; кириллица/пробелы ломают regex. Чистим управляющие символы + trim
@@ -666,6 +674,12 @@ if [[ "$SSH_PORT" != "22" ]]; then
     systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
     SSH_PORT=22
   fi
+fi
+
+# Fail2ban: bootstrap
+if [[ "$F2B_FRESH" == 1 && "$PANEL_VERIFIED" == 1 ]]; then
+  "$INSTALL_DIR/xkit-panel" --bootstrap-fail2ban "$SSH_PORT" ||
+    echo "⚠️ Fail2ban: проверьте защиту SSH в Doctor"
 fi
 
 # === FIREWALL (автоматика панели, директива «домохозяйка») ===
