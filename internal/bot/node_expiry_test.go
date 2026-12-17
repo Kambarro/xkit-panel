@@ -68,12 +68,12 @@ func TestMasterExpirySetSingleSource(t *testing.T) {
 	b := New("faketoken", 999, st, "vpn.example.com")
 	before := time.Now().Unix()
 	b.masterExpirySet(context.Background(), 999, "30")
-	exp := masterExpiry(st.GetSetting("master_expiry", ""))
+	exp := st.MasterExpiry()
 	if exp < before+29*86400 || exp > before+31*86400 {
 		t.Fatalf("master expiry=%d вне окна +30 дней", exp)
 	}
 	b.masterExpirySet(context.Background(), 999, "0")
-	if got := masterExpiry(st.GetSetting("master_expiry", "")); got != 0 {
+	if got := st.MasterExpiry(); got != 0 {
 		t.Fatalf("master expiry=%d, want 0", got)
 	}
 }
@@ -113,7 +113,7 @@ func TestApplyRentDays(t *testing.T) {
 	// мастер: ввод 5
 	b.beginRentInput(ctx, 999, "master")
 	b.applyRentDays(ctx, 999, "5")
-	mexp := masterExpiry(st.GetSetting("master_expiry", ""))
+	mexp := st.MasterExpiry()
 	if mexp < before+4*86400 || mexp > before+6*86400 {
 		t.Fatalf("master expiry=%d вне окна +5", mexp)
 	}

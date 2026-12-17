@@ -4,24 +4,26 @@ import "time"
 
 // MetricSample — сэмпл метрик мастера для истории дашборда.
 type MetricSample struct {
-	Ts       int64   `json:"ts"`
-	CPUPct   float64 `json:"cpu_pct"`
-	RAMMB    int     `json:"ram_mb"`
-	RAMTotal int     `json:"ram_total"`
-	NetRx    int64   `json:"net_rx"`
-	NetTx    int64   `json:"net_tx"`
-	Online   int     `json:"online"`
+	DiskUsedGB  *float64 `json:"disk_used_gb"`
+	DiskTotalGB *float64 `json:"disk_total_gb"`
+	Ts          int64    `json:"ts"`
+	CPUPct      float64  `json:"cpu_pct"`
+	RAMMB       int      `json:"ram_mb"`
+	RAMTotal    int      `json:"ram_total"`
+	NetRx       int64    `json:"net_rx"`
+	NetTx       int64    `json:"net_tx"`
+	Online      int      `json:"online"`
 }
 
 func (s *Store) AddMetric(m MetricSample) error {
-	_, err := s.db.Exec(`INSERT INTO metric_samples(ts,cpu_pct,ram_mb,ram_total,net_rx,net_tx,online) VALUES(?,?,?,?,?,?,?)`,
-		m.Ts, m.CPUPct, m.RAMMB, m.RAMTotal, m.NetRx, m.NetTx, m.Online)
+	_, err := s.db.Exec(`INSERT INTO metric_samples(ts,cpu_pct,ram_mb,ram_total,net_rx,net_tx,online,disk_used_gb,disk_total_gb) VALUES(?,?,?,?,?,?,?,?,?)`,
+		m.Ts, m.CPUPct, m.RAMMB, m.RAMTotal, m.NetRx, m.NetTx, m.Online, m.DiskUsedGB, m.DiskTotalGB)
 	return err
 }
 
 // MetricsSince — сэмплы за период [since, now]. Для графиков/агрегатов дашборда.
 func (s *Store) MetricsSince(since int64) ([]MetricSample, error) {
-	rows, err := s.db.Query(`SELECT ts,cpu_pct,ram_mb,ram_total,net_rx,net_tx,online FROM metric_samples WHERE ts>=? ORDER BY ts`, since)
+	rows, err := s.db.Query(`SELECT ts,cpu_pct,ram_mb,ram_total,net_rx,net_tx,online,disk_used_gb,disk_total_gb FROM metric_samples WHERE ts>=? ORDER BY ts`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +31,7 @@ func (s *Store) MetricsSince(since int64) ([]MetricSample, error) {
 	var out []MetricSample
 	for rows.Next() {
 		var m MetricSample
-		if err := rows.Scan(&m.Ts, &m.CPUPct, &m.RAMMB, &m.RAMTotal, &m.NetRx, &m.NetTx, &m.Online); err != nil {
+		if err := rows.Scan(&m.Ts, &m.CPUPct, &m.RAMMB, &m.RAMTotal, &m.NetRx, &m.NetTx, &m.Online, &m.DiskUsedGB, &m.DiskTotalGB); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

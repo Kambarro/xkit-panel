@@ -45,6 +45,12 @@ type Deps struct {
 	Status         StatusWriter  // running/done/error маркер
 }
 
+// Full-server restores require the archived Xray identity and tunnel.
+// Offline DB-only tools have no running services to verify.
+type serverVerifier interface {
+	Verify(path string, panel, core bool) error
+}
+
 // ServiceRunner — управление сервисами. Prod: systemctl. Test: FakeServiceRunner.
 type ServiceRunner interface {
 	IsActive(svc string) (bool, error)
@@ -135,6 +141,13 @@ func Apply(archivePath string, deps Deps) error {
 	if err := ValidateStaging(staging, lay); err != nil {
 		write("error", err.Error())
 		return err
+	}
+	verifier, fullServer := deps.Services.(serverVerifier)
+	if fullServer {
+		if err := ValidateServerFiles(staging, lay); err != nil {
+			write("error", err.Error())
+			return err
+		}
 	}
 	// Verify durable recovery capacity before affecting service availability.
 	safety := deps.DBPath + ".restore-safety"
@@ -232,12 +245,49 @@ func Apply(archivePath string, deps Deps) error {
 	if err := restartActive(deps.Services, activePanel, activeXray); err != nil {
 		return rollback("restart: " + err.Error())
 	}
-	// cleanup временных prev-копий (success — откат не нужен).
+	// systemctl start may succeed before either service is ready. Keep the
+	// rollback journal until the production runner confirms readiness.
+	if fullServer && (activePanel || activeXray) {
+		write("running", "verify services")
+		if err := verifier.Verify(deps.DBPath, activePanel, activeXray); err != nil {
+			return rollback("verification failed: " + err.Error())
+		}
+	}
 	if err := write("done", "restore complete"); err != nil {
 		return fmt.Errorf("data restored and services running, but final status failed (safety copies retained): %w", err)
 	}
 	cleanupPrev(journal)
 	return nil
+}
+
+// ValidateServerFiles runs before service stop, including on older archives.
+func ValidateServerFiles(staging string, lay Layout) error {
+	for _, name := range []string{lay.Xray, lay.Tunnel} {
+		info, err := os.Stat(filepath.Join(staging, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("неполный архив: отсутствует или пуст %s", filepath.Base(name))
+		}
+	}
+	return ValidateNodeKey(staging, lay)
+}
+
+func ValidateNodeKey(staging string, lay Layout) error {
+	if len(lay.Keys) == 0 {
+		return errors.New("node_key: invalid layout")
+	}
+	p := filepath.Join(staging, lay.Keys[0])
+	info, err := os.Stat(p)
+	if os.IsNotExist(err) {
+		return store.ValidateSnapshotKey(filepath.Join(staging, lay.DB), nil)
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 65536 {
+		return errors.New("node_key: invalid file")
+	}
+	key, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	return store.ValidateSnapshotKey(filepath.Join(staging, lay.DB), key)
 }
 
 // serviceActive refuses to infer an inactive service from an unknown state.

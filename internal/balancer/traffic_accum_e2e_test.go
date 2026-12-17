@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -82,7 +83,16 @@ func vlessFetch(t *testing.T, port int, targetHost string, targetPort int, paylo
 	if _, err := io.ReadFull(conn, resp); err != nil {
 		t.Fatalf("resp hdr: %v", err)
 	}
-	out, err := io.ReadAll(conn)
+	// Read exactly the HTTP response, not the subsequent TCP teardown.
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("HTTP response: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP status %d", response.StatusCode)
+	}
+	out, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -117,8 +127,8 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 	fetch := func() {
 		req := append([]byte(fmt.Sprintf("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(payload))), payload...)
 		out := vlessFetch(t, vlessPort, th, tport, req)
-		if !bytes.Contains(out, []byte("200")) {
-			t.Fatalf("не 200 через туннель: %.80q", out)
+		if !bytes.Equal(out, bytes.Repeat([]byte("y"), 64*1024)) {
+			t.Fatalf("invalid large response: %d bytes", len(out))
 		}
 	}
 
@@ -164,8 +174,8 @@ func TestTrafficAccumulationE2E(t *testing.T) {
 		p := []byte("hello")
 		req := append([]byte(fmt.Sprintf("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(p))), p...)
 		out := vlessFetch(t, vlessPort, sh, sport, req)
-		if !bytes.Contains(out, []byte("200")) {
-			t.Fatalf("small не 200: %.80q", out)
+		if !bytes.Equal(out, bytes.Repeat([]byte("z"), 1024)) {
+			t.Fatalf("invalid small response: %d bytes", len(out))
 		}
 	}
 	smallFetch()

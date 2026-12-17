@@ -1,7 +1,10 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/routing"
 )
@@ -19,7 +22,10 @@ func (s *Store) RoutingMode() string {
 // EffectiveRoutingMode — фактический режим с учётом наличия нод.
 // ru-direct и antifilter без нод деградируют в solo: туннеля нет.
 func (s *Store) EffectiveRoutingMode(hasNodes bool) string {
-	switch m := s.RoutingMode(); m {
+	return effectiveRoutingMode(s.RoutingMode(), hasNodes)
+}
+func effectiveRoutingMode(mode string, hasNodes bool) string {
+	switch mode {
 	case "solo":
 		return "solo"
 	case "ru-direct":
@@ -111,6 +117,7 @@ func (s *Store) SetAlwaysRules(ar routing.AlwaysRules) error {
 // AntifilterState — статус фонового обновления blocked-списка (для UI).
 // Source: live (antifilter lst) | cache (кеш lst) | fallback (runetfreedom dat) | "" (нет данных).
 type AntifilterState struct {
+	Digests     map[string]string `json:"digests,omitempty"` // SHA-256 verified local artifacts
 	Source      string            `json:"source"`
 	PrefixCount int               `json:"prefix_count"`
 	LastFetch   int64             `json:"last_fetch"`  // unix: последняя успешная загрузка antifilter lst
@@ -126,12 +133,25 @@ type AntifilterState struct {
 }
 
 func (s *Store) AntifilterState() AntifilterState {
-	var st AntifilterState
-	raw := s.GetSetting("antifilter_state", "")
-	if raw != "" {
-		json.Unmarshal([]byte(raw), &st)
-	}
+	st, _ := s.AntifilterStateChecked()
 	return st
+}
+func (s *Store) AntifilterStateChecked() (AntifilterState, error) {
+	return s.AntifilterStateCheckedContext(context.Background())
+}
+func (s *Store) AntifilterStateCheckedContext(ctx context.Context) (AntifilterState, error) {
+	var raw string
+	var st AntifilterState
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM settings WHERE key='antifilter_state'),'')`).Scan(&raw); err != nil {
+		return st, err
+	}
+	if raw == "" {
+		return st, nil
+	}
+	if !strings.HasPrefix(strings.TrimSpace(raw), "{") || json.Unmarshal([]byte(raw), &st) != nil || strings.ContainsAny(st.DatFile, `/\`) || st.DatFile == ".." || st.DatFile == "." {
+		return AntifilterState{}, fmt.Errorf("invalid antifilter manifest")
+	}
+	return st, nil
 }
 
 func (s *Store) SetAntifilterState(st AntifilterState) error {

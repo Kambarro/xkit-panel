@@ -34,6 +34,14 @@ func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body = norm
+		if r.URL.Query().Has("preview") {
+			if r.URL.Query().Get("preview") != "1" || body.Always == nil || body.Mode != nil || body.Margin != nil || body.DNS != nil {
+				http.Error(w, "invalid preview", 400)
+				return
+			}
+			httpx.WriteJSON(w, map[string]any{"conflicts": routing.AlwaysConflicts(*body.Always)})
+			return
+		}
 		if body.Mode != nil && *body.Mode == "antifilter" {
 			var n int
 			if err := a.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&n); err != nil {
@@ -172,50 +180,8 @@ func (a *API) ClientCryptoLink(w http.ResponseWriter, r *http.Request) {
 // GET /<prefix>/<subId>/routing → {mode, rules, allowed, default}
 // POST {mode, rules} — клиент меняет свои правила (если allowed владельцем).
 func (a *API) PublicClientRouting(w http.ResponseWriter, r *http.Request, subID string) {
-	var email string
-	err := a.Store.DB().QueryRow(`SELECT email FROM clients WHERE sub_id=? AND enabled=1`, subID).Scan(&email)
-	if err != nil {
-		http.Error(w, "not found", 404)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if r.Method == http.MethodGet {
-		mode, rules, allowed := a.Store.ClientRouting(email)
-		json.NewEncoder(w).Encode(map[string]any{
-			"mode": mode, "rules": rules, "allowed": allowed,
-			"default": a.Store.DefaultRouting(),
-		})
-		return
-	}
-	if r.Method == http.MethodPost {
-		var body struct {
-			Mode  string              `json:"mode"`
-			Rules routing.CustomRules `json:"rules"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		_, _, allowed := a.Store.ClientRouting(email)
-		if body.Mode == "custom" && !allowed {
-			http.Error(w, "кастомный роутинг запрещён владельцем", http.StatusForbidden)
-			return
-		}
-		if body.Mode != "custom" {
-			body.Mode = "default"
-		}
-		sr := store.CustomRules{DirectSites: body.Rules.DirectSites, ProxySites: body.Rules.ProxySites,
-			BlockSites: body.Rules.BlockSites, DirectIP: body.Rules.DirectIP,
-			ProxyIP: body.Rules.ProxyIP, BlockIP: body.Rules.BlockIP}
-		if err := a.Store.SetClientRouting(email, body.Mode, sr); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		a.Store.AddEvent("routing", "ok", "клиент "+email+" изменил свои правила ("+body.Mode+")", "{}")
-		json.NewEncoder(w).Encode(map[string]any{"ok": true, "mode": body.Mode})
-		return
-	}
-	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	// Retired for all subscription IDs. Do not expose old lists or token validity.
+	http.Error(w, "personal routing retired", http.StatusGone)
 }
 
 // ServeAntifilterBlocked — blocked-наборы для клиентских подписок (без auth,
@@ -234,15 +200,18 @@ func (a *API) ServeAntifilterBlocked(w http.ResponseWriter, r *http.Request, sub
 // AntifilterSubscriptionRules — mode-aware набор для генераторов подписок.
 // Без непустого blocked-доменного списка возвращает nil: подписка остаётся дефолтной.
 func (a *API) AntifilterSubscriptionRules(hasNodes bool) *subscription.AntifilterRules {
+	return a.SubscriptionAntifilter(a.Store.EffectiveRoutingMode(hasNodes), a.Store.AlwaysRules())
+}
+func (a *API) SubscriptionAntifilter(mode string, owner routing.AlwaysRules) *subscription.AntifilterRules {
 	af := a.afMgr()
-	if a.Store.EffectiveRoutingMode(hasNodes) != "antifilter" || af == nil || !af.Ready() {
+	if mode != "antifilter" || af == nil || !af.Ready() {
 		return nil
 	}
 	ds, err := af.BlockedDomains()
 	if err != nil || len(ds) == 0 {
 		return nil
 	}
-	ar := subscription.AntifilterFromAlways(a.Store.AlwaysRules())
+	ar := subscription.AntifilterFromAlways(owner)
 	ar.BlockedDomains = ds
 	return &ar
 }

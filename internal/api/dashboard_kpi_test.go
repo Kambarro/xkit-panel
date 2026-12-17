@@ -13,6 +13,27 @@ import (
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
+func TestDashboardMasterRent(t *testing.T) {
+	st := testStoreAPI(t)
+	srv := NewServer(st, nil, "test", "vpn.example.com")
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{{"1800000000", 1800000000}, {"-1", 0}, {"bad", 0}, {"", 0}} {
+		if err := st.SetSetting("master_expiry", tc.raw); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.dashboard(rec, httptest.NewRequest("GET", "/api/dashboard", nil))
+		var data struct {
+			Expiry *int64 `json:"master_expiry"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil || data.Expiry == nil || *data.Expiry != tc.want {
+			t.Fatalf("master_expiry %q: want %d, response %d", tc.raw, tc.want, rec.Code)
+		}
+	}
+}
+
 func TestDashboardCarriesKPIAggregates(t *testing.T) {
 	st := testStoreAPI(t)
 	now := time.Now().Unix()

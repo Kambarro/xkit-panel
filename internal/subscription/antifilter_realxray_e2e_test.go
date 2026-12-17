@@ -69,12 +69,13 @@ func TestXrayJSONAntifilterDialerProxy(t *testing.T) {
 
 // writeAFClientGeoSub — geoip/geosite для клиентского конфига подписки
 // (geoip:ru/private + geosite:category-ru/telegram резолвятся парсером ядра).
-func writeAFClientGeoSub(t *testing.T) string {
+func writeAFClientGeoSub(t *testing.T) string { return writeClientGeoPrivate(t, 127) }
+func writeClientGeoPrivate(t *testing.T, private byte) string {
 	t.Helper()
 	dir := t.TempDir()
 	geoIP := &geodata.GeoIPList{Entry: []*geodata.GeoIP{
 		{Code: "RU", Cidr: []*geodata.CIDR{{Ip: []byte{10, 77, 0, 0}, Prefix: 16}}},
-		{Code: "PRIVATE", Cidr: []*geodata.CIDR{{Ip: []byte{127, 0, 0, 0}, Prefix: 8}}},
+		{Code: "PRIVATE", Cidr: []*geodata.CIDR{{Ip: []byte{private, 0, 0, 0}, Prefix: 8}}},
 		{Code: "TELEGRAM", Cidr: []*geodata.CIDR{{Ip: []byte{149, 154, 160, 0}, Prefix: 20}}},
 	}}
 	geoSite := &geodata.GeoSiteList{Entry: []*geodata.GeoSite{
@@ -201,6 +202,10 @@ func TestXrayJSONAntifilterRealXrayE2E(t *testing.T) {
 		"default":  func(ls []string) string { return XrayJSONAntifilter(ls, nil, ar, "") },
 		"profiles": func(ls []string) string { return XrayJSONAntifilterProfiles(ls, nil, ar, "") },
 	} {
+		before, err := os.ReadFile(nodeLog)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 		sub := gen([]string{link})
 		// 1) run -test РЕАЛЬНЫМ бинарём (корень AF-BUG-1: здесь падало
 		// «proxySettings has been removed»)
@@ -250,10 +255,20 @@ func TestXrayJSONAntifilterRealXrayE2E(t *testing.T) {
 			t.Fatalf("%s: always-proxy→нода: code=%d body=%q err=%v\n%s", name, code3, body3, err3, proc.log())
 		}
 		proc.kill()
-		// доказательство маршрута: access-log ноды содержит youtube.com и t.me
-		nlog, _ := os.ReadFile(nodeLog)
-		if !strings.Contains(string(nlog), "youtube.com") || !strings.Contains(string(nlog), "t.me") {
-			t.Fatalf("%s: access-log ноды без blocked/always-proxy доменов:\n%s", name, nlog)
+		// Xray writes access logs asynchronously. Only accept this profile's entries.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			log, err := os.ReadFile(nodeLog)
+			if err == nil && len(log) >= len(before) {
+				current := string(log[len(before):])
+				if strings.Contains(current, "youtube.com:"+tpStr) && strings.Contains(current, "t.me:"+tpStr) {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: missing fresh node routes (log error: %v): %s", name, err, log)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 }

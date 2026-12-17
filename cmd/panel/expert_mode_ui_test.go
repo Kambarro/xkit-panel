@@ -329,7 +329,7 @@ async function fetch(url, opts) {
 // --- Globals ---
 const BASE = '';
 let locale = 'ru';
-function confirm() { return true; }
+function askPanel() { return true; }
 function toast() {}
 
 // build elements: data-expert, data-noexpert, two inputs with saved values, checkboxes

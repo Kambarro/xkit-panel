@@ -1,6 +1,11 @@
 package store
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var ErrRenewalChanged = errors.New("renewal state changed")
 
 // AutoRenew — параметры автопродления клиента (P0 #2, panels-research).
 // УРОК (3x-ui clients.mdx / Marzban): домохозяйка не продлевает вручную.
@@ -80,14 +85,15 @@ func NextRenewTime(mode string, days int, from int64) int64 {
 // Для monthly/weekly/daily: если now >= nextRenew от последнего продления → продлить.
 // Возвращает (email, currentExpiry, autorenew).
 type RenewalDue struct {
-	Email  string
-	Expiry int64
-	Renew  AutoRenew
+	uuid, subID string
+	generation  int64
+	Email       string
+	Expiry      int64
+	Renew       AutoRenew
 }
 
 func (s *Store) ClientsDueForRenewal(now int64) ([]RenewalDue, error) {
-	rows, err := s.db.Query(`SELECT email,expiry,autorenew_mode,autorenew_days,autorenew_reset_traffic,last_renew_at
-		FROM clients WHERE enabled=1 AND autorenew_mode!='none' AND autorenew_mode!=''`)
+	rows, err := s.db.Query(`SELECT ` + renewalColumns + ` FROM clients WHERE enabled=1 AND autorenew_mode!='none' AND autorenew_mode!=''`)
 	if err != nil {
 		return nil, err
 	}
@@ -95,11 +101,9 @@ func (s *Store) ClientsDueForRenewal(now int64) ([]RenewalDue, error) {
 	var out []RenewalDue
 	for rows.Next() {
 		var d RenewalDue
-		var reset int
-		if err := rows.Scan(&d.Email, &d.Expiry, &d.Renew.Mode, &d.Renew.Days, &reset, &d.Renew.LastRenewAt); err != nil {
+		if err := d.scan(rows); err != nil {
 			return nil, err
 		}
-		d.Renew.ResetTraffic = reset == 1
 		// база отсчёта: последнее продление, иначе expiry, иначе now
 		base := d.Renew.LastRenewAt
 		if base == 0 {
@@ -122,9 +126,27 @@ func (s *Store) ClientsDueForRenewal(now int64) ([]RenewalDue, error) {
 // был отключён), продлеваем ЦИКЛОМ пока expiry не станет > now (3x-ui catch-up).
 // Иначе один шаг от старой базы даёт всё ещё истёкший expiry → клиент отключается.
 func (s *Store) ApplyRenewal(email string, now int64) (int64, error) {
-	a := s.GetAutoRenew(email)
-	var expiry int64
-	s.db.QueryRow(`SELECT expiry FROM clients WHERE email=?`, email).Scan(&expiry)
+	return s.ApplyRenewalWithSample(email, now, nil)
+}
+
+const renewalGeneration = `COALESCE((SELECT generation FROM quota_period WHERE quota_period.email=clients.email),0)`
+const renewalColumns = `email,uuid,sub_id,expiry,autorenew_mode,autorenew_days,autorenew_reset_traffic,last_renew_at,` + renewalGeneration
+
+func (d *RenewalDue) scan(row interface{ Scan(...any) error }) error {
+	return row.Scan(&d.Email, &d.uuid, &d.subID, &d.Expiry, &d.Renew.Mode, &d.Renew.Days, &d.Renew.ResetTraffic, &d.Renew.LastRenewAt, &d.generation)
+}
+
+func (s *Store) ApplyRenewalWithSample(email string, now int64, sample QuotaSample) (int64, error) {
+	var d RenewalDue
+	if err := d.scan(s.db.QueryRow(`SELECT `+renewalColumns+` FROM clients WHERE email=?`, email)); err != nil {
+		return 0, err
+	}
+	return s.ApplyDueRenewal(d, now, sample)
+}
+
+// ApplyDueRenewal commits only the decision made for this exact client and period.
+func (s *Store) ApplyDueRenewal(d RenewalDue, now int64, sample QuotaSample) (int64, error) {
+	a, expiry := d.Renew, d.Expiry
 	base := a.LastRenewAt
 	if base == 0 {
 		base = expiry
@@ -147,10 +169,21 @@ func (s *Store) ApplyRenewal(email string, now int64) (int64, error) {
 	if newExpiry <= base {
 		return expiry, nil
 	}
+	newExpiry = max(expiry, newExpiry) // Never shorten a prepaid term.
+	const guard = ` WHERE enabled=1 AND email=? AND uuid=? AND sub_id=? AND expiry=? AND last_renew_at=? AND autorenew_mode=? AND autorenew_days=? AND autorenew_reset_traffic=? AND ` + renewalGeneration + `=?`
+	args := []any{newExpiry, now, d.Email, d.uuid, d.subID, expiry, a.LastRenewAt, a.Mode, a.Days, a.ResetTraffic, d.generation}
+	const update = `UPDATE clients SET expiry=?,last_renew_at=?,updated_at=unixepoch()`
 	if a.ResetTraffic {
-		_, err := s.db.Exec(`UPDATE clients SET expiry=?, last_renew_at=?, used_bytes=0, updated_at=strftime('%s','now') WHERE email=?`, newExpiry, now, email)
+		err := s.resetPeriod(d.Email, sample, update+`,used_bytes=0`+guard, args...)
 		return newExpiry, err
 	}
-	_, err := s.db.Exec(`UPDATE clients SET expiry=?, last_renew_at=?, updated_at=strftime('%s','now') WHERE email=?`, newExpiry, now, email)
+	res, err := s.db.Exec(update+guard, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return 0, ErrRenewalChanged
+	}
 	return newExpiry, err
 }

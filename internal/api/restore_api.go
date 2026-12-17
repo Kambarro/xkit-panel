@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/restore"
+	"github.com/kambarro/xkit-panel/internal/routing"
 )
 
 const restoreMaxSize = 128 << 20 // 128 МБ сжатого
@@ -189,6 +191,10 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := restore.ValidateNodeKey(staging, lay); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	report := buildRestoreReport(staging, s, lay)
 
 	// stage: persistent copy + opaque token + hash binding (apply примет только это).
@@ -368,7 +374,8 @@ func (s *Server) restoreStatus(w http.ResponseWriter, r *http.Request) {
 
 // buildRestoreReport — read-only отчёт из preflight-проверенного staging.
 func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[string]any {
-	report := map[string]any{}
+	report := map[string]any{"archive_domain": "", "created": ""}
+	var warnings []string
 	if data, err := os.ReadFile(filepath.Join(staging, lay.Manifest)); err == nil {
 		for _, l := range strings.Split(string(data), "\n") {
 			if strings.HasPrefix(l, "version:") {
@@ -378,7 +385,8 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 				report["archive_domain"] = strings.TrimSpace(strings.TrimPrefix(l, "domain:"))
 			}
 			if strings.HasPrefix(l, "created:") {
-				report["archive_created"] = strings.TrimSpace(strings.TrimPrefix(l, "created:"))
+				report["created"] = strings.TrimSpace(strings.TrimPrefix(l, "created:"))
+				report["archive_created"] = report["created"]
 			}
 		}
 	}
@@ -388,7 +396,31 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 	clients, nodes, sshPort, _ := restore.ArchiveStats(archDB)
 	report["clients"] = clients
 	report["nodes"] = nodes
-	currentDomain := s.store.GetSetting("domain", "")
+	// Do not open the uploaded database via store.Open: it runs migrations.
+	db, err := sql.Open("sqlite", "file:"+archDB+"?mode=ro&immutable=1")
+	if err == nil {
+		defer db.Close()
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM inbounds WHERE tag != ?`, dispatcherTag).Scan(&n); err == nil {
+			report["protocols"] = n
+		}
+		var raw string
+		var ar routing.AlwaysRules
+		if err := db.QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key='always_rules'),'')`).Scan(&raw); err == nil && (raw == "" || json.Unmarshal([]byte(raw), &ar) == nil) {
+			n := len(ar.BlockDomains) + len(ar.BlockIPs) + len(ar.DirectIPs) + len(ar.ProxyIPs) + len(ar.DirectCategories) + len(ar.ProxyCategories) + len(ar.DirectDomains) + len(ar.ProxyDomains)
+			if ar.BlockTorrent {
+				n++
+			}
+			report["rules"] = n
+		}
+	}
+	for _, field := range []string{"protocols", "rules"} {
+		if report[field] == nil {
+			report[field] = nil
+			warnings = append(warnings, "Не удалось прочитать из архивной БД: "+field)
+		}
+	}
+	currentDomain := s.domain
 	archiveDomain, _ := report["archive_domain"].(string)
 	if archiveDomain != "" && currentDomain != "" {
 		report["domain_match"] = archiveDomain == currentDomain
@@ -396,25 +428,27 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 	if sshPort != "" {
 		report["archive_ssh_port"] = sshPort
 	}
-	var nodeKeyPath string
-	if len(lay.Keys) > 0 {
-		nodeKeyPath = lay.Keys[0]
+	hasFile := func(path string) bool {
+		info, err := os.Stat(filepath.Join(staging, path))
+		return err == nil && info.Mode().IsRegular()
 	}
-	_, err := os.Stat(filepath.Join(staging, nodeKeyPath))
-	report["has_node_key"] = err == nil
+	report["has_node_key"] = len(lay.Keys) > 0 && hasFile(lay.Keys[0])
+	for _, path := range []string{lay.Xray, lay.Tunnel} {
+		if !hasFile(path) {
+			warnings = append(warnings, "В архиве отсутствует "+filepath.Base(path))
+		}
+	}
 	camoDir := filepath.Join(staging, lay.CamoDir)
 	report["has_camo_custom"] = false
 	if entries, err := os.ReadDir(camoDir); err == nil && len(entries) > 0 {
 		report["has_camo_custom"] = true
 	}
-	_, err = os.Stat(filepath.Join(staging, lay.Xray))
-	report["has_xray_config"] = err == nil
-	var warnings []string
+	report["has_xray_config"] = hasFile(lay.Xray)
 	if match, ok := report["domain_match"].(bool); ok && !match {
 		warnings = append(warnings, "домен в архиве не совпадает с текущим — старые ссылки подписок перестанут работать")
 	}
-	if !report["has_node_key"].(bool) {
-		warnings = append(warnings, "SSH-ключ нод отсутствует — ноды придётся переподключить")
+	if nodes > 0 {
+		warnings = append(warnings, "При смене IP мастера разрешите новый IP на нодах. После переноса проверьте SSH-доступ к каждой ноде.")
 	}
 	warnings = append(warnings, "TLS из архива не используется — сертификат выпущен заново")
 	warnings = append(warnings, "пароль и секретный путь текущей панели НЕ меняются; все сессии завершаются")

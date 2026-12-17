@@ -2,6 +2,7 @@ package panelupdate
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/util"
 )
+
+// Main 1.9.3–1.9.5 speaks protocol 1. Only the optional step timeline is absent.
+const mainWorkerV1 = "d695c2ea5a5ff67435421b3ef26808f5ec161d451e405502b8324a19213fda61"
 
 //go:embed update_worker.py
 var recoveryWorker []byte
@@ -196,6 +200,17 @@ func RecoveryReady(c RecoveryConfig) error {
 			return fmt.Errorf("recovery helper damaged: %s", name)
 		}
 	}
+	// Only dev can reuse the audited predecessor. Main must refresh its own
+	// recovery bundle. Never accept arbitrary workers just because they are sealed.
+	if seal["update_worker.py"] != fmt.Sprintf("%x", sha256.Sum256(recoveryWorker)) {
+		if CurrentBuild().Channel != "dev" || seal["update_worker.py"] != mainWorkerV1 {
+			return fmt.Errorf("recovery worker differs from the running panel build")
+		}
+		tool, err := InspectBuild(filepath.Join(c.Root, "xkit-panel-tool"))
+		if err != nil || tool.Channel != "main" || tool.Dirty {
+			return fmt.Errorf("legacy recovery requires a clean main tool")
+		}
+	}
 	var installed RecoveryConfig
 	data, e = os.ReadFile(filepath.Join(c.Root, "config.json"))
 	if e != nil {
@@ -204,7 +219,7 @@ func RecoveryReady(c RecoveryConfig) error {
 	if e = json.Unmarshal(data, &installed); e != nil {
 		return e
 	}
-	if installed.DB != c.DB || installed.Bin != c.Bin || installed.HealthURL != c.HealthURL || installed.Result != c.Result {
+	if installed.DB != c.DB || installed.Bin != c.Bin || installed.HealthURL != c.HealthURL || installed.Result != c.Result || installed.Service != c.Service || installed.Root != c.Root {
 		return fmt.Errorf("recovery helper configuration differs from effective panel paths")
 	}
 	return nil

@@ -4,9 +4,11 @@
 
 # XKIT Panel
 
+> **XKIT Panel 2.0.0** · Канал `main`.
+
 **Ваш VPN-сервер под ключ: собственная Go-панель поверх Xray-core, все протоколы, одна подписка на пользователя, sticky-балансировщик и каскад через зарубежные ноды — всё мышкой в браузере.**
 
-![Version](https://img.shields.io/badge/version-1.9.5-00E5FF?style=flat-square)
+![Version](https://img.shields.io/badge/version-2.0.0-00b894?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%2B-orange?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Go%20%2B%20Xray-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Architecture](https://img.shields.io/badge/linux-amd64%20%C2%B7%20arm64-lightgrey?style=flat-square)
@@ -145,6 +147,8 @@ xkit-panel restore [архив.tar.gz]   # без аргумента — пос�
 
 ### 🧭 Режимы маршрутизации
 
+В dev 2.0 карта маршрута проверяет решение активного Xray для домена или IP, протокола и порта. Клиента можно указать для проверки персональных правил. Настроенные DNS-серверы показаны отдельно: это не список фактических запросов. Проверка не устанавливает соединение с сайтом.
+
 Три режима (Настройки, expert):
 
 - **solo** — всё напрямую с мастера (нод нет);
@@ -187,7 +191,7 @@ xkit-panel restore [архив.tar.gz]   # без аргумента — пос�
 - **sing-box JSON** и **xray-json**; INCY по умолчанию получает raw-подписку со всеми профилями;
 - **`/amnezia`** — страница с QR и конфигом для AmneziaVPN (vpn:// + .conf);
 - **селектор страны** выхода;
-- **редактор маршрутизации** (если разрешён админом);
+- **блокировка рекламы**: выключена, базовая или расширенная с фильтрацией трекеров. Маршруты задаёт администратор;
 - **Happ crypto-link** (`happ://crypt3`) — скрывает адрес подписки от пользователя.
 
 Формат определяется автоматически по User-Agent клиента. QR генерируется локально.

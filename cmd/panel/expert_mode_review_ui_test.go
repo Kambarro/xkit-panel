@@ -13,9 +13,9 @@ func runExpertReviewJS(t *testing.T, extra, assertions string) {
 	modalJS := fnBody(html, "function modal(html){", "function closeModal(){")
 	pre := `const assert=require('node:assert/strict');
  const BASE='';let locale='ru';let answer={value:'0'};let fetchImpl=async()=>({ok:true,status:200,json:async()=>answer});
- const fetch=(...args)=>fetchImpl(...args);const confirm=()=>true;const toast=()=>{};const loadAPIKeys=()=>{};
+ const fetch=(...args)=>fetchImpl(...args);const askPanel=()=>true;const toast=()=>{};const loadAPIKeys=()=>{};
  const tech={style:{display:'none'},value:'1340'};
- const ids={'expert-toggle':{checked:false},'expert-toggle-mob':{checked:false},'modal':{innerHTML:'',style:{}}};
+ const ids={'expert-toggle':{checked:false},'expert-toggle-mob':{checked:false},'modal':{innerHTML:'',style:{},showModal(){this.open=true},firstElementChild:{focus(){}}}};
  const document={getElementById:id=>ids[id]||null,querySelectorAll:s=>s==='[data-expert]'?[tech]:[],body:{appendChild(){}},createElement:()=>({style:{}})};
  `
 	script := pre + extractExpertCoreJS(t) + "\n" + modalJS + "\n" + extra + "\n(async()=>{" + assertions + "\n})().catch(e=>{console.error(e);process.exit(1)});"

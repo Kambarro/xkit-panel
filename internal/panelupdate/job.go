@@ -18,6 +18,7 @@ type JobPlan struct {
 	Tag        string  `json:"tag"`
 	Channel    string  `json:"channel"`
 	Candidate  string  `json:"candidate"`
+	Download   string  `json:"download,omitempty"` // original verified panel download, not the staged copy
 	SHA256     string  `json:"sha256"`
 	StatusPath string  `json:"status_path"`
 	Timeout    int     `json:"timeout"`
@@ -34,6 +35,40 @@ var LaunchWorker = func(args ...string) error {
 		return fmt.Errorf("independent update launcher: %w: %s", e, out)
 	}
 	return nil
+}
+
+// StartDevBridge is local-only. Preserve the existing main baseline and
+// use the same lock, database checks, restart and rollback as an HTTP job.
+func StartDevBridge(c RecoveryConfig, candidate, verifiedSHA string) (string, error) {
+	c = c.Defaults()
+	b := CurrentBuild()
+	if b.Channel != "dev" || b.Dirty || b.Version != "2.0.2-dev.5" {
+		return "", fmt.Errorf("unsupported bridge target")
+	}
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	if err := RecoveryReady(c); err != nil {
+		return "", err
+	}
+	old, err := InspectBuild(c.Bin)
+	if err != nil {
+		return "", err
+	}
+	if old.Channel != "dev" || old.Dirty || (old.Version != "2.0.2-dev.3" && old.Version != "2.0.2-dev.4") {
+		return "", fmt.Errorf("bridge requires installed dev.3 or dev.4")
+	}
+	if err = CheckPanelHealth(c.HealthURL, old.Version, 3*time.Second); err != nil {
+		return "", err
+	}
+	base, err := VerifySnapshot(filepath.Join(filepath.Dir(c.DB), "stable-baseline"))
+	if err != nil {
+		return "", err
+	}
+	if base.Build.Channel != "main" {
+		return "", fmt.Errorf("invalid stable baseline")
+	}
+	return StartJob(c, JobPlan{Candidate: candidate, Tag: b.Version, Channel: "dev", SHA256: verifiedSHA, Timeout: 90})
 }
 
 func StartJob(c RecoveryConfig, p JobPlan) (string, error) {

@@ -71,6 +71,7 @@ func TestBalancerViewExcludesDisabledFromAlive(t *testing.T) {
 		Countries []struct {
 			Country      string
 			Alive, Total int
+			Nodes        []struct{ ID string }
 		}
 	}
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
@@ -78,6 +79,9 @@ func TestBalancerViewExcludesDisabledFromAlive(t *testing.T) {
 	}
 	for _, c := range v.Countries {
 		if c.Country == "NL" {
+			if len(c.Nodes) != 1 || c.Nodes[0].ID != "node-nl-1" {
+				t.Fatalf("missing node link target: %+v", c.Nodes)
+			}
 			if c.Total != 1 || c.Alive != 0 {
 				t.Fatalf("disabled counted as eligible: %+v", c)
 			}

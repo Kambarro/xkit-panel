@@ -303,7 +303,7 @@ func rescueRestore(dbPath string) {
 		os.Exit(1)
 	}
 	fmt.Println("\n✓ Восстановление завершено.")
-	fmt.Println("  UUID/subId клиентов сохранены — подписки работают без перенастройки.")
+	fmt.Println("  UUID/subId перенесены из архива. Проверьте прежний домен и доступность нод.")
 	fmt.Printf("  SSH-порт: текущий сохранён (не из архива).\n")
 	fmt.Printf("  Auth: текущий сохранён (пароль/секрет не изменены; все сессии завершены).\n")
 	fmt.Printf("  Страховочный снапшот: %s.restore-safety\n", dbPath)

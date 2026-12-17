@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -22,7 +23,7 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 		if err := rows.Scan(&n.ID, &n.Name, &n.Country, &n.CountryCode, &n.Priority, &n.Price,
 			&n.Host, &n.Port, &n.SSHPort, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails,
 			&n.Expiry, &en, &n.Capacity, &n.LatencyMs, &n.UptimePct, &n.QualityScore, &n.Note,
-			&n.MTU, &n.LastGoodCfg); err != nil {
+			&n.MTU, &n.LastGoodCfg, &n.Billing.LimitGB, &n.Billing.UsedBytes, &n.Billing.Threshold); err != nil {
 			// Не глотаем: молча выпавшая нода = «ноды нет» для балансера и UI.
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
@@ -34,7 +35,10 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 
 // AllNodesFull — все ноды с полным набором полей (включая note), порядок для UI.
 func (s *Store) AllNodesFull() ([]Node, error) {
-	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes ORDER BY country,priority`)
+	return s.AllNodesFullContext(context.Background())
+}
+func (s *Store) AllNodesFullContext(ctx context.Context) ([]Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+`,traffic_limit_gb,traffic_used_bytes,billing_threshold FROM nodes ORDER BY country,priority`)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +63,11 @@ func scanClient(sc interface{ Scan(...any) error }) (Client, error) {
 
 // AllClients — все клиенты (без per-client вложенных запросов).
 func (s *Store) AllClients() ([]Client, error) {
-	rows, err := s.db.Query(`SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,mtu FROM clients ORDER BY email`)
+	return s.AllClientsContext(context.Background())
+}
+
+func (s *Store) AllClientsContext(ctx context.Context) ([]Client, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,mtu FROM clients ORDER BY email`)
 	if err != nil {
 		return nil, err
 	}

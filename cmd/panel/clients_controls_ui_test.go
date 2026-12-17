@@ -17,7 +17,7 @@ func TestClientsTableControlsAndStateColor(t *testing.T) {
 		t.Fatal("не найдены таблица и карточки клиентов")
 	}
 	table := html[start:end]
-	for _, want := range []string{"toggleClient(", "deleteClient(", "setClientAdsBlock(", "${clientBarClass(c)}", `'Ad blocking':'Блокировка рекламы'}</th>`} {
+	for _, want := range []string{"toggleClient(", "${clientActions(c)}", "setClientAdsBlock(", "${clientBarClass(c)}", `'Ad blocking':'Блокировка рекламы'}</th>`} {
 		if !strings.Contains(table, want) {
 			t.Errorf("в таблице клиентов нет %q", want)
 		}
@@ -47,7 +47,7 @@ func TestClientsDeleteHandlersAndToggleRefresh(t *testing.T) {
 		"table": html[tableStart:cardsStart],
 		"cards": html[cardsStart : cardsStart+cardsEnd],
 	} {
-		if got := strings.Count(markup, `onclick="deleteClient('${c.email}')"`); got != 1 {
+		if got := strings.Count(markup, `${clientActions(c)}`); got != 1 {
 			t.Errorf("%s: deleteClient handlers=%d, want 1", name, got)
 		}
 		if strings.Contains(markup, "dismissSetup(") {

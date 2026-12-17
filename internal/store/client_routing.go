@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 )
@@ -70,9 +71,20 @@ func (s *Store) AdsBlockLevels() (map[string]int, error) {
 
 // AdsBlock — фиксированный пресет клиента: 0=выкл, 1=реклама, 2=реклама+трекеры.
 func (s *Store) AdsBlock(email string) int {
-	var level int
-	s.db.QueryRow(`SELECT ads_block FROM clients WHERE email=?`, email).Scan(&level)
+	level, _ := s.AdsBlockChecked(context.Background(), email)
 	return level
+}
+
+// AdsBlockChecked distinguishes an explicit opt-out from an unreadable preset.
+func (s *Store) AdsBlockChecked(ctx context.Context, email string) (int, error) {
+	var level int
+	if err := s.db.QueryRowContext(ctx, `SELECT ads_block FROM clients WHERE email=?`, email).Scan(&level); err != nil {
+		return 0, err
+	}
+	if level < 0 || level > 2 {
+		return 0, fmt.Errorf("invalid ad filter level")
+	}
+	return level, nil
 }
 
 func (s *Store) SetAdsBlock(email string, level int) error {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -35,27 +36,31 @@ import (
 )
 
 type Server struct {
-	store     *store.Store
-	xray      *xray.Client
-	bal       *balancer.Balancer
-	ctrl      *balancer.Controller
-	activity  clientactivity.Tracker
-	botMgr    *BotManager
-	backupMgr *backup.Manager
-	backupDir string
-	auth      *auth.Auth
-	version   string
-	domain    string
-	master    subscription.MasterParams
-	awgMu     awgState
-	webhook   *notify.Webhook
+	storageMu  sync.Mutex
+	doctorBusy atomic.Bool
+	doctorLast atomic.Pointer[doctorSnapshot]
+	store      *store.Store
+	xray       *xray.Client
+	bal        *balancer.Balancer
+	ctrl       *balancer.Controller
+	activity   clientactivity.Tracker
+	botMgr     *BotManager
+	backupMgr  *backup.Manager
+	backupDir  string
+	auth       *auth.Auth
+	version    string
+	domain     string
+	master     subscription.MasterParams
+	awgMu      awgState
+	webhook    *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
-	tgTunnel      *tgproxy.Tunnel
-	tgMgr         *tgproxy.Manager
-	afMgr         *antifilter.Manager
-	ctx           context.Context
-	panelUpdateMu sync.Mutex
-	panelUpdate   panelUpdateState
+	tgTunnel           *tgproxy.Tunnel
+	tgMgr              *tgproxy.Manager
+	afMgr              *antifilter.Manager
+	ctx                context.Context
+	balancerSettingsMu sync.Mutex
+	panelUpdateMu      sync.Mutex
+	panelUpdate        panelUpdateState
 	// rate-limit неудачных API-key попыток (per-IP); lazy-init.
 	// R-14: sync.Once делает ленивую инициализацию потокобезопасной —
 	// раньше конкурентные хендлеры гоняли указатель s.apiKeyFails без мьютекса.
@@ -179,6 +184,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/system/bbr", s.systemBBR)
 	r.Post("/api/system/bbr", s.systemBBR)
 	r.Get("/api/metrics", s.metricsHistory)
+	r.Get("/api/storage", s.storage)
+	r.Post("/api/storage", s.storage)
 	r.Get("/api/firewall", s.firewallStatus)
 	r.Post("/api/firewall/sync", s.firewallSync)
 	r.Post("/api/system/restart", s.systemRestart)
@@ -254,6 +261,7 @@ func (s *Server) Router() http.Handler {
 	// режим маршрутизации мастера (solo/ru-direct/antifilter) + always-правила владельца
 	r.Get("/api/routing/mode", s.routingMode)
 	r.Post("/api/routing/mode", s.routingMode)
+	r.Post("/api/routing/trace", s.routeTrace)
 	r.Post("/api/routing/antifilter/refresh", s.antifilterRefresh)
 	r.Get("/api/master", s.masterInfo)
 	r.Get("/api/qr", s.qrCode)
@@ -380,7 +388,8 @@ func (s *Server) sysstatsHandler(w http.ResponseWriter, r *http.Request) {
 	cpu, _ := sysStats()
 	hw := sysinfo.ReadHardware()
 	writeJSON(w, map[string]any{
-		"cpu": cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
+		"uptime": s.serviceUptimes(hw.UptimeSec),
+		"cpu":    cpu, "ram": hw.RAMUsedMB, "ram_total_mb": hw.RAMTotalMB,
 		"disk_total_gb": hw.DiskTotalGB, "disk_free_gb": hw.DiskFreeGB,
 	})
 }
@@ -413,19 +422,20 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Tunnel   string `json:"tunnel"`
 		Health   string `json:"health"`
 		nodesapi.Usage
-		ClientsNA  bool    `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
-		LatencyMs  float64 `json:"latency_ms"`
-		UptimePct  float64 `json:"uptime_pct"`
-		Quality    float64 `json:"quality_score"`
-		QualityAt  int64   `json:"quality_at"`
-		TrafficDay int64   `json:"traffic_today_bytes"`
-		Expiry     int64   `json:"expiry"`
-		Note       string  `json:"note"`
-		Price      float64 `json:"price"`
-		Capacity   int     `json:"capacity"`
-		Enabled    bool    `json:"enabled"`
-		XrayTunnel string  `json:"xray_tunnel"`
-		AWGCascade bool    `json:"awg_cascade"`
+		ClientsNA  bool              `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
+		LatencyMs  float64           `json:"latency_ms"`
+		UptimePct  float64           `json:"uptime_pct"`
+		Quality    float64           `json:"quality_score"`
+		QualityAt  int64             `json:"quality_at"`
+		TrafficDay int64             `json:"traffic_today_bytes"`
+		Billing    store.NodeBilling `json:"billing"`
+		Expiry     int64             `json:"expiry"`
+		Note       string            `json:"note"`
+		Price      float64           `json:"price"`
+		Capacity   int               `json:"capacity"`
+		Enabled    bool              `json:"enabled"`
+		XrayTunnel string            `json:"xray_tunnel"`
+		AWGCascade bool              `json:"awg_cascade"`
 	}
 	var nv []nodeView
 	awgNodes := s.awgCascadeNodeSet()
@@ -468,7 +478,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if cap <= 0 {
 			cap = defaultCap
 		}
-		v := nodeView{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+		v := nodeView{Billing: n.Billing, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
 			Usage:      usage[n.ID],
@@ -538,6 +548,8 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
+		"doctor":        s.doctorLast.Load(),
+		"master_expiry": s.store.MasterExpiry(),
 	})
 }
 
@@ -568,6 +580,7 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		byCountry[n.Country] = append(byCountry[n.Country], n)
 	}
 	type nview struct {
+		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Priority int    `json:"priority"`
 		nodesapi.Usage
@@ -591,7 +604,8 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "настройки балансировщика недоступны", http.StatusInternalServerError)
 		return
 	}
-	usage := nodesapi.NodeUsage(all, assigns, s.onlineSample(r.Context()), bs.DefaultCapacity)
+	online := s.onlineSample(r.Context())
+	usage := nodesapi.NodeUsage(all, assigns, online, bs.DefaultCapacity)
 	var countries []cview
 	for c, ns := range byCountry {
 		alive := 0
@@ -600,7 +614,7 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 			if n.Enabled && n.Health != "down" {
 				alive++
 			}
-			nvs = append(nvs, nview{n.Name, n.Priority, usage[n.ID], n.Health})
+			nvs = append(nvs, nview{n.ID, n.Name, n.Priority, usage[n.ID], n.Health})
 		}
 		countries = append(countries, cview{c, alive, len(ns), nvs})
 	}
@@ -620,7 +634,11 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 	if av == nil {
 		av = []aview{}
 	}
-	writeJSON(w, map[string]any{"countries": countries, "assignments": av})
+	var forecast map[string]string
+	if online != nil && s.store.EffectiveRoutingMode(len(all) > 0) != "solo" {
+		forecast = balancer.ForecastSnapshot(all, balancer.SnapshotLoads(all, assigns, online, bs.DefaultCapacity), bs)
+	}
+	writeJSON(w, map[string]any{"countries": countries, "assignments": av, "forecast": forecast})
 }
 
 func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
@@ -632,11 +650,23 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	totals := s.store.AllTrafficTotals("client") // ДО Query: MaxOpenConns=1, вложенный query при открытых rows = дедлок
-	periods := s.store.AllTrafficPeriods("client")
-	rows, err := s.store.DB().Query(`SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note FROM clients ORDER BY email`)
+	// Read aggregates before opening client rows: the pool has one connection.
+	ctx := r.Context()
+	totals, err := s.store.AllTrafficTotalsContext(ctx, "client")
 	if err != nil {
-		writeJSON(w, []any{})
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	periods, err := s.store.AllTrafficPeriodsContext(ctx, "client")
+	if err != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,hwid_limit,
+        (SELECT COUNT(*) FROM client_devices d WHERE d.email=clients.email)
+        FROM clients ORDER BY email`)
+	if err != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer rows.Close()
@@ -652,6 +682,8 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Used            int64                 `json:"used_bytes"`
 		AdsBlock        int                   `json:"ads_block"`
 		Note            string                `json:"note"`
+		DeviceCount     int                   `json:"device_count"`
+		HWIDLimit       int                   `json:"hwid_limit"`
 		TrafficTotal    int64                 `json:"traffic_total_bytes"` // lifetime up+down
 		TrafficUp       int64                 `json:"traffic_up_bytes"`
 		TrafficDown     int64                 `json:"traffic_down_bytes"`
@@ -663,8 +695,9 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note); err != nil {
-			continue // E-2
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.HWIDLimit, &c.DeviceCount); err != nil {
+			http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		c.Enabled = en == 1
 		c.Online = onlineUsers[c.Email]
@@ -676,6 +709,10 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		}
 		c.TrafficPeriods = periods[c.Email] // zero если бакетов нет
 		out = append(out, c)
+	}
+	if rows.Err() != nil {
+		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	if out == nil {
 		out = []cv{}

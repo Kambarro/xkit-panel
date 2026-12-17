@@ -91,17 +91,25 @@ type WatchdogOpts struct {
 // UpdateResult — долговечный итог последней попытки обновления (RB-06).
 // Переживает публикацию события и рестарт панели.
 type UpdateResult struct {
-	JobID           string `json:"job_id,omitempty"`
-	Channel         string `json:"channel,omitempty"`
-	Commit          string `json:"commit,omitempty"`
-	Status          string `json:"status"`           // rolled_back | failed | applied | idle
-	Version         string `json:"version"`          // текущая версия панели (на момент записи)
-	TargetVersion   string `json:"target_version"`   // целевая версия обновления
-	PreviousVersion string `json:"previous_version"` // предыдущая версия (источник .prev)
-	RollbackReason  string `json:"rollback_reason,omitempty"`
-	RollbackAt      string `json:"rollback_at,omitempty"`
-	Restored        bool   `json:"restored"`
-	Error           string `json:"error,omitempty"`
+	Steps           []UpdateStep `json:"steps,omitempty"`
+	JobID           string       `json:"job_id,omitempty"`
+	Channel         string       `json:"channel,omitempty"`
+	Commit          string       `json:"commit,omitempty"`
+	Status          string       `json:"status"`           // rolled_back | failed | applied | idle
+	Version         string       `json:"version"`          // текущая версия панели (на момент записи)
+	TargetVersion   string       `json:"target_version"`   // целевая версия обновления
+	PreviousVersion string       `json:"previous_version"` // предыдущая версия (источник .prev)
+	RollbackReason  string       `json:"rollback_reason,omitempty"`
+	RollbackAt      string       `json:"rollback_at,omitempty"`
+	Restored        bool         `json:"restored"`
+	Error           string       `json:"error,omitempty"`
+}
+
+// UpdateStep is recorded by the independent worker and retained across restarts.
+type UpdateStep struct {
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	DurationMS *int64 `json:"duration_ms,omitempty"`
 }
 
 // PanelHealthPath возвращает путь локального health-эндпоинта для watchdog.

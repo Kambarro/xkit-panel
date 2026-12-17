@@ -126,7 +126,7 @@ func (s *Server) awgCascadeStatus(w http.ResponseWriter, r *http.Request) {
 
 // probeAWGCascade проверяет SOCKS-handshake локального data plane, а не UDP-порт AWG.
 // Сквозной CONNECT через ноду остаётся в awgCascadeTest, чтобы фон не ходил в интернет.
-func (s *Server) probeAWGCascade(nodeID string) (bool, float64) {
+func (s *Server) probeAWGCascade(ctx context.Context, nodeID string) (bool, float64) {
 	start := time.Now()
 	cascadesMu.Lock()
 	c := cascades[nodeID]
@@ -140,12 +140,18 @@ func (s *Server) probeAWGCascade(nodeID string) (bool, float64) {
 	if !running {
 		return false, 0
 	}
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return false, 0
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	// DialContext stops watching ctx once connected; unblock a stalled SOCKS handshake too.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return false, 0
+	}
 	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
 		return false, 0
 	}

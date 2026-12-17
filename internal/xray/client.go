@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -52,8 +53,33 @@ type Client struct {
 	statsCache    []*statscmd.Stat
 	statsCacheAt  time.Time
 	statsCachePat string
-	statsMu       sync.Mutex
+	activityStats []*statscmd.Stat // Private RPC response or immutable broad-cache copy, never the accounting map.
+	activityAt    time.Time
+	statsMu       statsLock
 }
+
+// statsLock keeps legacy calls serialized while allowing the display poll to time out in the queue.
+type statsLock struct {
+	once sync.Once
+	busy chan struct{}
+}
+
+func (m *statsLock) acquire(ctx context.Context) error {
+	m.once.Do(func() { m.busy = make(chan struct{}, 1) })
+	select {
+	case m.busy <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			m.Unlock()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (m *statsLock) Lock()   { _ = m.acquire(context.Background()) }
+func (m *statsLock) Unlock() { <-m.busy }
 
 // dialReady — подключение с сохранением семантики старого DialContext+WithBlock:
 // grpc.NewClient ленив, поэтому явно Connect и ждём READY до дедлайна ctx.
@@ -331,28 +357,77 @@ func (c *Client) TestRoutingContext(ctx context.Context, rc *routercmd.RoutingCo
 // Кэш TTL 3с для reset=false (client_activity, reevaluate — один gRPC вместо двух).
 // reset=true (биллинг) — без кэша (сбрасывает счётчики).
 func (c *Client) QueryStats(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
-	c.statsMu.Lock()
+	if err := c.statsMu.acquire(ctx); err != nil {
+		return nil, err
+	}
 	defer c.statsMu.Unlock()
 	if reset {
 		// A reset invalidates every cached pattern, including partial RPC failures.
 		c.clearStatsCacheLocked()
 		return c.queryStatsRPC(ctx, pattern, true)
 	}
-	if c.statsCachePat == pattern && time.Since(c.statsCacheAt) < 3*time.Second {
+	if c.statsCachePat == pattern && time.Since(c.statsCacheAt) < statsTTL {
 		return cloneStats(c.statsCache), nil
 	}
+	return c.refreshStatsLocked(ctx, pattern)
+}
+
+const statsTTL = 3 * time.Second
+const activityPattern = ">>>traffic>>>"
+
+func (c *Client) refreshStatsLocked(ctx context.Context, pattern string) ([]*statscmd.Stat, error) {
 	stats, err := c.queryStatsRPC(ctx, pattern, false)
 	if err != nil {
+		c.activityStats, c.activityAt = nil, time.Time{}
 		return nil, err
 	}
 	c.statsCache = cloneStats(stats)
 	c.statsCacheAt = time.Now()
 	c.statsCachePat = pattern
+	if pattern == activityPattern {
+		c.activityStats, c.activityAt = c.statsCache, c.statsCacheAt
+	}
 	return stats, nil
+}
+
+// ActivityStats returns the measurement time, not the time of a cache hit.
+// Only display accepts user-only samples; QueryStats must return the entire pattern.
+func (c *Client) ActivityStats(ctx context.Context) ([]*statscmd.Stat, time.Time, error) {
+	if err := c.statsMu.acquire(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	defer c.statsMu.Unlock()
+	if time.Since(c.activityAt) < statsTTL {
+		return cloneStats(c.activityStats), c.activityAt, nil
+	}
+	stats, err := c.refreshStatsLocked(ctx, activityPattern)
+	return stats, c.activityAt, err
+}
+
+// UserTrafficCounters reads a fresh cumulative snapshot. The activity cache is
+// deliberately bypassed: an intervening core restart can change the baseline.
+func (c *Client) UserTrafficCounters(ctx context.Context) (map[string]int64, error) {
+	if err := c.statsMu.acquire(ctx); err != nil {
+		// Preserve the same gRPC cancellation code as an in-flight call.
+		return nil, status.FromContextError(err).Err()
+	}
+	defer c.statsMu.Unlock()
+	stats, err := c.queryStatsRPC(ctx, "user>>>", false)
+	if err != nil {
+		c.activityStats, c.activityAt = nil, time.Time{}
+		return nil, err
+	}
+	c.activityStats, c.activityAt = stats, time.Now()
+	values := make(map[string]int64, len(stats))
+	for _, st := range stats {
+		values[st.GetName()] += st.GetValue()
+	}
+	return values, nil
 }
 
 // clearStatsCacheLocked requires statsMu.
 func (c *Client) clearStatsCacheLocked() {
+	c.activityStats, c.activityAt = nil, time.Time{}
 	c.statsCache = nil
 	c.statsCacheAt = time.Time{}
 	c.statsCachePat = ""
@@ -368,10 +443,67 @@ func cloneStats(stats []*statscmd.Stat) []*statscmd.Stat {
 	return out
 }
 
+// QuotaBaseline bypasses the activity cache. One prefix RPC covers both directions;
+// retry once with a bounded per-attempt timeout, otherwise leave the period pending.
+func (c *Client) QuotaBaseline(ctx context.Context, email string) (int64, int64, bool) {
+	if c == nil {
+		return 0, 0, false
+	}
+	prefix := "user>>>" + email + ">>>traffic>>>"
+	for i := 0; i < 2 && ctx.Err() == nil; i++ {
+		attempt, cancel := context.WithTimeout(ctx, time.Second)
+		stats, err := c.queryStatsRPC(attempt, prefix, false)
+		cancel()
+		if err != nil {
+			continue
+		}
+		var up, down int64
+		var haveUp, haveDown bool
+		for _, s := range stats {
+			switch s.GetName() {
+			case prefix + "uplink":
+				haveUp = true
+				up += s.GetValue()
+			case prefix + "downlink":
+				haveDown = true
+				down += s.GetValue()
+			}
+		}
+		if haveUp && haveDown {
+			return up, down, true
+		}
+	}
+	return 0, 0, false
+}
+
+// FreshCounter is the uncached point fallback after a failed batch.
+func (c *Client) FreshCounter(ctx context.Context, name string, requirePresent bool) (int64, bool) {
+	stats, err := c.queryStatsRPC(ctx, name, false)
+	if err != nil {
+		return 0, false
+	}
+	var value int64
+	found := false
+	for _, s := range stats {
+		if s.GetName() == name {
+			found = true
+			value += s.GetValue()
+		}
+	}
+	return value, found || !requirePresent
+}
+
 func (c *Client) queryStatsRPC(ctx context.Context, pattern string, reset bool) ([]*statscmd.Stat, error) {
-	resp, err := c.st().QueryStats(ctx, &statscmd.QueryStatsRequest{Pattern: pattern, Reset_: reset})
+	stats := c.st()
+	if stats == nil {
+		return nil, fmt.Errorf("stats unavailable")
+	}
+	resp, err := stats.QueryStats(ctx, &statscmd.QueryStatsRequest{Pattern: pattern, Reset_: reset})
 	if err != nil {
 		return nil, fmt.Errorf("QueryStats %s: %w", pattern, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("QueryStats: missing response")
 	}
 	return resp.Stat, nil
 }

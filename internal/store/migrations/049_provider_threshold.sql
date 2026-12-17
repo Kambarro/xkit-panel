@@ -1,0 +1,1 @@
+ALTER TABLE nodes ADD COLUMN billing_threshold INTEGER NOT NULL DEFAULT 100 CHECK (billing_threshold BETWEEN 1 AND 100);

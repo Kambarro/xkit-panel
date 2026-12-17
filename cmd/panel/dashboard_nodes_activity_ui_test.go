@@ -20,7 +20,12 @@ func TestDashboardNodeLabelsAndSharedClientActivityUI(t *testing.T) {
 		t.Error("client activity must be visible in both table and cards")
 	}
 	start := strings.Index(src, "function renderDashNodes(")
-	end := strings.Index(src, "const DOCTOR_KEY=")
+	end := strings.Index(src, "function fetchWithTimeout(")
+	for _, key := range []string{"providerBudget(n.billing)", "b.used_bytes", "b.threshold", "body.threshold", "lastDoctor=d.doctor"} {
+		if !strings.Contains(src, key) {
+			t.Errorf("missing live data binding %s", key)
+		}
+	}
 	if start < 0 || end <= start || strings.Contains(src[start:end], "лимит не задан") {
 		t.Error("node row must not render a placeholder provider quota")
 	}

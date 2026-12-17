@@ -30,7 +30,10 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 	if err := s.SetAssignment(storeAssignment(email, "NL", "node-nl-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAlwaysRules(routing.AlwaysRules{DirectDomains: []string{"owner-direct.example"}}); err != nil {
+	if err := s.SetAlwaysRules(routing.AlwaysRules{
+		DirectDomains: []string{"owner-direct.example", "safe.ads.example.invalid", "direct.override.ru"},
+		ProxyDomains:  []string{"override.ru", "node.ads.example.invalid", "sub.owner-direct.example"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetAdsBlock(email, 1); err != nil {
@@ -96,6 +99,11 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 			{"2ip.io.example", "node-nl-1"},
 			{"geo-check.ru.example", "node-nl-1"},
 			{"owner-direct.example", "direct"},
+			{"override.ru", "node-nl-1"},
+			{"direct.override.ru", "direct"},
+			{"sub.owner-direct.example", "direct"},
+			{"safe.ads.example.invalid", "direct"},
+			{"node.ads.example.invalid", "node-nl-1"},
 			{"foreign.example", "node-nl-1"},
 		} {
 			for _, inbound := range []string{"vless-reality", xray.ManagedAWGInboundTag} {
@@ -125,6 +133,24 @@ func TestManagedAWGSyncKeepsDenyBehindAssignment(t *testing.T) {
 		if err != nil || got.GetOutboundTag() != "blackhole" {
 			t.Fatalf("manual direct rule bypasses AWG guard: %v, %v", got, err)
 		}
+	}
+	// Changing a cascade must update the scoped manual override as well as the base assignment.
+	if err := s.SetAssignment(storeAssignment(email, "NL", "node-de-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SyncRulesChecked(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, inbound := range []string{"vless-reality", xray.ManagedAWGInboundTag} {
+		for _, network := range []xnet.Network{xnet.Network_TCP, xnet.Network_UDP} {
+			got, err := xc.TestRoutingContext(t.Context(), &routercmd.RoutingContext{InboundTag: inbound, User: email, TargetDomain: "override.ru", TargetIPs: [][]byte{{10, 77, 0, 8}}, SourceIPs: [][]byte{xray.ManagedAWGVerifiedSource.AsSlice()}, TargetPort: 443, Network: network})
+			if err != nil || got.GetOutboundTag() != "node-de-1" {
+				t.Errorf("reassigned %s %s: %v %v", inbound, network, got, err)
+			}
+		}
+	}
+	if c.RulesMissing(t.Context()) {
+		t.Fatal("false drift after reassignment")
 	}
 	if _, err := s.DB().Exec(`UPDATE nodes SET enabled=0`); err != nil {
 		t.Fatal(err)

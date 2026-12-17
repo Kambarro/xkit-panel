@@ -55,10 +55,23 @@ def load_config():
     return CFG
 
 
+def step(job, name=None, failed=False):
+    # In-memory timestamps never add a write or subprocess while the service is stopped.
+    now = time.monotonic_ns()
+    steps = job['_steps']
+    if steps and steps[-1]['state'] == 'running':
+        steps[-1].update(state='failed' if failed else 'done',
+                         duration_ms=(now - job['_tick']) // 1000000)
+    if name:
+        steps.append({'name': name, 'state': 'running'})
+        job['_tick'] = now
+
+
 def state(job, status, **extra):
     value = {'status': status, 'job_id': job['id'], 'target_version': job['tag'],
              'channel': job['channel'], 'previous_version': job.get('previous', {}).get('version', ''),
              'version': job.get('previous', {}).get('version', ''), 'restored': False, **extra}
+    value['steps'] = job['_steps']
     helper('write', {'path': CFG['result'], 'data': value})
     helper('write', {'path': job['status_path'], 'data': value})
 
@@ -128,6 +141,8 @@ def transaction(job):
     previous_services = {}
     rollback = Path(job['status_path']).parent / 'previous-state'
     try:
+        job['_steps'] = []
+        step(job, 'prepare')
         state(job, 'preparing')  # announcement only AFTER acquiring the lock
         delay = job.get('not_before', 0) - time.time()
         if delay > 0:
@@ -151,6 +166,8 @@ def transaction(job):
         required = sum(Path(p).stat().st_size for p in (CFG['bin'], CFG['db']) if Path(p).exists()) * 3 + 50 * 1024 * 1024
         if shutil.disk_usage(Path(CFG['db']).parent).free < required:
             raise RuntimeError('insufficient space for verified rollback snapshots')
+        step(job, 'backup')
+        state(job, 'preparing')
         snapshot(rollback, old, bool(job.get('recovery')))  # early backup failure must not stop the panel
         baseline = Path(CFG['db']).parent / 'stable-baseline'
         data_source = rollback
@@ -161,14 +178,18 @@ def transaction(job):
             if m['build']['channel'] != 'main':
                 raise RuntimeError('saved baseline is not a main build')
             data_source = baseline
+        step(job, 'database')
+        state(job, 'preparing')
         # Probe a snapshot, never the live DB; candidate cannot migrate user data.
         try:
             command([candidate, '--check-db', data_source / 'panel.db.snapshot'])
         except Exception as error:
             raise RuntimeError('selected build cannot safely read this DB schema; explicit SSH --restore-data --yes returns pre-dev data and loses post-snapshot changes') from error
+        step(job, 'stop')
         state(job, 'installing')
         stopped = True  # stop can partially succeed before returning an error
         command(['systemctl', 'stop', '--', CFG['service']])
+        step(job, 'snapshot')
         snapshot(rollback, old, bool(job.get('recovery')))  # refresh after quiesce: preserve final committed writes
         if job['channel'] == 'dev':
             if old['channel'] == 'main':
@@ -177,18 +198,23 @@ def transaction(job):
                 m = helper('verify', {'dir': str(baseline)})
                 if m['build']['channel'] != 'main':
                     raise RuntimeError('dev update requires a complete saved main baseline')
+        step(job, 'replace')
         mutated = True  # includes a late fsync failure after rename
         if job.get('restore_data'):
             restore(baseline, True)
             restore_services(previous_services)
         helper('copy', {'source': str(candidate), 'destination': CFG['bin'], 'mode': 493})
         if previous_services['panel'] or job.get('recovery'):
+            step(job, 'start')
             command(['systemctl', 'start', '--', CFG['service']])
+            step(job, 'health')
             health(want, job.get('timeout', 90))
+        step(job)
         state(job, 'applied', version=want['version'], commit=want.get('commit', ''))
     except Exception as original:
         recovery_errors = []
         restored = False
+        step(job, 'rollback' if stopped else None, failed=True)
         if stopped:
             try:
                 command(['systemctl', 'stop', '--', CFG['service']])
@@ -201,6 +227,7 @@ def transaction(job):
                 restored = True
             except Exception as recovery_error:
                 recovery_errors.append(str(recovery_error))
+        step(job, failed=bool(recovery_errors))
         message = str(original)
         if recovery_errors:
             message += '; rollback failed: ' + '; '.join(recovery_errors)

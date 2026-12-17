@@ -44,7 +44,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "1.9.5"
+var Version = "2.0.0"
 var BuildChannel = "main"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -186,12 +186,11 @@ func main() {
 	srv.SetAntifilterManager(afMgr)
 	afCtx, afCancel := context.WithCancel(context.Background())
 	defer afCancel()
-	afMgr.StartLoop(afCtx, func() {
-		// горячая пересборка af-правил (A/B-файл сменился — ядро перечитает набор)
-		if ctrl != nil {
-			ctrl.SyncRulesNow(context.Background())
-		}
-	})
+	var applyAntifilter func(context.Context) error
+	if ctrl != nil {
+		applyAntifilter = ctrl.SyncRulesChecked
+	}
+	afMgr.StartLoop(afCtx, applyAntifilter)
 	// FIREWALL АВТОМАТИКА (директива: домохозяйка не трогает ufw вручную).
 	// Базовая политика deny incoming + ssh/http/https, сверка портов с активными протоколами.
 	// Внешние ufw-команды не задерживают открытие HTTP после self-update.
@@ -247,6 +246,7 @@ func main() {
 	// retention (интервал/дни/минимум), отправка в TG-бот. Основа аварийного переезда.
 	backupDir := env("XKIT_BACKUP_DIR", parentDir(*dbPath)+"/backups")
 	bkMgr := backup.NewManager(st, backupDir, *dbPath)
+	bkMgr.SetRuntime(Version, *domain, "/usr/local/etc/xray/config.json")
 	bkMgr.SetTGSend(botMgr.SendFile)
 	bkMgr.Start(botCtx)
 	srv.SetBackupManager(bkMgr, backupDir)
@@ -254,6 +254,8 @@ func main() {
 	// AMNEZIAWG сервер в процессе (amneziawg-go библиотека): восстановление из БД.
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.
 	defer srv.StartClientActivity(context.Background())()
+	defer srv.StartDoctor(context.Background())()
+	defer srv.StartStorage(context.Background())()
 	// УРОК (QA): все restore в горутинах — HTTP должен слушать СРАЗУ (nginx 502 при блокировке).
 	go srv.RestoreAWG()
 	// AWG-каскады мастер→нода: восстановление из БД (мастер-клиент переживает рестарт панели).
@@ -575,6 +577,12 @@ func main() {
 			w.Header().Set("x-hwid-count", fmt.Sprintf("%d", st.DeviceCount(email)))
 		}
 		// Публичная подписка и админ-превью используют один генератор ссылок.
+		policy, policyErr := st.ReadSubscriptionPolicy(r.Context(), email)
+		if policyErr != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "routing unavailable", 503)
+			return
+		}
 		appPolicy, appErr := st.GetExcludeApps()
 		if appErr != nil {
 			w.Header().Set("Cache-Control", "no-store")
@@ -586,7 +594,12 @@ func main() {
 		// UA-фильтрация: клиенту — только поддерживаемые протоколы (неизвестный UA = всё)
 		links = subscription.FilterLinksByUA(r.UserAgent(), links)
 		subURL := fmt.Sprintf("https://%s/%s/%s", *domain, subPrefix, subID)
-		dnsCfg := st.DNSSettings()
+		dnsCfg, adsLevel := policy.DNS, policy.Ads
+		base, solo := policy.Base, policy.Mode == "solo"
+		if solo {
+			base = routing.SoloBase(base)
+		}
+		afRules := srv.SubscriptionAntifilter(policy)
 
 		// УРОК (исследование): реальный Subscription-Userinfo (был захардкожен нулями),
 		// UA-детект формата, браузерная страница с QR вместо голого base64.
@@ -613,26 +626,8 @@ func main() {
 				qrDataURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 			}
 			locale := st.GetSetting("locale", "ru")
-			// P2 роутинг: режим/разрешение/deeplink для страницы подписки.
-			// УРОК (QA BUG-12): deeplink строим ВСЕГДА (Happ-кнопка применяет наши
-			// правила и без кастома); редактор кастома страница покажет только при rAllowed.
-			rMode, rr, _ := st.ClientRouting(email)
-			adsLevel := st.AdsBlock(email)
-			cr := routing.CustomRules{DirectSites: rr.DirectSites, ProxySites: rr.ProxySites, BlockSites: rr.BlockSites, DirectIP: rr.DirectIP, ProxyIP: rr.ProxyIP, BlockIP: rr.BlockIP}
-			d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
-			b = append(routing.AdsBlockDomains(adsLevel), b...)
-			rDeeplink := routing.HappDeeplink("XKIT "+name, d, p, b, dip, pip, bip, dnsCfg)
-			// antifilter: Happ-дефолт инвертируется (GlobalProxy=false), always-правила владельца
-			var nodesN int
-			st.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodesN)
-			if afRules := srv.AntifilterSubscriptionRules(nodesN > 0); afRules != nil {
-				// A-05: blocked-домены antifilter'а обязаны идти через ноду. При
-				// GlobalProxy=false (инверсия) всё не-proxy уходит DIRECT — без
-				// переноса BlockedDomains в ProxySites заблокированные сайты идут
-				// напрямую и не открываются. Несём список в deeplink как domain-токены.
-				afProxy := append(append([]string{}, afRules.ProxySites...), routing.DomainTokens(afRules.BlockedDomains)...)
-				rDeeplink = routing.AntifilterHappDeeplink("XKIT "+name, afRules.DirectSites, afProxy, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil, dnsCfg)
-			}
+			// Happ получает правила владельца независимо от старых настроек клиента.
+			rDeeplink := subscription.HappPolicy("XKIT "+name, base, policy.Always, adsLevel, dnsCfg, afRules)
 			pd := subscription.PageData{
 				Name: name, SubURL: subURL, Links: links, QRDataURL: qrDataURL,
 				UsedBytes: used, QuotaBytes: quota, Expiry: expiry,
@@ -655,36 +650,25 @@ func main() {
 			return
 		}
 		// форматы: raw (base64), clash (YAML), singbox (JSON), xray (JSON) — UA-детект.
-		// УРОК: hiddify→raw (YAML ломает Hiddify 4.x), incy→xray, clash/mihomo→YAML.
-		// P2 роутинг: A-24 — единый normalized routing model для всех генераторов.
-		// Прежде owner-default (BaseRules) доходил до Happ всегда, а до Clash/Xray
-		// — только в ветке `custom && allowed`; в режиме default Clash/Xray не
-		// получали серверный дефолт владельца. Теперь merged rules (base + custom
-		// если разрешён) собираются ОДИН раз и кормят Clash/Xray как Happ.
-		// sing-box использует rule-set провайдеры (antifilter) и ads-block; прямой
-		// custom-rule инъекции пока нет. Это осознанное ограничение — матрица
-		// поддержки правила→формат и план работ: docs/routing-format-limitations.md.
-		rMode, rRules, rAllowed := st.ClientRouting(email)
-		mergeMode := "default"
-		if rMode == "custom" && rAllowed {
-			mergeMode = "custom"
-		}
-		cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
-		mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip := routing.MergedRulesBase(mergeMode, cr, routingBase(st))
+		// УРОК: hiddify→raw (YAML ломает Hiddify 4.x), incy→raw + routing/onadd, clash/mihomo→YAML.
+		// Общая политика владельца; индивидуальным остаётся только фильтр рекламы.
+		mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip := routing.MergedRulesBase("default", routing.CustomRules{}, base)
 		var clashExtra []string
 		var xrayExtra []map[string]any
 		clashExtra = routing.ClashRules(mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip)
 		xrayExtra = routing.XrayRules(mergedD, mergedP, mergedB, mergedDip, mergedPip, mergedBip)
-		adsLevel := st.AdsBlock(email)
 		adsClash, adsXray := adsBlockExtras(adsLevel)
 		clashExtra = append(adsClash, clashExtra...)
 		xrayExtra = append(adsXray, xrayExtra...)
 		// ANTIFILTER (mode-aware подписки): инверсия — blocked через ноду, остальное
 		// direct; always-правила владельца доходят до клиента. Клиентские blocked-наборы
 		// качаются с панели по подписочному URL (clash provider / sing-box rule-set).
-		var nodesN int
-		st.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodesN)
-		afRules := srv.AntifilterSubscriptionRules(nodesN > 0)
+
+		var owner subscription.AntifilterRules
+		if afRules == nil && (format == "clash" || format == "singbox" || format == "xray") {
+			owner = subscription.AntifilterFromAlways(policy.Always)
+			clashExtra, xrayExtra = subscription.PrependOwner(owner, clashExtra, xrayExtra)
+		}
 		afBase := fmt.Sprintf("https://%s/%s/%s/antifilter", *domain, subPrefix, subID)
 		switch format {
 		case "clash":
@@ -699,8 +683,10 @@ func main() {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			if afRules != nil {
 				fmt.Fprint(w, subscription.SingboxJSONAntifilterAdsBlock(links, *afRules, afBase, adsLevel, dnsCfg))
+			} else if solo {
+				fmt.Fprint(w, subscription.SingboxSolo(links, owner, base, adsLevel, dnsCfg))
 			} else {
-				fmt.Fprint(w, subscription.SingboxJSONAdsBlock(links, adsLevel, dnsCfg))
+				fmt.Fprint(w, subscription.SingboxOwner(links, owner, adsLevel, dnsCfg))
 			}
 		case "xray":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -712,6 +698,8 @@ func main() {
 				} else {
 					fmt.Fprint(w, subscription.XrayJSONAntifilter(links, xrayExtra, *afRules, afBase, dnsCfg))
 				}
+			} else if solo {
+				fmt.Fprint(w, subscription.SoloXray(links, xrayExtra, !strings.Contains(ua, "incy"), dnsCfg))
 			} else if strings.Contains(ua, "incy") {
 				fmt.Fprint(w, subscription.XrayJSONProfiles(links, xrayExtra, dnsCfg))
 			} else {
@@ -723,17 +711,11 @@ func main() {
 			// INCY: маршрутизация едет строкой incy://routing/onadd/<base64> ВНУТРИ тела
 			// подписки (3x-ui так и делает для UA 'incy'; full-xray-config показывал 1 профиль).
 			if strings.Contains(strings.ToLower(r.UserAgent()), "incy") {
-				var incyLine string
 				if afRules != nil {
-					// A-05: blocked-домены antifilter'а в ProxySites INCY- deeplink'а.
-					afProxy := append(append([]string{}, afRules.ProxySites...), routing.DomainTokens(afRules.BlockedDomains)...)
-					incyLine = routing.AntifilterIncyDeeplink("XKIT "+name, afRules.DirectSites, afProxy, routing.AdsBlockDomains(adsLevel), afRules.DirectIP, afRules.ProxyIP, nil, dnsCfg)
-				} else {
-					cr := routing.CustomRules{DirectSites: rRules.DirectSites, ProxySites: rRules.ProxySites, BlockSites: rRules.BlockSites, DirectIP: rRules.DirectIP, ProxyIP: rRules.ProxyIP, BlockIP: rRules.BlockIP}
-					d, p, b, dip, pip, bip := routing.MergedRulesBase(rMode, cr, routingBase(st))
-					b = append(routing.AdsBlockDomains(adsLevel), b...)
-					incyLine = routing.IncyDeeplink("XKIT "+name, d, p, b, dip, pip, bip, dnsCfg)
+					w.Write(subscription.IncyAntifilterBody(links, "XKIT "+name, policy.Always, adsLevel, dnsCfg, afRules))
+					return
 				}
+				incyLine := subscription.IncyPolicy("XKIT "+name, base, policy.Always, adsLevel, dnsCfg, afRules)
 				body = append(append([]string{}, links...), incyLine)
 			}
 			fmt.Fprint(w, subscription.Subscription(body))
@@ -846,12 +828,6 @@ func seedDemo(st *store.Store) {
 	st.AddEvent("failover", "warn", "US→NL: john@test.ru перенесён на Amsterdam-1", `{"email":"john@test.ru"}`)
 	st.AddEvent("backup", "ok", "Бэкап отправлен в TG", `{}`)
 	log.Println("seed: demo ноды/клиенты/назначения добавлены")
-}
-
-// routingBase — базовый набор владельца из БД для генерации подписок/deeplink.
-func routingBase(st *store.Store) routing.BaseRules {
-	dr := st.DefaultRouting()
-	return routing.BaseRules{DirectSites: dr.DirectSites, ProxySites: dr.ProxySites, BlockSites: dr.BlockSites, DirectIP: dr.DirectIP, ProxyIP: dr.ProxyIP, BlockIP: dr.BlockIP}
 }
 
 func adsBlockExtras(level int) (clash []string, xray []map[string]any) {

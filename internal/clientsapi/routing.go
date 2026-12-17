@@ -1,124 +1,92 @@
 package clientsapi
 
-// routing.go — per-client роутинг (этап 1.4, шаг 2.4b): режим default/custom,
-// тумблер владельца, Happ deeplink (с antifilter-инверсией), ads-block пресет.
-// Логика перенесена из internal/api без изменения поведения.
+// Просмотр политики владельца, Happ deeplink и персональный рекламный фильтр.
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/subscription"
 )
+
+func (a *API) filterClient(w http.ResponseWriter, r *http.Request, email string) (*store.Client, int) {
+	cl, err := a.Store.GetClient(email)
+	if err == nil && cl == nil {
+		http.Error(w, "client not found", 404)
+		return nil, 0
+	}
+	if err == nil {
+		if level, e := a.Store.AdsBlockChecked(r.Context(), email); e == nil {
+			return cl, level
+		}
+	}
+	http.Error(w, "filter unavailable", http.StatusServiceUnavailable)
+	return nil, 0
+}
 
 // GetClientRouting — GET /api/clients/routing?email.
 func (a *API) GetClientRouting(w http.ResponseWriter, r *http.Request) {
 	email := r.URL.Query().Get("email")
-	cl, _ := a.Store.GetClient(email)
+	cl, level := a.filterClient(w, r, email)
 	if cl == nil {
-		http.Error(w, "client not found", 404)
 		return
 	}
-	mode, rules, allowed := a.Store.ClientRouting(email)
-	d, p, b, dip, pip, bip := routing.MergedRulesBase(mode, toRoutingRules(rules), a.routingBase())
+	base := a.routingBase()
+	d, p, b, dip, pip, bip := routing.MergedRulesBase("default", routing.CustomRules{}, base)
 	httpx.WriteJSON(w, map[string]any{
-		"mode": mode, "rules": rules, "allowed": allowed,
+		"mode": "default", "rules": store.CustomRules{}, "allowed": false,
 		"default": map[string]any{
 			"direct_sites": routing.DefaultDirectSites, "proxy_sites": routing.DefaultProxySites,
 			"block_sites": routing.DefaultBlockSites, "direct_ip": routing.DefaultDirectIP,
 		},
 		"merged":   map[string]any{"direct_sites": d, "proxy_sites": p, "block_sites": b, "direct_ip": dip, "proxy_ip": pip, "block_ip": bip},
-		"deeplink": routing.HappDeeplink("XKIT "+cl.Name, d, p, b, dip, pip, bip, a.Store.DNSSettings()),
+		"deeplink": a.happLink(level, cl.Name, base),
 	})
 }
 
 // SetClientRouting — POST /api/clients/routing {email, mode, rules}.
 func (a *API) SetClientRouting(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Email string              `json:"email"`
-		Mode  string              `json:"mode"`
-		Rules routing.CustomRules `json:"rules"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
-		http.Error(w, "email required", 400)
-		return
-	}
-	cl, _ := a.Store.GetClient(body.Email)
-	if cl == nil {
-		http.Error(w, "client not found", 404)
-		return
-	}
-	// если владелец запретил кастом — клиент не может включить custom
-	_, _, allowed := a.Store.ClientRouting(body.Email)
-	if body.Mode == "custom" && !allowed {
-		http.Error(w, "кастомный роутинг запрещён владельцем", http.StatusForbidden)
-		return
-	}
-	if body.Mode != "default" && body.Mode != "custom" {
-		body.Mode = "default"
-	}
-	if err := a.Store.SetClientRouting(body.Email, body.Mode, toStoreRules(body.Rules)); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	a.Store.AddEvent("routing", "ok", "роутинг "+body.Email+" → "+body.Mode, "{}")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "mode": body.Mode})
+	http.Error(w, "personal routing retired", http.StatusGone)
 }
 
 // SetAllowRouting — POST /api/clients/routing/allow {email, allow}.
 func (a *API) SetAllowRouting(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Email string `json:"email"`
-		Allow bool   `json:"allow"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
-		http.Error(w, "email required", 400)
-		return
-	}
-	if err := a.Store.SetAllowCustomRouting(body.Email, body.Allow); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	// если запретили — сбросим mode в default
-	if !body.Allow {
-		a.Store.SetClientRouting(body.Email, "default", store.CustomRules{})
-	}
-	a.Store.AddEvent("routing", "ok", "кастом роутинг "+body.Email+" разрешён="+boolStr(body.Allow), "{}")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "allow": body.Allow})
+	http.Error(w, "personal routing retired", http.StatusGone)
 }
 
 // RoutingDeeplink — GET /api/clients/routing/deeplink?email.
 func (a *API) RoutingDeeplink(w http.ResponseWriter, r *http.Request) {
 	email := r.URL.Query().Get("email")
-	cl, _ := a.Store.GetClient(email)
+	cl, level := a.filterClient(w, r, email)
 	if cl == nil {
-		http.Error(w, "client not found", 404)
 		return
 	}
-	mode, rules, _ := a.Store.ClientRouting(email)
-	d, p, b, dip, pip, bip := routing.MergedRulesBase(mode, toRoutingRules(rules), a.routingBase())
-	link := routing.HappDeeplink("XKIT "+cl.Name, d, p, b, dip, pip, bip, a.Store.DNSSettings())
-	// antifilter: инверсия Happ (GlobalProxy=false) + always-правила владельца
+	httpx.WriteJSON(w, map[string]any{"deeplink": a.happLink(level, cl.Name, a.routingBase())})
+}
+
+func (a *API) happLink(level int, name string, base routing.BaseRules) string {
 	var n int
 	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&n)
-	if af := a.afRules(n > 0); af != nil {
-		link = routing.AntifilterHappDeeplink("XKIT "+cl.Name, af.DirectSites, af.ProxySites, nil, af.DirectIP, af.ProxyIP, nil, a.Store.DNSSettings())
+	if a.Store.EffectiveRoutingMode(n > 0) == "solo" {
+		base = routing.SoloBase(base)
 	}
-	httpx.WriteJSON(w, map[string]any{"deeplink": link})
+	return subscription.HappPolicy("XKIT "+name, base, a.Store.AlwaysRules(), level, a.Store.DNSSettings(), a.afRules(n > 0))
 }
 
 // GetClientAdsBlock — GET /api/clients/ads-block?email.
 func (a *API) GetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 	email := r.URL.Query().Get("email")
-	cl, _ := a.Store.GetClient(email)
+	cl, level := a.filterClient(w, r, email)
 	if cl == nil {
-		http.Error(w, "client not found", 404)
 		return
 	}
-	httpx.WriteJSON(w, map[string]any{"email": email, "level": a.Store.AdsBlock(email)})
+	httpx.WriteJSON(w, map[string]any{"email": email, "level": level})
 }
 
 // SetClientAdsBlock — POST /api/clients/ads-block {email, level}; фиксированный
@@ -126,9 +94,9 @@ func (a *API) GetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 func (a *API) SetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
-		Level int    `json:"level"`
+		Level *int   `json:"level"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" || body.Level < 0 || body.Level > 2 {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" || body.Level == nil || *body.Level < 0 || *body.Level > 2 {
 		http.Error(w, "email и level 0..2 обязательны", 400)
 		return
 	}
@@ -137,13 +105,13 @@ func (a *API) SetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "client not found", 404)
 		return
 	}
-	if err := a.Store.SetAdsBlock(body.Email, body.Level); err != nil {
+	if err := a.Store.SetAdsBlock(body.Email, *body.Level); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	// общий с публичным путём хвост: sync + аудит (recordAdsBlockChange).
-	a.recordAdsBlockChange(r.Context(), body.Email, body.Level, "admin")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "level": body.Level})
+	a.recordAdsBlockChange(r.Context(), body.Email, *body.Level, "admin")
+	httpx.WriteJSON(w, map[string]any{"ok": true, "level": *body.Level})
 }
 
 // PublicClientAdsBlock — публичный API блокировки рекламы по subId (как country):
@@ -159,9 +127,13 @@ func (a *API) PublicClientAdsBlock(w http.ResponseWriter, r *http.Request, subID
 	var email string
 	var cur int
 	var adsChanged int64
-	err := a.Store.DB().QueryRow(`SELECT email,ads_block,ads_changed_at FROM clients WHERE sub_id=? AND enabled=1`, subID).Scan(&email, &cur, &adsChanged)
-	if err != nil {
+	err := a.Store.DB().QueryRowContext(r.Context(), `SELECT email,ads_block,ads_changed_at FROM clients WHERE sub_id=? AND enabled=1`, subID).Scan(&email, &cur, &adsChanged)
+	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "not found", 404)
+		return
+	}
+	if err != nil || cur < 0 || cur > 2 {
+		http.Error(w, "filter unavailable", 503)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -168,21 +168,11 @@ func (a *API) SubscriptionLinks(uuid, email, name, subID string) []string {
 			if hidden == 1 && pubPort > 0 {
 				sp.Port = pubPort
 				sp.Security = "tls"
-				var stream map[string]any
-				httpx.UnmarshalLogged([]byte(streamJ), &stream)
-				if stream == nil {
-					stream = map[string]any{}
-				}
 				sni := a.domain()
-				var settings map[string]any
-				httpx.UnmarshalLogged([]byte(settingsJ), &settings)
-				if settings != nil {
-					if sn, _ := settings["subSni"].(string); sn != "" {
-						sni = sn
-					}
+				if sn, _ := sp.Settings["subSni"].(string); sn != "" {
+					sni = sn
 				}
-				stream["tlsSettings"] = map[string]any{"serverName": sni}
-				sp.Stream = stream
+				sp.Stream["tlsSettings"] = map[string]any{"serverName": sni}
 			}
 			specs = append(specs, sp)
 		}

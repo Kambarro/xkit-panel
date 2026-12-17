@@ -110,6 +110,7 @@ func (s *Server) panelUpdateResult(w http.ResponseWriter, r *http.Request) {
 			"job_id":           res.JobID,
 			"channel":          res.Channel,
 			"commit":           res.Commit,
+			"steps":            res.Steps,
 		})
 		return
 	}
