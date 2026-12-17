@@ -1,7 +1,9 @@
 package subscription
 
 import (
+	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
@@ -38,6 +40,9 @@ type PageData struct {
 	AmneziaFrames  []string // data:image/png;base64 кадры
 }
 
+//go:embed page.css
+var pageCSS string
+
 // RenderPage — HTML-страница подписки (УРОК: голый base64 в браузере бесполезен).
 // Тёмная/светлая тема, QR, трафик/срок, кнопки приложений, инструкции по платформе.
 // Образец UX — Kitsune internal/sub/page.go + connect.go.
@@ -60,41 +65,51 @@ func RenderPage(d PageData) string {
 			pct = 100
 		}
 	}
-	// срок
-	expiry := t("бессрочно", "forever")
+	status, state := t("Активна", "Active"), ""
+	expiry, remaining := t("Бессрочно", "No expiry"), ""
 	if d.Expiry > 0 {
-		days := int(time.Until(time.Unix(d.Expiry, 0)).Hours() / 24)
-		if days > 1 {
-			expiry = fmt.Sprintf(t("осталось %d дн.", "%d days left"), days)
-		} else if days >= 0 {
-			hours := int(time.Until(time.Unix(d.Expiry, 0)).Hours())
-			expiry = fmt.Sprintf(t("осталось %d ч.", "%d hours left"), hours)
-		} else {
-			expiry = t("истёк", "expired")
+		end := time.Unix(d.Expiry, 0)
+		expiry = end.Format(t("02.01.2006", "02 Jan 2006"))
+		left := time.Until(end)
+		switch {
+		case left <= 0:
+			status, state = t("Истекла", "Expired"), " limited"
+		case left >= 48*time.Hour:
+			remaining = fmt.Sprintf(t("осталось %d дн.", "%d days left"), int(left.Hours()/24))
+		case left >= time.Hour:
+			remaining = fmt.Sprintf(t("осталось %d ч.", "%d hours left"), int(left.Hours()))
+		default:
+			remaining = t("меньше часа", "less than an hour")
 		}
+	}
+	if state == "" && d.QuotaBytes > 0 && d.UsedBytes >= d.QuotaBytes {
+		status, state = t("Лимит исчерпан", "Limit reached"), " limited"
+	}
+	if en {
+		units := strings.NewReplacer("КБ", "KB", "МБ", "MB", "ГБ", "GB", "ТБ", "TB", "ПБ", "PB", " Б", " B")
+		used, quota = units.Replace(used), units.Replace(quota)
 	}
 	// ссылки с копированием: имя из remark (протокол + страна), не «Профиль N».
 	linksHTML := ""
 	for i, l := range d.Links {
 		label := linkLabel(l, i, en)
-		linksHTML += fmt.Sprintf(`<div class="link-card"><div class="link-label">%s</div><div class="link-row"><code class="link-url">%s</code><button class="copy-btn" onclick="copyText('%s')">%s</button></div></div>`,
-			html.EscapeString(label), html.EscapeString(l), strings.ReplaceAll(l, "'", "\\'"), t("копировать", "copy"))
+		linksHTML += fmt.Sprintf(`<div class="link-card"><div class="link-label">%s</div><div class="link-row"><code class="link-url">%s</code><button class="copy-btn" onclick="copyText(this.previousElementSibling.textContent)">%s</button></div></div>`,
+			html.EscapeString(label), html.EscapeString(l), t("копировать", "copy"))
 	}
 	// инструкции по платформе
 	apps := platformApps(d.Platform, en)
 	appsHTML := ""
 	for _, a := range apps {
-		appsHTML += fmt.Sprintf(`<a class="app-btn" href="%s" target="_blank" rel="noopener">%s</a>`, a.URL, a.Name)
+		appsHTML += fmt.Sprintf(`<a class="app-btn" href="%s" target="_blank" rel="noopener noreferrer">%s</a>`, a.URL, a.Name)
 	}
 	appsHTML += appBypassInstructions(d, en)
 	qrBlock := ""
 	if d.QRDataURL != "" {
-		qrBlock = fmt.Sprintf(`<div class="qr-wrap"><img src="%s" alt="QR" width="200" height="200"><div class="qr-hint">%s</div></div>`,
-			d.QRDataURL, t("Сканируйте в приложении", "Scan in the app"))
+		qrBlock = fmt.Sprintf(`<img src="%s" alt="QR"><figcaption>%s</figcaption>`, html.EscapeString(d.QRDataURL), t("Сканируйте QR-код в приложении", "Scan the QR code in your app"))
 	}
 	trafficBar := ""
 	if d.QuotaBytes > 0 {
-		trafficBar = fmt.Sprintf(`<div class="progress"><div class="progress-fill" style="width:%d%%"></div></div>`, pct)
+		trafficBar = fmt.Sprintf(`<progress value="%d" max="100" aria-label="%s"></progress>`, pct, t("Использовано трафика", "Traffic used"))
 	}
 	// Блокировка рекламы/трекеров — публичный селектор возле страны выхода.
 	// УРОК (владелец): видимый редактор роутинга убран с публичной страницы;
@@ -114,8 +129,8 @@ func RenderPage(d PageData) string {
 		}
 		adsOpts += fmt.Sprintf(`<option value="%d"%s>%s</option>`, lv.v, sel, t(lv.ru, lv.enL))
 	}
-	adsCard := fmt.Sprintf(`<div class="card"><div class="section-title">🛡 %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
-<select id="ads-sel" data-prev="%d" onchange="saveAdsBlock(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem">%s</select>
+	adsCard := fmt.Sprintf(`<div class="card"><div class="section-title" id="ads-title">%s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
+<select aria-labelledby="ads-title" id="ads-sel" data-prev="%d" onchange="saveAdsBlock(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem">%s</select>
 <div id="ads-msg" class="muted" style="margin-top:.4rem;font-size:.8rem"></div></div>`,
 		t("Блокировка рекламы", "Ad blocking"),
 		t("Уровень блокировки рекламы и трекеров. Применяется сразу; обновите подписку в приложении.", "Ad and tracker blocking level. Applies instantly; refresh the subscription in your app."),
@@ -130,11 +145,7 @@ func RenderPage(d PageData) string {
 	// кнопки vpn:// и .conf. Тот же генератор кадров, что /amnezia.
 	amneziaCard := ""
 	if d.AmneziaVPNLink != "" && len(d.AmneziaFrames) > 0 {
-		var quoted []string
-		for _, f := range d.AmneziaFrames {
-			quoted = append(quoted, `"`+f+`"`)
-		}
-		framesJSON := "[" + strings.Join(quoted, ",") + "]"
+		framesJSON, _ := json.Marshal(d.AmneziaFrames)
 		note := t("Сканируйте QR в приложении Amnezia", "Scan the QR in the Amnezia app")
 		if len(d.AmneziaFrames) > 1 {
 			note = t("Анимированный QR — держите камеру, пока приложение не считает все кадры", "Animated QR — hold the camera until the app captures every frame")
@@ -146,68 +157,63 @@ func RenderPage(d PageData) string {
 </div>
 <script>(function(){var f=%s;var im=document.getElementById('awg-qr');var c=document.getElementById('awg-qr-count');if(!f.length)return;var i=0;function s(){im.src=f[i];if(f.length>1&&c){c.textContent=(i+1)+' / '+f.length;}i=(i+1)%%f.length;}s();if(f.length>1){setInterval(s,700);}})();</script>`,
 			html.EscapeString(d.AmneziaVPNLink), t("Открыть в Amnezia", "Open in Amnezia"),
-			d.SubURL, html.EscapeString(note), framesJSON)
+			html.EscapeString(d.SubURL), html.EscapeString(note), framesJSON)
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>%s — XKIT</title>
-<style>
-:root{--bg:#0a0e1a;--card:#11162a;--border:#1e2745;--text:#f2fbff;--muted:#8b94ad;--acc:#00E5FF;--acc2:#B026FF;--ok:#00ffa3;--warn:#ffb020;--bad:#ff3b6b}
-@media(prefers-color-scheme:light){:root{--bg:#f7f9fc;--card:#fff;--border:#d8e0ea;--text:#0f172a;--muted:#5b6b80;--acc:#0b6e99;--acc2:#6d28d9;--ok:#0a7d4f;--warn:#a15c00;--bad:#c81e3a}.btn{color:#fff}}
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;padding:1rem;background-image:radial-gradient(circle at 12%% 0%%,rgba(0,229,255,.05),transparent 42%%),radial-gradient(circle at 88%% 100%%,rgba(176,38,255,.05),transparent 42%%);background-attachment:fixed}
-@media(prefers-color-scheme:light){body{background-image:none}}
-.wrap{max-width:560px;margin:0 auto}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:1.25rem;margin-bottom:1rem;position:relative;overflow:hidden}
-.card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--acc),var(--acc2));opacity:.5}
-h1{font-size:1.25rem;margin-bottom:.25rem}.muted{color:var(--muted);font-size:.85rem}
-.stat-row{display:flex;justify-content:space-between;margin:.5rem 0;font-size:.9rem}
-.progress{height:8px;background:var(--border);border-radius:4px;overflow:hidden;margin:.5rem 0}
-.progress-fill{height:100%%;background:var(--acc);border-radius:4px}
-.qr-wrap{text-align:center;padding:1rem 0}.qr-wrap img{border-radius:10px;background:#fff;padding:8px}
-.qr-hint{color:var(--muted);font-size:.8rem;margin-top:.5rem}
-.link-card{margin:.75rem 0}.link-label{font-size:.8rem;color:var(--muted);margin-bottom:.25rem}
-.link-row{display:flex;gap:.5rem;align-items:center}
-.link-url{flex:1;font-size:.7rem;word-break:break-all;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem;max-height:4.5em;overflow:hidden}
-.copy-btn{background:var(--acc);color:#fff;border:none;border-radius:8px;padding:.5rem .75rem;font-size:.8rem;cursor:pointer;white-space:nowrap}
-.app-btn{display:inline-block;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem .9rem;margin:.25rem;font-size:.85rem;color:var(--acc);text-decoration:none}
-.section-title{font-size:.95rem;font-weight:600;margin:1rem 0 .5rem}
-.sub-url{font-size:.75rem;word-break:break-all;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.6rem;margin:.5rem 0}
-.toast{position:fixed;bottom:1.5rem;left:50%%;transform:translateX(-50%%);background:var(--ok);color:#fff;padding:.5rem 1rem;border-radius:8px;font-size:.85rem;opacity:0;transition:opacity .3s;pointer-events:none}
-.toast.show{opacity:1}
-</style></head><body><div class="wrap">
-<div class="card"><h1><svg viewBox="0 0 100 100" width="30" height="30" style="vertical-align:middle;margin-right:8px;filter:drop-shadow(0 0 5px rgba(0,229,255,.35))"><rect x="28" y="56" width="20" height="11" rx="3" fill="#B026FF"/><rect x="52" y="56" width="20" height="11" rx="3" fill="#B026FF"/><rect x="22" y="70" width="16" height="11" rx="3" fill="#B026FF"/><rect x="42" y="70" width="20" height="11" rx="3" fill="#B026FF"/><rect x="66" y="70" width="12" height="11" rx="3" fill="#B026FF"/><polyline points="8,70 22,40 50,26 74,38" fill="none" stroke="#00E5FF" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="70" r="5.5" fill="#00E5FF"/><polygon points="93,62 76.5,49.5 84,40" fill="#00E5FF"/></svg><span style="background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent">%s</span></h1><div class="muted">%s · %s</div></div>
-<div class="card">
-<div class="stat-row"><span>%s</span><b>%s / %s</b></div>%s
-<div class="stat-row"><span>%s</span><b>%s</b></div>
-</div>
-%s
-<div class="card"><div class="section-title">🌍 %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
-<select id="country-sel" onchange="saveCountry(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem"><option>…</option></select>
+<meta name="referrer" content="no-referrer">
+<style>%s</style></head>
+<body><main>
+<header><div role="img" aria-label="XKIT" class="logo"></div><small>PANEL</small>
+<button id="theme" aria-label="%s"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0111 3a9 9 0 1010 10Z"/></svg></button></header>
+<article>
+<div class="row"><h1>%s</h1><span class="status%s">%s</span></div>
+<div class="identity">%s · %s</div>
+<div class="stats">
+<div class="row"><span class="label"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>%s</span><strong>%s<small>%s</small></strong></div>
+<div class="row"><span class="label"><svg viewBox="0 0 24 24"><path d="M7 20V4L3 8m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>%s</span><strong>%s / %s</strong></div>
+%s</div>
+<figure>%s<input id="url" readonly aria-label="%s" value="%s"></figure>
+<button id="copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2"/></svg><span aria-live="polite">%s</span></button>
+<details><summary>%s<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+<ol><li>%s</li><li>%s</li><li>%s</li></ol></details></article>
+<div class="card"><div class="section-title" id="country-title"> %s</div><div class="muted" style="margin-bottom:.5rem">%s</div>
+<select id="country-sel" aria-labelledby="country-title" onchange="saveCountry(this.value)" style="width:100%%;padding:.5rem;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:.9rem"><option>…</option></select>
 <div id="country-msg" class="muted" style="margin-top:.4rem;font-size:.8rem"></div></div>
 %s
 %s
 <div class="card"><div class="section-title">%s</div>%s</div>
 <div class="card"><div class="section-title">%s</div><div class="muted" style="margin-bottom:.5rem">%s</div>%s</div>
-<div class="card"><div class="section-title">%s</div><div class="sub-url">%s</div><button class="copy-btn" onclick="copyText('%s')">%s</button></div>
-<div class="muted" style="text-align:center;padding:1rem">XKIT Panel · %s</div>
-</div>
-<div class="toast" id="toast">%s</div>
+<footer>XKIT Panel · %s</footer></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
-function copyText(t){
-  var done=function(){const e=document.getElementById('toast');if(e){e.classList.add('show');setTimeout(()=>e.classList.remove('show'),1500);}};
-  var fallback=function(){try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);done();}catch(e){}};
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done).catch(fallback);}else{fallback();}
+const root=document.documentElement,field=document.getElementById('url');
+root.dataset.theme=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
+document.getElementById('theme').onclick=()=>root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
+field.onclick=()=>field.select();
+document.getElementById('copy').onclick=()=>copyText(field.value);
+let toastTimer;
+async function copyText(text){
+  let ok=false;
+  try{await navigator.clipboard.writeText(text);ok=true;}
+  catch{
+    const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);
+    try{area.select();ok=document.execCommand('copy');}catch{}finally{area.remove();}
+  }
+  const msg=document.getElementById('toast');
+  msg.textContent=ok?'%s':'%s';msg.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>msg.classList.remove('show'),2200);
 }
 var SUB_COUNTRY_URL=location.pathname.replace(/\/$/,'')+'/country';
 var SUB_ADSBLOCK_URL=location.pathname.replace(/\/$/,'')+'/ads-block';
 function loadCountry(){
   fetch(SUB_COUNTRY_URL).then(r=>r.json()).then(d=>{
     var sel=document.getElementById('country-sel');
-    var opts='<option value="any">Any — '+(document.documentElement.lang==='en'?'best node':'лучшая нода')+'</option>';
-    (d.available||[]).forEach(c=>{opts+='<option value="'+c.country+'">'+c.country+'</option>';});
-    sel.innerHTML=opts;sel.value=d.country||'any';
+    sel.replaceChildren(new Option('Any — '+(root.lang==='en'?'best node':'лучшая нода'),'any'));
+    (d.available||[]).forEach(c=>sel.add(new Option(c.country,c.country)));
+    sel.value=d.country||'any';
   }).catch(()=>{});
 }
 function saveCountry(c){
@@ -232,19 +238,19 @@ function saveAdsBlock(level){
   }).catch(()=>{msg.style.color='var(--bad)';msg.textContent=document.documentElement.lang==='en'?'network error':'ошибка сети';sel.value=prev;done();});
 }
 </script></body></html>`,
-		d.Locale, html.EscapeString(d.Name),
-		html.EscapeString(d.Name), t("Подписка", "Subscription"), html.EscapeString(d.Domain),
-		t("Трафик", "Traffic"), used, quota, trafficBar,
-		t("Срок", "Expires"), expiry,
-		qrBlock,
+		t("ru", "en"), html.EscapeString(d.Name), pageCSS,
+		t("Сменить тему", "Switch theme"), t("Подписка", "Subscription"), state, status, html.EscapeString(d.Name), html.EscapeString(d.Domain),
+		t("Действует до", "Valid until"), expiry, remaining, t("Трафик", "Traffic"), used, quota, trafficBar,
+		qrBlock, t("URL подписки (автообновление)", "Subscription URL (auto-update)"), html.EscapeString(d.SubURL), t("Скопировать ссылку", "Copy link"),
+		t("Как подключиться", "How to connect"), t("Скопируйте ссылку на подписку.", "Copy the subscription link."),
+		t("В приложении нажмите «+» и выберите импорт из буфера обмена.", "Tap + in your app and import from the clipboard."),
+		t("Выберите профиль и нажмите «Подключить».", "Select the profile and tap Connect."),
 		t("Страна выхода", "Exit country"), t("Any — лучшая нода автоматически. Смена страны применяется сразу; обновите подписку в приложении.", "Any — best node automatically. Country change applies instantly; refresh the subscription in your app."),
 		adsCard,
 		amneziaCard,
 		t("Ссылки для импорта", "Import links"), linksHTML,
 		t("Приложения", "Apps"), t("Установите приложение и импортируйте ссылку или сканируйте QR:", "Install an app and import the link or scan the QR:"), appsHTML,
-		t("URL подписки (автообновление)", "Subscription URL (auto-update)"), html.EscapeString(d.SubURL), d.SubURL, t("копировать URL", "copy URL"),
-		html.EscapeString(d.Domain),
-		t("Скопировано", "Copied"))
+		html.EscapeString(d.Domain), t("Скопировано", "Copied"), t("Не удалось скопировать. Выделите текст вручную.", "Copy failed. Select the text manually."))
 }
 
 // linkLabel — человекочитаемое имя ссылки из remark (#фрагмент) или протокола.
