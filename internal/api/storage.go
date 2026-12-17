@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,14 +118,15 @@ func (s *Server) cleanStorage(ctx context.Context, r *storageReport, token strin
 		return errors.New("занято обновлением")
 	}
 	now := time.Now()
-	n, err := storagePaths().Clean(ctx, r.Settings.Keep, r.Settings.MinHours, now, token)
+	s.storageJob.update("verifying", 0, r.Reclaimable)
+	n, err := storagePaths().CleanWithProgress(ctx, r.Settings.Keep, r.Settings.MinHours, now, token, func(n int64) { s.storageJob.update("deleting", n, r.Reclaimable) })
 	if err != nil {
-		s.store.AddEvent("storage", "warn", fmt.Sprintf("Очистка прервана, освобождено %d байт. Проверьте снимки и обновите список.", n), "{}")
+		s.store.AddEvent("storage", "warn", fmt.Sprintf("Очистка прервана, освобождено %s. Проверьте снимки и обновите список.", storageAmount(n)), "{}")
 		return errors.New("очистка прервана: проверьте снимки и обновите список")
 	}
-	r.LastAt = now.Unix()
+	r.LastAt = time.Now().Unix()
 	r.LastBytes = n
-	s.store.AddEvent("storage", "ok", fmt.Sprintf("Очистка обновлений: освобождено %d байт", n), "{}")
+	s.store.AddEvent("storage", "ok", fmt.Sprintf("Очистка обновлений: освобождено %s", storageAmount(n)), "{}")
 	if r.save() != nil {
 		return errors.New("очистка выполнена, но результат не записан")
 	}
@@ -138,10 +140,19 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.storageMu.TryLock() {
+		if p := s.storageJob.snapshot(); r.Method == http.MethodGet && p.Status == "running" {
+			storageAccepted(w, p)
+			return
+		}
 		http.Error(w, "Проверка уже выполняется", 409)
 		return
 	}
-	defer s.storageMu.Unlock()
+	transferred := false
+	defer func() {
+		if !transferred {
+			s.storageMu.Unlock()
+		}
+	}()
 	state, err := loadStorageState()
 	if err != nil {
 		http.Error(w, "Ошибка чтения настроек хранилища", 500)
@@ -182,12 +193,15 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "invalid request", 400)
 				return
 			}
-			report := s.storageView(r.Context(), state)
-			if err = s.cleanStorage(r.Context(), &report, req.Token); err != nil {
-				http.Error(w, err.Error(), 409)
+			if _, e := hex.DecodeString(req.Token); e != nil || len(req.Token) != 64 {
+				http.Error(w, "Обновите список перед очисткой", 409)
 				return
 			}
-			state = report.storageState
+			p := s.storageJob.begin()
+			transferred = true
+			go s.runStorageJob(state, req.Token)
+			storageAccepted(w, p)
+			return
 		default:
 			http.Error(w, "unknown action", 400)
 			return
@@ -217,7 +231,15 @@ func (s *Server) storageTick(ctx context.Context, now time.Time) {
 	if !s.storageMu.TryLock() {
 		return
 	}
-	defer s.storageMu.Unlock()
+	autoJob := false
+	var jobErr error
+	defer func() {
+		if autoJob {
+			s.finishStorage(jobErr)
+		} else {
+			s.storageMu.Unlock()
+		}
+	}()
 	state, err := loadStorageState()
 	if err != nil {
 		return
@@ -231,10 +253,17 @@ func (s *Server) storageTick(ctx context.Context, now time.Time) {
 		return
 	}
 	if cfg.Auto && r.Blocked == "" && r.Reclaimable > 0 {
-		if s.cleanStorage(ctx, &r, r.Token) != nil {
+		autoJob = true
+		s.storageJob.begin()
+		if jobErr = s.cleanStorage(ctx, &r, r.Token); jobErr != nil {
 			return
 		}
+		s.storageJob.update("measuring", r.LastBytes, r.Reclaimable)
 		r = s.storageView(ctx, r.storageState)
+		if r.Partial || ctx.Err() != nil {
+			jobErr = errors.New("Очистка выполнена, пересчёт места не завершён")
+			return
+		}
 	}
 	if r.Blocked != "" && cfg.Auto {
 		s.store.AddEvent("storage", "warn", "Автоочистка пропущена: "+r.Blocked, "{}")

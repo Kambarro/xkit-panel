@@ -426,6 +426,12 @@ func (p StoragePaths) download(plan JobPlan, verify bool) []storageFile {
 
 // Clean re-plans under the shared update/restore gate. A changed preview never authorizes a different deletion.
 func (p StoragePaths) Clean(ctx context.Context, keep, hours int, now time.Time, token string) (int64, error) {
+	return p.CleanWithProgress(ctx, keep, hours, now, token, nil)
+}
+
+// Progress is reported only after the locked verification pass and after
+// successful unlinks. Observer callbacks never decide what may be removed.
+func (p StoragePaths) CleanWithProgress(ctx context.Context, keep, hours int, now time.Time, token string, progress func(int64)) (int64, error) {
 	if token == "" {
 		return 0, errUnsafe
 	}
@@ -451,6 +457,9 @@ func (p StoragePaths) Clean(ctx context.Context, keep, hours int, now time.Time,
 		}
 	}
 	var freed int64
+	if progress != nil {
+		progress(0)
+	}
 	for _, target := range plan.files {
 		root, e := os.OpenRoot(filepath.Dir(target.path))
 		if e != nil {
@@ -468,6 +477,9 @@ func (p StoragePaths) Clean(ctx context.Context, keep, hours int, now time.Time,
 			return freed, e
 		}
 		freed += target.size
+		if progress != nil {
+			progress(freed)
+		}
 	}
 	return freed, nil
 }
