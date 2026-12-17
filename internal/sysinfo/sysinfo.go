@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -99,11 +98,9 @@ func ReadHardware() Hardware {
 
 // RootDiskGB возвращает нулевую ёмкость, если измерение недоступно.
 func RootDiskGB() (used, total float64) {
-	var st syscall.Statfs_t
-	if syscall.Statfs("/", &st) != nil || st.Bavail > st.Blocks {
-		return 0, 0
-	}
-	return float64(st.Blocks-st.Bavail) * float64(st.Bsize) / 1e9, float64(st.Blocks) * float64(st.Bsize) / 1e9
+	u := rootStorage()
+	// На главной резерв исторически входит в занятое место.
+	return float64(u.Used+u.Reserved) / 1e9, float64(u.Total) / 1e9
 }
 
 // ReadCPUPct — грубая загрузка CPU по /proc/stat (дельта за 100мс). Linux.

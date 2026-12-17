@@ -646,6 +646,16 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
 .notice{pointer-events:none}
 @media(max-width:420px){#modal [data-field]>.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#modal button.wiz-pick{white-space:nowrap;min-height:44px;padding-inline:3px}}
 @media(max-width:600px){#modal:not(:has(#node-page)){align-items:flex-end;padding:6px}#modal>.card:not(:has(#node-page)){padding:16px 14px max(16px,env(safe-area-inset-bottom));max-height:94dvh;scrollbar-gutter:auto}#modal :is(input,select,textarea){font-size:16px}#modal .flex{flex-wrap:wrap}#modal .grid-cols-3{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}}
+#disk-storage h3,#disk-storage form{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
+#disk-storage h3,#disk-storage dd{font-weight:600}
+#disk-storage dl>div,#disk-storage label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
+#disk-storage dd{white-space:nowrap;font-variant-numeric:tabular-nums}
+#disk-storage ul{max-height:14rem;overflow:auto}
+#disk-storage li{padding:7px 0;border-bottom:1px solid var(--border)}
+#disk-storage input[type=number]{width:7rem;flex:none}
+#disk-storage input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+#disk-storage summary{cursor:pointer;padding:12px 0}
+#disk-storage [role=alert]{color:var(--bad);margin:8px 0}
 </style>
 </head>
 <body class="min-h-screen">
@@ -4989,8 +4999,103 @@ function openMetrics(kind,period=metricsPeriod){
   <p class="muted text-xs mb-3">${en?'Select period':'Выберите период'}</p>
   <div class="flex flex-wrap gap-1.5 mb-4" id="mt-periods">${metricPeriods.map(p=>`<button onclick="setMetricsPeriod('${p[0]}','${kind}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd" data-p="${p[0]}">${en?p[0]:p[1]}</button>`).join('')}</div>
   <div id="mt-body" class="text-sm"><span class="muted">${en?'Loading…':'Загрузка…'}</span></div>
+  ${kind==='disk'?'<div id="disk-storage" class="text-sm" aria-live="polite">'+tr('Загрузка…','Loading…')+'</div>':''}
   <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
   setMetricsPeriod(period,kind);
+  if(kind==='disk')return loadStorage(document.getElementById('disk-storage'));
+}
+async function loadStorage(root,payload){
+  if(root.busy)return;
+  try{
+    root.busy=true;
+    root.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+    const response=await fetch(BASE+'/api/storage',payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{cache:'no-store'});
+    if(!response.ok)throw Error();
+    const d=await response.json();
+    if(!root.isConnected)return;
+    renderStorage(root,d);
+    if(payload)toast(payload.action==='configure'?tr('Настройки сохранены','Settings saved'):tr('Очистка завершена','Cleanup complete'));
+  }catch{
+    const error=payload?tr('Не удалось подтвердить результат. Обновите данные.','Could not confirm the result. Refresh the data.'):tr('Не удалось получить данные хранилища.','Storage data unavailable.');
+    root.innerHTML=`<p role="alert">${error}</p><button class="cell px-3">${tr('Обновить','Refresh')}</button>`;
+    root.querySelector('button').onclick=()=>loadStorage(root);
+  }finally{root.busy=false;}
+}
+function renderStorage(root,d){
+  const s=d.settings;
+  const fields=[
+    ['keep',2,10,tr('Сохранять архивов','Archives to keep')],
+    ['min_hours',24,720,tr('Минимальный возраст, ч','Minimum age, h')],
+    ['interval_hours',1,168,tr('Интервал проверки, ч','Check interval, h')],
+    ['warn_pct',50,98,tr('Предупреждение, %','Warning, %')],
+    ['critical_pct',51,99,tr('Критический порог, %','Critical threshold, %')],
+    ['soft_mb',100,102400,tr('Мягкий лимит, МБ','Soft limit, MB')]
+  ];
+  const size=n=>{
+    if(!Number.isFinite(n)||n<0)return '—';
+    const i=Math.min(5,Math.floor(Math.log10(Math.max(1,n))/3));
+    return dashNum(n/1000**i)+' '+tr(['Б','кБ','МБ','ГБ','ТБ','ПБ'],['B','kB','MB','GB','TB','PB'])[i];
+  };
+  const date=t=>Number.isFinite(t)&&t>0?new Date(t*1000).toLocaleString(locale):'—';
+  const rows=list=>`<dl>${list.map(([name,value])=>`<div><dt>${name}</dt><dd>${size(value)}</dd></div>`).join('')}</dl>`;
+  const statuses={applied:tr('Установлено','Applied'),failed:tr('Ошибка','Failed'),rolled_back:tr('Выполнен откат','Rolled back'),installing:tr('Установка','Installing'),preparing:tr('Подготовка','Preparing')};
+  const history=d.history||[];
+  const version=h=>/^v?\d+(?:\.\d+){2}(?:-dev\.\d+)?$/.test(h.version)?h.version:'—';
+  const eligible=h=>!h.archived&&h.status==='applied'&&Number.isFinite(h.reclaimable)&&h.reclaimable>0;
+  const candidates=history.filter(eligible);
+  const canClean=!d.blocked&&!d.partial&&!!d.token&&d.reclaimable>0&&candidates.reduce((sum,h)=>sum+h.reclaimable,0)===d.reclaimable;
+  const reasons=new Map([
+    ['Идёт обновление или восстановление','Update or restore in progress'],
+    ['Не удалось полностью проверить хранилище','Storage verification incomplete'],
+    ['Есть незавершённое или непроверенное обновление','An update is incomplete or unverified'],
+    ['Не подтверждена стабильная точка восстановления','Stable baseline not verified']
+  ]);
+  const reason=reasons.has(d.blocked)?tr(d.blocked,reasons.get(d.blocked)):tr('Проверьте состояние обновлений','Check update status');
+  const protectedLabel=tr('Защищено','Protected');
+  const state=h=>h.archived?tr('Архив очищен','Archive cleared'):!eligible(h)?protectedLabel:(h.protected?protectedLabel+' · ':'')+tr('Доступно к очистке: ','Eligible for cleanup: ')+size(h.reclaimable);
+  root.innerHTML=`
+    <h3>${tr('Место на диске','Disk space')}</h3>
+    ${d.partial?`<p role="alert">${tr('Данные неполные','Incomplete data')}</p>`:''}
+    ${rows([[tr('Реально занято','Actually used'),d.used],[tr('Резерв','Reserved'),d.reserved],[tr('Доступно','Available'),d.available],[tr('Всего','Total'),d.total]])}
+    <h3>XKIT</h3>
+    ${rows([[tr('Задания','Jobs'),d.jobs],[tr('Временные загрузки','Temporary downloads'),d.temp],[tr('Старые бинарники','Old binaries'),d.binaries],
+      [tr('Базовая копия stable','Stable baseline'),d.baseline],[tr('Регулярные бэкапы','Scheduled backups'),d.backups],[tr('БД + WAL','Database + WAL'),d.database],[tr('Логи','Logs'),d.logs]])}
+    <h3>${tr('История обновлений','Update history')}</h3>
+    <ul>${history.map(h=>`<li><strong>${version(h)}</strong> · ${date(h.at)} · ${size(h.bytes)}<br>${Object.hasOwn(statuses,h.status)?statuses[h.status]:tr('Неизвестно','Unknown')} · ${state(h)}</li>`).join('')||tr('Нет записей','No entries')}</ul>
+    <h3>${tr('Очистка','Cleanup')}</h3>
+    <p>${tr('Последняя очистка','Last cleanup')}: ${d.last_at?date(d.last_at)+' · '+size(d.last_bytes):tr('не проводилась','never')}</p>
+    ${d.blocked?`<p role="alert">${tr('Очистка заблокирована','Cleanup blocked')}: ${reason}.</p>`:''}
+    <button id="storage-clean" class="cell px-3 mt-2 w-full" ${canClean?'':'disabled'}>${tr('К очистке','Review cleanup')} · ${size(d.reclaimable)}</button>
+    <form id="storage-settings">
+      <label>${tr('Автоочистка','Automatic cleanup')}<input type="checkbox" name="auto" ${s.auto===true?'checked':''}></label>
+      ${expertMode?`<details><summary>${tr('Экспертные настройки','Expert settings')}</summary>${fields.map(([key,min,max,label])=>
+        `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" required value="${Number(s[key])}"></label>`).join('')}</details>`:''}
+      <p role="alert"></p><button class="cell px-3 w-full" type="submit">${tr('Сохранить настройки','Save settings')}</button>
+    </form>`;
+  const form=root.querySelector('#storage-settings');
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const settings={auto:form.elements.auto.checked};
+    for(const [key,min,max,label] of fields){
+      const n=expertMode?form.elements[key].valueAsNumber:s[key];
+      if(!Number.isInteger(n)||n<min||n>max){
+        root.querySelector('form p').textContent=`${label}: ${min}–${max}`;
+        return;
+      }
+      settings[key]=n;
+    }
+    if(settings.warn_pct>=settings.critical_pct){
+      root.querySelector('form p').textContent=tr('Порог предупреждения должен быть ниже критического.','Warning must be below the critical threshold.');
+      return;
+    }
+    return loadStorage(root,{action:'configure',settings});
+  };
+  root.querySelector('#storage-clean').onclick=async()=>{
+    if(!canClean)return;
+    const list=candidates.map(h=>`${version(h)} · ${date(h.at)} · ${size(h.reclaimable)}${h.protected?tr(' (архив защищён)',' (archive protected)'):''}`);
+    if(await askPanel([tr('Удалить файлы обновлений?','Delete update files?'),...list,tr('Всего: ','Total: ')+size(d.reclaimable),tr('Действие необратимо.','This cannot be undone.')].join('\n'))&&root.isConnected)
+      return loadStorage(root,{action:'clean',token:d.token});
+  };
 }
 function setMetricsPeriod(p,kind){
   metricsPeriod=p;

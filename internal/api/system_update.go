@@ -572,7 +572,7 @@ var panelUpdateJobStart = func(s *Server, state panelUpdateState) (string, error
 			return "", fmt.Errorf("independent recovery is not ready: %w", e)
 		}
 	}
-	return panelupdate.StartJob(cfg, panelupdate.JobPlan{Tag: state.Version, Channel: state.Channel, Candidate: state.BinPath, SHA256: state.SHA256, Timeout: 90})
+	return panelupdate.StartJob(cfg, panelupdate.JobPlan{Tag: state.Version, Channel: state.Channel, Candidate: state.BinPath, Download: state.BinPath, SHA256: state.SHA256, Timeout: 90})
 }
 
 func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {

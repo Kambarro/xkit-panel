@@ -36,6 +36,7 @@ import (
 )
 
 type Server struct {
+	storageMu  sync.Mutex
 	doctorBusy atomic.Bool
 	doctorLast atomic.Pointer[doctorSnapshot]
 	store      *store.Store
@@ -183,6 +184,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/system/bbr", s.systemBBR)
 	r.Post("/api/system/bbr", s.systemBBR)
 	r.Get("/api/metrics", s.metricsHistory)
+	r.Get("/api/storage", s.storage)
+	r.Post("/api/storage", s.storage)
 	r.Get("/api/firewall", s.firewallStatus)
 	r.Post("/api/firewall/sync", s.firewallSync)
 	r.Post("/api/system/restart", s.systemRestart)

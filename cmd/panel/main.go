@@ -255,6 +255,7 @@ func main() {
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.
 	defer srv.StartClientActivity(context.Background())()
 	defer srv.StartDoctor(context.Background())()
+	defer srv.StartStorage(context.Background())()
 	// УРОК (QA): все restore в горутинах — HTTP должен слушать СРАЗУ (nginx 502 при блокировке).
 	go srv.RestoreAWG()
 	// AWG-каскады мастер→нода: восстановление из БД (мастер-клиент переживает рестарт панели).

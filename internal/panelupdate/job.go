@@ -18,6 +18,7 @@ type JobPlan struct {
 	Tag        string  `json:"tag"`
 	Channel    string  `json:"channel"`
 	Candidate  string  `json:"candidate"`
+	Download   string  `json:"download,omitempty"` // original verified panel download, not the staged copy
 	SHA256     string  `json:"sha256"`
 	StatusPath string  `json:"status_path"`
 	Timeout    int     `json:"timeout"`
