@@ -8,7 +8,7 @@ import (
 
 func TestCompactClientActions(t *testing.T) {
 	html := expertHTML(t)
-	for _, fn := range []string{"clientCountryButton", "clientSettingsButton"} {
+	for _, fn := range []string{"clientCountryButton", "clientActions"} {
 		if strings.Count(html, "${"+fn+"(c)}") != 2 {
 			t.Fatalf("%s must be shared by card and table", fn)
 		}
@@ -23,8 +23,12 @@ func TestCompactClientActions(t *testing.T) {
   assert.equal(b.includes('#ic-globe'),auto);
   assert.equal(b.replace(/<[^>]+>/g,'').trim(),auto?'':country.toUpperCase());
  }
- const s=clientSettingsButton({email:'a@example.org'});
- assert(s.includes('openClientSettings')&&s.includes('Настройки')&&s.includes('#ic-settings'));
+ const buttons=clientActions({email:'a@example.org'}).match(/<button .*?<\/button>/g);
+ assert.equal(buttons.length,3);
+ for(const [i,[handler,label,icon]] of [['openClientSettings','Настройки','settings'],['openSub','Подписка','link'],['deleteClient','Удалить','trash']].entries()){
+  const b=buttons[i];assert(b.includes(handler+'(this.dataset.email)')&&b.includes('aria-label="'+label+'"')&&b.includes('#ic-'+icon));
+  assert.equal(b.replace(/<[^>]+>/g,'').trim(),'');
+ }
  `)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
