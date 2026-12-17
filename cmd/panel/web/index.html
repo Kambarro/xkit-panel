@@ -648,6 +648,9 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
 @media(max-width:600px){#modal:not(:has(#node-page)){align-items:flex-end;padding:6px}#modal>.card:not(:has(#node-page)){padding:16px 14px max(16px,env(safe-area-inset-bottom));max-height:94dvh;scrollbar-gutter:auto}#modal :is(input,select,textarea){font-size:16px}#modal .flex{flex-wrap:wrap}#modal .grid-cols-3{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}}
 #disk-storage h3,#disk-storage form{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
 #disk-storage h3,#disk-storage dd{font-weight:600}
+#disk-storage progress{width:100%;accent-color:var(--acc);margin:10px 0}
+#storage-result{font-weight:600;overflow-wrap:anywhere;margin-top:12px}
+#storage-result[role=status]{color:var(--acc)}
 #disk-storage dl>div,#disk-storage label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
 #disk-storage dd{white-space:nowrap;font-variant-numeric:tabular-nums}
 #disk-storage ul{max-height:14rem;overflow:auto}
@@ -5004,22 +5007,97 @@ function openMetrics(kind,period=metricsPeriod){
   setMetricsPeriod(period,kind);
   if(kind==='disk')return loadStorage(document.getElementById('disk-storage'));
 }
-async function loadStorage(root,payload){
-  if(root.busy)return;
+const storageSize=n=>{
+  if(!Number.isFinite(n)||n<0)return '—';
+  const i=Math.min(5,Math.floor(Math.log10(Math.max(1,n))/3));
+  return dashNum(n/1000**i)+' '+tr(['Б','кБ','МБ','ГБ','ТБ','ПБ'],['B','kB','MB','GB','TB','PB'])[i];
+};
+// The job outlives the disk dialog. Only its owner polls and announces the result.
+let storageJob=null,storageResult=null;
+function storageProgress(root){
+  if(!root)return;
+  const {stage,freed,total}=storageJob;
+  const label={starting:tr('Запускаем очистку','Starting cleanup'),checking:tr('Проверяем файлы','Checking files'),verifying:tr('Сверяем контрольные суммы','Verifying checksums'),deleting:tr('Удаляем файлы','Deleting files'),measuring:tr('Измеряем свободное место','Measuring free space')}[stage];
+  const measured=stage==='deleting'&&total>0;
+  root.innerHTML=`<h3>${label}…</h3>
+    <progress aria-label="${label}" ${measured?`value="${freed}" max="${total}"`:''}></progress>
+    ${measured?`<p>${storageSize(freed)} / ${storageSize(total)}</p>`:''}
+    <p class="muted">${tr('Можно закрыть окно. Очистка продолжится в фоне.','You can close this window. Cleanup will continue in the background.')}</p>`;
+}
+function refreshStorageDisk(){
+  fetch(BASE+'/api/dashboard',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{
+    if(d?.hardware)updateSidebarResources(d);
+  }).catch(()=>{});
+  if(dashVisible())refreshResources();
+  if(document.getElementById('disk-storage'))renderMetrics(metricsPeriod,'disk');
+}
+async function followStorage(job){
+  const id=job?.id;
+  let ok=false;
   try{
-    root.busy=true;
-    root.querySelectorAll('button,input').forEach(el=>el.disabled=true);
-    const response=await fetch(BASE+'/api/storage',payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{cache:'no-store'});
+    if(typeof id!=='string'||!id.trim()||job.status!=='running')throw Error();
+    while(job.status==='running'){
+      if(!['checking','verifying','deleting','measuring'].includes(job.stage)||![job.freed,job.total].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error();
+      storageJob=job;
+      storageProgress(document.getElementById('disk-storage'));
+      await new Promise(resolve=>setTimeout(resolve,900));
+      const response=await fetch(BASE+'/api/storage/status',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(response.status!==200)throw Error();
+      job=await response.json();
+      if(job?.id!==id)throw Error();
+    }
+    ok=job.status==='done'&&job.stage==='done'&&Number.isSafeInteger(job.freed)&&job.freed>=0&&!job.error;
+  }catch{job=null;}
+  storageJob=null;
+  const message=()=>ok?tr('Очистка завершена. Освобождено: ','Cleanup complete. Freed: ')+storageSize(job.freed):
+    job?.status==='error'?tr('Ошибка очистки','Cleanup failed')+(job.error?': '+job.error:''):
+    tr('Не удалось подтвердить результат очистки.','Could not confirm the cleanup result.');
+  storageResult={message,ok};
+  const msg=message();
+  toast(msg,ok);
+  const root=document.getElementById('disk-storage');
+  if(!ok&&job?.status!=='error')return storageRetry(root,msg);
+  if(root)root.textContent=msg;
+  refreshStorageDisk();
+  return loadStorage(root);
+}
+async function loadStorage(root,payload){
+  if(storageJob)return storageProgress(root);
+  if(root?.busy)return;
+  const clean=payload?.action==='clean';
+  if(clean){
+    storageJob={stage:'starting'};
+    storageProgress(root);
+  }
+  try{
+    if(root){
+      root.busy=true;
+      root.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+    }
+    const response=await fetch(BASE+'/api/storage',payload?{signal:AbortSignal.timeout(30000),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{cache:'no-store'});
     if(!response.ok)throw Error();
     const d=await response.json();
-    if(!root.isConnected)return;
+    if(!clean&&(storageJob||root&&!root.isConnected))return;
+    if(response.status===202||clean){
+      return followStorage(response.status===202?d:null);
+    }
+    if(!root)return;
     renderStorage(root,d);
-    if(payload)toast(payload.action==='configure'?tr('Настройки сохранены','Settings saved'):tr('Очистка завершена','Cleanup complete'));
+    if(payload)toast(tr('Настройки сохранены','Settings saved'));
   }catch{
+    if(clean){
+      return followStorage(null);
+    }
+    if(!root||storageJob)return;
     const error=payload?tr('Не удалось подтвердить результат. Обновите данные.','Could not confirm the result. Refresh the data.'):tr('Не удалось получить данные хранилища.','Storage data unavailable.');
-    root.innerHTML=`<p role="alert">${error}</p><button class="cell px-3">${tr('Обновить','Refresh')}</button>`;
-    root.querySelector('button').onclick=()=>loadStorage(root);
-  }finally{root.busy=false;}
+    storageRetry(root,error);
+  }finally{if(root)root.busy=false;}
+}
+function storageRetry(root,error){
+  if(!root)return;
+  root.innerHTML=`<p role="alert"></p><button class="cell px-3">${tr('Обновить','Refresh')}</button>`;
+  root.querySelector('p').textContent=error;
+  root.querySelector('button').onclick=()=>loadStorage(root);
 }
 function renderStorage(root,d){
   const s=d.settings;
@@ -5031,11 +5109,7 @@ function renderStorage(root,d){
     ['critical_pct',51,99,tr('Критический порог, %','Critical threshold, %')],
     ['soft_mb',100,102400,tr('Мягкий лимит, МБ','Soft limit, MB')]
   ];
-  const size=n=>{
-    if(!Number.isFinite(n)||n<0)return '—';
-    const i=Math.min(5,Math.floor(Math.log10(Math.max(1,n))/3));
-    return dashNum(n/1000**i)+' '+tr(['Б','кБ','МБ','ГБ','ТБ','ПБ'],['B','kB','MB','GB','TB','PB'])[i];
-  };
+  const size=storageSize;
   const date=t=>Number.isFinite(t)&&t>0?new Date(t*1000).toLocaleString(locale):'—';
   const rows=list=>`<dl>${list.map(([name,value])=>`<div><dt>${name}</dt><dd>${size(value)}</dd></div>`).join('')}</dl>`;
   const statuses={applied:tr('Установлено','Applied'),failed:tr('Ошибка','Failed'),rolled_back:tr('Выполнен откат','Rolled back'),installing:tr('Установка','Installing'),preparing:tr('Подготовка','Preparing')};
@@ -5051,17 +5125,18 @@ function renderStorage(root,d){
     ['Не подтверждена стабильная точка восстановления','Stable baseline not verified']
   ]);
   const reason=reasons.has(d.blocked)?tr(d.blocked,reasons.get(d.blocked)):tr('Проверьте состояние обновлений','Check update status');
-  const protectedLabel=tr('Защищено','Protected');
-  const state=h=>h.archived?tr('Архив очищен','Archive cleared'):!eligible(h)?protectedLabel:(h.protected?protectedLabel+' · ':'')+tr('Доступно к очистке: ','Eligible for cleanup: ')+size(h.reclaimable);
+  const state=h=>h.archived?tr('Архив очищен','Archive cleared'):h.protected?tr('Архив защищён','Protected archive'):
+    eligible(h)?tr('Архив будет удалён','Archive will be deleted'):tr('Не удаляется','Kept');
   root.innerHTML=`
+    ${storageResult?`<p id="storage-result" role="${storageResult.ok?'status':'alert'}"></p>`:''}
     <h3>${tr('Место на диске','Disk space')}</h3>
     ${d.partial?`<p role="alert">${tr('Данные неполные','Incomplete data')}</p>`:''}
     ${rows([[tr('Реально занято','Actually used'),d.used],[tr('Резерв','Reserved'),d.reserved],[tr('Доступно','Available'),d.available],[tr('Всего','Total'),d.total]])}
     <h3>XKIT</h3>
-    ${rows([[tr('Задания','Jobs'),d.jobs],[tr('Временные загрузки','Temporary downloads'),d.temp],[tr('Старые бинарники','Old binaries'),d.binaries],
-      [tr('Базовая копия stable','Stable baseline'),d.baseline],[tr('Регулярные бэкапы','Scheduled backups'),d.backups],[tr('БД + WAL','Database + WAL'),d.database],[tr('Логи','Logs'),d.logs]])}
+    ${rows([[tr('Файлы обновлений','Update files'),d.jobs],[tr('Временные файлы','Temporary files'),d.temp],[tr('Старые версии панели','Older panel versions'),d.binaries],
+      [tr('Стабильная точка восстановления','Stable restore point'),d.baseline],[tr('Регулярные бэкапы','Scheduled backups'),d.backups],[tr('База данных','Database'),d.database],[tr('Логи','Logs'),d.logs]])}
     <h3>${tr('История обновлений','Update history')}</h3>
-    <ul>${history.map(h=>`<li><strong>${version(h)}</strong> · ${date(h.at)} · ${size(h.bytes)}<br>${Object.hasOwn(statuses,h.status)?statuses[h.status]:tr('Неизвестно','Unknown')} · ${state(h)}</li>`).join('')||tr('Нет записей','No entries')}</ul>
+    <ul>${history.map(h=>`<li><strong>${version(h)}</strong> · ${size(h.bytes)}<br><span class="muted">${date(h.at)} · ${Object.hasOwn(statuses,h.status)?statuses[h.status]:tr('Неизвестно','Unknown')}</span><br>${state(h)}${eligible(h)?`<br><strong>${tr('К удалению: ','To delete: ')}${size(h.reclaimable)}</strong>`:''}</li>`).join('')||tr('Нет записей','No entries')}</ul>
     <h3>${tr('Очистка','Cleanup')}</h3>
     <p>${tr('Последняя очистка','Last cleanup')}: ${d.last_at?date(d.last_at)+' · '+size(d.last_bytes):tr('не проводилась','never')}</p>
     ${d.blocked?`<p role="alert">${tr('Очистка заблокирована','Cleanup blocked')}: ${reason}.</p>`:''}
@@ -5072,6 +5147,7 @@ function renderStorage(root,d){
         `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" required value="${Number(s[key])}"></label>`).join('')}</details>`:''}
       <p role="alert"></p><button class="cell px-3 w-full" type="submit">${tr('Сохранить настройки','Save settings')}</button>
     </form>`;
+  if(storageResult)root.querySelector('#storage-result').textContent=storageResult.message();
   const form=root.querySelector('#storage-settings');
   form.onsubmit=e=>{
     e.preventDefault();
@@ -5091,9 +5167,16 @@ function renderStorage(root,d){
     return loadStorage(root,{action:'configure',settings});
   };
   root.querySelector('#storage-clean').onclick=async()=>{
-    if(!canClean)return;
-    const list=candidates.map(h=>`${version(h)} · ${date(h.at)} · ${size(h.reclaimable)}${h.protected?tr(' (архив защищён)',' (archive protected)'):''}`);
-    if(await askPanel([tr('Удалить файлы обновлений?','Delete update files?'),...list,tr('Всего: ','Total: ')+size(d.reclaimable),tr('Действие необратимо.','This cannot be undone.')].join('\n'))&&root.isConnected)
+    if(!canClean||storageJob||root.busy)return;
+    const list=[tr('Удалить безвозвратно: ','Permanently delete: ')+size(d.reclaimable)+'?'];
+    for(const protectedArchive of [true,false]){
+      const group=candidates.filter(h=>!!h.protected===protectedArchive);
+      if(!group.length)continue;
+      list.push('',protectedArchive?tr('Только файлы (архив защищён)','Files only (archive protected)'):
+        tr('Файлы и архивы — откат станет недоступен','Files and archives — rollback will no longer be possible'));
+      for(const h of group)list.push(`${version(h)} · ${date(h.at)} · ${size(h.reclaimable)}`);
+    }
+    if(await askPanel(list.join('\n'))&&root.isConnected)
       return loadStorage(root,{action:'clean',token:d.token});
   };
 }
