@@ -4683,7 +4683,7 @@ async function openClientSettings(email){
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-globe"/></svg> ${en?'Telegram invite-link':'Telegram invite-ссылка'}</div>
-      <p class="muted text-xs mb-2">${en?'Send this link — client self-links to the bot (traffic/expiry/QR).':'Отправьте ссылку — клиент сам привяжется к боту (трафик/срок/QR).'}</p>
+      <p class="muted text-xs mb-2">${en?'One-time link, valid for 24 hours. Creating a new link revokes the previous one.':'Одноразовая ссылка действует 24 часа. Новая ссылка отменяет предыдущую.'}</p>
       <button onclick="genClaimLink('${email}')" class="px-3 py-2 rounded-lg cell text-xs" style="color:var(--acc)">${en?'Generate link':'Создать ссылку'}</button>
       <div id="claim-result" class="mt-2"></div>
     </div>

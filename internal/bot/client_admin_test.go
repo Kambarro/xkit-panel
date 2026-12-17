@@ -117,8 +117,8 @@ func TestInviteToBot(t *testing.T) {
 	st.SetSetting("tg_bot_username", "xkit_test_bot")
 	b.inviteToBot(context.Background(), 999, "a@b.c")
 	st.DB().QueryRow(`SELECT tg_claim_token FROM clients WHERE email='a@b.c'`).Scan(&tok)
-	if len(tok) != 32 {
-		t.Fatalf("token=%q, want 32 hex", tok)
+ if len(tok)!=64{
+ t.Fatal("expected invitation digest")
 	}
 }
 

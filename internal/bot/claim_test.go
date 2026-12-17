@@ -11,7 +11,7 @@ func TestClaimFlow(t *testing.T){
  b:=New("faketoken",999,st,"vpn.example.com")
  // генерим токен
  token:=GenerateClaimToken()
- st.DB().Exec("UPDATE clients SET tg_claim_token=? WHERE email='c@test.ru'",token)
+ if err:=st.IssueTelegramClaim("c@test.ru",token);err!=nil{t.Fatal(err)}
  // isLinkedClient до привязки — false
  if b.isLinkedClient(555){t.Error("не должен быть привязан до claim")}
  // handleClaim шлёт сообщение через sendMessage (token=faketoken → api ошибка, но привязка в БД происходит ДО отправки)

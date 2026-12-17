@@ -22,31 +22,16 @@ func GenerateClaimToken() string {
 
 // handleClaim — /start <token>: привязать chat к клиенту по токену.
 func (b *Bot) handleClaim(ctx context.Context, chat int64, token string) {
-	// найдём клиента с этим токеном (и ещё не привязанного)
-	var email, name string
-	err := b.store.DB().QueryRow(`SELECT email,name FROM clients WHERE tg_claim_token=? AND enabled=1`, token).Scan(&email, &name)
+	// Do not distinguish invalid, expired or already used links to outsiders.
+	email, name, err := b.store.RedeemTelegramClaim(chat, token)
 	if err != nil {
-		b.sendMessage(ctx, chat, "❌ Ссылка недействительна или уже использована. Попросите администратора выслать новую.", "")
-		return
-	}
-	// уже привязан другой chat? (защита: токен одноразовый)
-	var existingChat int64
-	b.store.DB().QueryRow(`SELECT tg_chat_id FROM clients WHERE email=?`, email).Scan(&existingChat)
-	if existingChat != 0 && existingChat != chat {
-		b.sendMessage(ctx, chat, "❌ Эта подписка уже привязана к другому Telegram. Попросите администратора отвязать.", "")
-		return
-	}
-	// привязываем + гасим токен (одноразовый)
-	_, err = b.store.DB().Exec(`UPDATE clients SET tg_chat_id=?, tg_claim_token='', updated_at=strftime('%s','now') WHERE email=?`, chat, email)
-	if err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Ошибка привязки. Попробуйте позже.", "")
 		return
 	}
 	b.store.AddEvent("tg_claim", "ok", fmt.Sprintf("клиент %s привязал Telegram", email), "{}")
 	if name == "" {
 		name = displayFromEmail(email)
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("✅ <b>%s</b>, вы привязаны к подписке XKIT!\n\nТеперь вы можете смотреть трафик, срок и получать ссылку подключения прямо здесь.", name), clientMenuKB())
+	b.sendMessage(ctx, chat, fmt.Sprintf("✅ <b>%s</b>, вы привязаны к подписке XKIT!\n\nТеперь вы можете смотреть трафик, срок и получать ссылку подключения прямо здесь.", esc(name)), clientMenuKB())
 }
 
 // isLinkedClient — привязан ли chat к клиенту.

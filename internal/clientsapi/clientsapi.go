@@ -6,6 +6,7 @@ package clientsapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -240,14 +241,19 @@ func (a *API) ClaimLink(w http.ResponseWriter, r *http.Request) {
 	// имя бота для ссылки (из settings или env)
 	botUsername := a.Store.GetSetting("tg_bot_username", "")
 	token := bot.GenerateClaimToken()
-	if _, err := a.Store.DB().Exec(`UPDATE clients SET tg_claim_token=?, updated_at=strftime('%s','now') WHERE email=?`, token, body.Email); err != nil {
-		http.Error(w, err.Error(), 500)
+	if err := a.Store.IssueTelegramClaim(body.Email, token); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Клиент уже привязан или недоступен", 409)
+			return
+		}
+		http.Error(w, "Не удалось создать приглашение", 500)
 		return
 	}
 	link := ""
 	if botUsername != "" {
 		link = fmt.Sprintf("https://t.me/%s?start=%s", botUsername, token)
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	a.Store.AddEvent("tg_claim", "ok", "invite-link создан для "+body.Email, "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "token": token, "link": link, "bot_username": botUsername})
 }
@@ -260,7 +266,7 @@ func (a *API) UnlinkTG(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
-	if _, err := a.Store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', updated_at=strftime('%s','now') WHERE email=?`, body.Email); err != nil {
+	if _, err := a.Store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', tg_claim_until=0, updated_at=strftime('%s','now') WHERE email=?`, body.Email); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}

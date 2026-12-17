@@ -117,13 +117,13 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 		return
 	}
 	token := GenerateClaimToken()
-	if _, err := b.store.DB().Exec(`UPDATE clients SET tg_claim_token=?, updated_at=strftime('%s','now') WHERE email=?`, token, email); err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
+	if err := b.store.IssueTelegramClaim(email, token); err != nil {
+		b.sendMessage(ctx, chat, "Не удалось создать приглашение. Проверьте, не привязан ли клиент к Telegram.", "")
 		return
 	}
 	link := fmt.Sprintf("https://t.me/%s?start=%s", botUsername, token)
 	b.store.AddEvent("tg_claim", "ok", "invite-link создан через бот для "+email, "{}")
-	b.sendMessage(ctx, chat, fmt.Sprintf("📲 <b>Приглашение в бот для %s</b>\n\nОтправьте клиенту ссылку:\n<tg-spoiler>%s</tg-spoiler>\n\nКлиент нажмёт «Start» — привяжется к подписке и увидит трафик, срок и ссылку подключения. Ссылка одноразовая.", esc(b.displayNameByEmail(email)), esc(link)),
+	b.sendMessage(ctx, chat, fmt.Sprintf("📲 <b>Приглашение в бот для %s</b>\n\nОтправьте клиенту ссылку:\n<tg-spoiler>%s</tg-spoiler>\n\nКлиент нажмёт «Start» — привяжется к подписке и увидит трафик, срок и ссылку подключения. Ссылка одноразовая, действует 24 часа. Новая ссылка отменяет предыдущую.", esc(b.displayNameByEmail(email)), esc(link)),
 		kb([][][2]string{
 			{{"⬅️ Карточка", "u:" + email}},
 		}))
@@ -131,7 +131,7 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 
 // unlinkTG — отвязать Telegram от клиента (callback un:<email>).
 func (b *Bot) unlinkTG(ctx context.Context, chat int64, email string) {
-	if _, err := b.store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
+	if _, err := b.store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', tg_claim_until=0, updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
 		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
 		return
 	}

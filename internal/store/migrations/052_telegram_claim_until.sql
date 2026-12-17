@@ -1,0 +1,1 @@
+ALTER TABLE clients ADD COLUMN tg_claim_until INTEGER NOT NULL DEFAULT 0;

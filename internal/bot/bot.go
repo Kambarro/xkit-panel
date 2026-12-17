@@ -66,7 +66,7 @@ type addState struct {
 	Step       string // email / country / days / gb / hwid / note / rent_days / devlist / client_*
 	Email      string
 	Days       int
-	Country    string   // выбранная страна при создании (если есть ноды)
+	Country    string // выбранная страна при создании (если есть ноды)
 	RentTarget string
 	Devices    []string // hwid-список для отвязки по индексу
 	Note       string   // комментарий при создании (пусто = без комментария)
@@ -148,26 +148,19 @@ func (b *Bot) detectUsername(ctx context.Context) {
 	}
 }
 
-// setCommands — меню команд слева от строки ввода.
-// ВАЖНО (владелец): общие scope (default/all_private_chats/all_group_chats)
-// получают ТОЛЬКО клиентские команды — иначе клиенты видят /users, /nodes,
-// /expiry. Админский набор ставится точечно на chat_id владельца (перекрывает
-// общий scope). Ретраи как у detectUsername: TG может быть заблокирован.
+// Only the configured admin chat gets a command list. Linked clients keep
+// the existing inline keyboard and slash handlers without advertising them.
 func (b *Bot) setCommands(ctx context.Context) {
-	// ВАЖНО: параметр commands — МАССИВ BotCommand, не объект {"commands":[...]}
-	// (иначе Telegram: "expected an Array of BotCommand").
-	defaultCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Трафик и срок"},{"command":"sub","description":"Ссылка подписки"},{"command":"help","description":"Как подключиться"}]`
 	adminCmds := `[{"command":"menu","description":"Меню"},{"command":"status","description":"Статус панели"},{"command":"server","description":"О сервере"},{"command":"users","description":"Пользователи"},{"command":"nodes","description":"Ноды"},{"command":"expiry","description":"Сроки аренды"}]`
-	// Перезаписываем ВСЕ scope: старые команды (/nodes, /tg, …) могли быть
-	// заданы ботом вручную и жить в all_private_chats, перекрывая default.
-	commonScopes := []string{
-		`{"type":"default"}`,
-		`{"type":"all_private_chats"}`,
-		`{"type":"all_group_chats"}`,
-	}
-	for _, sc := range commonScopes {
-		for i := 0; i < 5; i++ {
-			if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {defaultCmds}, "scope": {sc}}); err == nil {
+	// Удаляем прежние общие команды на стороне Telegram, а не только в памяти.
+	for _, scope := range []string{"default", "all_private_chats", "all_group_chats", "all_chat_administrators"} {
+		sc := fmt.Sprintf(`{"type":"%s"}`, scope)
+		for attempt := 1; attempt <= 5; attempt++ {
+			if _, err := b.api(ctx, "deleteMyCommands", url.Values{"scope": {sc}}); err == nil {
+				break
+			}
+			if attempt == 5 {
+				logx.Component("bot").Warn("Не удалось удалить общие команды Telegram", "scope", scope)
 				break
 			}
 			select {
@@ -182,12 +175,10 @@ func (b *Bot) setCommands(ctx context.Context) {
 	if b.adminID == 0 {
 		return
 	}
-	// Админский набор — только на личный чат владельца.
 	sc := fmt.Sprintf(`{"type":"chat","chat_id":%d}`, b.adminID)
 	if _, err := b.api(ctx, "setMyCommands", url.Values{"commands": {adminCmds}, "scope": {sc}}); err != nil {
-		logx.Component("bot").Warn("setMyCommands admin scope", "err", err)
+		logx.Component("bot").Warn("Не удалось обновить команды администратора")
 	}
-	logx.Component("bot").Info("команды бота обновлены")
 }
 
 func (b *Bot) Stop() {
@@ -426,8 +417,8 @@ func mainMenu() string {
 
 func (b *Bot) handleCallback(ctx context.Context, cbID string, fromID, chat int64, data string) {
 	b.answerCallback(ctx, cbID)
-	// Диагностика маршрутизации кнопок: видно, что реально пришло и кому.
-	logx.Component("bot").Info("callback", "data", data, "from", fromID, "chat", chat, "admin", b.adminID)
+	// Не записываем данные кнопок и Telegram ID в журнал.
+	logx.Component("bot").Debug("callback received")
 	// клиентские кнопки (cl:*) — для привязанных клиентов (P0 #4), не только админ.
 	if strings.HasPrefix(data, "cl:") {
 		defer func() {
