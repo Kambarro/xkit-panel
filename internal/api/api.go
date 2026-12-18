@@ -170,6 +170,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(apiRequestTimeout))
 	r.Use(limitBody) // SEC-06: лимит тела запроса (MaxBytesReader) для JSON-декодеров
+	r.Get("/api/panel-snapshot", s.panelSnapshot)
 	r.Get("/api/dashboard", s.dashboard)
 	r.Get("/api/sysstats", s.sysstatsHandler)
 	r.Get("/api/balancer", s.balancerView)

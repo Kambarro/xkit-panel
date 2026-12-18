@@ -1,0 +1,9 @@
+{
+  "name": "xkit-panel-css",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "check": "node build.cjs --check"
+  },
+  "devDependencies": { "tailwindcss": "3.4.17" }
+}

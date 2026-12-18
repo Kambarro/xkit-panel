@@ -26,7 +26,7 @@ func TestClientStatusUsesEnabledInTableAndCards(t *testing.T) {
 	}
 }
 func TestClientStatusStylesAgreeWithLiveUpdates(t *testing.T) {
-	classifier := uiFunctionBetween(t, "function clientBarClass(", "let clientActivityTimer=")
+	classifier := uiFunctionBetween(t, "function clientBarClass(", "let activityReady=")
 	paint := uiFunctionBetween(t, "function setClientBar(", "function stopClientActivity(")
 	runUIJavaScript(t, `const assert=require('node:assert/strict');
 `+classifier+paint+`

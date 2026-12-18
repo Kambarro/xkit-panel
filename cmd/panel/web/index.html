@@ -6,17 +6,8 @@
 <title>XKIT Panel</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0a0e1a">
-<script src="https://cdn.tailwindcss.com"></script>
-<script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.0/bundles/datastar.js"></script>
-<script>
-tailwind.config = {
-  darkMode: ['selector', '[data-theme="dark"]'],
-  theme: { extend: {
-    colors: { base:{900:'#0a0e1a',800:'#11162a',700:'#1a2138',600:'#1e2745'}, acc:{DEFAULT:'#00E5FF',dim:'#0b6478'}, ok:'#00ffa3', warn:'#ffb020', bad:'#ff3b6b' },
-    fontFamily: { mono:['ui-monospace','SFMono-Regular','Menlo','monospace'] }
-  }}
-}
-</script>
+<!-- Generated: cd tools/panel-css && npm ci --ignore-scripts && npm run build -->
+<style id="panel-utilities">*,::backdrop,:after,:before{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:#3b82f680;--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/*! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com*/*,:after,:before{box-sizing:border-box;border:0 solid #e5e7eb}:after,:before{--tw-content:""}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;-o-tab-size:4;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:initial}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:initial;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:initial}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0}fieldset,legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::-moz-placeholder,textarea::-moz-placeholder{opacity:1;color:#9ca3af}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}.visible{visibility:visible}.collapse{visibility:collapse}.static{position:static}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.bottom-0{bottom:0}.left-0{left:0}.left-0\.5{left:.125rem}.left-1{left:.25rem}.left-5{left:1.25rem}.right-0{right:0}.top-0\.5{top:.125rem}.top-1{top:.25rem}.z-40{z-index:40}.mx-auto{margin-left:auto;margin-right:auto}.my-3{margin-top:.75rem;margin-bottom:.75rem}.mb-1{margin-bottom:.25rem}.mb-1\.5{margin-bottom:.375rem}.mb-2{margin-bottom:.5rem}.mb-3{margin-bottom:.75rem}.mb-4{margin-bottom:1rem}.mb-6{margin-bottom:1.5rem}.ml-1{margin-left:.25rem}.ml-2{margin-left:.5rem}.ml-auto{margin-left:auto}.mt-0{margin-top:0}.mt-0\.5{margin-top:.125rem}.mt-1{margin-top:.25rem}.mt-1\.5{margin-top:.375rem}.mt-2{margin-top:.5rem}.mt-3{margin-top:.75rem}.mt-4{margin-top:1rem}.mt-auto{margin-top:auto}.block{display:block}.inline-block{display:inline-block}.inline{display:inline}.flex{display:flex}.inline-flex{display:inline-flex}.table{display:table}.grid{display:grid}.hidden{display:none}.h-1\.5{height:.375rem}.h-2{height:.5rem}.h-3{height:.75rem}.h-3\.5{height:.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-6{height:1.5rem}.h-full{height:100%}.max-h-64{max-height:16rem}.max-h-96{max-height:24rem}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-11{width:2.75rem}.w-2{width:.5rem}.w-20{width:5rem}.w-3{width:.75rem}.w-3\.5{width:.875rem}.w-32{width:8rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-52{width:13rem}.w-9{width:2.25rem}.w-full{width:100%}.min-w-0{min-width:0}.min-w-\[100px\]{min-width:100px}.min-w-\[120px\]{min-width:120px}.max-w-\[220px\]{max-width:220px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.cursor-pointer{cursor:pointer}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-between{justify-content:space-between}.gap-0\.5{gap:.125rem}.gap-1{gap:.25rem}.gap-1\.5{gap:.375rem}.gap-2{gap:.5rem}.gap-3{gap:.75rem}.gap-4{gap:1rem}.space-y-1>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.25rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.25rem*var(--tw-space-y-reverse))}.space-y-1\.5>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.375rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.375rem*var(--tw-space-y-reverse))}.space-y-2>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.5rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.5rem*var(--tw-space-y-reverse))}.space-y-3>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.75rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.75rem*var(--tw-space-y-reverse))}.space-y-4>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem*var(--tw-space-y-reverse))}.divide-y>:not([hidden])~:not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px*(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px*var(--tw-divide-y-reverse))}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis}.truncate,.whitespace-nowrap{white-space:nowrap}.break-words{overflow-wrap:break-word}.break-all{word-break:break-all}.rounded{border-radius:.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-bad\/40{border-color:#ff3b6b66}.bg-acc-dim{--tw-bg-opacity:1;background-color:rgb(11 100 120/var(--tw-bg-opacity,1))}.bg-acc-dim\/30{background-color:#0b64784d}.bg-ok{--tw-bg-opacity:1;background-color:rgb(0 255 163/var(--tw-bg-opacity,1))}.bg-ok\/15{background-color:#00ffa326}.bg-warn\/15{background-color:#ffb02026}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255/var(--tw-bg-opacity,1))}.p-0{padding:0}.p-1{padding:.25rem}.p-1\.5{padding:.375rem}.p-2{padding:.5rem}.p-2\.5{padding:.625rem}.p-3{padding:.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-8{padding:2rem}.px-1{padding-left:.25rem;padding-right:.25rem}.px-1\.5{padding-left:.375rem;padding-right:.375rem}.px-2{padding-left:.5rem;padding-right:.5rem}.px-2\.5{padding-left:.625rem;padding-right:.625rem}.px-3{padding-left:.75rem;padding-right:.75rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:.125rem;padding-bottom:.125rem}.py-1{padding-top:.25rem;padding-bottom:.25rem}.py-1\.5{padding-top:.375rem;padding-bottom:.375rem}.py-2{padding-top:.5rem;padding-bottom:.5rem}.py-2\.5{padding-top:.625rem;padding-bottom:.625rem}.py-3{padding-top:.75rem;padding-bottom:.75rem}.pb-2{padding-bottom:.5rem}.pb-40{padding-bottom:10rem}.pl-4{padding-left:1rem}.pr-4{padding-right:1rem}.pt-2{padding-top:.5rem}.pt-3{padding-top:.75rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-\[13px\]{font-size:13px}.text-\[9px\]{font-size:9px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-xs{font-size:.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-normal{font-weight:400}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}.text-acc{--tw-text-opacity:1;color:rgb(0 229 255/var(--tw-text-opacity,1))}.text-bad{--tw-text-opacity:1;color:rgb(255 59 107/var(--tw-text-opacity,1))}.text-ok{--tw-text-opacity:1;color:rgb(0 255 163/var(--tw-text-opacity,1))}.text-warn{--tw-text-opacity:1;color:rgb(255 176 32/var(--tw-text-opacity,1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255/var(--tw-text-opacity,1))}.accent-\[var\(--acc\)\]{accent-color:var(--acc)}.opacity-50{opacity:.5}.opacity-60{opacity:.6}.blur{--tw-blur:blur(8px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.\!filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)!important}.filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.transition-colors{transition-property:color,background-color,border-color,text-decoration-color,fill,stroke;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.hover\:opacity-80:hover{opacity:.8}.disabled\:opacity-50:disabled{opacity:.5}.peer:checked~.peer-checked\:translate-x-4{--tw-translate-x:1rem}.peer:checked~.peer-checked\:translate-x-4,.peer:checked~.peer-checked\:translate-x-5{transform:translate(var(--tw-translate-x),var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.peer:checked~.peer-checked\:translate-x-5{--tw-translate-x:1.25rem}@media (min-width:640px){.sm\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:768px){.md\:ml-52{margin-left:13rem}.md\:block{display:block}.md\:flex{display:flex}.md\:hidden{display:none}.md\:gap-2{gap:.5rem}.md\:p-8{padding:2rem}.md\:px-3{padding-left:.75rem;padding-right:.75rem}.md\:pb-8{padding-bottom:2rem}}@media (min-width:1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}</style>
 <style>
   .route-map{border:1px solid var(--border);border-radius:16px;background:var(--cell);color:var(--text);padding:14px;margin:12px 0;overflow-wrap:anywhere;container-type:inline-size}
   .route-map header,.route-map footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
@@ -1223,6 +1214,130 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
 
 <script>
 const BASE='{{.Base}}';
+// One lane for short panel reads. Writes, downloads and long-running jobs retain
+// their own contracts: never queue a mutation behind telemetry or retry it here.
+function panelNetwork(base,send,expired,deadline=9000){
+  const prefix=base+'/api/';
+  const bundle=new Set(['dashboard','sysstats','setup-status','nodes','nodes/quality/all?period=24h',
+    'clients','clients/activity','squads','balancer','inbounds','amnezia','mtu',
+    'settings?key=expert_mode','settings?key=auto_rollback_enabled','settings?key=rollback_timeout_sec',
+    'firewall','routing/exclude-apps','routing/mode','system/bbr','bot','backup']);
+  const single=new Set(['system/panel-update','system/versions','server/info','countries/reference','apikeys','balancer/settings','webhook','tgproxy']);
+  const batchable=k=>bundle.has(k)||/^metrics\?(network=recent|(?:network=1&)?period=(?:5m|15m|1h|6h|12h|24h|7d|30d))$/.test(k);
+  const managed=k=>batchable(k)||single.has(k)||/^(nodes\/(path|survey|quality|provision-status|apply-status|address-families)|logs|events)\?/.test(k);
+  const pending=new Map(), queue=[];
+  const revisions=new Map();
+  const scope=key=>key.startsWith('settings?key=')?key:key.split(/[/?]/,1)[0];
+  let busy=false,slow=false,scheduled=false,epoch=0,failures=0,resumeAt=0;
+  const pause=()=>{
+    failures=Math.min(5,failures+1);
+    resumeAt=Date.now()+Math.min(30000,1000*2**failures)*(0.85+Math.random()*0.3);
+  };
+  async function drain(){
+    scheduled=false;
+    if(busy||!queue.length)return;
+    // Put the interactive snapshot ahead of optional version/address checks.
+    let first=queue[0].retry?0:queue.findIndex(q=>batchable(q.key));
+    if(slow&&first<0){
+      first=queue.findIndex(q=>!single.has(q.key));
+      if(first<0)return;
+    }
+    busy=true;
+    const group=queue.splice(Math.max(0,first),1);
+    if(group[0].retry)group[0].retry=false;
+    else if(batchable(group[0].key)){
+      for(let i=0;i<queue.length&&group.length<12;){
+        if(!queue[i].retry&&batchable(queue[i].key)&&queue[i].epoch===group[0].epoch)group.push(...queue.splice(i,1));else i++;
+      }
+    }
+    const batch=group.length>1, key=group[0].key;
+    const target=batch?'panel-snapshot?'+new URLSearchParams(group.map(q=>['read',q.key])):key;
+    const c=new AbortController();
+    // Normally reuse one connection. If an external version/IP check stalls,
+    // permit one live read at a time; never start a second slow lookup.
+    let detached=false;
+    const release=single.has(key)?setTimeout(()=>{
+      detached=slow=true;busy=false;schedule();
+    },900):null;
+    const timer=setTimeout(()=>c.abort(),single.has(key)?Math.max(deadline,30000):deadline);
+    try{
+      const r=await send(prefix+target,{signal:c.signal,cache:'no-store',redirect:'error'});
+      if(r.status===401){expired();throw Error('HTTP 401');}
+      if(!r.ok){
+        if(!single.has(key)&&(r.status>=500||r.status===429))pause();
+        const detail=(r.headers.get('content-type')||'').includes('text/plain')?await r.text():'';
+        if(!detail)await r.body?.cancel();
+        for(const q of group)q.resolve({status:r.status,text:detail||'HTTP '+r.status});
+        return;
+      }
+      if(!/application\/json/i.test(r.headers.get('content-type')||''))throw Error('Expected JSON');
+      // Consume the body before releasing the slot, so HTTP/1.1 can reuse it.
+      const data=await r.json();
+      const results=batch?data?.results:[{status:r.status,body:data}];
+      if(!Array.isArray(results)||results.length!==group.length||results.some(x=>!Number.isInteger(x?.status)||x.status<200||x.status>599||!('body' in x)))throw Error('Invalid snapshot');
+      if(!single.has(key)){
+        if(results.every(x=>x.status>=500))pause();else{failures=0;resumeAt=0;}
+      }
+      results.forEach((v,i)=>{
+        const q=group[i];
+        // Never truncate an oversized history/list. Requeue just that GET once.
+        if(batch&&v.status===413){q.retry=true;queue.unshift(q);}
+        else q.resolve(v);
+      });
+    }catch(e){if(!single.has(key))pause();for(const q of group)q.reject(e);}
+    finally{
+      clearTimeout(release);
+      clearTimeout(timer);
+      for(const q of group)if(!q.retry)pending.delete(q.id);
+      if(detached)slow=false;else busy=false;
+      if(queue.length)schedule();
+    }
+  }
+  function schedule(){if(!scheduled&&!busy){scheduled=true;queueMicrotask(drain);}}
+  function read(url,opts={}){
+    if(typeof url!=='string'||!url.startsWith(prefix))return send(url,opts);
+    if(opts.method&&opts.method!=='GET'){
+      const name=scope(url.slice(prefix.length));
+      let names=[name];
+      if(name==='settings'){
+        // Theme and language changes must not invalidate unrelated settings.
+        try{
+          const payload=JSON.parse(opts.body);
+          names=(payload.key?[payload.key]:Object.keys(payload)).map(k=>'settings?key='+k);
+        }catch{/* Unknown writes still start a new deduplication epoch. */}
+      }
+      function invalidate(){epoch++;for(const k of names)revisions.set(k,epoch);}
+      invalidate();
+      return send(url,opts).finally(invalidate);
+    }
+    const key=url.slice(prefix.length);
+    if(!managed(key)||opts.headers)return send(url,opts);
+    const signal=opts.signal;
+    if(signal?.aborted)return Promise.reject(signal.reason);
+    const revision=revisions.get(scope(key));
+    const id=epoch+':'+key;
+    let work=pending.get(id);
+    if(!work){
+      work=new Promise((resolve,reject)=>queue.push({id,key,epoch,resolve,reject}));
+      pending.set(id,work);schedule();
+    }
+    // Each consumer gets a separate body. Cancelling one view must not cancel
+    // another consumer of the same snapshot.
+    return new Promise((resolve,reject)=>{
+      const cancel=()=>reject(signal.reason);
+      signal?.addEventListener('abort',cancel,{once:true});
+      work.then(({status,body,text})=>{
+        if(revision!==revisions.get(scope(key)))throw new DOMException('Superseded read','AbortError');
+        if(status>=400)resolve(new Response(text||'HTTP '+status,{status}));
+        else resolve(new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}}));
+      }).catch(reject).finally(()=>signal?.removeEventListener('abort',cancel));
+    });
+  }
+  // A local or private network can reach the panel while navigator.onLine is false.
+  read.canPoll=()=>!document.hidden&&Date.now()>=resumeAt;
+  return read;
+}
+const fetch=panelNetwork(BASE,window.fetch.bind(window),()=>location.replace(BASE+'/login'));
 const I18N={en:{trace_route:'Route map',panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Sticky map client→node · priority/price · in-country failover',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',owner_block:'Always block',owner_torrent:'Block detected BitTorrent for all clients',owner_torrent_note:'The master sees only traffic passing through it. Direct INCY connections and undetected traffic are not covered.',always_priority:'Priority: block, direct, then proxy. One domain (includes subdomains), IP or CIDR per line.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
 let locale='{{.Locale}}';const orig={};document.querySelectorAll('[data-i18n]').forEach(e=>orig[e.dataset.i18n]=e.textContent);
 
@@ -1272,7 +1387,7 @@ function show(id){
   const previous=document.querySelector("main section:not(.hidden)");
   if(previous)screenOffsets.set(previous.id,scrollY);
   paintScene(id);
-  if(id!=='dash')stopDashLive();if(id!=='clients')stopClientActivity();document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hidden',s.id!==id));document.querySelectorAll('[data-screen]').forEach(n=>{const on=n.dataset.screen===id;n.setAttribute('aria-current',on?'page':'false');if(n.classList.contains('nav-item')){n.classList.toggle('active',on);}else{n.style.color=on?'var(--acc)':'';n.classList.toggle('muted',!on);}});
+  if(id!=='clients')stopClientActivity();document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hidden',s.id!==id));document.querySelectorAll('[data-screen]').forEach(n=>{const on=n.dataset.screen===id;n.setAttribute('aria-current',on?'page':'false');if(n.classList.contains('nav-item')){n.classList.toggle('active',on);}else{n.style.color=on?'var(--acc)':'';n.classList.toggle('muted',!on);}});
   const restore=()=>window.scrollTo(0,screenOffsets.get(id)||0);
   restore();
   const at=scrollY,visit=++screenVisit;
@@ -1331,7 +1446,7 @@ let resourcePeriod='1h';
 let dashPeriod=localStorage.getItem('dash_period')||'24h';
 if(!Object.hasOwn(DASH_PERIOD_SEC,dashPeriod))dashPeriod='24h';
 let dashSeries=[];
-let dashTimer=null;
+let lastFull=0,lastLive=0;
 const setText=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
 const tr=(ru,en)=>locale==='en'?en:ru;
 // Русские формы множественного числа: 1 ошибка / 2 ошибки / 5 ошибок.
@@ -1480,9 +1595,10 @@ function renderDashTraffic(){
     if(!peak||rate>peak.rate)peak={p,rate,rx:p.rx_bps>=p.tx_bps};
   }
   const latest=r?.network_graph?.at(-1);
-  const live=!dashLiveError&&latest&&latest.ts>=until-15?latest:null;
+  const live=latest&&latest.ts>=until-15?latest:null;
   setText('dt-now',live?dashNum(dashMbps(live.rx_bps)):'—');
-  setText('dt-now-sub',live?'↑ '+dashNum(dashMbps(live.tx_bps))+' '+dashUnit():tr('Нет свежих данных','No recent data'));
+  const stamp=live&&dashLiveError?' · '+tr('на ','as of ')+new Date(live.ts*1000).toLocaleTimeString():'';
+  setText('dt-now-sub',live?'↑ '+dashNum(dashMbps(live.tx_bps))+' '+dashUnit()+stamp:tr('Нет свежих данных','No recent data'));
   setText('dt-peak',peak?dashNum(dashMbps(peak.rate)):'—');
   setText('dt-peak-sub',peak?(peak.rx?'↓ ':'↑ ')+dashDate(peak.p.ts,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—');
   const [nowUnit,peakUnit]=document.querySelectorAll('.dt-unit');
@@ -1524,22 +1640,29 @@ async function refreshDashTraffic(){
   finally{dashPolling=false;}
   if(dashVisible())renderDashTraffic();
 }
-function startDashLive(){
-  if(dashTimer||!dashVisible())return;
+// A single clock coalesces sidebar, graphs and active screen into one read.
+// Keep the full minute refresh separate from light KPI paints.
+function liveTick(now){
+  if(!fetch.canPoll())return;
+  refreshSidebar();
+  refreshActivity();
+  pollProvisioningNodes();
+  if(!dashVisible()||now-lastLive<3900)return;
+  lastLive=now;
   refreshDashTraffic();
-  dashTimer=setInterval(()=>{
-    if(!dashVisible()){stopDashLive();return;}
-    refreshDashTraffic();
-    // короткие окна: гра­фик «плывёт» — рефетч истории окна, чтобы было видно свежие замеры
-    if(dashPeriod==='5m'||dashPeriod==='1h') loadDashTraffic();
-    fetch(BASE+'/api/dashboard').then(r=>r.ok?r.json():null).then(d=>{
-      if(d&&dashVisible()){window.__dash=d;updateDashKPI(d);}
-    }).catch(()=>{});
-  },5000);
-  pollSidebarStats();
+  if(now-lastFull>=59900){lastFull=now;loadDash();return;}
+  if(dashPeriod==='5m'||dashPeriod==='1h')loadDashTraffic();
+  refreshKPI();
 }
-// Сайдбар CPU/RAM/диск — лёгкий опрос каждые 2с, не ждёт тяжёлый /api/dashboard.
-let sidebarTimer=null;
+function startDashLive(){
+  lastFull=lastLive=performance.now();
+  refreshDashTraffic();
+}
+function refreshKPI(){
+  fetch(BASE+'/api/dashboard').then(r=>r.ok?r.json():null).then(d=>{
+    if(d&&dashVisible()){window.__dash=d;updateDashKPI(d);}
+  }).catch(()=>{});
+}
 let uptimeFocus='',uptimeData={};
 function showUptimes(data){
   uptimeData=data||{};
@@ -1565,19 +1688,15 @@ function showUptimes(data){
 for(const key of ['host','xray','panel'])document.getElementById('up-'+key).onclick=()=>{
   uptimeFocus=uptimeFocus===key?'':key;showUptimes(uptimeData);
 };
-function pollSidebarStats(){
-  if(sidebarTimer)return;
-  sidebarTimer=setInterval(()=>{
+function refreshSidebar(){
     fetch(BASE+'/api/sysstats').then(r=>r.ok?r.json():null).then(d=>{
-      showUptimes(d?.uptime);
       if(!d)return;
+      showUptimes(d.uptime);
       const hw2=window.__dash?.hardware||{};
       const fakeDash={cpu:d.cpu,ram:d.ram,hardware:{ram_total_mb:d.ram_total_mb,disk_total_gb:d.disk_total_gb,disk_free_gb:d.disk_free_gb,cpu_cores:hw2.cpu_cores,cpu_model:hw2.cpu_model,cpu_mhz:hw2.cpu_mhz}};
       updateSidebarResources(fakeDash);
-    }).catch(()=>showUptimes(null));
-  },2000);
+    }).catch(()=>{});
 }
-function stopDashLive(){if(dashTimer){clearInterval(dashTimer);dashTimer=null;}}
 function updateSidebarResources(d){
   const hw=d.hardware||{};
   const cpu=Math.round(Number(d.cpu)||0);
@@ -1724,7 +1843,7 @@ function clientBarClass(c){
   if(s==='recent')return 'sbar sbar-warn';
   return 'sbar';
 }
-let clientActivityTimer=null,clientActivityRun=0,clientActivityRequest=null;
+let activityReady=false,clientActivityRun=0,clientActivityRequest=null;
 const clientsVisible=()=>!document.getElementById('clients').classList.contains('hidden');
 function paintClientActivity(statuses){
   document.querySelectorAll('[data-client-activity]').forEach(el=>{
@@ -1750,24 +1869,30 @@ function setClientBar(row,enabled,state){
   for(const name of ['sbar','sbar-ok','sbar-warn','sbar-bad','sbar-off'])row.classList.toggle(name,classes.includes(name));
 }
 function stopClientActivity(){
-  if(clientActivityTimer!==null){clearInterval(clientActivityTimer);clientActivityTimer=null;}
+  clearTimeout(startClientActivity.expiry);
+  activityReady=false;
   clientActivityRun++;
   clientActivityRequest?.abort();clientActivityRequest=null;
 }
 function startClientActivity(){
-  if(clientActivityTimer!==null||!clientsVisible())return;
-  const run=clientActivityRun;
-  clientActivityTimer=setInterval(async()=>{
-    if(!clientsVisible()||run!==clientActivityRun||clientActivityRequest)return;
+  activityReady=clientsVisible();
+  // Expire only the short-lived activity signal, never the directory or quotas.
+  clearTimeout(startClientActivity.expiry);
+  if(activityReady)startClientActivity.expiry=setTimeout(()=>{
+    if(activityReady&&clientsVisible()){paintClientActivity({});updateActivityCount(null);}
+  },10000);
+}
+async function refreshActivity(){
+    if(!activityReady||!clientsVisible()||clientActivityRequest)return;
+    const run=clientActivityRun;
     const req=new AbortController();clientActivityRequest=req;
     try{
       const r=await fetch(BASE+'/api/clients/activity',{signal:req.signal,cache:'no-store'});
       if(!r.ok)throw Error('client activity unavailable');
       const d=await r.json();
-      if(run===clientActivityRun&&clientsVisible()){paintClientActivity(d.clients||{});updateActivityCount(d);}
-    }catch(e){if(run===clientActivityRun&&clientsVisible()){paintClientActivity({});updateActivityCount(null);}}
+      if(run===clientActivityRun&&clientsVisible()){paintClientActivity(d.clients||{});updateActivityCount(d);startClientActivity();}
+    }catch(e){/* Retain the last confirmed sample on transport failure. */}
     finally{if(clientActivityRequest===req)clientActivityRequest=null;}
-  },3000);
 }
 function providerBudget(b){
   if(!b||!(b.limit_gb>0))return '';
@@ -1855,7 +1980,19 @@ async function loadScreen(id){
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
     document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${escHtml(checkText(a.status))}</span></div><div class="text-xs muted">→ ${assignedNodeLink(a)} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></span></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){stopClientActivity();const run=clientActivityRun;
-    const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;
+    // The old rows remain visible until the replacement list arrives.
+    if(directory.length&&clientsVisible()){paintClientActivity({});updateActivityCount(null);}
+    let d;
+    try{
+      const r=await fetch(BASE+'/api/clients',{cache:'no-store'});
+      if(!r.ok)throw Error('client list unavailable');
+      d=await r.json();
+      if(!Array.isArray(d))throw Error('invalid client list');
+    }catch(e){
+      if(run===clientActivityRun&&directory.length&&clientsVisible())startClientActivity();
+      return;
+    }
+    if(run!==clientActivityRun||!clientsVisible())return;
     setPlacement(null);
     if(d.length)readPlacement().catch(()=>null).then(data=>{
       if(run!==clientActivityRun||!clientsVisible())return;
@@ -1903,7 +2040,7 @@ function pollProvisioningNodes(){
     if(watch[n.id]===true||(n.health==='provisioning'&&watch[n.id]!==false))pollProvisionStatus(n.id);
   });
 }
-setInterval(pollProvisioningNodes,2000);
+
 // loadServerInfo — карточка «О сервере» в Настройках: SSH-порт (с командой),
 // домен, IP, версия панели/ОС, ядро, дата установки. /api/server/info.
 async function loadServerInfo(){
@@ -2096,9 +2233,17 @@ function foldWidget(button){
 
 restoreDirectory();applyLang();loadScreen('dash');initExpertMode();checkSetup();
 window.addEventListener('DOMContentLoaded',restoreUpdate,{once:true});
-// Живые цифры дашборда обновляет startDashLive() раз в 5 с; здесь — редкий полный
-// пересбор (график за период, события, ноды и доктор).
-setInterval(()=>{const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();},60000);
+let liveClock;
+function resumeLive(){
+  clearInterval(liveClock);
+  if(document.hidden)return;
+  lastFull=lastLive=-Infinity;
+  liveTick(performance.now());
+  liveClock=setInterval(()=>liveTick(performance.now()),2000);
+}
+if(!document.hidden)liveClock=setInterval(()=>liveTick(performance.now()),2000);
+document.addEventListener('visibilitychange',resumeLive);
+window.addEventListener('online',resumeLive);
 
 // ===== FIRST-RUN WIZARD (утверждено владельцем: пароль→протоколы≥1→клиент(имя)→козыри→чеклист) =====
 // Ноды/балансир в мастер НЕ входят (соло по умолчанию, каскад — осознанный отдельный переход).
@@ -3009,7 +3154,7 @@ async function openNodeHub(id,name){
 
   <div class="flex gap-2 mt-4"><button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div></div>`);
   if(expertMode)initNodePath(id);
-  setTimeout(()=>{const ts=document.getElementById('ns-tunnel');if(ts&&n.tunnel)ts.value=n.tunnel;loadCountries();loadNodeMTU(id);},0);
+  setTimeout(()=>{const ts=document.getElementById('ns-tunnel');if(ts&&n.tunnel)ts.value=n.tunnel;loadCountries();loadNodeMTU(id,n);},0);
   applyExpert();
 }
 
@@ -3149,10 +3294,10 @@ async function nodeReboot(id,name){
   else toast(await r.text(),false);
 }
 
-async function loadNodeMTU(id){
+async function loadNodeMTU(id,current){
   const [d,nd]=await Promise.all([
     fetch(BASE+'/api/mtu').then(r=>r.json()),
-    fetch(BASE+'/api/nodes').then(r=>r.json())
+    current?[current]:fetch(BASE+'/api/nodes').then(r=>r.json())
   ]);
   const el=document.getElementById('nt-mtu');if(!el)return;
   el.placeholder=d.node||1280;
@@ -3672,7 +3817,7 @@ async function doRollback(id){
 // ---- B) Логи: фильтры/поиск/авто-обновление/скачивание ----
 let logsTimer=null, logsQTimer=null;
 function logsFilterDebounced(){clearTimeout(logsQTimer);logsQTimer=setTimeout(loadLogs,300);}
-function toggleLogsAutorefresh(on){if(logsTimer){clearInterval(logsTimer);logsTimer=null;}if(on)logsTimer=setInterval(()=>{const s=document.getElementById('logs');if(s&&!s.classList.contains('hidden'))loadLogs();},5000);}
+function toggleLogsAutorefresh(on){if(logsTimer){clearInterval(logsTimer);logsTimer=null;}if(on)logsTimer=setInterval(()=>{const s=document.getElementById('logs');if(fetch.canPoll()&&s&&!s.classList.contains('hidden'))loadLogs();},5000);}
 async function loadLogs(){
   const en=locale==='en';
   const section=document.getElementById('logs');if(!section||section.classList.contains('hidden'))return;
@@ -3702,7 +3847,7 @@ async function openEventsModal(){
   eventsPage={kind:'',severity:'',q:'',offset:0,limit:50};
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-alert"/></svg> ${en?'Events':'События'}</h2>
     <div class="flex flex-wrap gap-2 my-3">
-      <input id="ev-q" type="text" placeholder="🔍" value="" oninput="eventsPage.q=this.value;eventsPage.offset=0;loadEventsList()" class="flex-1 min-w-[100px] px-2 py-1 rounded-lg cell text-xs">
+      <input id="ev-q" type="text" placeholder="🔍" value="" oninput="eventsPage.q=this.value;eventsPage.offset=0;clearTimeout(eventsPage.timer);eventsPage.timer=setTimeout(loadEventsList,300)" class="flex-1 min-w-[100px] px-2 py-1 rounded-lg cell text-xs">
       <select id="ev-kind" onchange="eventsPage.kind=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs"><option value="">${en?'all kinds':'все типы'}</option></select>
       <select id="ev-sev" onchange="eventsPage.severity=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs">
         <option value="">${en?'all':'все'}</option><option value="info">${tr('Информация','info')}</option><option value="warn">${tr('Предупреждения','warn')}</option><option value="error">${tr('Ошибки','error')}</option><option value="ok">${tr('Успешные','ok')}</option>
@@ -3777,7 +3922,9 @@ async function loadCamo(){
 }
 async function checkPanelUpdate(){
   try{
-    const d=await(await fetch(BASE+'/api/system/panel-update')).json();
+    const r=await fetch(BASE+'/api/system/panel-update');if(!r.ok)return;
+    const d=await r.json();
+    if(d.current&&d.latest)loadPanelUpdateStatus.recent={at:performance.now(),data:d};
     // Settings nav badge: discreet non-action indicator — clicking the nav item
     // already calls show('settings'); no direct install shortcut from footer/header.
     const navVer=document.getElementById('nav-version');
@@ -3852,7 +3999,10 @@ async function loadPanelUpdateStatus(){
   if(btn)btn.style.display='none';
   try{
     el.innerHTML='<span class="muted text-xs">'+(en?'Checking…':'Проверка…')+'</span>';
-    const r=await fetch(BASE+'/api/system/panel-update');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();
+    // Reuse only public version metadata; installation still checks afresh.
+    const recent=loadPanelUpdateStatus.recent;
+    let d=recent&&performance.now()-recent.at<60000?recent.data:null;
+    if(!d){const r=await fetch(BASE+'/api/system/panel-update');if(!r.ok)throw new Error('HTTP '+r.status);d=await r.json();}
     const cur=d.current||'?';
     el.textContent=(en?'Current: ':'Текущая: ')+cur+(d.update_available?(' · '+(en?'latest stable: ':'последняя стабильная: ')+String(d.latest||'')):'');
     if(btn){if(d.update_available&&d.latest){btn.style.display='';btn.textContent=(en?'Update to ':'Обновить до ')+d.latest;}else{btn.style.display='none';}}
