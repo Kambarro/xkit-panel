@@ -58,10 +58,10 @@ func TestPrivacyClaimRace(t *testing.T) {
 	}
 	var ttl int
 	var stored string
-	if err := st.DB().QueryRow(`SELECT tg_claim_until-unixepoch(),tg_claim_token FROM clients WHERE email='a@b.c'`).Scan(&ttl, &stored); err != nil || ttl < 86390 || ttl > 86400 || stored == token {
+	if err := st.DB().QueryRow(`SELECT substr(tg_claim_token,67)-unixepoch(),tg_claim_token FROM clients WHERE email='a@b.c'`).Scan(&ttl, &stored); err != nil || ttl < 86390 || ttl > 86400 || strings.Contains(stored, token) {
 		t.Fatal(ttl, err)
 	}
-	if _, err := st.DB().Exec(`UPDATE clients SET tg_claim_until=unixepoch()`); err != nil {
+	if _, err := st.DB().Exec(`UPDATE clients SET tg_claim_token=substr(tg_claim_token,1,66)||unixepoch()`); err != nil {
 		t.Fatal(err)
 	}
 	b.handleClaim(t.Context(), 123, token)
@@ -115,7 +115,7 @@ func TestPrivacyUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err = st.DB().QueryRow(`SELECT count(*) FROM clients WHERE tg_claim_token!='' AND tg_claim_until>unixepoch()`).Scan(&count); err != nil || count != 1 {
+	if err = st.DB().QueryRow(`SELECT count(*) FROM clients WHERE tg_claim_token!='' AND CAST(substr(tg_claim_token,67) AS INTEGER)>unixepoch()`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 }

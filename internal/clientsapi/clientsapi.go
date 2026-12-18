@@ -266,7 +266,7 @@ func (a *API) UnlinkTG(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
-	if _, err := a.Store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', tg_claim_until=0, updated_at=strftime('%s','now') WHERE email=?`, body.Email); err != nil {
+	if _, err := a.Store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', updated_at=strftime('%s','now') WHERE email=?`, body.Email); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}

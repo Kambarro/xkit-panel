@@ -131,7 +131,7 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 
 // unlinkTG — отвязать Telegram от клиента (callback un:<email>).
 func (b *Bot) unlinkTG(ctx context.Context, chat int64, email string) {
-	if _, err := b.store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', tg_claim_until=0, updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
+	if _, err := b.store.DB().Exec(`UPDATE clients SET tg_chat_id=0, tg_claim_token='', updated_at=strftime('%s','now') WHERE email=?`, email); err != nil {
 		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
 		return
 	}
