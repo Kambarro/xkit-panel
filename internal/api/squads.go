@@ -96,7 +96,7 @@ func (s *Server) assignSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	var oldSquadID string
 	if err := s.store.DB().QueryRow(`SELECT squad_id FROM clients WHERE email=?`, body.Email).Scan(&oldSquadID); err != nil {
-		http.Error(w, "read current squad: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "не удалось определить текущую группу: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if err := s.store.AssignSquad(body.Email, body.SquadID); err != nil {
@@ -108,9 +108,9 @@ func (s *Server) assignSquad(w http.ResponseWriter, r *http.Request) {
 		if rollbackErr == nil {
 			rollbackErr = s.syncClientInboundAccess(r, body.Email, cl.UUID)
 		}
-		msg := "sync squad access: " + err.Error()
+		msg := "не удалось применить права доступа группы: " + err.Error()
 		if rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
+			msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 		}
 		status := http.StatusBadGateway
 		if s.xray == nil {
@@ -172,7 +172,7 @@ func (s *Server) bulkAssignSquad(w http.ResponseWriter, r *http.Request) {
 		}
 		var oldSquadID string
 		if err := s.store.DB().QueryRow(`SELECT squad_id FROM clients WHERE email=?`, email).Scan(&oldSquadID); err != nil {
-			syncFailures = append(syncFailures, email+": read current squad: "+err.Error())
+			syncFailures = append(syncFailures, email+": не удалось определить текущую группу: "+err.Error())
 			continue
 		}
 		if err := s.store.AssignSquad(email, body.SquadID); err != nil {
@@ -185,20 +185,20 @@ func (s *Server) bulkAssignSquad(w http.ResponseWriter, r *http.Request) {
 			}
 			msg := email + ": " + err.Error()
 			if rollbackErr != nil {
-				msg += "; rollback incomplete: " + rollbackErr.Error()
+				msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 			}
 			syncFailures = append(syncFailures, msg)
 			continue
 		}
 		n++
 	}
-	s.store.AddEvent("squad", "ok", fmt.Sprintf("bulk: %d клиентов → группа %s", n, body.SquadID), "{}")
+	s.store.AddEvent("squad", "ok", fmt.Sprintf("групповое назначение: %d клиентов → группа %s", n, body.SquadID), "{}")
 	if len(syncFailures) > 0 {
 		status := http.StatusBadGateway
 		if s.xray == nil {
 			status = http.StatusServiceUnavailable
 		}
-		http.Error(w, fmt.Sprintf("bulk squad partially failed: assigned=%d errors=%s", n, strings.Join(syncFailures, "; ")), status)
+		http.Error(w, fmt.Sprintf("не всех клиентов удалось добавить в группу. Добавлено: %d. Ошибки: %s", n, strings.Join(syncFailures, "; ")), status)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "assigned": n})

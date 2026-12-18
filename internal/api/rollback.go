@@ -79,18 +79,18 @@ func (s *Server) rollbackEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	var m map[string]any
 	if unmarshalJSONLogged([]byte(meta), &m) != nil {
-		http.Error(w, "нет snapshot для отката", 400)
+		http.Error(w, "нет сохранённого состояния для отката", 400)
 		return
 	}
 	rbRaw, ok := m["rollback"]
 	if !ok {
-		http.Error(w, "нет snapshot для отката", 400)
+		http.Error(w, "нет сохранённого состояния для отката", 400)
 		return
 	}
 	rbBytes := marshalJSONLogged(rbRaw)
 	var snap RollbackSnapshot
 	if unmarshalJSONLogged(rbBytes, &snap) != nil {
-		http.Error(w, "невалидный snapshot", 400)
+		http.Error(w, "неверный формат сохранённого состояния", 400)
 		return
 	}
 	// цепочка: найду все более новые события с rollback для той же сущности
@@ -143,7 +143,7 @@ func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
 	b := snap.Before
 	tag, _ := b["tag"].(string)
 	if tag == "" {
-		return fmt.Errorf("нет tag в snapshot")
+		return fmt.Errorf("в сохранённом состоянии нет метки подключения")
 	}
 	if snap.Action == "delete" {
 		// восстановление удалённого inbound
@@ -168,7 +168,7 @@ func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
 	// update: восстановлю settings/stream/port/network/security
 	ib, _ := s.store.GetInbound(tag)
 	if ib == nil {
-		return fmt.Errorf("inbound %s не найден", tag)
+		return fmt.Errorf("входящее подключение %s не найдено", tag)
 	}
 	if v, ok := b["settings"]; ok {
 		ib.Settings = str(v)
@@ -197,7 +197,7 @@ func (s *Server) rollbackClient(snap RollbackSnapshot) error {
 	b := snap.Before
 	email, _ := b["email"].(string)
 	if email == "" {
-		return fmt.Errorf("нет email в snapshot")
+		return fmt.Errorf("в сохранённом состоянии нет адреса электронной почты")
 	}
 	if snap.Action == "delete" {
 		cl := store.Client{
@@ -240,7 +240,7 @@ func (s *Server) rollbackNode(snap RollbackSnapshot) error {
 	b := snap.Before
 	id, _ := b["id"].(string)
 	if id == "" {
-		return fmt.Errorf("нет id в snapshot")
+		return fmt.Errorf("в сохранённом состоянии нет идентификатора")
 	}
 	n := s.getNode(id)
 	if n == nil {

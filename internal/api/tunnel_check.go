@@ -58,7 +58,7 @@ func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
 	if sshOK {
 		out, err := exec.Command("ssh", append(sshArgs[:len(sshArgs)-1], "systemctl is-active xray")...).CombinedOutput()
 		active := err == nil && strings.TrimSpace(string(out)) == "active"
-		checks = append(checks, check{"xray", active, ternary(active, "Xray запущен на ноде", "Xray не active: "+strings.TrimSpace(string(out)))})
+		checks = append(checks, check{"xray", active, ternary(active, "Xray запущен на ноде", "Xray не запущен: "+strings.TrimSpace(string(out)))})
 		// 3. порт слушает на ноде
 		out, err = exec.Command("ssh", append(sshArgs[:len(sshArgs)-1], fmt.Sprintf("ss -tln | grep -q ':%d ' && echo LISTEN || echo NO", port))...).CombinedOutput()
 		listen := err == nil && strings.Contains(string(out), "LISTEN")
@@ -80,7 +80,7 @@ func (s *Server) testTunnel(w http.ResponseWriter, r *http.Request) {
 			netOK = true
 		}
 	}
-	checks = append(checks, check{"tunnel", tlsOK, ternary(tlsOK, "TLS handshake до ноды OK (туннель жив)", ternary(netOK, "TCP до ноды OK (TLS не прошёл — REALITY fallback?)", "Нода недоступна с мастера: "+addr))})
+	checks = append(checks, check{"tunnel", tlsOK, ternary(tlsOK, "соединение с нодой по TLS установлено", ternary(netOK, "нода доступна по TCP, но тест TLS не прошёл. Возможно, сработало перенаправление REALITY", "Нода недоступна с мастера: "+addr))})
 
 	allOK := true
 	for _, c := range checks {

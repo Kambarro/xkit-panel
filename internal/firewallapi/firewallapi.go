@@ -6,6 +6,7 @@ package firewallapi
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/firewall"
 	"github.com/kambarro/xkit-panel/internal/httpx"
@@ -29,6 +30,12 @@ func New(d Deps) *API { return &API{Store: d.Store, DispatcherTag: d.DispatcherT
 
 func (a *API) NeededPorts() map[int]string {
 	needed := map[int]string{}
+	add := func(port int, proto string) {
+		if prior := needed[port]; prior != "" && prior != proto {
+			proto = firewall.Both
+		}
+		needed[port] = proto
+	}
 	if ibs, err := a.Store.AllInbounds(); err == nil {
 		for _, ib := range ibs {
 			if !ib.Enabled || ib.Tag == "api-in" || ib.Tag == "api" || ib.Tag == a.DispatcherTag {
@@ -43,7 +50,7 @@ func (a *API) NeededPorts() map[int]string {
 			if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
 				proto = "udp"
 			}
-			needed[ib.Port] = proto
+			add(ib.Port, proto)
 		}
 	}
 	// AWG сервер (udp)
@@ -51,7 +58,7 @@ func (a *API) NeededPorts() map[int]string {
 		var port int
 		var enabled int
 		if err := a.Store.DB().QueryRow(`SELECT port,enabled FROM awg_server LIMIT 1`).Scan(&port, &enabled); err == nil && enabled == 1 && port > 0 {
-			needed[port] = "udp"
+			add(port, "udp")
 		}
 	}
 	// MTProto убран — Web Proxy за nginx 443, отдельный порт не нужен.
@@ -91,7 +98,9 @@ func (a *API) Status(w http.ResponseWriter, r *http.Request) {
 	}
 	var ports []portView
 	for p, pr := range needed {
-		ports = append(ports, portView{p, pr})
+		for _, single := range strings.Split(pr, ",") {
+			ports = append(ports, portView{p, single})
+		}
 	}
 	httpx.WriteJSON(w, map[string]any{
 		"status":     firewall.Status(),

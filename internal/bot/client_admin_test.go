@@ -123,6 +123,10 @@ func TestInviteToBot(t *testing.T) {
 	st.SetSetting("tg_bot_username", "xkit_test_bot")
 	b.inviteToBot(context.Background(), 999, "a@b.c")
 	st.DB().QueryRow(`SELECT tg_claim_token FROM clients WHERE email='a@b.c'`).Scan(&tok)
+	var event string
+	if err := st.DB().QueryRow(`SELECT message FROM events WHERE kind='tg_claim'`).Scan(&event); err != nil || event != "бот создал ссылку-приглашение для a@b.c" {
+		t.Errorf("событие приглашения: %q, %v", event, err)
+	}
 	if len(rec.calls) != 2 {
 		t.Fatal("expected a warning followed by an invitation")
 	}

@@ -141,69 +141,9 @@ done
 echo HARDEN_OK`
 }
 
-// ChangeSSHPortScript — добавляет Port <newPort> в sshd_config ноды (убирая
-// прежние явные Port-директивы) и перезапускает sshd. Порт 22 в ufw НЕ трогается
-// здесь — вызывающий открывает новый и (после проверки) удаляет 22 отдельно.
-func ChangeSSHPortScript(newPort int) string {
-	return fmt.Sprintf(`if grep -qE '^Port ' /etc/ssh/sshd_config; then
-  sed -i 's/^Port .*/Port %d/' /etc/ssh/sshd_config
-else
-  sed -i '1i Port %d' /etc/ssh/sshd_config
-fi
-if sshd -t 2>/dev/null; then
-  systemctl daemon-reload 2>/dev/null || true
-  if systemctl is-active --quiet ssh.socket 2>/dev/null; then
-    systemctl restart ssh.socket 2>/dev/null || true
-  else
-    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-  fi
-  if ss -tln 2>/dev/null | grep -q ":%d "; then
-    echo PORT_CHANGED
-  else
-    echo PORT_NOT_LISTENING
-  fi
-else
-  sed -i 's/^Port .*/Port 22/' /etc/ssh/sshd_config 2>/dev/null || true
-  systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-  echo PORT_INVALID
-fi`, newPort, newPort, newPort)
-}
-
-// RestoreSSHPortScript — откат смены порта: вернуть Port 22 и перезапустить sshd.
-// Применяется, если мастер не смог подключиться по новому порту.
-func RestoreSSHPortScript() string {
-	return `if grep -qE '^Port ' /etc/ssh/sshd_config; then
-  sed -i 's/^Port .*/Port 22/' /etc/ssh/sshd_config
-else
-  sed -i '1i Port 22' /etc/ssh/sshd_config
-fi
-if sshd -t 2>/dev/null; then
-  systemctl daemon-reload 2>/dev/null || true
-  if systemctl is-active --quiet ssh.socket 2>/dev/null; then
-    systemctl restart ssh.socket 2>/dev/null || true
-  else
-    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-  fi
-fi
-echo PORT_RESTORED`
-}
-
-// UFWAllowPortScript — открыть SSH-порт в ufw (идемпотентно: дубли правила
-// безвредны). Применяется ДО смены порта, чтобы подключение по новому порту
-// прошло, если ufw уже active (переустановка ноды).
-func UFWAllowPortScript(port int) string {
-	return fmt.Sprintf(`command -v ufw >/dev/null 2>&1 || exit 0
-ufw allow %d/tcp comment 'XKIT:node-ssh' >/dev/null 2>&1
-echo UFW_ALLOW_OK`, port)
-}
-
-// UFWDelete22Script — удалить правила ufw для 22/tcp (по номерам из ufw status
-// numbered, с конца — индексы не плывут). Применяется ТОЛЬКО после успешной
-// проверки подключения мастера по новому порту.
-func UFWDelete22Script() string {
-	return `command -v ufw >/dev/null 2>&1 || exit 0
-ufw status numbered 2>/dev/null | grep -E '22/tcp' | grep -oE '\[[ ]*[0-9]+\]' | sed 's/\[//;s/\]//;s/ //g' | sort -rn | while read n; do
-  ufw --force delete "$n" >/dev/null 2>&1
-done
-echo UFW_DEL22_OK`
-}
+// Deprecated: single-shot scripts cannot safely change SSH or firewall state.
+// Keep old source-level entry points fail-closed. Use moveNodeSSH instead.
+func ChangeSSHPortScript(int) string { return "exit 1" }
+func RestoreSSHPortScript() string   { return "exit 1" }
+func UFWAllowPortScript(int) string  { return "exit 1" }
+func UFWDelete22Script() string      { return "exit 1" }

@@ -231,7 +231,7 @@ func (b *Balancer) FailoverNode(ctx context.Context, nodeID string, loads map[st
 }
 func (b *Balancer) failoverNodes(ctx context.Context, failed map[string]bool, loads map[string]NodeLoad) (int, error) {
 	if b.xray == nil {
-		return 0, fmt.Errorf("failover: Xray unavailable")
+		return 0, fmt.Errorf("невозможно перенести клиентов: Xray недоступен")
 	}
 	b.xray.LockRules()
 	defer b.xray.UnlockRules()
@@ -265,7 +265,7 @@ func (b *Balancer) RecordProbe(ctx context.Context, nodeID string, ok bool) (bec
 		if err := b.store.SetNodeHealth(nodeID, "down", fails); err != nil {
 			return false, err
 		}
-		b.store.AddEvent("node_down", "error", fmt.Sprintf("нода %s недоступна (%d проб)", nodeID, fails), fmt.Sprintf(`{"node":%q}`, nodeID))
+		b.store.AddEvent("node_down", "error", fmt.Sprintf("нода %s недоступна, неудачных проверок подряд: %d", nodeID, fails), fmt.Sprintf(`{"node":%q}`, nodeID))
 		return true, nil
 	}
 	return false, b.store.SetNodeHealth(nodeID, health, fails)

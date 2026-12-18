@@ -20,6 +20,18 @@ func newAPI(t *testing.T) (*API, *store.Store) {
 	return New(Deps{Store: st, DispatcherTag: "tls-dispatcher"}), st
 }
 
+func TestSharedInboundPort(t *testing.T) {
+	a, st := newAPI(t)
+	for _, proto := range []string{"vless", "hysteria2"} {
+		if err := st.UpsertInbound(store.Inbound{Tag: proto, Port: 9111, Protocol: proto, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := a.NeededPorts()[9111]; got != "tcp,udp" {
+		t.Fatal(got)
+	}
+}
+
 func TestNeededPortsFromInbounds(t *testing.T) {
 	a, st := newAPI(t)
 	ibs := []store.Inbound{

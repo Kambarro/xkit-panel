@@ -66,7 +66,7 @@ func (a *API) SetClientProtocols(w http.ResponseWriter, r *http.Request) {
 	// не соответствуют БД. Фикс: сохранить старое, записать новое, sync, при ошибке — откатить.
 	oldProtocols := a.Store.ClientProtocols(body.Email)
 	if err := a.Store.SetClientProtocols(body.Email, body.Protocols); err != nil {
-		http.Error(w, "save client protocols: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "не удалось сохранить настройки протоколов клиента: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if err := a.SyncClientInboundAccess(r, body.Email, cl.UUID); err != nil {
@@ -76,9 +76,9 @@ func (a *API) SetClientProtocols(w http.ResponseWriter, r *http.Request) {
 		if rollbackErr == nil {
 			rollbackErr = a.SyncClientInboundAccess(r, body.Email, cl.UUID)
 		}
-		msg := "sync client protocols: " + err.Error()
+		msg := "не удалось применить настройки протоколов клиента: " + err.Error()
 		if rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
+			msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 		}
 		status := http.StatusBadGateway
 		if a.XrayAvailable == nil || !a.XrayAvailable() {
@@ -100,18 +100,18 @@ func (a *API) SyncClientInboundAccess(r *http.Request, email, uuid string) error
 	if a.XrayAvailable == nil || !a.XrayAvailable() {
 		ibs, err := a.Store.AllInbounds()
 		if err != nil {
-			return fmt.Errorf("load inbounds: %w", err)
+			return fmt.Errorf("загрузка входящих подключений: %w", err)
 		}
 		for _, ib := range ibs {
 			if ib.Enabled && a.userProto(ib.Protocol) && ib.Tag != "api-in" && ib.Tag != "api" {
-				return fmt.Errorf("xray недоступен при активном inbound %s", ib.Tag)
+				return fmt.Errorf("Xray недоступен, входящее подключение %s активно", ib.Tag)
 			}
 		}
 		return nil
 	}
 	ibs, err := a.Store.AllInbounds()
 	if err != nil {
-		return fmt.Errorf("load inbounds: %w", err)
+		return fmt.Errorf("загрузка входящих подключений: %w", err)
 	}
 	for _, ib := range ibs {
 		if !ib.Enabled || !a.userProto(ib.Protocol) || ib.Tag == "api-in" || ib.Tag == "api" {
@@ -119,8 +119,8 @@ func (a *API) SyncClientInboundAccess(r *http.Request, email, uuid string) error
 		}
 		if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
 			if _, _, err := a.syncHy2(r.Context(), &ib); err != nil {
-				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("hy2 sync %s: %v", ib.Tag, err), "{}")
-				return fmt.Errorf("sync hy2 %s: %w", ib.Tag, err)
+				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("синхронизация Hysteria2 %s: %v", ib.Tag, err), "{}")
+				return fmt.Errorf("синхронизация Hysteria2 %s: %w", ib.Tag, err)
 			}
 			continue
 		}
@@ -130,21 +130,21 @@ func (a *API) SyncClientInboundAccess(r *http.Request, email, uuid string) error
 				flow = "xtls-rprx-vision"
 			}
 			if a.XrayAddUserProto == nil {
-				return fmt.Errorf("xray AddUser недоступен для inbound %s", ib.Tag)
+				return fmt.Errorf("Xray не может добавить пользователя в подключение %s", ib.Tag)
 			}
 			if err := a.XrayAddUserProto(r.Context(), ib.Tag, email, uuid, flow, ib.Protocol); err != nil && !strings.Contains(err.Error(), "already") {
-				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("AddUser %s в %s: %v", email, ib.Tag, err), "{}")
-				return fmt.Errorf("add user to %s: %w", ib.Tag, err)
+				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("добавление пользователя %s в %s: %v", email, ib.Tag, err), "{}")
+				return fmt.Errorf("добавление пользователя в %s: %w", ib.Tag, err)
 			}
 		} else {
 			// Реальный запрет: ошибка удаления не должна превращаться в HTTP 200.
 			if a.XrayRemoveUser == nil {
-				return fmt.Errorf("xray RemoveUser недоступен для inbound %s", ib.Tag)
+				return fmt.Errorf("Xray не может удалить пользователя из подключения %s", ib.Tag)
 			}
 			if err := a.XrayRemoveUser(r.Context(), ib.Tag, email); err != nil &&
 				!strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "already") {
-				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("RemoveUser %s из %s: %v", email, ib.Tag, err), "{}")
-				return fmt.Errorf("remove user from %s: %w", ib.Tag, err)
+				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("удаление пользователя %s из %s: %v", email, ib.Tag, err), "{}")
+				return fmt.Errorf("удаление пользователя из %s: %w", ib.Tag, err)
 			}
 		}
 	}

@@ -126,7 +126,7 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.surveyRunning(body.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
+		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
 		return
 	}
 	tp := a.paramsFromCfg(tr, host, port, tunnelCfg)
@@ -180,6 +180,10 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := a.EnsureTunnelAccess(body.ID, host, tp.Port, tp.Transport); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	// атомарно на оба конца + откат
 	if err := a.applyBothEnds(body.ID, host, tp); err != nil {
 		http.Error(w, err.Error(), 500)
@@ -199,12 +203,7 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "save tunnel_cfg: "+err.Error(), 500)
 		return
 	}
-	// firewall ноды: порт мог измениться
-	nodeProto := "tcp"
-	if tp.Transport == tunnel.Hysteria2 {
-		nodeProto = "udp"
-	}
-	a.SSH(host, fmt.Sprintf("ufw allow %d/%s comment 'XKIT:node-tunnel' >/dev/null 2>&1; echo OK", tp.Port, nodeProto))
+
 	a.syncFirewall()
 	a.Store.AddEvent("node_tunnel", "ok", fmt.Sprintf("нода %s: туннель отредактирован (порт %d)", body.ID, tp.Port), fmt.Sprintf(`{"node":%q}`, body.ID))
 	httpx.WriteJSON(w, map[string]any{"ok": true, "id": body.ID, "port": tp.Port})

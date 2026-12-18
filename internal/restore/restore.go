@@ -122,7 +122,7 @@ func Apply(archivePath string, deps Deps) error {
 		return err
 	}
 	defer release()
-	if err := write("running", "preflight"); err != nil {
+	if err := write("running", "предварительная проверка"); err != nil {
 		return fmt.Errorf("initial status: %w", err)
 	}
 	lay := LayoutOf(deps.DBPath, deps.DataDir)
@@ -130,7 +130,7 @@ func Apply(archivePath string, deps Deps) error {
 	// сервисы не трогаем, DB не мутируем.
 	staging, err := os.MkdirTemp("", "xkit-restore-apply-*")
 	if err != nil {
-		write("error", "staging: "+err.Error())
+		write("error", "подготовка временных файлов: "+err.Error())
 		return err
 	}
 	defer os.RemoveAll(staging)
@@ -152,7 +152,7 @@ func Apply(archivePath string, deps Deps) error {
 	// Verify durable recovery capacity before affecting service availability.
 	safety := deps.DBPath + ".restore-safety"
 	if err := snapshotDB(deps.DBPath, safety); err != nil {
-		write("error", "safety snapshot: "+err.Error())
+		write("error", "создание резервной копии: "+err.Error())
 		return fmt.Errorf("safety snapshot before stop: %w", err)
 	}
 	// состояние сервисов до stop (рестарт только тех, что были активны).
@@ -170,7 +170,7 @@ func Apply(archivePath string, deps Deps) error {
 	// recovery failures must remain visible alongside the initiating failure.
 	failBeforeSwap := func(reason error) error {
 		if recoveryErr := restartActive(deps.Services, activePanel, activeXray); recoveryErr != nil {
-			reason = errors.Join(reason, fmt.Errorf("service recovery: %w", recoveryErr))
+			reason = errors.Join(reason, fmt.Errorf("восстановление работы служб: %w", recoveryErr))
 		}
 		if statusErr := write("error", reason.Error()); statusErr != nil {
 			reason = errors.Join(reason, fmt.Errorf("failure status: %w", statusErr))
@@ -178,19 +178,19 @@ func Apply(archivePath string, deps Deps) error {
 		return reason
 	}
 	// quiesce: stop. При ошибке stop данные ещё НЕ мутированы.
-	write("running", "stop services")
+	write("running", "остановка служб")
 	if err := deps.Services.Stop("xkit-panel", "xray"); err != nil {
-		return failBeforeSwap(fmt.Errorf("stop services: %w", err))
+		return failBeforeSwap(fmt.Errorf("остановка служб: %w", err))
 	}
 	// snapshot текущей БД ПОСЛЕ успешной quiesce (VACUUM INTO — атомарный,
 	// захватывает все свежие записи). До swap DB не мутирован.
 	if err := snapshotDB(deps.DBPath, safety); err != nil {
-		return failBeforeSwap(fmt.Errorf("safety snapshot: %w", err))
+		return failBeforeSwap(fmt.Errorf("создание резервной копии: %w", err))
 	}
 	// identity снимаем с quiesced DB (те же данные, что в safety).
 	identity, err := readIdentity(deps.DBPath)
 	if err != nil {
-		return failBeforeSwap(fmt.Errorf("read identity: %w", err))
+		return failBeforeSwap(fmt.Errorf("чтение данных панели: %w", err))
 	}
 	// journal + swap. dbSwapped — откатывать DB только если swap DB состоялся.
 	var journal []swappedFile
@@ -202,7 +202,7 @@ func Apply(archivePath string, deps Deps) error {
 	rollback := func(reason string) error {
 		if restartAttempted {
 			if err := deps.Services.Stop("xkit-panel", "xray"); err != nil {
-				err = fmt.Errorf("%s; rollback quiesce failed (safety copies retained): %w", reason, err)
+				err = fmt.Errorf("%s; не удалось остановить службы для отката (резервные копии сохранены): %w", reason, err)
 				write("error", err.Error())
 				return err
 			}
@@ -217,43 +217,43 @@ func Apply(archivePath string, deps Deps) error {
 			errs = append(errs, e)
 		}
 		if e := restartActive(deps.Services, activePanel, activeXray); e != nil {
-			errs = append(errs, fmt.Errorf("restart: %w", e))
+			errs = append(errs, fmt.Errorf("перезапуск служб: %w", e))
 		}
 		msg := reason
 		if len(errs) > 0 {
-			msg = reason + " (rollback errors: " + errors.Join(errs...).Error() + ")"
+			msg = reason + " (ошибки отката: " + errors.Join(errs...).Error() + ")"
 		}
 		write("error", msg)
 		return fmt.Errorf("%s", msg)
 	}
 	// staged writes + swap (cross-FS safe: copy→sibling→atomic rename).
 	if err := swapFiles(staging, deps, lay, &journal, &dbSwapped); err != nil {
-		return rollback("swap: " + err.Error())
+		return rollback("замена файлов: " + err.Error())
 	}
 	// migrate (идемпотентные миграции текущего бинарника дополнят недостающее).
 	if err := migrateDB(deps.DBPath); err != nil {
-		return rollback("migrate: " + err.Error())
+		return rollback("обновление структуры базы данных: " + err.Error())
 	}
 	// восстановить текущих админов (все поля/операторы) из safety + identity
 	// (всегда, даже пустые → заменяют архивные) + clear sessions.
 	if err := restoreAuth(deps.DBPath, safety, identity); err != nil {
-		return rollback("auth: " + err.Error())
+		return rollback("восстановление данных для входа: " + err.Error())
 	}
 	// restart только активных (не включаем изначально выключенный сервис).
-	write("running", "restart")
+	write("running", "перезапуск служб")
 	restartAttempted = true
 	if err := restartActive(deps.Services, activePanel, activeXray); err != nil {
-		return rollback("restart: " + err.Error())
+		return rollback("перезапуск служб: " + err.Error())
 	}
 	// systemctl start may succeed before either service is ready. Keep the
 	// rollback journal until the production runner confirms readiness.
 	if fullServer && (activePanel || activeXray) {
-		write("running", "verify services")
+		write("running", "проверка служб")
 		if err := verifier.Verify(deps.DBPath, activePanel, activeXray); err != nil {
-			return rollback("verification failed: " + err.Error())
+			return rollback("не удалось проверить службы после восстановления: " + err.Error())
 		}
 	}
-	if err := write("done", "restore complete"); err != nil {
+	if err := write("done", "восстановление завершено"); err != nil {
 		return fmt.Errorf("data restored and services running, but final status failed (safety copies retained): %w", err)
 	}
 	cleanupPrev(journal)
@@ -297,7 +297,7 @@ func serviceActive(s ServiceRunner, svc string) (bool, error) {
 	}
 	ok, err := s.IsActive(svc)
 	if err != nil {
-		return false, fmt.Errorf("probe %s: %w", svc, err)
+		return false, fmt.Errorf("проверка службы %s: %w", svc, err)
 	}
 	return ok, nil
 }
@@ -332,7 +332,7 @@ func rollbackDB(dbPath, safety string) error {
 	os.Remove(dbPath + "-wal")
 	os.Remove(dbPath + "-shm")
 	if err := copyFile(safety, dbPath); err != nil {
-		return fmt.Errorf("rollback db %s: %w", dbPath, err)
+		return fmt.Errorf("откат базы данных %s: %w", dbPath, err)
 	}
 	os.Remove(dbPath + "-wal")
 	os.Remove(dbPath + "-shm")
@@ -347,11 +347,11 @@ func rollbackFiles(journal []swappedFile) error {
 		j := journal[i]
 		if j.prevPath != "" {
 			if err := copyFile(j.prevPath, j.dest); err != nil {
-				errs = append(errs, fmt.Errorf("rollback %s: %w", j.dest, err))
+				errs = append(errs, fmt.Errorf("восстановление файла %s при откате: %w", j.dest, err))
 			}
 		} else {
 			if err := os.Remove(j.dest); err != nil && !os.IsNotExist(err) {
-				errs = append(errs, fmt.Errorf("rollback remove %s: %w", j.dest, err))
+				errs = append(errs, fmt.Errorf("удаление файла %s при откате: %w", j.dest, err))
 			}
 		}
 	}

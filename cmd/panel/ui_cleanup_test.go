@@ -46,7 +46,9 @@ func TestNodeTunnelChoices(t *testing.T) {
 	runUIJavaScript(t, `const assert=require('node:assert/strict');let locale='ru';`+fnBody(html, "function nodeTunnelOptions(", "function openAddNode(")+`
  for(locale of ['ru','en'])for(const tcp of ['reality','tcp-reality']){
  const options=nodeTunnelOptions(tcp);
- assert.deepEqual([...options.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),['xhttp-reality',tcp,'ws-tls','hysteria2','awg']);
+ const expected=['xhttp-reality',tcp,'ws-tls','hysteria2'];
+ if(tcp==='tcp-reality')expected.push('awg'); // requires an installed agent
+ assert.deepEqual([...options.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),expected);
  assert(options.includes(locale==='ru'?'рекомендуется':'recommended'));
  }`)
 }

@@ -88,7 +88,7 @@ func (a *API) RevokeClientAccess(ctx context.Context, email string) error {
 			}
 		}
 		if hasActive {
-			return fmt.Errorf("revoke: xray недоступен, есть активные inbound — нельзя удалить права")
+			return fmt.Errorf("Xray недоступен, а входящие подключения активны — нельзя отозвать доступ")
 		}
 		// нет активных inbound — revoke не нужен, продолжаем (assignments + AWG)
 	} else {
@@ -122,12 +122,12 @@ func (a *API) RevokeClientAccess(ctx context.Context, email string) error {
 			if err := a.removeAWGPeer(email); err != nil {
 				revokeErrs = append(revokeErrs, "AWG: "+err.Error())
 			}
-			return fmt.Errorf("revoke частично провален: %s", strings.Join(revokeErrs, "; "))
+			return fmt.Errorf("не удалось полностью отозвать доступ: %s", strings.Join(revokeErrs, "; "))
 		}
 	}
 	// assignments (syncAllRules — атомарно) — очищаем до SyncRulesNow.
 	if err := a.execQuery(`DELETE FROM assignments WHERE email=?`, email); err != nil {
-		return fmt.Errorf("revoke: assignments: %w", err)
+		return fmt.Errorf("не удалось отменить назначения клиента: %w", err)
 	}
 	// AWG-пир: убираем из сервера и БД (иначе пир остаётся осиротевшим)
 	return a.removeAWGPeer(email)

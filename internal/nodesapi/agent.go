@@ -43,10 +43,24 @@ func (a *API) SSH(host, remote string) (string, error) {
 }
 
 func (a *API) SSHContext(ctx context.Context, host, remote string) (string, error) {
-	key := nodeSSHKey()
-	args := []string{"-i", key, "-p", strconv.Itoa(a.SSHPort(host)), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@" + host, remote}
-	out, err := exec.CommandContext(ctx, "ssh", args...).CombinedOutput()
+	out, err := a.nodeSSHCommand(ctx, host, remote).CombinedOutput()
 	return string(out), err
+}
+
+func (a *API) nodeSSHCommand(ctx context.Context, host, remote string) *exec.Cmd {
+	return nodeCommand(ctx, host, a.SSHPort(host), "", remote)
+}
+
+func nodeCommand(ctx context.Context, host string, port int, alias, remote string) *exec.Cmd {
+	args := []string{"-i", nodeSSHKey(), "-p", strconv.Itoa(port)}
+	if alias != "" {
+		// HostKeyAlias is the literal known_hosts lookup key, including a non-default port.
+		args = append(args, "-o", "HostKeyAlias="+alias, "-o", "StrictHostKeyChecking=yes", "-o", "HostName="+host, "-o", "ControlPath=none", "-o", "BatchMode=yes")
+	} else {
+		args = append(args, "-o", "StrictHostKeyChecking=accept-new")
+	}
+	args = append(args, "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@"+host, remote)
+	return exec.CommandContext(ctx, "ssh", args...)
 }
 
 // installAgent — залить бинарь агента на ноду + токен + systemd unit (идемпотентно).

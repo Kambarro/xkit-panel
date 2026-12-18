@@ -4,7 +4,7 @@ package nodesapi
 // inbound ноды (агент с валидацией и откатом, SSH-fallback) + outbound мастера,
 // атомарно с откатом при провале любой стороны (A-11, R-05). Асинхронно через
 // job: хендлер отдаёт 202 + job_id, UI поллит статус. Ядро ApplyTransport
-// остаётся синхронным — его зовёт survey.
+// работает только при явной смене, не при сравнении.
 
 import (
 	"encoding/json"
@@ -92,8 +92,7 @@ func (a *API) setJobTransport(nodeID, tr string) {
 //
 // АСИНХРОННО (задача 1.2.4 #1): смена транспорта = SSH+gRPC на оба конца + TLS/ключи —
 // 60–90с, клиент отваливался по таймауту. Хендлер возвращает 202 + job_id; UI поллит
-// GET /api/nodes/apply-status?id= до status=applied. applyTransport (ядро) остался
-// синхронным — его зовут survey транспортов и обязан дождаться результата.
+// GET /api/nodes/apply-status?id= до status=applied.
 func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID        string `json:"id"`
@@ -122,7 +121,7 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 	}
 	// survey транспортов этой ноды уже крутится — смена транспорта сломает замеры
 	if a.surveyRunning(req.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
+		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
 		return
 	}
 	jobID, ok := a.startApplyJob(req.ID, "transport", func() error {
@@ -142,12 +141,10 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID, "transport": string(tr)})
 }
 
-// applyTransport — переиспользуемое ядро смены каскадного транспорта (HTTP-хендлер
-// и survey транспортов вызывают один код-путь). Применяет кандидат на ОБА конца:
+// ApplyTransport меняет рабочую конфигурацию на ОБОИХ концах:
 // inbound ноды (агент с валидацией+откатом, SSH-fallback) + outbound мастера,
 // обновляет nodes.tunnel/tunnel_cfg, открывает порт на ноде. Ключи транспортов
-// генерируются заново (как при ручной смене); для ВОССТАНОВления оригинала survey
-// использует paramsFromCfg + applyTunnelBothEnds (без перегенерации).
+// генерируются заново. Для диагностики этот путь использовать нельзя.
 func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	var host string
 	var port int
@@ -250,6 +247,9 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
 	}
 	nodeCfgBytes := httpx.MarshalIndentLogged(nodeCfgMap)
+	if err := a.EnsureTunnelAccess(nodeID, host, port, tr); err != nil {
+		return err
+	}
 	// единая доставка через агента (валидация+откат), SSH-fallback. Директива: единообразно.
 	if err := a.DeliverNodeConfig(nodeID, host, string(nodeCfgBytes)); err != nil {
 		return fmt.Errorf("нода: конфиг не применился: %w", err)
@@ -266,7 +266,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if !tp.MTUSupported() {
 		// skip MTU verify
 	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp.MTU); err != nil {
-		return fmt.Errorf("проверка node inbound: %w", err)
+		return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
 	}
 	a.Store.SetNodeLastGoodCfg(nodeID, string(nodeCfgBytes))
 	// 2) обновим tunnel_cfg в БД
@@ -290,13 +290,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if err := a.ReplaceMasterOutbound(nodeID, tp); err != nil {
 		return rollbackTransport(err)
 	}
-	// 4) firewall ноды: порт мог сменить протокол (hysteria2=udp)
-	nodeProto := "tcp"
-	if tr == tunnel.Hysteria2 {
-		nodeProto = "udp"
-	}
-	fwCmd := fmt.Sprintf("ufw allow %d/%s comment 'XKIT:node-tunnel' >/dev/null 2>&1; echo OK", port, nodeProto)
-	a.SSH(host, fwCmd)
+
 	a.syncFirewall()
 	return nil
 }
@@ -322,10 +316,10 @@ func (a *API) ReplaceMasterOutbound(nodeID string, tp tunnel.Params) error {
 	// tcpMaxSeg неприменима (как на node-inbound).
 	if tp.MTUSupported() {
 		if err := a.verifyMTU(written, "outbounds", nodeID, tp.MTU); err != nil {
-			return fmt.Errorf("проверка master outbound: %w", err)
+			return fmt.Errorf("проверка исходящего подключения на основном сервере: %w", err)
 		}
 	}
-	a.Store.AddEvent("node_transport", "ok", fmt.Sprintf("outbound %s (%s) обновлён на мастер", nodeID, tp.Transport), "{}")
+	a.Store.AddEvent("node_transport", "ok", fmt.Sprintf("на основном сервере обновлено исходящее подключение %s (%s)", nodeID, tp.Transport), "{}")
 	return nil
 }
 
@@ -385,7 +379,7 @@ func (a *API) RebuildConfigClients(cfg map[string]any) {
 
 func (a *API) rewriteMasterOutbound(nodeID string, mob map[string]any) error {
 	if a.RewriteMasterOutbound == nil {
-		return fmt.Errorf("запись outbound мастера недоступна")
+		return fmt.Errorf("невозможно сохранить исходящее подключение на основном сервере")
 	}
 	return a.RewriteMasterOutbound(nodeID, mob)
 }

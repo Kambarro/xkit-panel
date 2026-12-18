@@ -41,8 +41,11 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		BackupMgr:    func() *backup.Manager { return s.backupMgr },
 		AgentToken:   s.agentToken,
 		SSH:          s.sshToNode,
-		Congestion:   currentCongestionControl,
-		ApplyBBR:     applyBBR,
+		NodePaths: func(id, host string) (string, string) {
+			return s.nodesAPI().CurrentPaths(context.Background(), id, host).DoctorSummary()
+		},
+		Congestion: currentCongestionControl,
+		ApplyBBR:   applyBBR,
 	})
 }
 

@@ -113,7 +113,7 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 	}
 	botUsername := b.store.GetSetting("tg_bot_username", "")
 	if botUsername == "" {
-		b.sendMessage(ctx, chat, "⚠️ Бот пока не определил свой username (нет связи с Telegram). Попробуйте позже.", "")
+		b.sendMessage(ctx, chat, "⚠️ Не удалось получить имя бота: нет связи с Telegram. Попробуйте позже.", "")
 		return
 	}
 	token := GenerateClaimToken()
@@ -122,7 +122,7 @@ func (b *Bot) inviteToBot(ctx context.Context, chat int64, email string) {
 		return
 	}
 	link := fmt.Sprintf("https://t.me/%s?start=%s", botUsername, token)
-	b.store.AddEvent("tg_claim", "ok", "invite-link создан через бот для "+email, "{}")
+	b.store.AddEvent("tg_claim", "ok", "бот создал ссылку-приглашение для "+email, "{}")
 	b.sendMessage(ctx, chat, fmt.Sprintf("📲 <b>Приглашение в бот для %s</b>\n\nОтправьте клиенту ссылку:\n<tg-spoiler>%s</tg-spoiler>\n\nКлиент нажмёт «Start» — привяжется к подписке и увидит трафик, срок и ссылку подключения. Ссылка одноразовая, действует 24 часа. Новая ссылка отменяет предыдущую.", esc(b.displayNameByEmail(email)), esc(link)),
 		kb([][][2]string{
 			{{"⬅️ Карточка", "u:" + email}},

@@ -50,13 +50,22 @@ func (s *Server) nodeRetunnel(w http.ResponseWriter, r *http.Request) {
 		Before: map[string]any{"id": n.ID, "tunnel": n.Tunnel, "tunnel_cfg": n.TunnelCfg, "country": n.Country, "enabled": n.Enabled},
 	})
 	// пере-провижн: provisionNode сам обновит tunnel/tunnel_cfg/health в БД
-	go func() {
-		s.provisionNode(n.ID, n.Name, n.Country, n.Host, n.SSHPort, n.Port, body.Tunnel, "root", "", keyPath, n.CountryCode)
+	_, started := s.startApplyJob(n.ID, "node_retunnel", func() error {
+		if !s.provisionNode(n.ID, n.Name, n.Country, n.Host, n.SSHPort, n.Port, body.Tunnel, "root", "", keyPath, n.CountryCode) {
+			err := fmt.Errorf("%s: установка транспорта %s не завершена", n.Name, body.Tunnel)
+			s.store.AddEvent("node_retunnel", "error", err.Error(), "{}")
+			return err
+		}
 		// после провижна — маршруты (addMasterOutbound уже пересобрал outbound + SyncRulesNow)
 		if s.ctrl != nil {
 			s.ctrl.SyncRulesNow(context.Background())
 		}
 		s.store.AddEvent("node_retunnel", "ok", fmt.Sprintf("%s: транспорт сменён на %s", n.Name, body.Tunnel), "{}")
-	}()
+		return nil
+	})
+	if !started {
+		http.Error(w, "Нода занята", http.StatusConflict)
+		return
+	}
 	writeJSON(w, map[string]any{"ok": true, "started": true, "from": oldTunnel, "to": body.Tunnel})
 }

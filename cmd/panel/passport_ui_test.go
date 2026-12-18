@@ -21,8 +21,9 @@ func TestNodePassportExpertUI(t *testing.T) {
 	}
 	for _, want := range []string{
 		"runPassport(", "passportWarning", "/api/nodes/passport",
-		"~6 ГБ", "сторонние API", "white-space:pre-wrap",
-		"showPassport('${id}','bench'", "showPassport('${id}','ipregion'",
+		"около 6 ГБ", "сторонним API", "white-space:pre-wrap",
+		"showPassport(${escHtml(JSON.stringify(id))},'bench',${escHtml(JSON.stringify(name))})",
+		"showPassport(${escHtml(JSON.stringify(id))},'ipregion',${escHtml(JSON.stringify(name))})",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("в UI паспорта нет %q", want)

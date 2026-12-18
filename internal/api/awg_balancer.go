@@ -18,10 +18,10 @@ func (s *Server) setMasterOutboundSOCKS(nodeID string, socksPort int) {
 		"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": socksPort}}},
 	}
 	if err := s.swapMasterOutbound(nodeID, mob); err != nil {
-		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: не удалось сохранить конфигурацию основного сервера: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
 		return
 	}
-	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: outbound мастера → SOCKS5 AWG-каскада :%d (балансировщик)", nodeID, socksPort), fmt.Sprintf(`{"node":%q}`, nodeID))
+	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: основной сервер направляет трафик через SOCKS5 каскада AWG, порт %d (балансировщик)", nodeID, socksPort), fmt.Sprintf(`{"node":%q}`, nodeID))
 }
 
 // restoreMasterOutboundXray — вернуть outbound мастера tag=nodeID к xray-транспорту ноды.
@@ -34,7 +34,7 @@ func (s *Server) restoreMasterOutboundXray(nodeID string) {
 	if tr == "" || tr == "awg" {
 		// нет xray-транспорта — просто убрать outbound (нода на AWG, xray-outbound не нужен)
 		if err := s.swapMasterOutbound(nodeID, nil); err != nil {
-			s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+			s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: не удалось сохранить конфигурацию основного сервера: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
 		}
 		return
 	}
@@ -42,14 +42,14 @@ func (s *Server) restoreMasterOutboundXray(nodeID string) {
 	tp.MTU = s.store.NodeMTU(nodeID)
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
-		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: outbound config: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: настройка исходящего подключения: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
 		return
 	}
 	if err := s.swapMasterOutbound(nodeID, mob); err != nil {
-		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
+		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("нода %s: не удалось сохранить конфигурацию основного сервера: %v", nodeID, err), fmt.Sprintf(`{"node":%q}`, nodeID))
 		return
 	}
-	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: outbound мастера → xray %s (каскад остановлен)", nodeID, tr), fmt.Sprintf(`{"node":%q}`, nodeID))
+	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("нода %s: основной сервер направляет трафик через Xray %s (каскад остановлен)", nodeID, tr), fmt.Sprintf(`{"node":%q}`, nodeID))
 }
 
 // swapMasterOutbound — заменить outbound tag=nodeID на mob (nil = удалить) +

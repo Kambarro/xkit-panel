@@ -841,7 +841,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
     <!-- BALANCER -->
     <section id="bal" class="hidden">
       <h1 class="text-2xl font-semibold mb-1" data-i18n="bal_title">Балансировщик</h1>
-      <p class="muted text-sm mb-6" data-i18n="bal_sub">Sticky-карта клиент→нода · приоритет/цена · failover внутри страны</p>
+      <p class="muted text-sm mb-6" data-i18n="bal_sub">Привязка клиентов к нодам · приоритет и цена · резерв в той же стране</p>
       <div id="country-groups" class="grid lg:grid-cols-3 gap-4 mb-6"></div>
       <div data-expert style="display:none" class="card p-5 mb-6" id="bal-policy">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-settings"/></svg> <span data-bal-en="Balancer settings" data-bal-ru="Настройки балансировщика">Настройки балансировщика</span></h2><button id="bal-refresh" onclick="loadBalancerSettings()" aria-label="Reload" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
@@ -881,7 +881,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       </div>
       <div class="card p-5">
         <div class="flex items-center justify-between mb-4"><h2 class="font-semibold" data-i18n="sticky_map">Карта клиент → нода</h2>
-          <div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-ok/15 text-ok">sticky</span><span class="px-2 py-1 rounded bg-warn/15 text-warn">failover</span></div></div>
+          <div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-ok/15 text-ok" data-i18n="assignment_sticky">Привязка</span><span class="px-2 py-1 rounded bg-warn/15 text-warn" data-i18n="assignment_failover">Резерв</span></div></div>
         <p class="muted text-sm" data-i18n="ncBalance">Назначения, а не прогноз или текущие соединения.</p>
         <div id="assign-table" class="overflow-x-auto hidden md:block"></div>
         <div id="assign-cards" class="md:hidden space-y-3"></div>
@@ -939,7 +939,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <div class="card p-5"><div class="flex justify-end mb-2"><select id="traffic-period-nodes" onchange="setTrafficPeriod(this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd cursor-pointer" title="Период трафика: скользящие 24ч / 7д / 30д (UTC) или всё время"><option value="today">24ч</option><option value="week">7д</option><option value="month">30д</option><option value="all" selected>Всё время</option></select></div><div id="nodes-table" class="overflow-x-auto hidden md:block"></div><div id="nodes-cards" class="md:hidden space-y-3"></div></div>
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-trophy"/></svg> <span data-i18n="quality_rank">Качество нод</span></h2><button onclick="loadNodesQuality()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
-        <p class="muted text-xs mb-3" data-i18n="quality_sub">Ранжирование по quality-score: задержка + доступность + нагрузка. Лучшие сверху.</p>
+        <p class="muted text-xs mb-3" data-i18n="quality_sub">Оценка качества: задержка + доступность + нагрузка. Лучшие сверху.</p>
         <div id="nodes-quality" class="space-y-2 text-sm"></div>
       </div>
     </section>
@@ -969,7 +969,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <div class="card p-5 mb-4">
         <div class="flex items-center gap-3 mb-2">
           <button onclick="syncCamoNodes()" class="px-4 py-2 text-sm rounded-lg cell border bd btn-neon" style="color:var(--acc)"><svg class="icon" style="width:14px;height:14px"><use href="#ic-globe"/></svg> <span data-i18n="camo_sync">Синхронизировать на ноды</span></button>
-          <span class="muted text-xs" data-i18n="camo_sync_hint">Полная копия custom-сайта на все ноды (инвариант кластера: мастер+ноды = один камуфляж). Работает только при загруженном custom-сайте.</span>
+          <span class="muted text-xs" data-i18n="camo_sync_hint">Копирует загруженный сайт прикрытия с мастера на все ноды.</span>
         </div>
         <div id="camo-sync-msg" class="text-xs mt-2"></div>
       </div>
@@ -990,7 +990,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <fieldset id="art-picker" class="card">
         <legend data-i18n="ncArt">Оформление панели</legend>
         <p class="muted" data-i18n="ncLocal">Выбор сохраняется в этом браузере</p>
-        <div><button type="button" data-look="hologram" onclick="chooseScene(this.dataset.look)">Hologram</button><button type="button" data-look="ghost" onclick="chooseScene(this.dataset.look)">Ghost</button><button type="button" data-look="cinematic" onclick="chooseScene(this.dataset.look)">Cinematic</button><button type="button" data-look="classic" onclick="chooseScene(this.dataset.look)">Classic</button></div>
+        <div><button type="button" data-look="hologram" onclick="chooseScene(this.dataset.look)" data-i18n="sceneHologram">Голограмма</button><button type="button" data-look="ghost" onclick="chooseScene(this.dataset.look)" data-i18n="sceneGhost">Призрак</button><button type="button" data-look="cinematic" onclick="chooseScene(this.dataset.look)" data-i18n="sceneCinematic">Кино</button><button type="button" data-look="classic" onclick="chooseScene(this.dataset.look)" data-i18n="sceneClassic">Классика</button></div>
       </fieldset>
       <button data-expert style="display:none" class="cell" onclick="show('logs')" data-i18n="logs">Логи</button>
       <details class="category" data-group="account" open><summary data-i18n="ncAccess">Аккаунт и интеграции</summary>
@@ -1036,18 +1036,18 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <div id="af-controls" class="hidden mt-2 space-y-2">
           <div class="flex items-center gap-2 flex-wrap">
             <button onclick="refreshAntifilter()" class="px-3 py-1.5 rounded-lg cell text-xs btn-neon" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="af_refresh">Обновить списки</span></button>
-            <label class="flex items-center gap-1.5 text-xs muted cursor-pointer" title="Добавить allyouneed.lst: /24-суммаризация (шире охват, но ~86% адресов — спекулятивные соседи по подсети)"><input type="checkbox" id="af-margin" onchange="setAfMargin(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span>with /24 margin</span></label>
+            <label class="flex items-center gap-1.5 text-xs muted cursor-pointer" title="Добавить allyouneed.lst: /24-суммаризация (шире охват, но ~86% адресов — спекулятивные соседи по подсети)"><input type="checkbox" id="af-margin" onchange="setAfMargin(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="af_margin">Расширить до /24</span></label>
           </div>
           <p id="af-refresh-msg" class="text-xs"></p>
         </div>
         <div class="net-caption"><b data-i18n="netExcept">DNS и исключения</b><small data-i18n="netExceptHint">Домены, приложения и свои правила маршрутов</small></div>
         <details data-expert style="display:none" class="mt-3 text-sm">
-          <summary class="muted cursor-pointer text-xs" style="color:var(--muted)">DNS <span class="hint-q" tabindex="0" data-tip="Domestic резолвит российские домены напрямую. Remote резолвит остальные через туннель. Можно указать DoH https://, DoT tls:// или IP.">?</span></summary>
+          <summary class="muted cursor-pointer text-xs" style="color:var(--muted)">DNS <span class="hint-q" tabindex="0" data-tip="Запросы к российским доменам идут напрямую, к остальным — через туннель. Можно указать DoH https://, DoT tls:// или IP.">?</span></summary>
           <div class="mt-2 space-y-2">
-            <label class="block text-xs muted">Domestic / direct
+            <label class="block text-xs muted"><span data-i18n="dns_direct">Напрямую</span>
               <input id="dns-domestic" type="text" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://dns.adguard-dns.com/dns-query">
             </label>
-            <label class="block text-xs muted">Remote / tunnel <span class="hint-q" tabindex="0" data-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google.">?</span>
+            <label class="block text-xs muted"><span data-i18n="dns_remote">Через туннель</span> <span class="hint-q" tabindex="0" data-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google.">?</span>
               <textarea id="dns-remote" rows="3" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://one.one.one.one/dns-query&#10;https://dns.google/dns-query"></textarea>
             </label>
             <p class="muted text-[10px]">По умолчанию domestic = AdGuard, remote = Cloudflare + Google. RU: geosite:category-ru, .ru, .su, .xn--p1ai.</p>
@@ -1108,7 +1108,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <div class="flex items-center justify-between gap-3">
           <div>
             <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки)</h2>
-            <p class="muted text-xs mt-1">Система / сеть · fq, BBR, IPv4 forwarding и буферы rmem/wmem</p>
+            <p class="muted text-xs mt-1">Система / сеть · fq, BBR, пересылка IPv4 и буферы rmem/wmem</p>
           </div>
           <label class="relative inline-flex items-center cursor-pointer shrink-0"><input id="bbr-enabled" type="checkbox" onchange="setBBR(this.checked)" class="sr-only peer"><div class="w-10 h-6 rounded-full switch"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label>
         </div>
@@ -1147,7 +1147,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-refresh"/></svg> Авто-откат обновления</h2><button onclick="checkPanelUpdateResult()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" id="rollback-check-btn">Проверить сейчас</button></div>
-        <p class="muted text-xs mb-3">После самообновления панель сохраняет предыдущий бинарь и watchdog проверяет здоровье/версию. Если новая версия не поднялась — автоматически восстанавливается старая.</p>
+        <p class="muted text-xs mb-3">После обновления служба контроля проверяет версию и доступность панели. Если панель не запустилась, служба автоматически восстанавливает предыдущую версию.</p>
         <div class="flex flex-wrap items-center gap-4 text-sm">
           <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="auto-rollback-toggle" onchange="saveAutoRollback(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span>Авто-откат включён</span></label>
           <label class="flex items-center gap-2"><span class="text-xs muted">Таймаут проверки, сек:</span><input id="rollback-timeout" type="number" min="1" max="600" class="w-20 px-2 py-1 rounded-lg cell text-sm" onchange="saveRollbackTimeout(this.value)"></label>
@@ -1158,7 +1158,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <details class="category" data-group="security"><summary data-i18n="ncSecure">Защита и сервисы</summary>
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW)</h2><button onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
-        <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Default deny incoming. SSH/HTTP/HTTPS всегда открыты.</p>
+        <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Остальные входящие подключения по умолчанию запрещены. SSH/HTTP/HTTPS всегда открыты.</p>
         <div id="fw-ports" class="flex flex-wrap gap-1.5 mb-2"></div>
         <pre id="fw-status" class="text-[10px] muted overflow-x-auto p-2 rounded cell" style="max-height:160px"></pre>
         <p id="fw-msg" class="text-xs mt-1"></p>
@@ -1197,10 +1197,10 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
           <input id="logs-component" type="text" placeholder="component" class="px-3 py-1.5 rounded-lg cell text-xs font-mono w-32" oninput="logsFilterDebounced()">
           <select id="logs-level" onchange="loadLogs()" class="px-3 py-1.5 rounded-lg cell text-xs">
             <option value="" data-i18n="all_levels">Все уровни</option>
-            <option value="debug">debug</option>
-            <option value="info">info</option>
-            <option value="warn">warn</option>
-            <option value="error">error</option>
+            <option value="debug" data-i18n="log_debug">Отладка</option>
+            <option value="info" data-i18n="log_info">Информация</option>
+            <option value="warn" data-i18n="log_warn">Предупреждения</option>
+            <option value="error" data-i18n="log_error">Ошибки</option>
           </select>
           <input id="logs-q" type="text" placeholder="🔍" class="flex-1 min-w-[120px] px-3 py-1.5 rounded-lg cell text-xs" oninput="logsFilterDebounced()">
           <span id="logs-count" class="text-xs muted"></span>
@@ -1238,6 +1238,19 @@ function toggleSidebar(){
 
 function applyLang(){translateBalancer();document.documentElement.lang=locale;document.getElementById('locale-tag').textContent=locale;document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});}
 Object.assign(I18N.en, {
+  sceneHologram:'Hologram',
+  sceneGhost:'Ghost',
+  sceneCinematic:'Cinematic',
+  sceneClassic:'Classic',
+  assignment_sticky:'sticky',
+  assignment_failover:'failover',
+  af_margin:'with /24 margin',
+  dns_direct:'Domestic / direct',
+  dns_remote:'Remote / tunnel',
+  log_debug:'debug',
+  log_info:'info',
+  log_warn:'warn',
+  log_error:'error',
   exclude_apps_title:'Android apps outside VPN',
   exclude_apps_enabled:'Deliver app exclusions to supported clients (off by default)',
   exclude_apps_warning:'Excluded apps use the device network, not the master. This does not hide the tun interface or VPN usage. Disabling delivery does not undo settings already imported on devices.',
@@ -1247,7 +1260,7 @@ Object.assign(I18N.en, {
   exclude_apps_happ_warning:'Happ requires ProviderID for subscription-controlled apps. Using it enables client requests to Happ with device details. Supply only your own ID if you agree; otherwise configure Happ manually.',
   exclude_apps_reload:'Reload'
 });
-function toggleLang(){locale=locale==='ru'?'en':'ru';applyLang();fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale})});const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();if(cur&&cur.id==='clients')loadScreen('clients');}
+function toggleLang(){locale=locale==='ru'?'en':'ru';applyLang();fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale})});const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();if(cur&&['clients','nodes','bal'].includes(cur.id))loadScreen(cur.id);}
 function toggleTheme(){const h=document.documentElement;const t=h.dataset.theme==='dark'?'light':'dark';h.dataset.theme=t;fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:t})});}
 
 
@@ -1631,11 +1644,14 @@ function nodeDashState(n){
   if(!n.enabled)return 'disabled';
   return ['alive','degraded','down'].includes(n.health)?n.health:'unknown';
 }
-const NODE_LABELS={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Нестабильна','Degraded'),unknown:tr('Не проверена','Not checked')};
+function nodeHealthLabel(state){
+  const labels={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Нестабильна','Degraded'),provisioning:tr('Установка','Installing')};
+  return Object.hasOwn(labels,state)?labels[state]:tr('Не проверена','Not checked');
+}
 function nodeStatusBadge(n){
   const s=nodeDashState(n);
   const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'text-muted';
-  return `<span class="${cls} text-xs">● ${NODE_LABELS[s]}</span>`;
+  return `<span class="${cls} text-xs">● ${nodeHealthLabel(s)}</span>`;
 }
 function nodeBarClass(n){
   const s=nodeDashState(n);
@@ -1777,7 +1793,7 @@ function renderDoctorStrip(){
   chips.innerHTML=st.checks.slice(0,8).map(c=>{
     const cls=c.status==='error'?'bad':c.status==='warn'?'warn':'ok';
     const ic=c.status==='error'?'✗':c.status==='warn'?'⚠':'✓';
-    return `<span class="dash-chip ${cls}" title="${escHtml((c.name||c.id)+((c.detail)?' — '+c.detail:''))}">${ic} ${escHtml(c.name||c.id)}</span>`;
+    return `<span class="dash-chip ${cls}" title="${escHtml((checkText(c.name||c.id))+((c.detail)?' — '+checkText(c.detail):''))}">${ic} ${escHtml(checkText(c.name||c.id))}</span>`;
   }).join('')+(st.checks.length>8?`<span class="dash-chip">+${st.checks.length-8}</span>`:'');
   if(tg)tg.classList.remove('hidden');
 }
@@ -1788,7 +1804,7 @@ function renderDoctorDetails(){
   box.innerHTML=st.checks.map(c=>{
     const ic=c.status==='ok'?'<span style="color:var(--ok)">✓</span>':c.status==='warn'?'<span style="color:var(--warn)">⚠</span>':'<span style="color:var(--bad)">✗</span>';
     const fix=c.fixable?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix('${c.id}',this)" class="text-[11px] px-2 py-0.5 rounded cell border bd">${escHtml(c.fix_label||'Исправить')}</button>`:'';
-    return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(c.name||c.id)}<span class="muted text-[11px] ml-2">${escHtml(c.detail||'')}</span></span>${fix}</div>`;
+    return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(checkText(c.name||c.id))}<span class="muted text-[11px] ml-2">${escHtml(checkText(c.detail))}</span></span>${fix}</div>`;
   }).join('')+'<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
   applyExpert();
 }
@@ -1835,9 +1851,9 @@ async function loadScreen(id){
   if(id==='camo'){loadCamo();}
     if(id==='bal'){loadBalancerSettings();const d=await readPlacement();setPlacement(d);
     document.getElementById('country-groups').innerHTML=(d.countries||[]).map(c=>`<div class="card p-4 ${c.alive===0?'border-bad/40':''}"><div class="flex items-center justify-between mb-3"><span class="font-semibold">${flag(c.country)} ${c.country}</span><span class="text-xs ${c.alive>0?'text-ok':'text-bad'}">${c.alive}/${c.total}</span></div><div class="space-y-2 text-sm">${c.nodes.map(n=>`<button type="button" class="bal-node flex justify-between p-2 rounded cell" data-node-id="${escHtml(n.id)}" data-node-name="${escHtml(n.name)}"><span>${escHtml(n.name)} <span class="text-xs" style="color:var(--acc)">★${n.priority}</span></span><span class="muted">${Number.isFinite(n.online_clients)&&Number.isFinite(n.load)?`${n.online_clients} ${tr('онлайн','online')} · ${n.load}%`:'—'} ›</span></button>`).join('')}</div></div>`).join('')||'<div class="muted">Нод нет</div>';
-    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${assignedNodeLink(a)}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></td><td><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></span></td></tr>`).join('');
+    const rows=(d.assignments||[]).map(a=>`<tr><td class="py-2.5 pr-4 font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px] px-1.5 py-0.5 rounded bg-acc-dim/30" style="color:var(--acc)" title="${locale==='en'?'Explicit country variant (second device)':'Явный country-вариант (второе устройство)'}">${locale==='en'?'2nd device':'доп. устройство'}</span>`:''}</td><td class="pr-4">${flag(a.node_country||a.country)} ${a.node_country||a.country}</td><td class="pr-4">${assignedNodeLink(a)}</td><td class="pr-4"><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${escHtml(checkText(a.status))}</span></td><td><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country}')" class="text-xs" style="color:var(--acc)">${locale==='en'?'move':'перенести'}</button></span></td></tr>`).join('');
     document.getElementById('assign-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Client':'Клиент'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Status':'Статус'}</th><th class="pb-2"></th></tr></thead><tbody class="divide-y bd">${rows}</tbody></table>`;
-    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${a.status}</span></div><div class="text-xs muted">→ ${assignedNodeLink(a)} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></span></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
+    document.getElementById('assign-cards').innerHTML=(d.assignments||[]).map(a=>`<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between mb-1"><span class="font-mono text-xs">${displayEmail(a.email)}${a.variant?` <span class="text-[10px]" style="color:var(--acc)">(${locale==='en'?'2nd device':'доп. устройство'})</span>`:''}</span><span class="${a.status==='sticky'?'text-ok':'text-warn'} text-xs">● ${escHtml(checkText(a.status))}</span></div><div class="text-xs muted">→ ${assignedNodeLink(a)} ${flag(a.node_country||a.country)} (${a.node_country||a.country})</div><span data-expert style="display:none"><button onclick="moveAssignment('${a.email}','${a.country||''}')" class="mt-1.5 px-2 py-1 rounded text-[10px] cell border bd btn-neon">${locale==='en'?'Move':'Перенести'}</button></span></div>`).join('')||'<div class="muted text-sm">Назначений нет</div>';}
   if(id==='clients'){stopClientActivity();const run=clientActivityRun;
     const d=await(await fetch(BASE+'/api/clients',{cache:'no-store'})).json();if(run!==clientActivityRun)return;
     setPlacement(null);
@@ -1852,7 +1868,7 @@ async function loadScreen(id){
       <span class="client-meta">${clientActivityBadge(c)}<span>${trafficPeriodTag()} ${trafficCell(c)}</span></span></summary>
       <div class="flex items-center justify-between mb-1"><span class="font-mono text-xs"><small class="directory-facts"></small>${c.note?`<div class="text-[10px] muted font-normal truncate max-w-[220px]" title="${escHtml(c.note)}">📝 ${escHtml(c.note)}</div>`:""}</span><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" ${c.enabled?'checked':''} onchange="toggleClient('${c.email}',this.checked)" class="sr-only peer"><div class="w-9 h-5 rounded-full switch"></div><div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label></div><div class="mb-2"><select onchange="setClientAdsBlock('${c.email}',+this.value)" class="w-full text-xs px-2 py-1 rounded-lg cell border bd"><option value="0" ${c.ads_block===0?'selected':''}>🛡 ${locale==='en'?'Off':'Выкл'}</option><option value="1" ${c.ads_block===1?'selected':''}>🛡 ${locale==='en'?'Ads':'Реклама'}</option><option value="2" ${c.ads_block===2?'selected':''}>🛡 ${locale==='en'?'Ads + trackers':'Реклама+трекеры'}</option></select></div><div class="client-controls">${clientCountryButton(c)}${clientActions(c)}</div></details></div>`).join('')||'<div class="muted text-sm">Клиентов нет</div>';indexDirectory(d);paintClientActivity(Object.fromEntries(d.map(c=>[c.email,c.activity])));startClientActivity();loadSquads();}
   if(id==='nodes'){const d=await(await fetch(BASE+'/api/nodes')).json();
-    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">Priority</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Здоровье'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">Host</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></td></tr>`).join('')}</tbody></table>`;
+    document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${tr('Приоритет','Priority')}</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Состояние'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${tr('Адрес','Host')}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button><div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></td></tr>`).join('')}</tbody></table>`;
     window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div><div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
   if(id==='nodes'){loadNodesQuality();pollProvisioningNodes();}
   if(id==='protocols')loadProtocols();
@@ -1896,11 +1912,14 @@ async function loadServerInfo(){
   try{
     const d=await(await fetch(BASE+'/api/server/info',{cache:'no-store'})).json();
     const ssh=d.ssh_port||'22';
+    const address=(ip,status)=>ip?`<span style="overflow-wrap:anywhere">${escHtml(ip)}</span>`:
+      status==='absent'?(en?'not configured':'нет'):(en?'lookup failed':'ошибка проверки');
     const row=(k,v)=>`<div class="flex justify-between gap-3"><span class="muted">${k}</span><span class="text-right" style="color:var(--fg)">${v}</span></div>`;
     el.innerHTML=
       row(en?'SSH':'SSH', `<code class="text-xs">ssh -p ${escHtml(ssh)} root@${escHtml(d.domain||'')}</code>`) +
       row(en?'Domain':'Домен', escHtml(d.domain||'—')) +
-      row('IP', escHtml(d.public_ip||'—')) +
+      row('IPv4', address(d.public_ipv4,d.public_ipv4_status)) +
+      row('IPv6', address(d.public_ipv6,d.public_ipv6_status)) +
       row(en?'Panel':'Панель', escHtml(d.panel_version||'—')) +
       row(en?'OS':'ОС', escHtml(d.os||'—')) +
       row(en?'Kernel':'Ядро', escHtml(d.kernel||'—')) +
@@ -2345,7 +2364,7 @@ function nodeTunnelOptions(tcp){
   return [
     ['xhttp-reality',`XHTTP + REALITY (${locale==='en'?'recommended':'рекомендуется'})`],
     [tcp,'TCP + REALITY'],['ws-tls','WebSocket + TLS'],
-    ['hysteria2','Hysteria2 (UDP)'],['awg','AmneziaWG']
+    ['hysteria2','Hysteria2 (UDP)'],...(tcp==='tcp-reality'?[['awg','AmneziaWG']]:[])
   ].map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
 }
 function openAddNode(){
@@ -2358,7 +2377,13 @@ function openAddNode(){
     <div><label class="block text-sm mb-1">${en?'Server IP or domain':'IP или домен сервера'} ${hint(en?'Server address from your hosting email. You can add an SSH port after a colon: 1.2.3.4:2222 (default 22).':'Адрес сервера из письма хостинга. Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)')}</label><input name="host" required class="panel-field" placeholder="1.2.3.4"></div>
     <div><label class="block text-sm mb-1">${en?'Root password':'Пароль root'} ${hint(en?'The server password from your hosting email. The panel uses it once to install everything, then stores it securely.':'Пароль сервера из письма хостинга. Панель использует его один раз чтобы всё установить.')}</label><input name="ssh_pass" type="password" required class="panel-field" placeholder="${en?'server password':'пароль сервера'}"></div>
     <div><label class="block text-sm mb-1">${en?'Country':'Страна'} ${hint(en?'Where the server physically is. Affects speed and which sites open. Pick the country you want to exit from.':'Где физически находится сервер. Влияет на скорость и какие сайты открываются. Выберите страну выхода.')}</label><input name="country" id="add-node-country" required class="panel-field" list="country-list-add" autocomplete="off" placeholder="${en?'DE, Germany, Германия…':'DE, Germany, Германия…'}"><datalist id="country-list-add"></datalist></div>
-    <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'How the master talks to this node. XHTTP — best anti-DPI (recommended). REALITY — universal. Change later by re-adding the node.':'Как мастер общается с этой нодой. XHTTP — лучший анти-DPI (рекомендуется). REALITY — универсальный.')}</label><select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select></div>
+    <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(en?'The initial connection between the master and this node. AmneziaWG becomes available in node settings after the agent is installed.':'Первичное подключение мастера к ноде. AmneziaWG можно выбрать в настройках ноды после установки агента.')}</label><select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select></div>
+    <div><label for="add-path-mode" class="block text-sm mb-1">${tr('Маршрут (необязательно)','Route (optional)')}</label>
+      <select id="add-path-mode" name="path_mode" class="panel-field" aria-describedby="add-path-help">${pathModeOptions()}</select>
+      <div id="add-path-help" class="muted text-xs mt-1">${tr('IPv6 зависит от доступности на обоих серверах. Если проверка не пройдёт, останется исходный маршрут.','IPv6 requires support on both servers. If the check fails, the original route stays in use.')}
+        <details class="mt-1"><summary class="cursor-pointer" style="color:var(--acc)">${tr('Авто или Оптимальный?','Auto or Optimal?')}</summary>${pathModeHelp()}</details>
+      </div>
+    </div>
     <div><label class="block text-sm mb-1">${en?'Rental end date (optional)':'Дата окончания аренды (необязательно)'}</label><input name="expiry_date" type="date" class="panel-field"></div>
     <div><label class="block text-sm mb-1">${en?'Or rental days (optional)':'Или срок аренды в днях (необязательно)'} ${hint(en?'If you rent the server for a limited time, set how many days. When it expires the panel switches clients to other nodes automatically. Leave empty if the server is yours forever.':'Если сервер арендован на время — укажите сколько дней. По истечении панель сама переключит клиентов на другие ноды. Пусто = сервер ваш навсегда.')}</label><input name="expiry_days" type="number" min="0" class="panel-field" placeholder="${en?'days, empty = forever':'дней, пусто = бессрочно'}"></div>
     <p class="muted text-xs">${en?'Price & priority are tuned automatically by the balancer — no need to set them.':'Цену и приоритет балансировщик настроит сам — задавать не нужно.'}</p>
@@ -2367,7 +2392,7 @@ function openAddNode(){
 }
 async function addNode(e){
   e.preventDefault();const f=new FormData(e.target);
-  const body={name:f.get('name'),host:f.get('host'),country:normalizeCountry(f.get('country')),ssh_pass:f.get('ssh_pass'),tunnel:f.get('tunnel')||'xhttp-reality',expiry_days:+f.get('expiry_days')||0,expiry_date:f.get('expiry_date')||''};
+  const body={name:f.get('name'),host:f.get('host'),country:normalizeCountry(f.get('country')),ssh_pass:f.get('ssh_pass'),tunnel:f.get('tunnel')||'xhttp-reality',path_mode:f.get('path_mode')||'legacy',expiry_days:+f.get('expiry_days')||0,expiry_date:f.get('expiry_date')||''};
   if(!body.country){toast(locale==='en'?'Unknown country — pick from suggestions':'Неизвестная страна — выберите из подсказок',false);return;}
   const r=await fetch(BASE+'/api/nodes/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){closeModal();toast(locale==='en'?'Node provisioning started':'Установка ноды запущена');loadScreen('nodes');}
@@ -2606,8 +2631,8 @@ function openCreateAPIKey(){
     <div><label class="block text-xs muted mb-1">${t('apikeys_name')}</label><input name="name" required maxlength="64" class="w-full px-3 py-2 rounded-lg cell text-sm" placeholder="monitoring"></div>
     <div><label class="block text-xs muted mb-1">${t('apikeys_scope')}</label>
       <select name="scope" class="w-full px-3 py-2 rounded-lg cell text-sm">
-        <option value="read">read — GET/HEAD only</option>
-        <option value="full">full — like admin session</option>
+        <option value="read">${tr('Только чтение (GET/HEAD)','Read only (GET/HEAD)')}</option>
+        <option value="full">${tr('Полный доступ администратора','Full administrator access')}</option>
       </select>
     </div>
     <button type="submit" class="w-full py-2 rounded-lg bg-acc-dim text-white text-sm">${t('apikeys_create')}</button>
@@ -2792,9 +2817,9 @@ async function openEditProtocol(tag){
       <div><label class="block text-sm mb-1">${en?'Transport':'Транспорт'}</label><select name="network" class="panel-field" onchange="updateSecOpts(this)">${netOpts}</select></div>
       <div><label class="block text-sm mb-1">${en?'Security':'Защита'}</label><select name="security" class="panel-field">${secOpts}</select></div>
     </div>
-    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой camo-сайт (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой camo'})" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой сайт прикрытия (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой сайт прикрытия'})" class="panel-field"></div>
     <div><label class="block text-sm mb-1">SNI ${hint(en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="panel-field"></div>
-    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = рандомизация per-connection (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="panel-field">${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
+    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = случайный выбор для каждого соединения (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="panel-field">${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
     <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint(en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="panel-field"></div>
     <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="regen"> ${en?'Regenerate REALITY keys (clients must re-import)':'Перегенерировать ключи REALITY (клиентам нужен ре-импорт)'}</label>
     <div class="muted text-xs">${d.clients} ${en?'clients preserved':'клиентов сохранено'}${d.reality_pub?' · pub: <span class="font-mono">'+d.reality_pub.slice(0,16)+'…</span>':''}</div>
@@ -2942,7 +2967,7 @@ async function openNodeHub(id,name){
       <select id="ns-tunnel" class="panel-field flex-1">
         ${nodeTunnelOptions('tcp-reality')}
       </select>
-      <button onclick="changeTransport(${idArg},document.getElementById('ns-tunnel').value)" class="${btn}" style="color:var(--warn)">${en?'Apply':'Сменить'}</button>
+      <button id="ns-protocol" disabled onclick="changeTransport(${idArg},document.getElementById('ns-tunnel').value)" class="${btn}" style="color:var(--warn)">${en?'Apply':'Сменить'}</button>
     </div>
     <div class="flex gap-2 items-center mt-2">
       <input id="nt-mtu" type="number" min="1000" max="1420" class="flex-1 px-2 py-1 rounded cell text-sm" placeholder="1280">
@@ -2951,7 +2976,8 @@ async function openNodeHub(id,name){
     </div>
     <div id="nt-mtu-msg" class="text-[10px] muted mt-1">${en?'0 = default. Lower helps on mobile/PPPoE.':'0 = дефолт. Меньше помогает на мобилках/PPPoE.'}</div>
     <div id="nt-msg" class="text-xs mt-1"></div>
-    <button onclick="openNodeSurvey(${idArg},${nameArg},${tunnelArg})" class="${btn} w-full mt-2" style="color:var(--acc)">${en?'Survey all transports':'Survey всех транспортов'}</button>
+    ${nodePathControl()}
+    <button onclick="openNodeSurvey(${idArg},${nameArg},${tunnelArg})" class="${btn} w-full mt-2" style="color:var(--acc)">${en?'Compare transports':'Сравнить транспорты'}</button>
     <p class="text-[10px] muted mt-1">${en?'Hysteria2 (QUIC) may be throttled on RF→abroad. AWG is obfuscated UDP — usually more stable.':'Hysteria2 (QUIC) на плече РФ→зарубеж может резаться. AWG — обфусцированный UDP, обычно стабильнее.'}</p>
   </div>
 
@@ -2982,6 +3008,7 @@ async function openNodeHub(id,name){
   </div>
 
   <div class="flex gap-2 mt-4"><button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button></div></div>`);
+  if(expertMode)initNodePath(id);
   setTimeout(()=>{const ts=document.getElementById('ns-tunnel');if(ts&&n.tunnel)ts.value=n.tunnel;loadCountries();loadNodeMTU(id);},0);
   applyExpert();
 }
@@ -2989,26 +3016,26 @@ async function openNodeHub(id,name){
 let passportPollTimer=null;
 function openNodePassport(id,name){
   const en=locale==='en';
-  modal(`<h2 class="text-lg font-semibold mb-3">${en?'VPS passport':'Паспорт VPS'}: ${name}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-3">${en?'VPS passport':'Паспорт VPS'}: ${escHtml(name)}</h2>
   <div class="space-y-2">
-    <button onclick="showPassport('${id}','bench','${name}')" class="w-full px-3 py-2 rounded-lg cell text-sm">Benchmark</button>
-    <button onclick="showPassport('${id}','ipregion','${name}')" class="w-full px-3 py-2 rounded-lg cell text-sm">IP-region</button>
+    <button onclick="showPassport(${escHtml(JSON.stringify(id))},'bench',${escHtml(JSON.stringify(name))})" class="w-full px-3 py-2 rounded-lg cell text-sm">${tr('Тест производительности','Benchmark')}</button>
+    <button onclick="showPassport(${escHtml(JSON.stringify(id))},'ipregion',${escHtml(JSON.stringify(name))})" class="w-full px-3 py-2 rounded-lg cell text-sm">${tr('Регион IP','IP region')}</button>
   </div>
   <button onclick="closeModal()" class="mt-4 px-4 py-2 rounded-lg cell text-sm w-full">${en?'Close':'Закрыть'}</button>`);
 }
 function passportWarning(kind){
   const en=locale==='en';
-  if(kind==='bench')return en?'Benchmark downloads about 6 GB, writes large files and heavily loads the server for 30+ minutes. Continue?':'Benchmark скачает около ~6 ГБ, запишет большие файлы и будет сильно грузить сервер 30+ минут. Продолжить?';
-  return en?'IP-region queries third-party APIs and exposes this server IP and datacenter to them. Continue?':'IP-region обратится на сторонние API и раскроет им IP и датацентр этого сервера. Продолжить?';
+  if(kind==='bench')return en?'Benchmark downloads about 6 GB, writes large files and heavily loads the server for 30+ minutes. Continue?':'Тест скачает около 6 ГБ, запишет большие файлы и создаст высокую нагрузку на сервер минимум на 30 минут. Продолжить?';
+  return en?'IP-region queries third-party APIs and exposes this server IP and datacenter to them. Continue?':'Проверка региона обратится к сторонним API и раскроет им IP и датацентр этого сервера. Продолжить?';
 }
 async function showPassport(id,kind,name){
   const en=locale==='en';
   const d=await(await fetch(BASE+'/api/nodes/passport?id='+encodeURIComponent(id)+'&kind='+kind)).json();
-  modal(`<h2 class="text-lg font-semibold mb-1">${kind==='bench'?'Benchmark':'IP-region'}: ${name}</h2>
+  modal(`<h2 class="text-lg font-semibold mb-1">${kind==='bench'?tr('Тест производительности','Benchmark'):tr('Регион IP','IP region')}: ${escHtml(name)}</h2>
   <div id="passport-status" class="muted text-xs mb-2"></div>
   <pre id="passport-output" class="text-xs cell p-3 rounded-lg overflow-auto" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh"></pre>
-  <div class="flex gap-2 mt-3"><button onclick="runPassport('${id}','${kind}','${name}')" class="px-3 py-2 rounded-lg cell text-xs">${d.saved?(en?'Run again':'Запустить снова'):(en?'Run':'Запустить')}</button>
-  <button onclick="openNodePassport('${id}','${name}')" class="px-3 py-2 rounded-lg cell text-xs">${en?'Back':'Назад'}</button></div>`);
+  <div class="flex gap-2 mt-3"><button onclick="runPassport(${escHtml(JSON.stringify(id))},'${kind}',${escHtml(JSON.stringify(name))})" class="px-3 py-2 rounded-lg cell text-xs">${d.saved?(en?'Run again':'Запустить снова'):(en?'Run':'Запустить')}</button>
+  <button onclick="openNodePassport(${escHtml(JSON.stringify(id))},${escHtml(JSON.stringify(name))})" class="px-3 py-2 rounded-lg cell text-xs">${en?'Back':'Назад'}</button></div>`);
   document.getElementById('passport-output').textContent=d.output||(d.error||(d.status==='running'?(en?'Running…':'Выполняется…'):(en?'No saved report yet':'Сохранённого отчёта пока нет')));
   const status=d.status==='running'?(en?'Running on the node…':'Выполняется на ноде…'):(d.error||'');
   document.getElementById('passport-status').textContent=status;
@@ -3034,12 +3061,54 @@ async function deleteNodeUI(id,name){
   if(r.ok){toast(en?'Node deleted':'Нода удалена');closeModal();show('nodes');}
   else toast(await r.text());
 }
+const checkLabels={
+  en:{
+    'SSH доступ':'SSH access','Xray сервис':'Xray service','Конфиг Xray валиден':'Xray configuration','nginx camo':'nginx cover site',
+    'UFW активен':'UFW active','Агент ноды':'Node agent','TLS сертификат':'TLS certificate','Диск < 90%':'Disk < 90%',
+    'NTP синхронизирован':'NTP synchronized','Туннель отвечает (проба)':'Tunnel probe','Для AmneziaWG пока нет изолированной проверки':'Isolated testing is not yet available for AmneziaWG',
+    'SSH по ключу панели работает':'SSH access with the panel key works','Xray запущен на ноде':'Xray is running on the node',
+    'TLS handshake до ноды OK (туннель жив)':'TLS connection established with the node',
+    'TCP до ноды OK (TLS не прошёл — REALITY fallback?)':'TCP is available but TLS failed. Check REALITY settings.',
+    'Не удалось создать временные ключи':'Could not create temporary keys',
+    'Неизвестный транспорт':'Unknown transport',
+    'Не удалось создать временный сертификат':'Could not create a temporary certificate',
+    'Не удалось подготовить канал проверки':'Could not prepare the test channel',
+    'Не удалось открыть канал проверки':'Could not open the test channel',
+    'Нода не подтвердила завершение проверки':'The node did not confirm test completion',
+    'Не удалось передать параметры проверки':'Could not send test parameters',
+    'Нода не подготовила временный порт для проверки':'The node could not prepare a temporary test port',
+    'Не удалось подготовить тестовый маршрут':'Could not prepare the test route',
+    'Нет свободного локального порта':'No free local port',
+    'Ошибка временной конфигурации':'Temporary configuration error',
+    'Не удалось запустить тестовый Xray':'Could not start the test Xray instance',
+    'Тестовый Xray не готов':'The test Xray instance is not ready',
+    'Не удалось начать замер':'Could not start measurement',
+    'Нет ответа через тестовый транспорт':'No response over the test transport',
+    'Неожиданный ответ при проверке':'Unexpected test response',
+    'Тестовые данные получены не полностью':'Incomplete test data',
+    'Проверка прервана':'Test interrupted'
+  },ru:{
+    backend:'Серверная часть',health:'Работоспособность',port:'Порт',tunnel:'Туннель',ssh:'SSH',xray:'Xray',
+    sticky:'Привязка',failover:'Резерв','SSH доступ':'Доступ по SSH','Xray сервис':'Служба Xray','nginx camo':'Сайт прикрытия nginx',
+    'Camo-сайт':'Сайт прикрытия','Конфиг Xray валиден':'Конфигурация Xray','TLS сертификат':'Сертификат TLS',
+    active:'Работает',inactive:'Не работает',failed:'Ошибка',yes:'Да',no:'Нет','Configuration OK.':'Конфигурация верна',
+    'Status: active':'Включён','Status: inactive':'Отключён','TLS handshake до ноды OK (туннель жив)':'Соединение TLS с нодой установлено',
+    'TCP до ноды OK (TLS не прошёл — REALITY fallback?)':'Нода доступна по TCP, но соединение TLS не установлено. Проверьте настройки REALITY.'
+  }
+};
+function checkText(value){
+  const text=String(value??'');
+  const labels=locale==='en'?checkLabels.en:checkLabels.ru;
+  if(Object.hasOwn(labels,text))return labels[text];
+  if(locale==='en')return text.replace(/^Порт туннеля /,'Tunnel port ').replace(/^Порт (\d+) не слушает$/,'Port $1 is not listening').replace(/^Порт (\d+) слушает$/,'Port $1 is listening').replace(/^SSH недоступен: /,'SSH unavailable: ').replace(/^Xray не active: /,'Xray inactive: ').replace(/^Нода недоступна с мастера: /,'Node unreachable from master: ');
+  return text.replace(/^Xray не active: /,'Xray не запущен: ');
+}
 async function nodeCheck(id){
   const en=locale==='en';const body=document.getElementById('nm-body');
   body.innerHTML='<span class="muted">'+(en?'Checking…':'Проверяю…')+'</span>';
   const d=await(await fetch(BASE+'/api/nodes/check?id='+encodeURIComponent(id))).json();
   const badge=d.healthy?'<span style="color:var(--ok)">✓ '+(en?'All OK':'Всё работает')+'</span>':'<span style="color:var(--warn)">'+d.passed+'/'+d.total+'</span>';
-  body.innerHTML='<div class="mb-2 font-semibold">'+badge+'</div>'+(d.checks||[]).map(c=>'<div class="flex items-center gap-2 py-1 text-xs"><span style="color:'+(c.ok?'var(--ok)':'var(--bad)')+'">'+(c.ok?'✓':'✗')+'</span><span class="flex-1">'+c.name+'</span><span class="muted">'+(c.detail||'')+'</span></div>').join('');
+  body.innerHTML='<div class="mb-2 font-semibold">'+badge+'</div>'+(d.checks||[]).map(c=>'<div class="flex items-center gap-2 py-1 text-xs"><span style="color:'+(c.ok?'var(--ok)':'var(--bad)')+'">'+(c.ok?'✓':'✗')+'</span><span class="flex-1">'+escHtml(checkText(c.name))+'</span><span class="muted">'+escHtml(checkText(c.detail))+'</span></div>').join('');
 }
 async function nodeVersions(id){
   const en=locale==='en';const body=document.getElementById('nm-body');
@@ -3134,123 +3203,269 @@ function pollNodeApply(id,cb,doneValue){
   };
   setTimeout(tick,800);
 }
-async function changeTransport(id,tr){
-  const en=locale==='en';const msg=document.getElementById('nt-msg');
-  // AWG — не xray-транспорт, а отдельный каскад: направляем на awg-cascade, а не /transport
-  if(tr==='awg'){
-    if(!await askPanel(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
-    if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Starting AWG cascade…':'Поднимаю AWG-каскад…';}
-    const r=await fetch(BASE+'/api/nodes/awg-cascade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action:'start'})});
-    if(r.ok){toast(en?'AWG cascade started':'AWG-каскад поднят');closeModal();loadScreen('nodes');}
-    else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
-    return;
-  }
-  if(!await askPanel(en?'Change tunnel transport to '+tr+'? Clients briefly reconnect.':'Сменить транспорт туннеля на '+tr+'? Клиенты кратко переподключатся.'))return;
-  if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Applying…':'Применяю…';}
-  const r=await fetch(BASE+'/api/nodes/transport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,transport:tr})});
-  if(r.status===202){
-    pollNodeApply(id,(st,res)=>{
-      if(st==='applied'){toast(en?'Transport changed':'Транспорт изменён');closeModal();loadScreen('nodes');}
-      else if(st==='error'){const t=(res&&res.error)||'error';if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
-    });
-    return;
-  }
-  if(r.ok){toast(en?'Transport changed':'Транспорт изменён');closeModal();loadScreen('nodes');}
-  else{const t=await r.text();if(msg){msg.style.color='var(--bad)';msg.textContent=t;}toast(t,false);}
-}
-// === Survey транспортов (эксперт): бенч всех транспортов каскада, выбор лучшего ===
-let surveyPollTimer=null;
-function surveyStopPoll(){if(surveyPollTimer){clearTimeout(surveyPollTimer);surveyPollTimer=null;}}
-function surveyTrLabel(tr){return {'tcp-reality':'TCP + REALITY','xhttp-reality':'XHTTP + REALITY','ws-tls':'WebSocket + TLS','grpc-tls':'gRPC + TLS','hysteria2':'Hysteria2 (UDP)','awg':'AmneziaWG'}[tr]||tr;}
-async function openNodeSurvey(id,name,cur){
-  const en=locale==='en';
-  surveyStopPoll();
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-chart"/></svg> ${en?'Transport survey':'Survey транспортов'}: ${name}</h2>
-  <p class="muted text-xs mb-3">${en?'Benchmarks ALL cascade transports full-path (master→node→internet, 16 MiB). Each candidate is applied, measured, then cleaned up; the original transport is restored at the end. Clients briefly reconnect during the survey.':'Замеряет ВСЕ транспорты каскада по полному пути (мастер→нода→интернет, 16 MiB). Каждый кандидат применяется, замеряется и убирается; в конце восстанавливается оригинальный транспорт. Клиенты кратко переподключаются во время survey.'}</p>
-  <div id="sv-body"><span class="muted text-sm">${en?'Loading…':'Загрузка…'}</span></div>
-  <div class="flex gap-2 mt-3">
-    <button id="sv-start" onclick="startNodeSurvey('${id}','${name}','${cur}')" class="flex-1 bg-acc-dim">${en?'Start survey':'Запустить survey'}</button>
-    <button onclick="surveyStopPoll();closeModal()" class="cell">${en?'Close':'Закрыть'}</button>
-  </div>`);
-  // покажем последний отчёт если есть
+async function changeTransport(id,transport){
+  const owner=document.getElementById('modal');
+  const card=owner?.firstElementChild;
+  const current=()=>owner===document.getElementById('modal')&&owner?.firstElementChild===card;
+  const awg=transport==='awg';
+  const target=awg?tr('каскад AWG','AWG cascade'):surveyTrLabel(transport);
+  if(!await askPanel(tr(`Применить ${target} к рабочему туннелю? Изменится только протокол, семейство IP останется прежним. Возможен обрыв соединений клиентов.`,`Apply ${target} to the live tunnel? Only the protocol changes. The IP address family stays the same. Client connections may be interrupted.`))||!current())return;
+  const msg=document.getElementById('nt-msg');
+  const controls=owner.querySelectorAll('#sv-start,#sv-family,#ns-protocol,#path-mode,#path-apply,[data-survey-transport]:not(:disabled)');
+  controls.forEach(b=>b.disabled=true);
+  if(msg){msg.style.color='var(--muted)';msg.textContent=tr('Применяю…','Applying…');}
   try{
-    const d=await(await fetch(BASE+'/api/nodes/survey?id='+encodeURIComponent(id))).json();
-    if(d.running){renderSurvey(id,name,cur,d);surveySchedulePoll(id,name,cur);}
-    else if(d.done&&(d.results||[]).length){renderSurvey(id,name,cur,d);}
-    else{const b=document.getElementById('sv-body');if(b)b.innerHTML='<span class="muted text-xs">'+(en?'No survey yet. Press Start.':'Survey ещё не запускался. Нажмите «Запустить».')+'</span>';}
-  }catch(e){}
+    const payload=awg?{id,action:'start'}:{id,transport};
+    const r=await fetch(BASE+(awg?'/api/nodes/awg-cascade':'/api/nodes/transport'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!r.ok)throw new Error(await r.text());
+    if(!awg&&r.status===202){
+      await new Promise((resolve,reject)=>pollNodeApply(id,(st,res)=>{
+        if(st==='applied')resolve();else reject(new Error(res?.error||tr('Не удалось сменить транспорт','Transport change failed')));
+      }));
+    }
+    if(!current())return;
+    toast(awg?tr('Каскад AWG включён','AWG cascade started'):tr('Транспорт изменён','Transport changed'));
+    closeModal();loadScreen('nodes');
+  }catch(e){
+    if(!current())return;
+    controls.forEach(b=>b.disabled=false);
+    initNodePath(id);
+    if(msg){msg.style.color='var(--bad)';msg.textContent=e.message;}
+    toast(e.message,false);
+  }
 }
-function surveySchedulePoll(id,name,cur){surveyStopPoll();surveyPollTimer=setTimeout(()=>pollNodeSurvey(id,name,cur),2000);}
-async function pollNodeSurvey(id,name,cur){
-  let d;
-  try{d=await(await fetch(BASE+'/api/nodes/survey?id='+encodeURIComponent(id))).json();}catch(e){surveySchedulePoll(id,name,cur);return;}
-  renderSurvey(id,name,cur,d);
-  if(d.running){surveySchedulePoll(id,name,cur);}
-  else{surveyStopPoll();}
+
+// Сравнение в экспертном режиме. Каждое открытие создаёт новый элемент sv-body.
+const surveyLabels={'tcp-reality':'TCP + REALITY','xhttp-reality':'XHTTP + REALITY','ws-tls':'WebSocket + TLS','grpc-tls':'gRPC + TLS','hysteria2':'Hysteria2 (UDP)','awg':'AmneziaWG (AWG)'};
+function surveyTrLabel(key){return Object.hasOwn(surveyLabels,key)?surveyLabels[key]:key;}
+function pathModeOptions(){
+  return `<option value="legacy">${tr('Исходный маршрут','Original route')}</option>
+        <option value="auto">${tr('Авто','Auto')}</option>
+        <option value="optimal">${tr('Оптимальный','Optimal')}</option>
+        <option value="ipv4">${tr('Только IPv4','IPv4 only')}</option>
+        <option value="ipv6">${tr('Только IPv6','IPv6 only')}</option>`;
 }
-async function startNodeSurvey(id,name,cur){
-  const en=locale==='en';
-  if(!await askPanel(en?'Start transport survey? The node tunnel switches between candidates (~2-4 min), clients briefly reconnect. Original transport is restored afterwards.':'Запустить survey транспортов? Туннель ноды будет переключаться между кандидатами (~2-4 мин), клиенты кратко переподключатся. Оригинальный транспорт восстановится после.') )return;
-  const btn=document.getElementById('sv-start');if(btn)btn.disabled=true;
-  const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  if(!r.ok){const t=await r.text();toast(t,false);if(btn)btn.disabled=false;return;}
-  toast(en?'Survey started':'Survey запущен');
-  renderSurvey(id,name,cur,{running:true,progress:'0/5',results:[]});
-  surveySchedulePoll(id,name,cur);
+function pathModeHelp(){
+  return tr('Авто — резервирование при сбое. Оптимальный учитывает стабильность и задержку, а скорость — только из свежего ручного сравнения. В режиме «Авто» для AWG перед контролируемым возвратом маршрут повторно проверяется изолированно.',
+    'Auto provides failover. Optimal considers stability and latency, using speed only from a recent manual comparison. In Auto, AWG rechecks the route in isolation before a controlled switch back.');
 }
-function renderSurvey(id,name,cur,d){
-  const en=locale==='en';const body=document.getElementById('sv-body');if(!body)return;
-  const btn=document.getElementById('sv-start');
-  const results=d.results||[];
-  const m=(d.progress||'').match(/^(\d+)\/(\d+)/);
-  const total=m?(parseInt(m[2],10)||5):5;
-  let html='';
-  if(d.running){
-    if(btn){btn.disabled=true;btn.textContent=en?'Running…':'Идёт…';}
-    const doneN=m?parseInt(m[1],10):results.length;
-    const pct=Math.min(100,Math.round(doneN/total*100));
-    html+=`<div class="mb-2"><div class="flex justify-between text-xs mb-1"><span class="muted">${en?'Progress':'Прогресс'}: ${d.progress||''}</span><span class="muted">${pct}%</span></div><div class="w-full h-2 rounded-full" style="background:var(--border)"><div class="h-2 rounded-full" style="width:${pct}%;background:var(--acc);transition:width .5s"></div></div></div>`;
-  }else{
-    if(btn){btn.disabled=false;btn.textContent=en?'Run again':'Запустить снова';}
-    if(d.done){
-      html+=`<div class="text-xs mb-2 ${d.restored?'text-ok':'text-bad'}">${d.restored?(en?'✓ Original transport restored: ':'✓ Оригинальный транспорт восстановлен: ')+(d.original_transport||''):(en?'✗ Restore failed — check events!':'✗ Восстановление не удалось — проверьте события!')}</div>`;
+function pathQuality(q){
+  const speed=q?.mbps>0?tr('сравнение: ','comparison: ')+Number(q.mbps.toFixed(1))+tr(' Мбит/с',' Mbps'):'';
+  if(!q?.samples)return [tr('нет проб','no probes'),speed].filter(Boolean).join(' · ');
+  const parts=[q.samples+'/20',Number(q.success_pct.toFixed(1))+'% '+tr('успешно','success')];
+  if(q.rtt_ms>0)parts.push(Number(q.rtt_ms.toFixed(1))+tr(' мс',' ms'));
+  if(speed)parts.push(speed);
+  parts.push(q.isolated?tr('последний: изолированный замер','last: isolated test'):tr('последняя: рабочая проба','last: live probe'));
+  if(q.updated>0)parts.push(new Date(q.updated*1000).toLocaleString(tr('ru-RU','en-GB'),{dateStyle:'short',timeStyle:'short'}));
+  return parts.join(' · ');
+}
+function nodePathControl(){
+  return `<section id="node-path" class="mt-3 mb-3 py-2 border-t bd text-xs" style="min-width:0;overflow-wrap:anywhere">
+    <label for="path-mode" class="font-semibold">${tr('Семейство IP текущего протокола','IP family for the current protocol')}</label>
+    <div id="path-status" role="status" class="py-2" style="white-space:pre-line">${tr('Загрузка…','Loading…')}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <select id="path-mode" class="panel-field" style="min-width:0;flex:1 1 190px" disabled>
+        ${pathModeOptions()}
+      </select>
+      <button id="path-apply" class="cell px-3 py-2 rounded-lg btn-neon" style="color:var(--acc)" disabled>${tr('Применить маршрут','Apply route')}</button>
+    </div>
+    <p class="muted mt-2">${tr('Исходный маршрут — без управления семейством IP. SSH и подписка не изменятся.','The original route leaves the IP family unmanaged. SSH and the subscription are unchanged.')}</p>
+    <p class="muted mt-1">${pathModeHelp()}</p>
+    <p class="text-warn mt-1">${tr('Проверяется рабочий порт. Возможен перерыв связи. Протокол меняется отдельно: сначала верните исходный маршрут.','The live port is checked. Connections may be interrupted. To change the protocol separately, restore the original route first.')}</p>
+  </section>`;
+}
+function syncPathProtocol(root){
+  document.querySelectorAll('#ns-protocol,[data-survey-transport]').forEach(b=>b.disabled=!root.allowProtocol);
+}
+function initNodePath(id){
+  const root=document.getElementById('node-path');
+  if(!root)return;
+  const current=()=>document.getElementById('node-path')===root;
+  const status=document.getElementById('path-status'),select=document.getElementById('path-mode'),button=document.getElementById('path-apply');
+  const labels={legacy:tr('Исходный маршрут','Original route'),auto:tr('Авто','Auto'),optimal:tr('Оптимальный','Optimal'),ipv4:'IPv4',ipv6:'IPv6'};
+  const ready=p=>!!(p?.master&&p.node&&['ready','verified'].includes(p.state));
+  function lock(){
+    root.allowProtocol=false;
+    syncPathProtocol(root);
+    select.disabled=button.disabled=true;
+  }
+  async function refresh(failure=''){
+    if(!current())return;
+    try{
+      const r=await fetch(BASE+'/api/nodes/path?id='+encodeURIComponent(id),{cache:'no-store'});
+      if(!r.ok)throw new Error(await r.text()||r.statusText);
+      const d=await r.json();
+      if(!current())return;
+      const ipv4=ready(d.ipv4),ipv6=ready(d.ipv6);
+      const available={legacy:true,auto:ipv4||ipv6,optimal:ipv4||ipv6,ipv4,ipv6};
+      for(const o of select.options)o.disabled=!available[o.value];
+      select.value=d.mode;
+      const pair=p=>[p?.master||'—',p?.node||'—'].join(' → ');
+      status.textContent=[surveyTrLabel(d.transport),tr('Режим: ','Mode: ')+labels[d.mode]+' · '+tr('Сейчас: ','Active: ')+labels[d.active]].join(' · ')
+        +'\nIPv4: '+pair(d.ipv4)+'\nIPv6: '+pair(d.ipv6);
+      if(d.quality)status.textContent+='\n'+tr('Последние 20 проб','Last 20 probes')
+        +'\nIPv4: '+pathQuality(d.quality.ipv4)+'\nIPv6: '+pathQuality(d.quality.ipv6);
+      if(d.running){
+        status.textContent+='\n'+tr('Применяю маршрут…','Applying route…');
+        setTimeout(()=>refresh(),2000);
+        return;
+      }
+      if(failure||d.error)status.textContent+='\n'+(failure||d.error);
+      root.allowProtocol=d.mode==='legacy';
+      syncPathProtocol(root);
+      select.disabled=false;
+      select.onchange=()=>button.disabled=select.value===d.mode||!available[select.value];
+      select.onchange();
+      button.onclick=async()=>{
+        const mode=select.value;
+        if(button.disabled||!available[mode]||mode===d.mode)return;
+        if(!await askPanel(tr(`Маршрут: ${labels[mode]}. Проверить рабочий порт и применить? Возможен перерыв связи.`,`Route: ${labels[mode]}. Check the live port and apply? Connections may be interrupted.`))||!current())return;
+        lock();
+        status.textContent=tr('Применяю маршрут…','Applying route…');
+        try{
+          const r=await fetch(BASE+'/api/nodes/path',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mode})});
+          if(r.status!==202)throw new Error(await r.text()||r.statusText);
+        }catch(e){return refresh(e.message);}
+        return refresh();
+      };
+    }catch(e){
+      if(!current())return;
+      status.textContent=tr('Не удалось получить маршрут: ','Could not load route: ')+e.message;
+      button.textContent=tr('Повторить','Retry');
+      button.disabled=false;
+      button.onclick=()=>{lock();button.textContent=tr('Применить маршрут','Apply route');return refresh();};
     }
   }
-  if(results.length){
-    const best=d.best||'';
-    html+=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-1 pr-2">${en?'Transport':'Транспорт'}</th><th class="pb-1 pr-2">${en?'Status':'Статус'}</th><th class="pb-1 pr-2">RTT</th><th class="pb-1 pr-2">${en?'Speed':'Скорость'}</th><th class="pb-1"></th></tr></thead><tbody>`;
-    html+=results.map(r=>{
-      const isBest=r.transport===best&&r.ok;
-      const isCur=r.transport===cur;
-      const rowStyle=isBest?'style="background:rgba(0,200,120,.08)"':'';
-      const status=r.ok?'<span class="text-ok">✓</span>':'<span class="text-bad" title="'+(r.error||'').replace(/"/g,'&quot;')+'">✗</span>';
-      const rtt=r.ok?(r.rtt_ms||0).toFixed(0)+' ms':'—';
-      const spd=r.ok?(r.download_mbps||0).toFixed(1)+' Mbps':'—';
-      const badges=(isBest?' <span class="text-[9px] px-1 rounded" style="background:var(--ok);color:#000">'+(en?'BEST':'ЛУЧШИЙ')+'</span>':'')+(isCur?' <span class="text-[9px] px-1 rounded badge-dim">'+(en?'current':'текущий')+'</span>':'');
-      const useBtn=(r.ok&&r.transport!=='awg')?`<button onclick="surveyUseTransport('${id}','${r.transport}')" class="text-[10px] px-2 py-0.5 rounded cell" style="color:var(--acc)">${en?'Use':'Использовать'}</button>`:(r.ok&&r.transport==='awg'?`<button onclick="surveyUseAWG('${id}')" class="text-[10px] px-2 py-0.5 rounded cell" style="color:var(--acc)">${en?'Use':'Использовать'}</button>`:'');
-      return `<tr ${rowStyle} class="border-b bd"><td class="py-1.5 pr-2 text-xs">${surveyTrLabel(r.transport)}${badges}</td><td class="pr-2">${status}</td><td class="pr-2 text-xs font-mono">${rtt}</td><td class="pr-2 text-xs font-mono">${spd}</td><td>${useBtn}</td></tr>`;
-    }).join('');
-    html+='</tbody></table>';
-    if(!results.some(r=>r.ok)&&!d.running)html+='<div class="text-xs text-bad mt-2">'+(en?'No working transport found.':'Ни один транспорт не прошёл.')+'</div>';
-  }else if(d.running){
-    html+='<div class="muted text-xs">'+(en?'Measuring first candidate…':'Замеряю первый кандидат…')+'</div>';
+  lock();
+  return refresh();
+}
+async function openNodeSurvey(id,name,cur){
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-chart"/></svg> ${tr('Сравнение транспортов','Compare transports')}: ${escHtml(name)}</h2>
+  <p class="muted text-xs mb-2">${tr('Мастер → нода на временных портах, без переключения клиентов. Замеры занимают часть канала. Скорость на рабочем порту может отличаться.','Master → node on temporary ports without switching clients. Tests share bandwidth. Speed on the live port may differ.')}</p>
+  <div id="sv-addresses" aria-live="polite" class="text-xs mb-2" style="overflow-wrap:anywhere">${tr('Получаем адреса…','Looking up addresses…')}</div>
+  <label for="sv-family" class="text-xs">${tr('Семейство адресов для нового замера','Address family for the next test')}</label>
+  <select id="sv-family" class="panel-field w-full" disabled>
+    <option value="both" selected>${tr('Оба · пропустить недоступные','Both · skip unavailable families')}</option>
+    <option value="ipv4">IPv4</option><option value="ipv6">IPv6</option>
+  </select>
+  <p class="muted text-xs mt-2 mb-3">${tr('До 16 МиБ на вариант: 5 замеров — до 80 МиБ, 10 — до 160 МиБ. Для AmneziaWG дополнительно передаётся временная утилита. IPv6 необязателен.','Up to 16 MiB per variant: up to 80 MiB for 5 tests or 160 MiB for 10, plus a temporary AmneziaWG helper. IPv6 is optional.')}</p>
+  ${nodePathControl()}
+  <div id="sv-body" class="overflow-x-auto" aria-live="polite">${tr('Загрузка…','Loading…')}</div>
+  <div class="flex gap-2 mt-3">
+    <button id="sv-start" disabled class="flex-1 bg-acc-dim">${tr('Начать сравнение','Start comparison')}</button>
+    <button onclick="closeModal()" class="cell">${tr('Закрыть','Close')}</button>
+  </div>`);
+  const body=document.getElementById('sv-body');
+  const session={id,cur,body,family:document.getElementById('sv-family'),start:document.getElementById('sv-start'),current:()=>document.getElementById('sv-body')===body};
+  initNodePath(id);
+  loadSurveyAddresses(session);
+  session.start.onclick=()=>startNodeSurvey(session);
+  body.onclick=e=>{
+    const button=e.target.closest('[data-survey-transport]');
+    if(button&&!button.disabled&&session.current())changeTransport(id,button.dataset.surveyTransport);
+  };
+  await pollNodeSurvey(session);
+}
+async function loadSurveyAddresses(session){
+  const {id}=session;
+  const target=document.getElementById('sv-addresses');
+  const request=session.lookup=(session.lookup||0)+1;
+  let paths={};
+  try{
+    const r=await fetch(BASE+'/api/nodes/address-families?id='+encodeURIComponent(id),{cache:'no-store'});
+    if(r.ok)paths=await r.json();
+  }catch{} // Discovery is optional; the survey checks the paths independently.
+  if(!session.current()||session.lookup!==request)return;
+  const states={
+    ready:tr('Есть адреса · связь не проверена','Addresses found · connectivity untested'),
+    master_missing:tr('Нет адреса у мастера','No master address'),
+    node_missing:tr('Нет адреса у ноды','No node address'),
+    unknown:tr('Не удалось определить доступность','Availability unknown'),
+    unavailable:tr('Маршрут недоступен','Route unavailable'),
+    verified:tr('Связь подтверждена замером','Connectivity verified by test')
+  };
+  target.innerHTML=['ipv4','ipv6'].map(key=>{
+    const {master,node,state}=paths?.[key]||{};
+    return `<div class="py-2 border-b bd"><b>${key==='ipv4'?'IPv4':'IPv6'}</b> · <span class="${state==='verified'?'text-ok':'muted'}">${Object.hasOwn(states,state)?states[state]:states.unknown}</span>
+      <div>${tr('Мастер','Master')}: ${escHtml(master||'—')}</div><div>${tr('Нода','Node')}: ${escHtml(node||'—')}</div></div>`;
+  }).join('');
+}
+async function pollNodeSurvey(session){
+  if(!session.current())return;
+  try{
+    const r=await fetch(BASE+'/api/nodes/survey?id='+encodeURIComponent(session.id),{cache:'no-store'});
+    if(!r.ok)throw new Error(await r.text());
+    const d=await r.json();
+    if(!session.current())return;
+    if(session.running&&d.done&&!d.running)loadSurveyAddresses(session);
+    session.running=!!d.running;
+    renderSurvey(session,d);
+    if(!d.running)return;
+  }catch(e){
+    if(!session.current())return;
+    session.body.textContent=tr('Не удалось получить отчёт. Повторяем запрос…','Could not load report. Retrying…');
   }
-  if(d.error)html+='<div class="text-xs text-bad mt-2">'+d.error+'</div>';
+  setTimeout(()=>pollNodeSurvey(session),2000);
+}
+async function startNodeSurvey(session){
+  if(session.start.disabled||!session.current())return;
+  session.running=true;
+  session.start.disabled=true;
+  renderSurvey(session,{running:true,isolated:true});
+  try{
+    const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:session.id,family:session.family.value})});
+    if(!r.ok)throw new Error(await r.text());
+  }catch(e){
+    if(session.current())toast(tr('Не удалось запустить сравнение: ','Could not start comparison: ')+e.message,false);
+  }
+  await pollNodeSurvey(session);
+}
+function surveyMessage(message){
+  if(message==='Нет проверяемой пары адресов')return tr(message,'No address pair to test');
+  if(message==='Нет доступной пары адресов мастера и ноды')return tr(message,'No available master–node address pair');
+  return checkText(message);
+}
+function renderSurvey({body,start,cur,family},d){
+  const results=d.results||[];
+  const m=(d.progress||'').match(/^(\d+)\/(\d+)/);
+  const total=(m&&Number(m[2]))||((d.family||family.value)==='both'?10:5);
+  family.disabled=start.disabled=!!d.running;
+  start.textContent=d.running?tr('Сравниваем…','Comparing…'):d.done?tr('Сравнить снова','Compare again'):tr('Начать сравнение','Start comparison');
+  let html='';
+  if(d.running){
+    const count=m?Number(m[1]):results.length;
+    html+=`<div class="mb-2 text-xs">${tr('Проверено','Checked')}: ${count}/${total}<progress class="w-full" value="${count}" max="${total}"></progress></div>`;
+  }else if(d.done&&d.isolated){
+    html+=`<div class="mb-2 text-xs">${tr('Изолированная проверка · мастер → нода','Isolated test · master → node')}</div>`;
+  }else if(d.done){
+    html+=`<div class="mb-2 text-xs text-warn">${tr('Старый отчёт: проверка с переключением рабочего туннеля.','Legacy report: the test switched the live tunnel.')} ${d.restored?tr('Исходный транспорт восстановлен: ','Original transport restored: ')+escHtml(d.original_transport):tr('Не удалось восстановить транспорт. Проверьте события.','Restore failed. Check events.')}</div>`;
+  }else if(!d.error){
+    html=tr('Сравнение ещё не запускалось.','No comparison yet.');
+  }
+  if(results.length){
+    if(d.isolated)html+=`<p class="text-xs mb-2 text-warn">${tr('Лучший результат — рекомендация. Замер не меняет маршрут. Кнопки ниже меняют только протокол, не семейство IP. Возможен обрыв соединений.','The best result is a recommendation. Tests do not change the route. Buttons below change only the protocol, not the IP family. Connections may be interrupted.')}</p>`;
+    html+=results.map(r=>{
+      const ok=r.ok&&!r.skipped;
+      const status=r.skipped?tr('Пропущено','Skipped'):ok?'✓':tr('Ошибка','Failed');
+      const reason=!ok&&r.error?`<div class="break-words">${escHtml(surveyMessage(r.error))}</div>`:'';
+      const rtt=ok&&Number.isFinite(r.rtt_ms)?r.rtt_ms.toFixed(0)+tr(' мс',' ms'):'—';
+      const speed=ok&&Number.isFinite(r.download_mbps)?r.download_mbps.toFixed(1)+tr(' Мбит/с',' Mbps'):'—';
+      const family=r.family||'';
+      const label=family==='ipv4'?'IPv4':family==='ipv6'?'IPv6':family?'?':'';
+      const best=ok&&r.transport===d.best&&family===(d.best_family||'');
+      const active=r.transport===cur?tr(' · текущий протокол',' · current protocol'):'';
+      const canApply=(!family||family==='ipv4')&&ok&&d.done&&!d.running&&d.isolated&&Object.hasOwn(surveyLabels,r.transport);
+      const apply=canApply?`<button data-survey-transport="${escHtml(r.transport)}" class="cell px-2 py-1 rounded" style="color:var(--acc)">${tr('Применить протокол','Apply protocol')}</button>`:'';
+      return `<div data-survey-family="${escHtml(family)}" class="flex flex-wrap items-center justify-between gap-2 text-xs border-b bd py-2" style="overflow-wrap:anywhere;${best?'border-left:3px solid var(--acc);padding-left:8px':''}">
+        <div style="min-width:0;flex:1 1 190px"><b>${label} ${escHtml(surveyTrLabel(r.transport))}</b>${best?`<strong style="color:var(--acc)">${tr(' · лучший',' · best')}</strong>`:''}<span class="muted">${active}</span>
+        <div class="${r.skipped?'muted':ok?'text-ok':'text-bad'}">${status}${ok?` ${speed} · RTT ${rtt}`:reason}</div></div>${apply}</div>`;
+    }).join('');
+  }
+  if(d.done&&!results.some(r=>r.ok&&!r.skipped))html+=`<div class="text-xs mt-2">${tr('Нет успешных замеров.','No successful measurements.')}</div>`;
+  if(d.error)html+=`<div class="text-xs text-bad mt-2">${escHtml(surveyMessage(d.error))}</div>`;
   body.innerHTML=html;
-}
-async function surveyUseTransport(id,tr){
-  const en=locale==='en';
-  if(!await askPanel(en?'Switch node tunnel to '+tr+'?':'Переключить туннель ноды на '+tr+'?'))return;
-  const r=await fetch(BASE+'/api/nodes/transport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,transport:tr})});
-  if(r.ok){toast(en?'Transport changed':'Транспорт изменён');surveyStopPoll();closeModal();loadScreen('nodes');}
-  else toast(await r.text(),false);
-}
-async function surveyUseAWG(id){
-  const en=locale==='en';
-  if(!await askPanel(en?'Start AWG cascade for this node (outbound switches to AWG tunnel)?':'Поднять AWG-каскад ноды (outbound переключится на AWG-туннель)?'))return;
-  const r=await fetch(BASE+'/api/nodes/awg-cascade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action:'start'})});
-  if(r.ok){toast(en?'AWG cascade started':'AWG-каскад поднят');surveyStopPoll();closeModal();loadScreen('nodes');}
-  else toast(await r.text(),false);
+  const path=document.getElementById('node-path');
+  if(path)syncPathProtocol(path);
 }
 async function openNodeTunnelEdit(id,name){
   const en=locale==='en';
@@ -3260,7 +3475,7 @@ async function openNodeTunnelEdit(id,name){
   const svcField=(d.is_grpc)?`<div><label class="text-xs muted">gRPC serviceName</label><input id="te-svc" class="panel-field" value="${d.service_name||'tunnel'}"></div>`:'';
   const regenField=(d.is_reality)?`<label class="flex items-center gap-2 text-xs"><input id="te-regen" type="checkbox"> ${en?'Regenerate REALITY keys':'Перегенерировать REALITY-ключи'}</label>`:'';
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-edit"/></svg> ${en?'Tunnel fields':'Поля туннеля'}: ${name}</h2>
-  <p class="muted text-xs mb-3">${en?'Advanced. Applied to BOTH ends atomically (node inbound + master outbound), rollback on failure. Transport: ':'Продвинутый. Применяется к ОБОИМ концам атомарно (inbound ноды + outbound мастера), откат при провале. Транспорт: '}<b>${d.transport}</b></p>
+  <p class="muted text-xs mb-3">${en?'Advanced. Applied to BOTH ends atomically (node inbound + master outbound), rollback on failure. Transport: ':'Продвинутый. Применяется к ОБОИМ концам атомарно (вход на ноде и выход на мастере), откат при провале. Транспорт: '}<b>${d.transport}</b></p>
   <div class="space-y-3">
     <div><label class="text-xs muted">${en?'Port':'Порт'}</label><input id="te-port" type="number" min="1" max="65535" class="panel-field" value="${d.port}"></div>
     <div><label class="text-xs muted">SNI / ${en?'domain':'домен'}</label><input id="te-sni" class="panel-field" value="${d.sni||''}"></div>
@@ -3290,7 +3505,7 @@ async function openAWGCascade(id,name){
   const d=await(await fetch(BASE+'/api/nodes/awg-cascade?id='+encodeURIComponent(id))).json();
   const on=d.running;
   modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-shield"/></svg> ${en?'AWG cascade':'AWG-каскад'}: ${name}</h2>
-  <p class="muted text-xs mb-3">${en?'AmneziaWG tunnel master→node. When ON, balancer routes this node\'s clients through AWG (SOCKS outbound). Survives panel restart.':'AmneziaWG-туннель мастер→нода. Когда ВКЛ — балансировщик гонит клиентов этой ноды через AWG (SOCKS-outbound). Переживает рестарт панели.'}</p>
+  <p class="muted text-xs mb-3">${en?'AmneziaWG tunnel master→node. When ON, balancer routes this node\'s clients through AWG (SOCKS outbound). Survives panel restart.':'AmneziaWG-туннель мастер→нода. Когда ВКЛ — балансировщик гонит клиентов этой ноды через AWG (выход через SOCKS). Переживает рестарт панели.'}</p>
   <div class="p-3 rounded-lg cell border bd mb-3">
     <div class="flex items-center justify-between">
       <span class="text-sm">${en?'Status':'Статус'}: <b class="${on?'text-ok':'text-bad'}">${on?(en?'ON':'ВКЛ'):(en?'OFF':'ВЫКЛ')}</b></span>
@@ -3333,7 +3548,7 @@ async function loadNodeAgent(id){
     <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Disk':'Диск'}</div><div class="font-semibold">${(d.disk_used_gb||0).toFixed(1)} / ${(d.disk_total_gb||0).toFixed(0)} ГБ</div><div class="text-[10px] muted">${en?'free':'свободно'} ${(d.disk_free_gb||0).toFixed(0)} ГБ</div></div>
     <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Network':'Сеть'}</div><div class="font-semibold text-xs"><svg class="icon icon-sm"><use href="#ic-down"/></svg> ${rate(d.net_rx_sec)} <svg class="icon icon-sm"><use href="#ic-up"/></svg> ${rate(d.net_tx_sec)}</div><div class="text-[10px] muted">${en?'total':'всего'} ${fb((d.net_rx_bytes||0)+(d.net_tx_bytes||0))}</div></div>
   </div>
-  <div class="text-[10px] muted mt-2">uptime ${Math.floor((d.uptime_sec||0)/3600)} ч · load ${ (d.loadavg1||0).toFixed(2)}</div>`;
+  <div class="text-[10px] muted mt-2">${tr('Время работы','Uptime')} ${Math.floor((d.uptime_sec||0)/3600)} ${tr('ч','h')} · ${tr('нагрузка','load')} ${ (d.loadavg1||0).toFixed(2)}</div>`;
 }
 async function installAgent(id,name){
   const en=locale==='en';const body=document.getElementById('na-body');
@@ -3352,7 +3567,7 @@ async function loadNodesQuality(){
     const col=score>=70?'var(--ok)':score>=40?'var(--warn)':'var(--bad)';
     const lat=n.latency_ms?Math.round(n.latency_ms)+' мс':'—';
     const up=(n.uptime_pct||0).toFixed(1)+'%';
-    return '<div class="flex items-center gap-3 p-2 rounded-lg cell cursor-pointer hover:opacity-80" onclick="openNodeQuality(\''+n.id+'\',\''+n.name+'\')"><span class="text-xs muted w-5">#'+(i+1)+'</span><span class="text-lg">'+flag(n.country)+'</span><div class="flex-1 min-w-0"><div class="font-medium text-sm">'+n.name+'</div><div class="text-[10px] muted">'+lat+' · uptime '+up+' · '+(Number.isFinite(n.online_clients)?n.online_clients+' '+tr('онлайн','online'):'—')+'</div></div><div class="text-right"><div class="font-semibold" style="color:'+col+'">'+score+'</div><div class="text-[10px] muted">score</div></div></div>';
+    return '<div class="flex items-center gap-3 p-2 rounded-lg cell cursor-pointer hover:opacity-80" onclick="openNodeQuality(\''+n.id+'\',\''+n.name+'\')"><span class="text-xs muted w-5">#'+(i+1)+'</span><span class="text-lg">'+flag(n.country)+'</span><div class="flex-1 min-w-0"><div class="font-medium text-sm">'+n.name+'</div><div class="text-[10px] muted">'+lat+' · '+tr('доступность','uptime')+' '+up+' · '+(Number.isFinite(n.online_clients)?n.online_clients+' '+tr('онлайн','online'):'—')+'</div></div><div class="text-right"><div class="font-semibold" style="color:'+col+'">'+score+'</div><div class="text-[10px] muted">'+tr('оценка','score')+'</div></div></div>';
   }).join('');
 }
 let nqPeriod='24h';
@@ -3367,7 +3582,7 @@ async function openNodeQuality(id,name){
 }
 async function resetNodeQuality(id){
   const en=locale==='en';
-  if(!await askPanel(en?'Reset quality history for this node? Downtime samples will be cleared, score starts fresh.':'Сбросить историю качества ноды? Down-сэмплы удалятся, score начнётся заново.'))return;
+  if(!await askPanel(en?'Reset quality history for this node? Downtime samples will be cleared, score starts fresh.':'Сбросить историю качества ноды? Данные о сбоях будут удалены, оценка будет рассчитана заново.'))return;
   const r=await fetch(BASE+'/api/nodes/quality/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(en?'Stats reset':'Статистика сброшена');closeModal();loadNodesQuality();}
   else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -3379,8 +3594,8 @@ async function renderNodeQuality(period,id){
   if(!d.samples){body.innerHTML='<span class="muted">'+(en?'No data yet (probes every 15s)':'Данных пока нет (пробы каждые 15с)')+'</span>';return;}
   const score=Math.round(d.quality_score||0);
   let html=`<div class="grid grid-cols-3 gap-2 mb-3 text-center">
-    <div class="p-2 rounded cell"><div class="text-xs muted">Score</div><div class="font-semibold" style="color:var(--acc)">${score}</div></div>
-    <div class="p-2 rounded cell"><div class="text-xs muted">Uptime</div><div class="font-semibold">${(d.uptime_pct||0).toFixed(1)}%</div></div>
+    <div class="p-2 rounded cell"><div class="text-xs muted">${tr('Оценка','Score')}</div><div class="font-semibold" style="color:var(--acc)">${score}</div></div>
+    <div class="p-2 rounded cell"><div class="text-xs muted">${tr('Доступность','Uptime')}</div><div class="font-semibold">${(d.uptime_pct||0).toFixed(1)}%</div></div>
     <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Latency':'Задержка'}</div><div class="font-semibold">${Math.round(d.avg_latency_ms||0)} мс</div></div></div>
     <div class="text-xs muted mb-2">${en?'Max latency':'Макс. задержка'}: ${Math.round(d.max_latency_ms||0)} мс · ${en?'avg load':'средняя загрузка'}: ${(d.avg_load_pct||0).toFixed(0)}% · ${d.samples} ${en?'probes':'замеров'}</div>`;
   const g=d.graph||[];
@@ -3490,7 +3705,7 @@ async function openEventsModal(){
       <input id="ev-q" type="text" placeholder="🔍" value="" oninput="eventsPage.q=this.value;eventsPage.offset=0;loadEventsList()" class="flex-1 min-w-[100px] px-2 py-1 rounded-lg cell text-xs">
       <select id="ev-kind" onchange="eventsPage.kind=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs"><option value="">${en?'all kinds':'все типы'}</option></select>
       <select id="ev-sev" onchange="eventsPage.severity=this.value;eventsPage.offset=0;loadEventsList()" class="px-2 py-1 rounded-lg cell text-xs">
-        <option value="">${en?'all':'все'}</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option><option value="ok">ok</option>
+        <option value="">${en?'all':'все'}</option><option value="info">${tr('Информация','info')}</option><option value="warn">${tr('Предупреждения','warn')}</option><option value="error">${tr('Ошибки','error')}</option><option value="ok">${tr('Успешные','ok')}</option>
       </select>
     </div>
     <div id="events-filtered-list" class="space-y-2" style="max-height:360px;overflow-y:auto"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
@@ -3656,7 +3871,7 @@ async function quickPanelUpdate(){
 }
 async function applyPanelUpdate(){
   const en=locale==='en';
-  modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><div id="panel-update-installed" class="text-xs muted mb-3"></div><div id="panel-update-channels" class="flex gap-2 mb-3"><button data-channel="main" class="px-3 py-1.5 rounded-lg cell border bd text-xs" style="color:var(--acc)">Stable (main)</button><button data-channel="dev" class="px-3 py-1.5 rounded-lg cell border bd text-xs" style="color:var(--acc);opacity:.5">Dev</button></div><div id="panel-update-releases" class="space-y-1 mb-3 max-h-64 overflow-y-auto"></div><p id="panel-update-progress" class="text-sm muted"></p>`);
+  modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><div id="panel-update-installed" class="text-xs muted mb-3"></div><div id="panel-update-channels" class="flex gap-2 mb-3"><button data-channel="main" class="px-3 py-1.5 rounded-lg cell border bd text-xs" style="color:var(--acc)">${tr('Стабильный (main)','Stable (main)')}</button><button data-channel="dev" class="px-3 py-1.5 rounded-lg cell border bd text-xs" style="color:var(--acc);opacity:.5">${tr('Разработка','Dev')}</button></div><div id="panel-update-releases" class="space-y-1 mb-3 max-h-64 overflow-y-auto"></div><p id="panel-update-progress" class="text-sm muted"></p>`);
   await loadPanelReleases('main');
 }
 
@@ -3957,7 +4172,7 @@ async function uploadCamo(file){
 }
 async function syncCamoNodes(){
   const en=locale==='en';const msg=document.getElementById('camo-sync-msg');
-  if(!await askPanel(en?'Push the custom cover site to all nodes?':'Разлить custom сайт-прикрытие на все ноды?'))return;
+  if(!await askPanel(en?'Push the custom cover site to all nodes?':'Скопировать загруженный сайт прикрытия на все ноды?'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Syncing…':'Синхронизация…';}
   const r=await fetch(BASE+'/api/camo/sync-nodes',{method:'POST'});
   const d=await r.json().catch(()=>({}));
@@ -4024,7 +4239,7 @@ async function loadVersions(){
     const canUpdate=c.name==='xray'||c.name==='nginx';
     let badge=c.update_available?'<span class="badge-neon text-[10px] px-2 py-0.5 rounded">'+(en?'update':'обновление')+' '+c.latest+'</span>':'<span class="text-[10px] px-2 py-0.5 rounded" style="background:rgba(0,255,163,.1);color:var(--ok);border:1px solid rgba(0,255,163,.3)">'+(en?'current':'актуально')+'</span>';
     let crit=c.critical_note?'<div class="text-xs mt-1" style="color:var(--bad)"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> '+c.critical_note+'</div>':'';
-    let srcNote=c.name==='nginx'?'<div class="text-[10px] muted mt-1">'+(en?'Source: nginx.org stable repo (NGINX2Root-safe). Reload preserves config.':'Источник: nginx.org stable (NGINX2Root-safe). Перезагрузка сохраняет конфиг.')+'</div>':'';
+    let srcNote=c.name==='nginx'?'<div class="text-[10px] muted mt-1">'+(en?'Source: nginx.org stable repo (NGINX2Root-safe). Reload preserves config.':'Источник: стабильный канал nginx.org (NGINX2Root-safe). Перезагрузка сохраняет конфиг.')+'</div>':'';
     if(c.name==='hysteria2 (via xray)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'Hysteria2 runs inside xray-core — version follows xray, updates with it.':'Hysteria2 работает внутри xray-core — версия следует за xray, обновляется вместе с ним.')+'</div>';
     if(c.name==='AmneziaWG (встроена)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'AmneziaWG is embedded in the panel (amneziawg-go library) — updates with the panel.':'AmneziaWG встроена в панель (библиотека amneziawg-go) — обновляется вместе с панелью.')+'</div>';
     let btn=(canUpdate&&c.update_available)?'<button onclick="updateComponent(\''+c.name+'\',\''+(c.latest||'')+'\')" class="px-2.5 py-1 rounded-lg text-xs btn-neon mt-1.5" style="background:linear-gradient(90deg,rgba(0,229,255,.15),rgba(176,38,255,.15));border:1px solid rgba(0,229,255,.4);color:var(--acc)">'+(en?'Update':'Обновить')+'</button>':'';
@@ -4091,10 +4306,10 @@ function routeDiagramModel(d,t){
   const tag=d.master.live,n=d.pool.chosen;
   const kind=tag==='direct'?'direct':['blackhole','block'].includes(tag)?'block':n?'node':'other';
   const [tone,badge,label,detail]={
-    direct:['ok','DIRECT',t('Напрямую','Direct'),t('С мастера','Master exit')],
-    block:['bad','BLOCK',t('Запрет','Blocked'),t('Без выхода','No exit')],
-    node:['acc','PROXY',n?.name||n?.id,[n?.country,n?.latency_ms>0?Math.round(n.latency_ms)+' ms':''].filter(Boolean).join(' · ')],
-    other:['warn','OUTBOUND',t('Выход','Outbound'),tag]
+    direct:['ok',t('НАПРЯМУЮ','DIRECT'),t('Напрямую','Direct'),t('С мастера','Master exit')],
+    block:['bad',t('ЗАПРЕТ','BLOCK'),t('Запрет','Blocked'),t('Без выхода','No exit')],
+    node:['acc',t('ЧЕРЕЗ НОДУ','PROXY'),n?.name||n?.id,[n?.country,n?.latency_ms>0?Math.round(n.latency_ms)+t(' мс',' ms'):''].filter(Boolean).join(' · ')],
+    other:['warn',t('ВЫХОД','OUTBOUND'),t('Выход','Outbound'),tag]
   }[kind];
   return {kind,tone,badge,stops:[{icon:'packet',label:`${d.network.toUpperCase()} :${d.port}`,detail:t('Пакет','Packet')},{icon:'master',label:t('Мастер','Master'),detail:'Xray'},{icon:kind,label,detail}]};
 }
@@ -4150,7 +4365,7 @@ async function openRouteTrace(){
       if(!r.ok){out.textContent=({400:t('Введите домен или IP без ссылки и порта','Enter a domain or IP without scheme or port'),404:t('Клиент недоступен','Client unavailable'),429:t('Проверка уже идёт','Check in progress')})[r.status]||fail;return}
       const d=await r.json();if(!form.isConnected)return;const m=d.master,p=d.pool,steps=m.steps||[];
       out.replaceChildren();const line=(text,color='')=>{const el=document.createElement('p');el.className='mt-2';el.textContent=text;if(color)el.style.color='var(--'+color+')';out.append(el)};
-      const node=n=>`${n.name||n.id} · ${n.country} · ${n.health}`+(n.latency_ms>0?` · ${Math.round(n.latency_ms)} ms`:'')+(n.load!=null?` · ${Math.round(n.load*100)}%`:'');
+      const node=n=>`${n.name||n.id} · ${n.country} · ${nodeHealthLabel(n.health)}`+(n.latency_ms>0?` · ${Math.round(n.latency_ms)} ${t('мс','ms')}`:'')+(n.load!=null?` · ${Math.round(n.load*100)}%`:'');
       drawRouteDiagram(out,d,t);
       line(d.client?`${d.mode} · ${d.country||'Auto'} · ${t('Фильтр рекламы','Ad filter')}: ${d.ads_block}`:d.mode);
       if(p.chosen)line(node(p.chosen));
@@ -4187,9 +4402,9 @@ async function loadRoutingMode(){
     if(st.prefix_count>0){
       const ago=st.updated_at?Math.max(0,Math.round((Date.now()/1000-st.updated_at)/60)):null;
       const src={'live':'antifilter live','cache':(en?'cache':'кеш'),'fallback':'fallback runetfreedom'}[st.source]||st.source;
-      stEl.innerHTML=`📡 ${en?'updated':'обновлён'} ${ago!==null?ago+(en?' min ago':' мин назад'):'—'} · <b>${st.prefix_count.toLocaleString()}</b> ${en?'prefixes':'префиксов'} · ${en?'source':'источник'}: ${src}${st.stale?` <span class="text-warn">stale</span>`:''}${st.error?` <span class="text-warn" title="${(st.error||'').replace(/"/g,'&quot;')}">⚠</span>`:''}`;
+      stEl.innerHTML=`📡 ${en?'updated':'обновлён'} ${ago!==null?ago+(en?' min ago':' мин назад'):'—'} · <b>${st.prefix_count.toLocaleString()}</b> ${en?'prefixes':'префиксов'} · ${en?'source':'источник'}: ${src}${st.stale?` <span class="text-warn">${tr('устарело','stale')}</span>`:''}${st.error?` <span class="text-warn" title="${(st.error||'').replace(/"/g,'&quot;')}">⚠</span>`:''}`;
     }else{
-      stEl.innerHTML=d.mode==='antifilter'||d.effective==='antifilter'?`<span class="text-bad">${en?'blocked list empty — press Refresh':'blocked-список пуст — нажмите «Обновить»'}</span>`:'';
+      stEl.innerHTML=d.mode==='antifilter'||d.effective==='antifilter'?`<span class="text-bad">${en?'blocked list empty — press Refresh':'Список блокировок пуст — нажмите «Обновить»'}</span>`:'';
     }
     const mg=document.getElementById('af-margin');if(mg)mg.checked=!!d.margin;
     const dns=d.dns||{};
@@ -4351,7 +4566,7 @@ async function moveAssignment(email,country){
   const opts=(Array.isArray(d)?d:[]).map(c=>c.country);
   modal(`<h2 class="text-lg font-semibold mb-3">↔ ${en?'Move client':'Перенести клиента'}: ${displayEmail(email)}</h2>
   <p class="muted text-xs mb-2">${en?'Current country':'Текущая страна'}: ${country||'any'}</p>
-  <select id="mv-country" class="panel-field"><option value="any">Any</option>${opts.map(c=>`<option value="${c}" ${c===country?'selected':''}>${c}</option>`).join('')}</select>
+  <select id="mv-country" class="panel-field"><option value="any">${tr('Любая','Any')}</option>${opts.map(c=>`<option value="${c}" ${c===country?'selected':''}>${c}</option>`).join('')}</select>
   <p id="mv-msg" class="text-xs mt-2"></p>
   <div class="flex gap-2 mt-3"><button onclick="doMoveAssignment('${email}')" class="flex-1 bg-acc-dim">${en?'Move':'Перенести'}</button><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
 }
@@ -4591,7 +4806,7 @@ async function openClientSettings(email){
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-settings"/></svg> ${en?'Protocol access':'Доступ к протоколам'}</div>
-      <p class="muted text-xs mb-2">${en?'Which protocols this client gets in subscription. Inherit = squad or all. Forbidden protocols are removed from inbound (real ban).':'Какие протоколы клиент получает в подписке. Наследовать = группа или все. Запрещённые убираются из inbound (реальный запрет).'}</p>
+      <p class="muted text-xs mb-2">${en?'Which protocols this client gets in subscription. Inherit = squad or all. Forbidden protocols are removed from inbound (real ban).':'Какие протоколы клиент получает в подписке. Наследовать = группа или все. Запрещённые отключаются на входе сервера.'}</p>
       <div id="cl-protos" class="space-y-1 mb-2"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
       <div class="flex gap-2">
         <button onclick="saveClientProtocols('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
@@ -4778,8 +4993,8 @@ async function testTunnel(id,name){
   const r=await fetch(BASE+'/api/nodes/test-tunnel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(!r.ok){toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);return;}
   const d=await r.json();
-  const rows=(d.checks||[]).map(c=>`<div class="flex items-center gap-2 p-2 rounded cell text-sm"><span class="${c.ok?'text-ok':'text-bad'}">${c.ok?'✓':'✗'}</span><span class="font-medium text-xs uppercase muted">${c.name}</span><span class="text-xs flex-1">${c.msg}</span></div>`).join('');
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-globe"/></svg> ${en?'Tunnel test':'Тест туннеля'}: ${name}</h2>
+  const rows=(d.checks||[]).map(c=>`<div class="flex items-center gap-2 p-2 rounded cell text-sm"><span class="${c.ok?'text-ok':'text-bad'}">${c.ok?'✓':'✗'}</span><span class="font-medium text-xs uppercase muted">${escHtml(checkText(c.name))}</span><span class="text-xs flex-1">${escHtml(checkText(c.msg))}</span></div>`).join('');
+  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-globe"/></svg> ${en?'Tunnel test':'Тест туннеля'}: ${escHtml(name)}</h2>
   <div class="mb-3 text-sm ${d.ok?'text-ok':'text-warn'}">${d.ok?(en?'Tunnel is healthy':'Туннель исправен'):(en?'Issues found':'Есть проблемы')}</div>
   <div class="space-y-1.5 mb-4">${rows}</div>
   <button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>`);

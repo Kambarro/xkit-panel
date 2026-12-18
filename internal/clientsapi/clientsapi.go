@@ -254,7 +254,7 @@ func (a *API) ClaimLink(w http.ResponseWriter, r *http.Request) {
 		link = fmt.Sprintf("https://t.me/%s?start=%s", botUsername, token)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.Store.AddEvent("tg_claim", "ok", "invite-link создан для "+body.Email, "{}")
+	a.Store.AddEvent("tg_claim", "ok", "создана ссылка-приглашение для "+body.Email, "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "token": token, "link": link, "bot_username": botUsername})
 }
 

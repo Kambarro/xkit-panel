@@ -36,6 +36,7 @@ type API struct {
 	BackupMgr    func() *backup.Manager
 	AgentToken   func(nodeID string) string
 	SSH          func(host, script string) (string, error)
+	NodePaths    func(id, host string) (status, detail string)
 	Congestion   func() (string, error)
 	ApplyBBR     func(bool) (string, error)
 }
@@ -339,6 +340,10 @@ func (a *API) Checks() []Check {
 			if err != nil {
 				add(prefix+"ssh", n.Name+": SSH/агент", "error", "Недоступен: "+err.Error(), false, "")
 				continue
+			}
+			if a.NodePaths != nil {
+				status, detail := a.NodePaths(n.ID, n.Host)
+				add(prefix+"paths", n.Name+": мастер → нода", status, detail, false, "")
 			}
 			var nodeChecks []Check
 			if httpx.UnmarshalLogged([]byte(strings.TrimSpace(out)), &nodeChecks) != nil {

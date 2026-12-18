@@ -29,13 +29,13 @@ func (s *Server) webhookConfigure(w http.ResponseWriter, r *http.Request) {
 	s.store.SetSetting("webhook_url", body.URL)
 	s.store.SetSetting("webhook_secret", body.Secret)
 	s.store.SetSetting("webhook_events", body.Events)
-	s.store.AddEvent("webhook_config", "ok", "webhook настроем", "{}")
+	s.store.AddEvent("webhook_config", "ok", "сохранены настройки уведомлений по HTTP", "{}")
 	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *Server) webhookTest(w http.ResponseWriter, r *http.Request) {
 	if s.webhook == nil {
-		http.Error(w, "webhook не инициализирован", 500); return
+		http.Error(w, "отправка уведомлений по HTTP недоступна", 500); return
 	}
 	if err := s.webhook.Test(); err != nil {
 		http.Error(w, err.Error(), 400); return

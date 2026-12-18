@@ -148,6 +148,9 @@ allow)
   line="$rule                   ALLOW IN    Anywhere"
   if [ "$1" = "comment" ]; then line="$line # $2"; fi
   grep -q "^$rule " "$RULES" || echo "$line" >> "$RULES" ;;
+--force)
+  [[ $2 == delete && $3 =~ ^[1-9][0-9]*$ ]] || exit 1
+  sed -i "${3}d" "$RULES" || exit 1 ;;
 delete)
   if [ "$2" = "allow" ]; then sed -i "\|^$3 |d" "$RULES"; fi ;;
 esac

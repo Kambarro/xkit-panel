@@ -23,6 +23,8 @@ type Client struct {
 	tnet    *netstack.Net
 	running bool
 	localIP string
+	peerHex string
+	endpoint netip.AddrPort
 }
 
 // ClientConfig — параметры AWG-клиента (подключение к ноде-серверу).
@@ -103,7 +105,58 @@ func (c *Client) Start(cfg ClientConfig) error {
 		dev.Close()
 		return fmt.Errorf("AWG client Up: %w", err)
 	}
+	c.endpoint = netip.AddrPort{}
+	c.peerHex = hexKey(cfg.PeerPubKey)
 	c.running = true
+	return nil
+}
+
+// PinEndpointIP snapshots the live endpoint on the first explicit path request.
+// Other clients retain normal roaming. Client.mu excludes peer creation and
+// all other UAPI writes; the device locks the endpoint against incoming packets.
+func (c *Client) PinEndpointIP() (netip.Addr, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.running || c.peerHex == "" {
+		return netip.Addr{}, fmt.Errorf("AWG: no live peer")
+	}
+	if !c.endpoint.IsValid() {
+		c.dev.DisableSomeRoamingForBrokenMobileSemantics()
+		var state strings.Builder
+		if err := c.dev.IpcGetOperation(&state); err != nil {
+			return netip.Addr{}, fmt.Errorf("AWG: cannot read endpoint")
+		}
+		// Never log or return the raw state: it contains key material.
+		for line := range strings.SplitSeq(state.String(), "\n") {
+			if value, ok := strings.CutPrefix(line, "endpoint="); ok {
+				addr, err := netip.ParseAddrPort(value)
+				if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" {
+					break
+				}
+				c.endpoint = addr
+				return addr.Addr(), nil
+			}
+		}
+		return netip.Addr{}, fmt.Errorf("AWG: missing peer endpoint")
+	}
+	return c.endpoint.Addr(), nil
+}
+
+// SetEndpointIP updates only the live peer, preserving keys, routes and sessions.
+func (c *Client) SetEndpointIP(ip netip.Addr) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.running || c.peerHex == "" || !c.endpoint.IsValid() {
+		return fmt.Errorf("AWG: no live fixed peer")
+	}
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("AWG: invalid peer IP")
+	}
+	next := netip.AddrPortFrom(ip, c.endpoint.Port())
+	if err := c.dev.IpcSet("public_key=" + c.peerHex + "\nupdate_only=true\nendpoint=" + next.String() + "\n"); err != nil {
+		return fmt.Errorf("AWG: endpoint update: %w", err)
+	}
+	c.endpoint = next
 	return nil
 }
 
