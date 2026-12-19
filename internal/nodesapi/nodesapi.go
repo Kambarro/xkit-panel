@@ -48,12 +48,10 @@ type API struct {
 	SyncFirewall     func()
 
 	MasterSnapshot        func() ([]byte, error)
-	WriteMasterConfig     func([]byte) error
+	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
-	AWGState              func(nodeID string) (running bool, port int)
-	StartAWG              func(nodeID, host string, awgPort int) error
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
@@ -99,12 +97,10 @@ type Deps struct {
 	SyncFirewall     func()
 
 	MasterSnapshot        func() ([]byte, error)
-	WriteMasterConfig     func([]byte) error
+	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
-	AWGState              func(nodeID string) (running bool, port int)
-	StartAWG              func(nodeID, host string, awgPort int) error
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
@@ -132,9 +128,9 @@ func NewDeps(d Deps) *API {
 		XrayPinned: d.XrayPinned, ValidVersion: d.ValidVersion, Releases: d.Releases,
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,
 		GenKeys: d.GenKeys, ValidTunnelField: d.ValidTunnelField, SyncFirewall: d.SyncFirewall,
-		MasterSnapshot: d.MasterSnapshot, WriteMasterConfig: d.WriteMasterConfig, VerifyMTU: d.VerifyMTU,
-		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4, AWGState: d.AWGState,
-		StartAWG: d.StartAWG, StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
+		MasterSnapshot: d.MasterSnapshot, RestoreMasterOutbound: d.RestoreMasterOutbound, VerifyMTU: d.VerifyMTU,
+		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4,
+		StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
 		SetJobTransport: d.SetJobTransport, DeliverNodeConfig: d.DeliverNodeConfig,
 		RewriteMasterOutbound: d.RewriteMasterOutbound, UserProto: d.UserProto,
 		XrayAvailable: d.XrayAvailable,

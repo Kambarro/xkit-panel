@@ -1900,6 +1900,7 @@ function providerBudget(b){
   return `<small style="color:var(${limited?'--bad':pct>=80?'--warn':'--muted'})">${limited?tr('Лимит','Limit'):tr('Период','Period')}: ${fmtBytes(b.used_bytes).join(' ')} / ${Number(b.limit_gb)} GB · ${pct.toFixed(1)}%</small>`;
 }
 let lastDoctor=null;
+const doctorRepairs=new Set();
 function fetchWithTimeout(url,opts={},ms=30000){
   const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
   return fetch(url,{...opts,signal:c.signal}).finally(()=>clearTimeout(t));
@@ -1928,7 +1929,10 @@ function renderDoctorDetails(){
   if(!st){box.innerHTML='<div class="muted text-xs">'+tr('Проверка не запускалась','Not run yet')+'</div>';return;}
   box.innerHTML=st.checks.map(c=>{
     const ic=c.status==='ok'?'<span style="color:var(--ok)">✓</span>':c.status==='warn'?'<span style="color:var(--warn)">⚠</span>':'<span style="color:var(--bad)">✗</span>';
-    const fix=c.fixable?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix('${c.id}',this)" class="text-[11px] px-2 py-0.5 rounded cell border bd">${escHtml(c.fix_label||'Исправить')}</button>`:'';
+    const camo=c.id.startsWith('node-camo:');
+    const busy=doctorRepairs.has(c.id);
+    const label=camo?tr('Восстановить сайт','Restore site'):c.fix_label||'Исправить';
+    const fix=c.fixable&&(!camo||c.status==='error')?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix(this.dataset.id,this)" data-id="${escHtml(c.id)}" ${busy?'disabled':''} class="text-[11px] px-2 py-0.5 rounded cell border bd">${busy?'…':escHtml(label)}</button>`:'';
     return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(checkText(c.name||c.id))}<span class="muted text-[11px] ml-2">${escHtml(checkText(c.detail))}</span></span>${fix}</div>`;
   }).join('')+'<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
   applyExpert();
@@ -2517,6 +2521,7 @@ function openAddNode(){
   setTimeout(async()=>{await loadCountries();const dl=document.getElementById('country-list-add');if(dl)dl.innerHTML=__countries.map(c=>`<option value="${c.code}">${c.ru} / ${c.en}</option>`).join('');},0);
   modal(`<h2 class="text-lg font-semibold mb-1">${en?'Add node':'Добавить ноду'}</h2>
   <p class="muted text-xs mb-4">${en?'A node is a server in another country. The panel sets it up automatically — just paste the IP and password from your hosting.':'Нода — это сервер в другой стране. Панель настроит его сама — просто вставьте IP и пароль от хостинга.'}</p>
+  <p class="muted text-xs mb-2">${en?'For a public HTTPS site use a domain pointing to the node. Allow HTTP/HTTPS (80/443) and the tunnel from the master (8443, or 8444 if SSH uses 8443). An IP alone does not publish a site.':'Для сайта HTTPS укажите домен, направленный на ноду. Нужны HTTP/HTTPS (80/443) и доступ с мастера к туннелю (8443 или 8444, если SSH на 8443). По одному IP сайт не публикуется.'}</p>
   <form onsubmit="addNode(event)" class="space-y-3">
     <div><label class="block text-sm mb-1">${en?'Node name (optional)':'Имя ноды (необязательно)'} ${hint(en?'A clear name for the nodes list and rental notifications, e.g. Frankfurt-1. Empty = country and server address.':'Понятное имя для списка нод и уведомлений об аренде, например Frankfurt-1. Пусто = страна и адрес сервера.')}</label><input name="name" class="panel-field" placeholder="Frankfurt-1"></div>
     <div><label class="block text-sm mb-1">${en?'Server IP or domain':'IP или домен сервера'} ${hint(en?'Server address from your hosting email. You can add an SSH port after a colon: 1.2.3.4:2222 (default 22).':'Адрес сервера из письма хостинга. Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22)')}</label><input name="host" required class="panel-field" placeholder="1.2.3.4"></div>
@@ -3075,6 +3080,44 @@ function useMaskTarget(sni){
 }
 
 
+async function migrateLegacySSH(id,button){
+  const en=locale==='en';
+  if(!expertMode||button.disabled||sshMigrations.has(id))return;
+  if(!await askPanel(en?'Change SSH from 22 to a random port? A firewall may allow only the master. Make sure the provider console is available. Keep your SSH session open until you verify the new login.':'Сменить SSH с 22 на случайный порт? Firewall может разрешить вход только с мастера. Проверьте доступ к консоли провайдера и не закрывайте SSH-сессию до проверки нового входа.'))return;
+  if(sshMigrations.has(id))return;
+  sshMigrations.add(id);
+  button.disabled=true;
+  button.textContent=en?'Checking SSH…':'Проверка SSH…';
+  const unknown=en?'New SSH port not confirmed':'Новый SSH-порт не подтверждён';
+  try{
+    const r=await fetch(BASE+'/api/nodes/migrate-ssh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,confirm:true}),signal:AbortSignal.timeout(15000)});
+    if(r.status!==202)throw Error('HTTP '+r.status);
+    const accepted=await r.json(),job=accepted.job_id;
+    if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
+    const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
+    const deadline=Date.now()+270000; // Legacy SSH can take 250 s, unlike MTU/transport.
+    while(Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      const left=deadline-Date.now();if(left<=0)break;
+      const status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});
+      if(!status.ok)throw Error('HTTP '+status.status);
+      const d=await status.json();
+      if(Date.now()>=deadline||d.id!==id||d.kind!=='node_ssh'||d.job_id!==job)throw Error(unknown);
+      if(d.status==='pending'&&d.done===false)continue;
+      const port=d.ssh_port;
+      if(d.status!=='applied'||d.done!==true||d.error||!Number.isInteger(port)||port<10000||port>65535)throw Error(d.error||unknown);
+      sshMigrations.delete(id);
+      button.textContent='SSH: '+port;
+      toast((en?'Verified SSH port: ':'Подтверждён SSH-порт: ')+port);
+      return;
+    }
+    throw Error(unknown);
+  }catch(e){
+    button.textContent=unknown;
+    toast((en?'Check SSH and events: ':'Проверьте SSH и события: ')+e.message,false);
+  }
+}
+const sshMigrations=new Set();
 async function openNodeHub(id,name){
   const en=locale==='en';
   const nd=await(await fetch(BASE+'/api/nodes')).json();
@@ -3101,6 +3144,7 @@ async function openNodeHub(id,name){
       <div><label class="text-xs muted">${en?'Country':'Страна'}</label><input id="ns-country" class="panel-field" value="${escHtml(n.country||'')}" list="country-list" autocomplete="off"><datalist id="country-list"></datalist></div>
       <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="panel-field" value="${expVal}"></div>
       <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="panel-field">${escHtml(n.note||'')}</textarea></div>
+      <div data-expert style="display:none" class="text-xs muted">${sshMigrations.has(id)?(en?'SSH: check events':'SSH: проверьте события'):n.ssh_port===22&&enabled?`<button class="${btn}" onclick="migrateLegacySSH(${idArg},this)">${en?'SSH: 22 · Change to random port':'SSH: 22 · Сменить на случайный порт'}</button>`:`SSH: ${escHtml(String(n.ssh_port||'—'))}`}</div>
       <p id="ns-msg" class="text-xs"></p>
       <button onclick="saveNodeSettings(${idArg})" class="w-full py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save settings':'Сохранить настройки'}</button>
     </div>
@@ -4277,7 +4321,7 @@ async function runDoctor(){
   const btn=document.getElementById('doctor-btn');
   if(btn){btn.disabled=true;btn.textContent='Проверка…';}
   try{
-    const r=await fetchWithTimeout(BASE+'/api/doctor',{},60000);
+    const r=await fetchWithTimeout(BASE+'/api/doctor',{},80000);
     if(!r.ok)throw new Error(await r.text());
     const checks=await r.json();
     // Показываем результат до следующего обновления дашборда.
@@ -4290,6 +4334,25 @@ async function runDoctor(){
   finally{if(btn){btn.disabled=false;btn.textContent='Проверить';}}
 }
 async function doctorFix(id,btn){
+  if(id.startsWith('node-camo:')){
+    const c=lastDoctor?.checks.find(c=>c.id===id);
+    if(!c?.fixable||c.status!=='error'||doctorRepairs.has(id))return;
+    if(!await askPanel(c.name+'\n'+tr('Восстановить статический сайт на этой ноде? Файлы сайта могут быть заменены.','Restore the static site on this node? Site files may be replaced.')))return;
+    doctorRepairs.add(id);
+    btn.disabled=true;btn.textContent='…';
+    try{
+      const r=await fetchWithTimeout(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,confirm:true})},210000);
+      const d=await r.json();
+      if(!r.ok||d.ok!==true)throw new Error(d.error||tr('Восстановление не подтверждено','Restore not confirmed'));
+      btn.textContent='✓';toast(tr('Сайт восстановлен','Site restored'));
+    }catch(e){
+      btn.textContent='✗';toast(tr('Восстановление не подтверждено: ','Restore not confirmed: ')+(e.message||e),false);
+    }finally{
+      doctorRepairs.delete(id);
+      runDoctor();
+    }
+    return;
+  }
   btn.disabled=true;btn.textContent='…';
   const r=await fetch(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   const d=await r.json();
@@ -4324,12 +4387,17 @@ async function syncCamoNodes(){
   const en=locale==='en';const msg=document.getElementById('camo-sync-msg');
   if(!await askPanel(en?'Push the custom cover site to all nodes?':'Скопировать загруженный сайт прикрытия на все ноды?'))return;
   if(msg){msg.style.color='var(--muted)';msg.textContent=en?'Syncing…':'Синхронизация…';}
-  const r=await fetch(BASE+'/api/camo/sync-nodes',{method:'POST'});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){if(msg){msg.style.color='var(--bad)';msg.textContent=(en?'Error: ':'Ошибка: ')+(d.error||await r.text());}return;}
+  const r=await fetch(BASE+'/api/camo/sync-nodes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})});
+  const raw=await r.text();
+  let d;try{d=JSON.parse(raw);}catch{/* nginx and http.Error can return plain text. */}
+  if(!r.ok||!d){if(msg){msg.style.color='var(--bad)';msg.textContent=(en?'Error: ':'Ошибка: ')+(d?.error||raw||'HTTP '+r.status);}return;}
   if(d.ok===false&&d.reason){if(msg){msg.style.color='var(--warn)';msg.textContent=d.reason;}return;}
-  const lines=(d.results||[]).map(x=>(x.ok?'✓ ':'✗ ')+x.node+(x.error?' — '+x.error:''));
-  if(msg){msg.style.color=d.ok?'var(--ok)':'var(--warn)';msg.innerHTML=(en?'Synced ':'Синхронизировано ')+(d.synced||0)+'/'+(d.total||0)+(lines.length?'<br>'+lines.join('<br>'):'');}
+  const results=d.results||[];
+  const lines=results.map(x=>(x.skipped?(en?'⚠ Skipped: ':'⚠ Пропущено: '):x.ok?'✓ ':'✗ ')+escHtml(x.node)+(x.error?' — '+escHtml(x.error):''));
+  if(msg){
+    msg.style.color=d.ok&&!results.some(x=>x.skipped)?'var(--ok)':'var(--warn)';
+    msg.innerHTML=(en?'Synced ':'Синхронизировано ')+escHtml(d.synced||0)+'/'+escHtml(d.total||0)+(lines.length?'<br>'+lines.join('<br>'):'');
+  }
 }
 
 async function loadFail2ban(){

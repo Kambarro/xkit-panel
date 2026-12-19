@@ -11,8 +11,12 @@ package api
 // (writeMasterConfigAtomic: temp в том же каталоге → fsync → rename).
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
+	"slices"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
 )
@@ -28,6 +32,62 @@ func writeMasterConfigAtomic(data []byte) error {
 // который принимает path параметром). Та же атомарная семантика.
 func writeMasterConfigAtomicWithPath(cfgPath string, data []byte) error {
 	return balancer.WriteConfigAtomic(cfgPath, data)
+}
+
+// Откат меняет только outbound этой ноды: за время SSH другой обработчик
+// мог обновить клиентов, маршруты или соседний outbound.
+func (s *Server) restoreMasterOutbound(id string, before []byte, expected map[string]any) error {
+	balancer.LockMasterConfig()
+	changed, err := restoreOutboundLocked(id, before, expected)
+	balancer.UnlockMasterConfig()
+	if err != nil || !changed {
+		return err
+	}
+	return s.restartXrayAndSync()
+}
+
+func restoreOutboundLocked(id string, before []byte, expected map[string]any) (bool, error) {
+	current, err := os.ReadFile(masterConfigPath)
+	if err != nil || bytes.Equal(current, before) {
+		return false, err
+	}
+	var old, now map[string]any
+	if json.Unmarshal(before, &old) != nil || json.Unmarshal(current, &now) != nil {
+		return false, fmt.Errorf("не удалось прочитать конфигурацию мастера")
+	}
+	match := func(v any) bool { m, _ := v.(map[string]any); return m["tag"] == id }
+	prev, _ := old["outbounds"].([]any)
+	items, _ := now["outbounds"].([]any)
+	i, j := slices.IndexFunc(prev, match), slices.IndexFunc(items, match)
+	if i < 0 && j < 0 || i >= 0 && j >= 0 && reflect.DeepEqual(prev[i], items[j]) {
+		return false, nil
+	}
+	if j < 0 {
+		return false, fmt.Errorf("outbound удалён другой операцией")
+	}
+	want, err := json.Marshal(expected)
+	if err != nil {
+		return false, err
+	}
+	got, err := json.Marshal(items[j])
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(got, want) {
+		return false, fmt.Errorf("outbound изменён другой операцией")
+	}
+	items = slices.Delete(items, j, j+1)
+	if i >= 0 {
+		items = slices.Insert(items, min(i, len(items)), prev[i])
+	}
+	now["outbounds"] = items
+	if !reflect.DeepEqual(now, old) {
+		before, err = json.MarshalIndent(now, "", "  ")
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, writeMasterConfigAtomic(before)
 }
 
 // rewriteMasterOutbound — единое ядро перестройки outbound ноды в config мастера.

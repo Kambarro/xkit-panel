@@ -19,14 +19,13 @@ import (
 	"sync"
 )
 
-// applyJob — состояние фоновой операции применения MTU/транспорта ноды.
-// Один job на ноду (повторный запуск → 409). Хранится в памяти; после рестарта
-// панели UI получит status=applied (нет активного job) — операция к тому моменту
-// уже завершена или не запускалась, ложных «pending» не будет.
+// Один job на ноду (повторный запуск → 409). После рестарта отсутствие job
+// означает «не занято», но не подтверждает результат конкретной операции.
 type applyJob struct {
 	mu      sync.Mutex
 	nodeID  string
-	kind    string // "mtu" | "transport"
+	kind    string
+	jobID   string
 	running bool
 	done    bool
 	failed  bool
@@ -34,6 +33,7 @@ type applyJob struct {
 	// result — итоговое значение для UI (mtu:int или transport:string).
 	mtu       int
 	transport string
+	sshPort   int
 }
 
 var (
@@ -41,11 +41,15 @@ var (
 	applyJobs   = map[string]*applyJob{} // nodeID → активный/последний job
 )
 
+func lookupApplyJob(nodeID string) *applyJob {
+	applyJobsMu.Lock()
+	defer applyJobsMu.Unlock()
+	return applyJobs[nodeID]
+}
+
 // applyJobStatus — snapshot состояний job для ответа UI.
 func applyJobStatus(nodeID string) (status, errMsg string, mtu int, transport string) {
-	applyJobsMu.Lock()
-	j := applyJobs[nodeID]
-	applyJobsMu.Unlock()
+	j := lookupApplyJob(nodeID)
 	if j == nil {
 		return "applied", "", 0, "" // нет активного job → операция не идёт (завершена или не запускалась)
 	}
@@ -74,7 +78,10 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 			return "", false
 		}
 	}
-	j := &applyJob{nodeID: nodeID, kind: kind, running: true}
+	j := &applyJob{nodeID: nodeID, jobID: nodeID, kind: kind, running: true}
+	if kind == "node_ssh" {
+		j.jobID = newUUID()
+	}
 	applyJobs[nodeID] = j
 	applyJobsMu.Unlock()
 	go func() {
@@ -90,7 +97,12 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 			}
 		}()
 		err := run()
+		var port int
+		if err == nil && kind == "node_ssh" {
+			port, err = s.completedSSHPort(nodeID)
+		}
 		j.mu.Lock()
+		j.sshPort = port
 		j.running = false
 		j.done = true
 		if err != nil {
@@ -99,15 +111,21 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 		}
 		j.mu.Unlock()
 	}()
-	return nodeID, true
+	return j.jobID, true
 }
 
 // GET /api/nodes/apply-status?id= — прогресс фоновой операции применения MTU/транспорта.
 // {status: "pending"|"applied"|"error", error?, mtu?, transport?}
 func (s *Server) nodeApplyStatus(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
+	q := r.URL.Query()
+	id := q.Get("id")
 	if id == "" {
 		http.Error(w, "id обязателен", 400)
+		return
+	}
+	if q.Has("job_id") {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, sshJobStatus(id, q.Get("job_id")))
 		return
 	}
 	status, errMsg, mtu, transport := applyJobStatus(id)

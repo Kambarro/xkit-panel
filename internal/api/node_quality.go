@@ -43,28 +43,12 @@ func (s *Server) nodesAPI() *nodesapi.API {
 			defer balancer.UnlockMasterConfig()
 			return os.ReadFile(masterConfigPath)
 		},
-		WriteMasterConfig: func(data []byte) error {
-			balancer.LockMasterConfig()
-			defer balancer.UnlockMasterConfig()
-			return writeMasterConfigAtomic(data)
-		},
-		VerifyMTU:   verifyConfigMTU,
-		IPv4OnlyDNS: ipv4OnlyDNS,
-		FreedomIPv4: freedomIPv4,
-		AWGState: func(nodeID string) (bool, int) {
-			cascadesMu.Lock()
-			defer cascadesMu.Unlock()
-			if c := cascades[nodeID]; c != nil {
-				return c.running, c.nodePort
-			}
-			return false, 0
-		},
-		StartAWG: func(nodeID, host string, awgPort int) error {
-			_, err := s.startAWGCascade(nodeID, host, awgPort)
-			return err
-		},
-		StopAWGPersist: s.stopAWGCascadePersist,
-		StartApplyJob:  s.startApplyJob,
+		RestoreMasterOutbound: s.restoreMasterOutbound,
+		VerifyMTU:             verifyConfigMTU,
+		IPv4OnlyDNS:           ipv4OnlyDNS,
+		FreedomIPv4:           freedomIPv4,
+		StopAWGPersist:        s.stopAWGCascadePersist,
+		StartApplyJob:         s.startApplyJob,
 		SetJobTransport: func(nodeID, tr string) {
 			applyJobsMu.Lock()
 			if j := applyJobs[nodeID]; j != nil {

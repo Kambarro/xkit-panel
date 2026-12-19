@@ -107,7 +107,7 @@ def listening(port):
     return run('ss', '-Hlnpt', 'sport = :' + port)
 
 
-def move(src, dst, port, path):
+def move(src, dst, port, path, legacy=False):
     peer = os.environ['SSH_CONNECTION'].split()
     require(len(peer) == 4 and peer[0] == src and peer[2:] == [dst, '22'])
     require(all(str(ipaddress.ip_address(a)) == a for a in (src, dst)))
@@ -153,14 +153,43 @@ def move(src, dst, port, path):
             time.sleep(.2)
         raise RuntimeError('listener mismatch')
 
-    armed = committed = False
+    jail = None
+    both = '22,' + port
+    jail_errors = (SystemExit, OSError, subprocess.SubprocessError, ValueError)
+
+    def restore_dual():
+        nonlocal retrying_jail
+        # Never reopen 22 until the running jail covers both listeners.
+        if jail:
+            try:
+                jail.protect(both)
+            except jail_errors:
+                retrying_jail = True
+                time.sleep(.2)
+                jail.protect(both)
+                retrying_jail = False
+        if current != dual or not listening('22') or not listening(port):
+            apply(dual, ['22', port], restoring=True)
+
+    armed = committed = retrying_jail = False
     try:
+        if legacy:
+            try:
+                jail = globals()['MigrationJail'](src)
+                jail.protect(both)
+            except jail_errors:
+                return 'fail2ban'
         firewall(src, dst, port)
         apply(dual, ['22', port])
-        action = exchange('dual')
+        action = exchange('protected-dual ' + port if jail else 'dual')
         if action == 'abort':
             return
         require(action == 'saving')
+        if jail:
+            try:
+                jail.verify(both)
+            except jail_errors:
+                return 'fail2ban'
         armed = True
         action = exchange('armed')
         if action == 'abort':
@@ -169,9 +198,26 @@ def move(src, dst, port, path):
         require(action == 'finish')
         service_only()
         apply(single, [port])
-        action = exchange('single')
+        event = 'single'
+        if jail:
+            try:
+                jail.protect(port)
+                event = 'protected-single ' + port
+            except jail_errors:
+                event = 'fail2ban'
+        action = exchange(event)
+        if action == 'commit' and jail:
+            require(event != 'fail2ban')
+            try:
+                jail.verify(port)
+            except jail_errors:
+                action = exchange('fail2ban')
+                require(action == 'recover')
         if action == 'recover':
-            apply(dual, ['22', port])
+            if jail:
+                restore_dual()
+            else:
+                apply(dual, ['22', port])
             require(exchange('restored-dual') == 'abort')
             armed = False
             return
@@ -179,18 +225,22 @@ def move(src, dst, port, path):
         committed = True
     finally:
         # Until DB write is possible, restore the original byte-for-byte.
-        # After that point, uncertain DB/SSH delivery means keep both paths.
+        # Once armed, keep both paths only if protection is confirmed.
         if not committed:
             if armed:
-                if current != dual or not listening('22') or not listening(port):
-                    apply(dual, ['22', port], restoring=True)
-            elif current != original:
-                apply(original, ['22'], restoring=True)
+                if not retrying_jail:
+                    restore_dual()
+            else:
+                if current != original:
+                    apply(original, ['22'], restoring=True)
+                if jail:
+                    jail.protect('22')
 
 
 if __name__ == '__main__':
     os.environ['LC_ALL'] = 'C'
     with open('/run/xkit-ssh-move.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        outcome = move(*sys.argv[1:], Path('/etc/ssh/sshd_config'))
+        require(sys.argv[4:] in ([], ['legacy']))
+        outcome = move(*sys.argv[1:4], Path('/etc/ssh/sshd_config'), legacy=bool(sys.argv[4:]))
         print(outcome or 'done', flush=True)

@@ -208,10 +208,15 @@ func TestIsolatedSpareAWG(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer st.Close()
+	if e := st.UpsertNode(store.Node{ID: "test", Host: "127.0.0.2", SSHPort: 31234, Port: 443, Enabled: true}); e != nil {
+		t.Fatal(e)
+	}
 	ssh := `#!/usr/bin/env python3
 import os,sys,subprocess
 assert sys.argv[-2]=='root@127.0.0.2'
-os.environ['SSH_CONNECTION']='127.0.0.1 22345 127.0.0.2 22'
+assert sys.argv[sys.argv.index('-p')+1]=='31234'
+assert 'HostKeyAlias=[127.0.0.2]:31234' in sys.argv and 'StrictHostKeyChecking=yes' in sys.argv
+os.environ['SSH_CONNECTION']='127.0.0.1 22345 127.0.0.2 31234'
 n=0
 with subprocess.Popen(['bash','-c',sys.argv[-1]],stdin=subprocess.PIPE) as proc:
     while True:

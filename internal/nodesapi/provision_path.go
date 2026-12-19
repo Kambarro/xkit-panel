@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 
@@ -58,11 +57,7 @@ func (a *API) pinAWG(id, host string, port int, resolve func(context.Context, st
 	if err := a.Store.DB().QueryRowContext(ctx, `SELECT ssh_port FROM nodes WHERE id=? AND host=?`, id, host).Scan(&sshPort); err != nil || sshPort < 1 || sshPort > 65535 {
 		return AWGTarget{}, fmt.Errorf("не подтверждены параметры SSH ноды")
 	}
-	alias := strings.ToLower(host)
-	if sshPort != 22 {
-		// OpenSSH brackets DNS names as well as IPs for non-standard ports.
-		alias = "[" + alias + "]:" + strconv.Itoa(sshPort)
-	}
+	alias := nodeHostAlias(host, sshPort)
 	ip, err := netip.ParseAddr(host)
 	ips := []netip.Addr{ip}
 	if err != nil {

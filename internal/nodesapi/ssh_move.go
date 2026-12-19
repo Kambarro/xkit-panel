@@ -12,12 +12,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 //go:embed ssh_move.py
 var sshMoveProgram string
+
+func sshSupervisor(legacy bool) string {
+	if legacy {
+		return securityapi.F2bMovePython + "\n" + sshMoveProgram
+	}
+	return sshMoveProgram
+}
 
 const panelHosts = "/var/lib/xkit-panel/known_hosts"
 
@@ -103,6 +111,11 @@ type sshPortDB interface {
 // connection with the original host key and the supplied client key only.
 // Port zero means no safe continuation (including a lost rollback reply).
 func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file string, probeTimeout time.Duration) (port int, result error) {
+	return moveNodeSSHPinned(db, id, user, host, key, raw, next, file, probeTimeout, "")
+}
+
+// Keep the verified endpoint throughout a legacy migration, even if DNS rotates.
+func moveNodeSSHPinned(db sshPortDB, id, user, host, key, raw string, next int, file string, probeTimeout time.Duration, endpoint string) (port int, result error) {
 	src, dst, ok := sshEndpoints(raw, 22)
 	if !ok || key == "" || next < 10000 || IsReservedSSHPort(next) {
 		return 22, fmt.Errorf("не подтверждены адреса, ключ или порт")
@@ -118,8 +131,13 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 			"-o", "IdentityFile=none", "-o", "IdentityAgent=none",
 			"-o", "PreferredAuthentications=publickey", "-o", "BatchMode=yes", "-o", "ControlPath=none",
 			"-o", "ConnectTimeout=10"}
+		if endpoint != "" {
+			args = append(args, "-o", "HostName="+endpoint)
+		}
 		if original {
 			args = append(args, "-o", "HostKeyAlias="+alias)
+		} else if endpoint != "" {
+			args = append(args, "-o", "HostKeyAlias="+nodeHostAlias(host, port))
 		}
 		return exec.CommandContext(ctx, "ssh", append(args, "-i", key, "--", user+"@"+host, script)...)
 	}
@@ -133,7 +151,11 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 		return err == nil && valid && from == src && to == dst
 	}
 	// An independent supervisor still runs its compensation on SSH EOF/timeout.
-	script := fmt.Sprintf(`systemd-run --quiet --pipe --wait --setenv="SSH_CONNECTION=$SSH_CONNECTION" python3 -I -c '%s' %s %s %d`, strings.ReplaceAll(sshMoveProgram, "'", `'\''`), src, dst, next)
+	legacy := endpoint != ""
+	script := fmt.Sprintf(`systemd-run --quiet --pipe --wait --setenv="SSH_CONNECTION=$SSH_CONNECTION" python3 -I -c '%s' %s %s %d`, strings.ReplaceAll(sshSupervisor(legacy), "'", `'\''`), src, dst, next)
+	if legacy {
+		script += " legacy"
+	}
 	cmd := ssh(ctx, 22, script, true)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -156,7 +178,10 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 			result = fmt.Errorf("завершение SSH не подтверждено (%v); проверьте sshd на 22 и %d", e, next)
 		}
 		// Derive the panel warning locally: even the first reply can be lost
-		// after UFW saves the rule. A confirmed abort restores only sshd.
+		// after UFW saves the rule. A confirmed abort cannot undo that rule.
+		if legacy && port == 0 {
+			result = fmt.Errorf("%w; проверьте защиту Fail2ban на 22 и %d", result, next)
+		}
 		if result != nil && (!unchanged || port == 0) {
 			result = fmt.Errorf("%w; вручную проверьте правило UFW allow from %s to %s port %d proto tcp (если добавлено, автоматически не удаляется)", result, src, dst, next)
 		}
@@ -174,7 +199,15 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 		}
 		return 22, reason
 	}
-	if !lines.Scan() || lines.Text() != "dual" {
+	dual, single := "dual", "single"
+	if legacy {
+		dual, single = fmt.Sprintf("protected-dual %d", next), fmt.Sprintf("protected-single %d", next)
+	}
+	if !lines.Scan() || lines.Text() != dual {
+		if legacy && lines.Text() == "fail2ban" {
+			unchanged = true
+			return 22, fmt.Errorf("переход отменён: проверьте Fail2ban, настройки и активное действие jail sshd на 22")
+		}
 		if lines.Text() == "unchanged" {
 			unchanged = true
 			return 22, fmt.Errorf("проверка sshd не разрешила смену порта")
@@ -196,6 +229,9 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 		return abort(err)
 	}
 	if !exchange("saving", "armed") {
+		if legacy && lines.Text() == "fail2ban" {
+			return 22, fmt.Errorf("Fail2ban на %d не подтверждён; смена порта отменена", next)
+		}
 		return 0, fmt.Errorf("не подтверждена готовность SSH, проверьте 22 и %d", next)
 	}
 	// From 'armed' until 'commit' a lost reply must preserve BOTH ports:
@@ -228,18 +264,26 @@ func moveNodeSSH(db sshPortDB, id, user, host, key, raw string, next int, file s
 		}
 		return 0, fmt.Errorf("не подтверждена запись SSH-порта; проверьте БД, 22 и %d", next)
 	}
-	if exchange("finish", "single") {
-		if time.Until(deadline) > 50*time.Second && probe(ctx, next, false) {
-			if exchange("commit", "done") {
-				return next, nil
-			}
-		} else if exchange("recover", "restored-dual") && probe(ctx, 22, true) {
-			// Roll back the DB only after independently proving the old path again.
-			if saved, _ = save(next, 22); saved == 22 {
-				return abort(fmt.Errorf("финальная проверка SSH не прошла; БД: 22"))
-			}
-			return 0, fmt.Errorf("откат БД не подтверждён; проверьте БД, 22 и %d", next)
+	ready := exchange("finish", single)
+	if ready && time.Until(deadline) > 50*time.Second && probe(ctx, next, false) {
+		if exchange("commit", "done") {
+			return next, nil
 		}
+		// A missing acknowledgement is not proof that commit was refused.
+		if !legacy || lines.Text() != "fail2ban" {
+			return 0, fmt.Errorf("фиксация SSH не подтверждена; проверьте БД и sshd на 22 и %d", next)
+		}
+		ready = false
+	}
+	if (ready || legacy) && exchange("recover", "restored-dual") && probe(ctx, 22, true) {
+		// Roll back the DB only after independently proving the old path again.
+		if saved, _ = save(next, 22); saved == 22 {
+			if !ready {
+				return abort(fmt.Errorf("Fail2ban на %d не подтверждён; БД: 22", next))
+			}
+			return abort(fmt.Errorf("финальная проверка SSH не прошла; БД: 22"))
+		}
+		return 0, fmt.Errorf("откат БД не подтверждён; проверьте БД, 22 и %d", next)
 	}
 	return 0, fmt.Errorf("окончание перехода SSH не подтверждено; проверьте БД и sshd на 22 и %d", next)
 }

@@ -23,8 +23,10 @@ import (
 const agentPort = 9101
 const agentBinPath = "/usr/local/bin/xkit-agent"
 
-// nodeSSHKey — путь к SSH-ключу панели для нод (ставится при provision по паролю).
-func nodeSSHKey() string {
+var localAgentBin = agentBinPath
+
+// nodeSSHKey — путь к SSH-ключу панели для нод.
+var nodeSSHKey = func() string {
 	return "/var/lib/xkit-panel/node_key"
 }
 
@@ -48,26 +50,41 @@ func (a *API) SSHContext(ctx context.Context, host, remote string) (string, erro
 }
 
 func (a *API) nodeSSHCommand(ctx context.Context, host, remote string) *exec.Cmd {
-	return nodeCommand(ctx, host, a.SSHPort(host), "", remote)
+	var port int
+	// Не подставлять 22 или порт соседней ноды при неоднозначном адресе.
+	const query = `SELECT min(ssh_port) FROM nodes WHERE host=? COLLATE NOCASE HAVING count(*)=1`
+	if a.Store == nil || host == "" || a.Store.DB().QueryRowContext(ctx, query, host).Scan(&port) != nil || port < 1 || port > 65535 {
+		return &exec.Cmd{Err: fmt.Errorf("не подтверждены адрес и SSH-порт ноды")}
+	}
+	return nodeCommand(ctx, host, port, "", remote)
+}
+
+func panelSSHArgs(flag string, port int, alias string) []string {
+	return []string{"-F", "/dev/null", flag, strconv.Itoa(port), "-o", "HostKeyAlias=" + alias,
+		"-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + panelHosts, "-o", "GlobalKnownHostsFile=none", "-o", "UpdateHostKeys=no",
+		"-o", "ControlPath=none", "-o", "IdentityFile=none", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+		"-o", "PreferredAuthentications=publickey", "-o", "BatchMode=yes", "-i", nodeSSHKey(), "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12"}
 }
 
 func nodeCommand(ctx context.Context, host string, port int, alias, remote string) *exec.Cmd {
-	args := []string{"-i", nodeSSHKey(), "-p", strconv.Itoa(port)}
-	if alias != "" {
-		// HostKeyAlias is the literal known_hosts lookup key, including a non-default port.
-		args = append(args, "-o", "HostKeyAlias="+alias, "-o", "StrictHostKeyChecking=yes", "-o", "HostName="+host, "-o", "ControlPath=none", "-o", "BatchMode=yes")
-	} else {
-		args = append(args, "-o", "StrictHostKeyChecking=accept-new")
+	if alias == "" {
+		alias = nodeHostAlias(host, port)
 	}
-	args = append(args, "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=12", "root@"+host, remote)
+	args := panelSSHArgs("-p", port, alias)
+	args = append(args, "-o", "HostName="+host, "root@"+host, remote)
 	return exec.CommandContext(ctx, "ssh", args...)
 }
 
 // installAgent — залить бинарь агента на ноду + токен + systemd unit (идемпотентно).
 // Вызывается при provision и по кнопке «Установить агент».
 func (a *API) InstallAgent(nodeID, host string) error {
-	// токен (если нет — сгенерить)
-	tok := a.AgentToken(nodeID)
+	// При первой установке нода ещё выключена, но её SSH-порт уже сохранён.
+	var port int
+	var tok string
+	err := a.Store.DB().QueryRow(`SELECT ssh_port,agent_token FROM nodes WHERE id=? AND host=?`, nodeID, host).Scan(&port, &tok)
+	if err != nil || host == "" || port < 1 || port > 65535 {
+		return fmt.Errorf("не подтверждены адрес и SSH-порт ноды")
+	}
 	if tok == "" {
 		b := make([]byte, 24)
 		rand.Read(b)
@@ -79,14 +96,13 @@ func (a *API) InstallAgent(nodeID, host string) error {
 		}
 	}
 	// бинарь агента на мастере (кладётся при сборке/установке панели)
-	localBin := "/usr/local/bin/xkit-agent"
-	if _, err := os.Stat(localBin); err != nil {
-		return fmt.Errorf("бинарь агента не найден на мастере (%s): соберите cmd/agent", localBin)
+	if _, err := os.Stat(localAgentBin); err != nil {
+		return fmt.Errorf("бинарь агента не найден на мастере (%s): соберите cmd/agent", localAgentBin)
 	}
 	// scp бинарь во временный путь (запущенный бинарь нельзя перезаписать — text file busy)
-	key := nodeSSHKey()
 	tmpBin := "/tmp/xkit-agent-new"
-	scpArgs := []string{"-i", key, "-P", strconv.Itoa(a.SSHPort(host)), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/var/lib/xkit-panel/known_hosts", "-o", "LogLevel=ERROR", localBin, "root@" + host + ":" + tmpBin}
+	scpArgs := panelSSHArgs("-P", port, nodeHostAlias(host, port))
+	scpArgs = append(scpArgs, localAgentBin, scpTarget("root", host, tmpBin))
 	if out, err := exec.Command("scp", scpArgs...).CombinedOutput(); err != nil {
 		return fmt.Errorf("scp agent: %v: %s", err, out)
 	}
@@ -115,11 +131,13 @@ systemctl enable --now xkit-agent >/dev/null 2>&1
 systemctl restart xkit-agent
 sleep 1
 systemctl is-active xkit-agent`, tok, tmpBin, agentBinPath, tmpBin, agentBinPath, agentPort)
-	out, err := a.SSH(host, setup)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := nodeCommand(ctx, host, port, "", setup).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("agent setup: %v: %s", err, out)
 	}
-	if strings.TrimSpace(out) != "active" {
+	if strings.TrimSpace(string(out)) != "active" {
 		return fmt.Errorf("agent не запустился: %s", out)
 	}
 	// установка фактически завершена и проверена (is-active=active выше):

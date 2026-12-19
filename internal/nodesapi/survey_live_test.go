@@ -92,6 +92,7 @@ func TestIsolatedTransportTraffic(t *testing.T) {
 	defer st.Close()
 	ssh := `#!/bin/bash
 [[ ${@: -2:1} == root@127.0.0.2 ]] || exit 1
+[[ " $* " == *" -p 22 "* && " $* " == *" StrictHostKeyChecking=yes "* ]] || exit 1
 export SSH_CONNECTION='127.0.0.1 22345 127.0.0.2 22'
 exec bash -c "${!#}"
 `
@@ -165,6 +166,10 @@ exec bash -c "${!#}"
 	rules := func() string { return table("iptables") + table("ip6tables") }
 	before := rules()
 	const sshHost = "127.0.0.2"
+	// Legacy: порт 22 должен прийти из записи ноды, а не из fallback при пустой БД.
+	if e := st.UpsertNode(store.Node{ID: "test", Host: sshHost, SSHPort: 22, Port: port, Enabled: true}); e != nil {
+		t.Fatal(e)
+	}
 	for _, pair := range [][2]string{{"2001:db8:20::1", "2001:db8:20::99"}, {"2001:db8:20::1", "127.0.0.2"}, {"127.0.0.1", "2001:db8:20::2"}, {"2001:db8:20::1", "localhost"}} {
 		got := a.probePath(t.Context(), "test", sshHost, port, "ws-tls", pair[0], pair[1])
 		if got.OK || !got.Skipped || got.Error == "" || rules() != before {

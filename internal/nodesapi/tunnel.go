@@ -125,8 +125,14 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода не на xray-каскаде (AWG — отдельный механизм)", 400)
 		return
 	}
-	if a.surveyRunning(body.ID) {
-		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
+	unlock, err := lockMaintenance(body.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	defer unlock()
+	if err := a.CheckTransportChange(body.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	tp := a.paramsFromCfg(tr, host, port, tunnelCfg)
@@ -169,6 +175,10 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tp.PrivateKey, tp.PublicKey, tp.ShortID = priv, pub, util.RandomHex(4)
+	}
+	if err := a.protectWebPorts(body.ID, host, port, tp.Port, tp.Transport); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
 	}
 	tp.MTU = a.Store.NodeMTU(body.ID)
 	if tp.Transport == tunnel.WSTLS || tp.Transport == tunnel.GRPCTLS || tp.Transport == tunnel.Hysteria2 {

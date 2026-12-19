@@ -6,6 +6,7 @@ package doctorapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
@@ -39,6 +41,10 @@ type API struct {
 	NodePaths    func(id, host string) (status, detail string)
 	Congestion   func() (string, error)
 	ApplyBBR     func(bool) (string, error)
+
+	CheckNodeCamo     func(context.Context, string) (status, detail string)
+	RepairNodeCamo    func(context.Context, string) error
+	CanRepairNodeCamo func(*http.Request) bool
 }
 
 // Deps — зависимости домена (те же поля, что у API; отдельный тип для читаемости).
@@ -354,15 +360,122 @@ func (a *API) Checks() []Check {
 				add(prefix+nc.ID, n.Name+": "+nc.Name, nc.Status, nc.Detail, nc.Fixable, "")
 			}
 		}
+		checks = append(checks, a.nodeCamoChecks(nodes)...)
 	}
 	return checks
 }
 
+const nodeCamoPrefix = "node-camo:"
+
+func (a *API) checkNodeCamo(parent context.Context, id string) (string, string) {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if ctx.Err() != nil || time.Until(deadline) <= 0 {
+		return "warn", "Не проверено: истекло время проверки сайтов"
+	}
+	status, detail := a.CheckNodeCamo(ctx, id)
+	if ctx.Err() != nil || time.Until(deadline) <= 0 {
+		return "warn", "Не удалось проверить сайт за отведённое время"
+	}
+	if status != "ok" && status != "warn" && status != "error" {
+		return "warn", "Неизвестный результат проверки сайта"
+	}
+	return status, detail
+}
+
+func (a *API) nodeCamoChecks(nodes []store.Node) []Check {
+	if a.CheckNodeCamo == nil {
+		return nil
+	}
+	var checks []Check
+	for _, n := range nodes {
+		if n.Enabled {
+			checks = append(checks, Check{ID: nodeCamoPrefix + n.ID, Name: n.Name + ": статический сайт"})
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	jobs := make(chan *Check, len(checks))
+	for i := range checks {
+		jobs <- &checks[i]
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(4, len(checks)) {
+		wg.Go(func() {
+			for c := range jobs {
+				c.Status, c.Detail = a.checkNodeCamo(ctx, strings.TrimPrefix(c.ID, nodeCamoPrefix))
+				if c.Status == "error" && a.RepairNodeCamo != nil {
+					c.Fixable, c.FixLabel = true, "Восстановить сайт"
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return checks
+}
+
+func (a *API) fixNodeCamo(r *http.Request, id string, confirm bool) (int, error) {
+	if a.CanRepairNodeCamo == nil || !a.CanRepairNodeCamo(r) {
+		return http.StatusForbidden, fmt.Errorf("нужна сессия администратора")
+	}
+	if !confirm || strings.TrimSpace(id) == "" {
+		return http.StatusBadRequest, fmt.Errorf("укажите ноду и подтвердите восстановление сайта")
+	}
+	ctx := r.Context()
+	var enabled bool
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT enabled FROM nodes WHERE id=?`, id).Scan(&enabled)
+	if err == sql.ErrNoRows || (err == nil && !enabled) {
+		return http.StatusNotFound, fmt.Errorf("нода отсутствует или отключена")
+	}
+	if err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("не удалось проверить состояние ноды")
+	}
+	if a.CheckNodeCamo == nil || a.RepairNodeCamo == nil {
+		return http.StatusServiceUnavailable, fmt.Errorf("восстановление сайта недоступно")
+	}
+	// Снимок на дашборде может устареть: warn и ok не разрешают запись.
+	if status, detail := a.checkNodeCamo(ctx, id); status != "error" {
+		return http.StatusConflict, fmt.Errorf("восстановление не запущено: %s", detail)
+	}
+	// Предварительная и контрольная проверки не расходуют бюджет самого ремонта.
+	repairCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	err = a.RepairNodeCamo(repairCtx, id)
+	if repairCtx.Err() != nil {
+		return http.StatusGatewayTimeout, fmt.Errorf("время восстановления сайта истекло; проверьте ноду повторно")
+	}
+	if err != nil {
+		return http.StatusBadGateway, err
+	}
+	if status, detail := a.checkNodeCamo(ctx, id); status != "ok" {
+		return http.StatusBadGateway, fmt.Errorf("восстановление не подтверждено: %s", detail)
+	}
+	return http.StatusOK, nil
+}
+
 func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID string `json:"id"`
+		ID      string `json:"id"`
+		Confirm bool   `json:"confirm"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if id, ok := strings.CutPrefix(body.ID, nodeCamoPrefix); ok {
+		code, err := a.fixNodeCamo(r, id, body.Confirm)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			httpx.WriteJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		httpx.WriteJSON(w, map[string]any{"ok": true})
+		return
+	}
+
 	var result string
 	var err error
 	switch body.ID {

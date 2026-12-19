@@ -198,6 +198,102 @@ func TestReplaceMasterOutboundUsesStoredMTU(t *testing.T) {
 	t.Fatal("node outbound not found")
 }
 
+func TestTransportInheritsOneMTUSnapshot(t *testing.T) {
+	for _, failRestart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restartFailure=%t", failRestart), func(t *testing.T) {
+			const id = awgRegressionNode
+			st := testStoreAPI(t)
+			srv, master := setupAWGTransportFixture(t, st)
+			st.SetDefaultNodeMTU(1280)
+			if _, err := st.DB().Exec(`UPDATE nodes SET enabled=0,mtu=0 WHERE id=?`, id); err != nil {
+				t.Fatal(err)
+			}
+			before := srv.getNode(id)
+			read := func(path string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			oldMaster := read(master)
+			node := os.Getenv("AWG_TEST_NODE")
+			const oldNode = `{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria"}}],"outbounds":[]}`
+			if err := os.WriteFile(node, []byte(oldNode), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if failRestart {
+				// Отказ только первого запуска. Сохраняем конфиг каждой попытки.
+				bin := t.TempDir()
+				t.Setenv("TEST_MASTER", master)
+				t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+				if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(`#!/bin/sh
+set -e
+case "$1" in
+  restart)
+    if [ ! -f "$TEST_MASTER.first" ]; then cp "$TEST_MASTER" "$TEST_MASTER.first"; exit 1; fi
+    cp "$TEST_MASTER" "$TEST_MASTER.rollback" ;;
+  is-active) echo active ;;
+esac
+`), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := srv.nodesAPI()
+			deliver := a.DeliverNodeConfig
+			changed := false
+			a.DeliverNodeConfig = func(nodeID, host, cfg string) error {
+				if err := deliver(nodeID, host, cfg); err != nil {
+					return err
+				}
+				if !changed {
+					// Детерминированное чередование: нода уже записана, мастер ещё нет.
+					if err := verifyConfigMTU(read(node), "inbounds", "vless-tunnel", 1280); err != nil {
+						t.Fatal(err)
+					}
+					rec := httptest.NewRecorder()
+					srv.setMTUDefault(rec, httptest.NewRequest("POST", "/api/mtu/default", strings.NewReader(`{"node":1340}`)))
+					if rec.Code != 200 {
+						t.Fatal(rec.Code, rec.Body.String())
+					}
+					changed = true
+				}
+				return nil
+			}
+			err := a.ApplyTransport(id, tunnel.WSTLS)
+			if !changed || st.NodeMTU(id) != 1340 {
+				t.Fatalf("изменение общего MTU потеряно: %v", err)
+			}
+			after := srv.getNode(id)
+			if after == nil || after.Enabled {
+				t.Fatal("нода не должна включаться")
+			}
+			if failRestart {
+				if err == nil || !strings.Contains(err.Error(), "restart") {
+					t.Fatalf("не достигнут сбой рестарта: %v", err)
+				}
+				if string(read(master)) != string(oldMaster) || string(read(node)) != oldNode || after.Tunnel != before.Tunnel || after.TunnelCfg != before.TunnelCfg {
+					t.Fatalf("неполный откат при смене общего MTU: %v", err)
+				}
+				if err := verifyConfigMTU(read(master+".first"), "outbounds", id, 1280); err != nil {
+					t.Fatal(err)
+				}
+				if string(read(master+".rollback")) != string(oldMaster) {
+					t.Fatal("повторный запуск мастера не получил исходную конфигурацию")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyConfigMTU(read(master), "outbounds", id, 1280); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestApplyTransportRejectsNodeMTUMismatch(t *testing.T) {
 	srv, st, _ := setupMTUApplyTest(t, 1280)
 	st.SetNodeMTU("node-mtu", 1340)

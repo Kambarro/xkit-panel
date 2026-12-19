@@ -19,6 +19,7 @@ func setupAWGTransportFixture(t *testing.T, st *store.Store) (*Server, string) {
 	t.Helper()
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "bin")
+	t.Setenv("AWG_TEST_NODE", filepath.Join(dir, "node.json"))
 	if err := os.Mkdir(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -28,8 +29,12 @@ case "$*" in
   *"ip -j addr show"*) printf '%s\n' '192.0.2.1 23000 192.0.2.2 22' '[]' ;;
   *"ufw status verbose"*) [ "${TEST_BLOCK_UDP:-0}" != 1 ] || exit 1 ;;
   *TLS_CERT_OK*) echo TLS_CERT_OK ;;
+  *"base64 -d > /usr/local/etc/xray/config.json"*)
+    for remote do :; done
+    printf '%s' "$remote" | cut -d "'" -f2 | head -1 | base64 -d > "$AWG_TEST_NODE" || exit 1
+    echo active ;;
   *"systemctl restart xray"*) echo active ;;
-  *"cat /usr/local/etc/xray/config.json"*) echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}' ;;
+  *"cat /usr/local/etc/xray/config.json"*) if [ -f "$AWG_TEST_NODE" ];then cat "$AWG_TEST_NODE";else echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}';fi ;;
   *) echo OK ;;
 esac
 `,

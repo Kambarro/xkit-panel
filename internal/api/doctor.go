@@ -27,20 +27,24 @@ type DoctorCheck = doctorapi.Check
 // doctorAPI собирает домен диагностики: все внешние действия — из своих
 // доменов (firewall, reality, hysteria2, бэкапы, SSH нод, BBR).
 func (s *Server) doctorAPI() *doctorapi.API {
+	nodes := s.nodesAPI()
 	return doctorapi.New(doctorapi.Deps{
-		Store:        s.store,
-		Version:      s.version,
-		Domain:       func() string { return s.domain },
-		AgentPort:    agentPort,
-		NeededPorts:  s.neededPorts,
-		SyncFirewall: s.syncFirewall,
-		FixFail2ban:  s.fixFail2ban,
-		FixReality:   s.fixReality,
-		FixHysteria2: s.fixHysteria2,
-		Hy2Smoke:     s.doctorHy2Smoke,
-		BackupMgr:    func() *backup.Manager { return s.backupMgr },
-		AgentToken:   s.agentToken,
-		SSH:          s.sshToNode,
+		CheckNodeCamo:     nodes.CheckNodeCamo,
+		RepairNodeCamo:    nodes.RepairNodeCamo,
+		CanRepairNodeCamo: s.canPublishNodeSite,
+		Store:             s.store,
+		Version:           s.version,
+		Domain:            func() string { return s.domain },
+		AgentPort:         agentPort,
+		NeededPorts:       s.neededPorts,
+		SyncFirewall:      s.syncFirewall,
+		FixFail2ban:       s.fixFail2ban,
+		FixReality:        s.fixReality,
+		FixHysteria2:      s.fixHysteria2,
+		Hy2Smoke:          s.doctorHy2Smoke,
+		BackupMgr:         func() *backup.Manager { return s.backupMgr },
+		AgentToken:        s.agentToken,
+		SSH:               s.sshToNode,
 		NodePaths: func(id, host string) (string, string) {
 			return s.nodesAPI().CurrentPaths(context.Background(), id, host).DoctorSummary()
 		},

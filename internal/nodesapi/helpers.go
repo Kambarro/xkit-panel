@@ -51,8 +51,17 @@ if [ -s "$cert" ] && [ -s "$key" ]; then
   echo TLS_CERT_OK
   exit 0
 fi
-if ! command -v certbot >/dev/null 2>&1; then
-  apt-get update -qq && apt-get install -y -qq certbot python3-certbot-nginx
+if [ -e "$cert" ] || [ -L "$cert" ] || [ -e "$key" ] || [ -L "$key" ]; then
+  echo 'TLS_CERT_ERROR: incomplete existing certificate; check the selected domain' >&2
+  exit 1
+fi
+nginx_plugin() {
+  plugins=$(certbot plugins --authenticators 2>/dev/null) || return 1
+  printf '%%s\n' "$plugins" | grep -Eq '^[[:space:]]*\*[[:space:]]+nginx[[:space:]]*$'
+}
+if ! command -v certbot >/dev/null 2>&1 || ! nginx_plugin; then
+  apt-get update -qq && apt-get install -y -qq --no-upgrade python3-certbot-nginx certbot || exit 1
+  nginx_plugin || { echo 'TLS_CERT_ERROR: certbot nginx plugin unavailable' >&2; exit 1; }
 fi
 certbot certonly --nginx -d "$domain" --non-interactive --agree-tos --register-unsafely-without-email --quiet || {
   rc=$?

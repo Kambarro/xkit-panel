@@ -332,6 +332,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/nodes/delete-expired", s.guardNodePath(s.deleteExpiredNodes))
 	r.Post("/api/nodes/test-tunnel", s.testTunnel)
 	r.Post("/api/nodes/retunnel", s.guardNodePath(s.nodeRetunnel))
+	r.Post("/api/nodes/migrate-ssh", s.guardNodePath(s.nodeMigrateSSH))
 	// BUG-01: /api/countries занят availableCountries (схема {country,code} для UI).
 	// Справочник стран перенесён на /api/countries/reference (chi молча перезатирал дубль).
 	r.Get("/api/countries/reference", s.countries)

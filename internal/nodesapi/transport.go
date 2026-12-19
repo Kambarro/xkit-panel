@@ -7,7 +7,9 @@ package nodesapi
 // работает только при явной смене, не при сравнении.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -22,13 +24,6 @@ func (a *API) masterSnapshot() ([]byte, error) {
 		return nil, fmt.Errorf("чтение мастер-конфига недоступно")
 	}
 	return a.MasterSnapshot()
-}
-
-func (a *API) writeMasterConfig(data []byte) error {
-	if a.WriteMasterConfig == nil {
-		return fmt.Errorf("запись мастер-конфига недоступна")
-	}
-	return a.WriteMasterConfig(data)
 }
 
 func (a *API) verifyMTU(cfg []byte, section, tag string, mtu int) error {
@@ -52,20 +47,6 @@ func (a *API) freedomIPv4(tag string) map[string]any {
 	return a.FreedomIPv4(tag)
 }
 
-func (a *API) awgState(nodeID string) (bool, int) {
-	if a.AWGState == nil {
-		return false, 0
-	}
-	return a.AWGState(nodeID)
-}
-
-func (a *API) startAWG(nodeID, host string, awgPort int) error {
-	if a.StartAWG == nil {
-		return fmt.Errorf("AWG-каскад недоступен")
-	}
-	return a.StartAWG(nodeID, host, awgPort)
-}
-
 func (a *API) stopAWGPersist(nodeID string) {
 	if a.StopAWGPersist != nil {
 		a.StopAWGPersist(nodeID)
@@ -83,6 +64,25 @@ func (a *API) setJobTransport(nodeID, tr string) {
 	if a.SetJobTransport != nil {
 		a.SetJobTransport(nodeID, tr)
 	}
+}
+
+// CheckTransportChange keeps an unfinished installation out of all tunnel
+// editors. A transport change must not turn a failed install into a usable row.
+func (a *API) CheckTransportChange(id string) error {
+	var pending, unique bool
+	err := a.Store.DB().QueryRow(`SELECT health='provisioning' OR (health='down' AND tunnel_cfg=''),
+		ssh_port BETWEEN 1 AND 65535 AND NOT EXISTS (SELECT 1 FROM nodes other WHERE other.id<>n.id AND lower(other.host)=lower(n.host))
+		FROM nodes n WHERE id=?`, id).Scan(&pending, &unique)
+	if err != nil || pending {
+		return fmt.Errorf("установка ноды не подтверждена")
+	}
+	if !unique {
+		return fmt.Errorf("неоднозначный адрес управления или неверный порт SSH")
+	}
+	if a.surveyRunning(id) {
+		return fmt.Errorf("идёт проверка транспортов ноды — дождитесь её завершения")
+	}
+	return nil
 }
 
 // POST /api/nodes/transport {id, transport} — сменить каскадный транспорт СУЩЕСТВУЮЩЕЙ ноды
@@ -120,8 +120,8 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// survey транспортов этой ноды уже крутится — смена транспорта сломает замеры
-	if a.surveyRunning(req.ID) {
-		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
+	if err := a.CheckTransportChange(req.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	jobID, ok := a.startApplyJob(req.ID, "transport", func() error {
@@ -146,60 +146,28 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 // обновляет nodes.tunnel/tunnel_cfg, открывает порт на ноде. Ключи транспортов
 // генерируются заново. Для диагностики этот путь использовать нельзя.
 func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
+	unlock, err := lockMaintenance(nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.CheckTransportChange(nodeID); err != nil {
+		return err
+	}
 	var host string
 	var port int
 	var tunnelCfg string
-	var prevTunnel string
-	if err := a.Store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, nodeID).Scan(&host, &port, &prevTunnel, &tunnelCfg); err != nil {
+	var prevTunnel, prevHealth string
+	if err := a.Store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg,health FROM nodes WHERE id=?`, nodeID).Scan(&host, &port, &prevTunnel, &tunnelCfg, &prevHealth); err != nil {
 		return fmt.Errorf("нода не найдена")
 	}
-	// A-11: снимок прежнего состояния для отката при провале master side.
-	// Прежде код менял node config + DB tunnel/tunnel_cfg + останавливал AWG,
-	// и только затем replaceMasterOutbound; при ошибке мастера нода и БД уже
-	// на новом транспорте, мастер — на старом (split-brain). Теперь при провале
-	// мастера откатываем node config, DB и AWG к прежнему состоянию.
-	prevLastGood := a.Store.NodeLastGoodCfg(nodeID)
-	// R-05: снимок config.json мастера. Прежде откат возвращал ноду/БД/AWG,
-	// но мастер оставался на НОВОМ outbound — split-brain в другую сторону.
-	// Кросс-ревью 2026-12-04: снимок читается ПОД masterConfigMu, иначе конкурентный
-	// писатель (тик applyRoutingRules) мог изменить файл между чтением и RMW, и
-	// откат вернул бы устаревшее состояние.
-	masterSnap, masterSnapErr := a.masterSnapshot()
-	awgWasRunning, awgPort := a.awgState(nodeID)
-	rollbackTransport := func(masterErr error) error {
-		// node: вернуть прежний конфиг (старый транспорт)
-		if prevLastGood != "" {
-			a.DeliverNodeConfig(nodeID, host, prevLastGood)
-		}
-		a.Store.SetNodeLastGoodCfg(nodeID, prevLastGood)
-		// DB: прежние tunnel/tunnel_cfg
-		_ = a.exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=? WHERE id=?`, prevTunnel, tunnelCfg, nodeID)
-		// AWG: был запущен до смены — поднять заново
-		if awgWasRunning {
-			if e := a.startAWG(nodeID, host, awgPort); e != nil {
-				a.Store.AddEvent("node_transport", "error",
-					fmt.Sprintf("нода %s: откат AWG-каскада не удался: %v", nodeID, e),
-					fmt.Sprintf(`{"node":%q}`, nodeID))
-			}
-		}
-		// мастер: вернуть config.json к снимку (R-05)
-		if masterSnapErr != nil {
-			a.Store.AddEvent("node_transport", "error",
-				fmt.Sprintf("нода %s: откат — снимок config.json мастера не прочитан: %v", nodeID, masterSnapErr),
-				fmt.Sprintf(`{"node":%q}`, nodeID))
-		} else {
-			writeBackErr := a.writeMasterConfig(masterSnap)
-			if writeBackErr != nil {
-				a.Store.AddEvent("node_transport", "error",
-					fmt.Sprintf("нода %s: откат master config не записан: %v", nodeID, writeBackErr),
-					fmt.Sprintf(`{"node":%q}`, nodeID))
-			} else if restartErr := a.restart(); restartErr != nil {
-				a.Store.AddEvent("node_transport", "error",
-					fmt.Sprintf("нода %s: master config восстановлен, но xray не перезапустился: %v", nodeID, restartErr),
-					fmt.Sprintf(`{"node":%q}`, nodeID))
-			}
-		}
-		return fmt.Errorf("мастер: %w (откат ноды/БД/AWG/конфига мастера выполнен)", masterErr)
+	// UDP does not own the HTTPS socket, even if it uses the same port number.
+	oldTCP := port
+	if usesUDP(prevTunnel) {
+		oldTCP = 0
+	}
+	if err := a.protectWebPorts(nodeID, host, oldTCP, port, tr); err != nil {
+		return err
 	}
 	// разберём существующий tunnel_cfg (uuid/sni/pub/sid)
 	var tc map[string]any
@@ -250,25 +218,48 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if err := a.EnsureTunnelAccess(nodeID, host, port, tr); err != nil {
 		return err
 	}
+	// Старые установки могут не иметь last_good_cfg. Для отката нужна
+	// именно текущая конфигурация до первой записи, не кэш прошлой операции.
+	const readConfig = `cat /usr/local/etc/xray/config.json`
+	previous, err := a.SSH(host, readConfig)
+	if err != nil || !json.Valid([]byte(previous)) {
+		return fmt.Errorf("не удалось сохранить конфигурацию ноды перед сменой транспорта")
+	}
+	masterSnap, err := a.masterSnapshot()
+	if err != nil || !json.Valid(masterSnap) || a.RestoreMasterOutbound == nil {
+		return fmt.Errorf("не удалось сохранить конфигурацию мастера перед сменой транспорта")
+	}
+	expected, err := tp.MasterOutbound(nodeID)
+	if err != nil {
+		return err
+	}
+	restoreNode := func(cause error) error {
+		if err := a.DeliverNodeConfig(nodeID, host, previous); err != nil {
+			return errors.Join(cause, fmt.Errorf("откат ноды не подтверждён: %w", err))
+		}
+		return cause
+	}
 	// единая доставка через агента (валидация+откат), SSH-fallback. Директива: единообразно.
 	if err := a.DeliverNodeConfig(nodeID, host, string(nodeCfgBytes)); err != nil {
-		return fmt.Errorf("нода: конфиг не применился: %w", err)
+		return restoreNode(fmt.Errorf("нода: конфиг не применился: %w", err))
 	}
 	// УРОК (баг MTU): перечитываем config ноды и проверяем sockopt.mtu — иначе
 	// событие «ok» писалось при незаписанном/чужом MTU. applyTransport и
 	// reapplyNodeTunnel теперь проверяют оба конца одним кодом.
-	nodeRB, err := a.SSH(host, `cat /usr/local/etc/xray/config.json`)
+	nodeRB, err := a.SSH(host, readConfig)
 	if err != nil {
-		return fmt.Errorf("нода: config не перечитан: %w", err)
+		return restoreNode(fmt.Errorf("нода: config не перечитан: %w", err))
+	}
+	if !bytes.Equal(bytes.TrimSpace([]byte(nodeRB)), bytes.TrimSpace(nodeCfgBytes)) {
+		return restoreNode(errors.New("конфигурация ноды не совпала с отправленной"))
 	}
 	// A-01: Hysteria2 (UDP) не применяет MTU через конфиг — верификация tcpMaxSeg
 	// к нему неприменима (как в reapplyNodeTunnel). Транспорт применён корректно.
 	if !tp.MTUSupported() {
 		// skip MTU verify
 	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp.MTU); err != nil {
-		return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
+		return restoreNode(fmt.Errorf("проверка входящего подключения на ноде: %w", err))
 	}
-	a.Store.SetNodeLastGoodCfg(nodeID, string(nodeCfgBytes))
 	// 2) обновим tunnel_cfg в БД
 	newTC := map[string]any{"publicKey": tp.PublicKey, "privateKey": tp.PrivateKey, "shortId": tp.ShortID, "sni": sni, "uuid": uuid, "transport": string(tr)}
 	if tr == tunnel.Hysteria2 {
@@ -278,33 +269,51 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	tcBytes := httpx.MarshalLogged(newTC)
 	// туннель применён на оба конца — БД обязана это отражать; иначе мастер и
 	// нода живут по новому конфигу, а панель показывает старый tunnel_cfg.
-	if err := a.exec(`UPDATE nodes SET tunnel=?, tunnel_cfg=?, health='alive' WHERE id=?`, string(tr), string(tcBytes), nodeID); err != nil {
-		return fmt.Errorf("save tunnel_cfg: %w", err)
+	save := func(next, cfg, health, expected, oldCfg string) error {
+		result, e := a.Store.DB().Exec(`UPDATE nodes SET tunnel=?,tunnel_cfg=?,health=? WHERE id=? AND host=? AND port=? AND tunnel=? AND tunnel_cfg=?`, next, cfg, health, nodeID, host, port, expected, oldCfg)
+		if e != nil {
+			return e
+		}
+		if rows, e := result.RowsAffected(); e != nil || rows != 1 {
+			return errors.New("параметры ноды изменены")
+		}
+		return nil
 	}
-	// 2.5) если для ноды был поднят AWG-каскад, его socks-outbound держит tag=nodeID.
-	// Смена на xray-транспорт должна убрать socks, иначе он перекроет hysteria/ws/xhttp.
+	if err := save(string(tr), string(tcBytes), "alive", prevTunnel, tunnelCfg); err != nil {
+		return restoreNode(fmt.Errorf("save tunnel_cfg: %w", err))
+	}
+	// AWG остаётся запущенным до успешной замены его outbound. Преждевременная
+	// остановка удаляет также ключи каскада и мешает восстановлению мастера.
+	// Не перечитываем общий MTU после записи ноды. При откате сравниваем
+	// с тем же outbound, который передали на запись, даже если изменился дефолт.
+	if err := a.applyMasterOutbound(nodeID, tp, expected); err != nil {
+		cause := restoreNode(err)
+		if e := save(prevTunnel, tunnelCfg, prevHealth, string(tr), string(tcBytes)); e != nil {
+			cause = errors.Join(cause, fmt.Errorf("откат БД не подтверждён: %w", e))
+		}
+		if e := a.RestoreMasterOutbound(nodeID, masterSnap, expected); e != nil {
+			return errors.Join(cause, fmt.Errorf("откат конфигурации мастера: %w", e))
+		}
+		return cause
+	}
+	a.Store.SetNodeLastGoodCfg(nodeID, string(nodeCfgBytes))
 	a.stopAWGPersist(nodeID)
-	// 3) заменим outbound мастера (удалить старый + добавить новый)
-	// A-11: при провале master side откатываем node/DB/AWG к прежнему транспорту,
-	// иначе нода и БД на новом транспорте, мастер — на старом (split-brain).
-	if err := a.ReplaceMasterOutbound(nodeID, tp); err != nil {
-		return rollbackTransport(err)
-	}
-
 	a.syncFirewall()
 	return nil
 }
 
-// replaceMasterOutbound — удалить старый outbound ноды + добавить новый (горячо
-// через рестарт). ЕДИНАЯ точка сборки+записи: tp.MasterOutbound (ставит
-// sockopt.mtu из store) → rewriteMasterOutbound (атомарная запись) →
-// verifyConfigMTU (перечитанный config). Событие «ok» только после проверки.
+// ReplaceMasterOutbound берёт актуальный MTU для отдельной замены outbound.
 func (a *API) ReplaceMasterOutbound(nodeID string, tp tunnel.Params) error {
 	tp.MTU = a.Store.NodeMTU(nodeID)
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
 		return fmt.Errorf("outbound config: %w", err)
 	}
+	return a.applyMasterOutbound(nodeID, tp, mob)
+}
+
+// Запись и контрольное чтение используют один набор параметров.
+func (a *API) applyMasterOutbound(nodeID string, tp tunnel.Params, mob map[string]any) error {
 	if err := a.rewriteMasterOutbound(nodeID, mob); err != nil {
 		return fmt.Errorf("мастер: %w", err)
 	}
