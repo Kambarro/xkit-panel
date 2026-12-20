@@ -18,7 +18,6 @@ import (
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/doctorapi"
 	"github.com/kambarro/xkit-panel/internal/securityapi"
-	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 // DoctorCheck — тип проверки; алиас, чтобы код нод/диагностики не переписывать.
@@ -29,6 +28,8 @@ type DoctorCheck = doctorapi.Check
 func (s *Server) doctorAPI() *doctorapi.API {
 	nodes := s.nodesAPI()
 	return doctorapi.New(doctorapi.Deps{
+		CheckMasterCamo:   nodes.CheckMasterCamo,
+		CheckNodeSecurity: s.securityAPI().CheckNodeSecurity,
 		CheckNodeCamo:     nodes.CheckNodeCamo,
 		RepairNodeCamo:    nodes.RepairNodeCamo,
 		CanRepairNodeCamo: s.canPublishNodeSite,
@@ -36,8 +37,8 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		Version:           s.version,
 		Domain:            func() string { return s.domain },
 		AgentPort:         agentPort,
-		NeededPorts:       s.neededPorts,
-		SyncFirewall:      s.syncFirewall,
+		UFWChecks:         s.firewallAPI().Checks,
+		SyncFirewall:      s.firewallSync,
 		FixFail2ban:       s.fixFail2ban,
 		FixReality:        s.fixReality,
 		FixHysteria2:      s.fixHysteria2,
@@ -60,7 +61,7 @@ func (s *Server) fixFail2ban(r *http.Request) error {
 	if user := s.auth.User(r); user == "" || user != s.auth.AdminUsername() {
 		return os.ErrPermission
 	}
-	return securityapi.SetupMasterFail2ban(systemapi.SSHPortFromFile(), true)
+	return securityapi.SetupMasterFail2ban(securityapi.MasterSSHPort(s.store), true)
 }
 
 func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {

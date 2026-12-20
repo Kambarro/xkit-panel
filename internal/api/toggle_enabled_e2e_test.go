@@ -138,6 +138,7 @@ touch "$RULES"
 case "$1" in
 status)
   echo "Status: active"
+  if [ "$2" = verbose ]; then echo "Default: deny (incoming), allow (outgoing), disabled (routed)"; fi
   if [ "$2" = "numbered" ]; then
     n=0; while IFS= read -r line; do n=$((n+1)); echo "[ $n] $line"; done < "$RULES"
   else
@@ -147,7 +148,10 @@ allow)
   rule="$2"; shift 2
   line="$rule                   ALLOW IN    Anywhere"
   if [ "$1" = "comment" ]; then line="$line # $2"; fi
-  grep -q "^$rule " "$RULES" || echo "$line" >> "$RULES" ;;
+  if ! grep -q "^$rule " "$RULES"; then
+    echo "$line" >> "$RULES"
+    echo "$rule (v6) ALLOW IN Anywhere (v6) # $2" >> "$RULES"
+  fi ;;
 --force)
   [[ $2 == delete && $3 =~ ^[1-9][0-9]*$ ]] || exit 1
   sed -i "${3}d" "$RULES" || exit 1 ;;
@@ -171,6 +175,9 @@ func TestToggleFirewallFollowsEnabled(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	s := testStoreAPI(t)
+	if err := s.SetSetting("ssh_port", "22"); err != nil {
+		t.Fatal(err)
+	}
 	xc := startTestXray(t)
 	srv := NewServer(s, xc, "test", "test.local")
 	cert, key := testCertPEM(t)

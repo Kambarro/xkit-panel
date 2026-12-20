@@ -4,7 +4,10 @@
 package securityapi
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,23 +20,27 @@ import (
 
 // API — обработчики домена безопасности.
 type API struct {
-	Store *store.Store
-	sshFn func(host, script string) (string, error)
+	Store     *store.Store
+	sshFn     func(host, script string) (string, error)
+	checkNode func(context.Context, store.Node) (NodeSecurity, error)
 	// afDomain — домен мастера (для camo-сайта); accessor, т.к. меняется в рантайме.
 	afDomain func() string
 }
 
 // Deps — зависимости домена.
 type Deps struct {
-	Store  *store.Store
-	Domain func() string
+	Store     *store.Store
+	Domain    func() string
+	CheckNode func(context.Context, store.Node) (NodeSecurity, error)
 	// SSH — выполнение скрипта на ноде (root@host); nil = операции с нодами
 	// вернут ошибку «ssh недоступен».
 	SSH func(host, script string) (string, error)
 }
 
 // New — конструктор.
-func New(d Deps) *API { return &API{Store: d.Store, sshFn: d.SSH, afDomain: d.Domain} }
+func New(d Deps) *API {
+	return &API{Store: d.Store, sshFn: d.SSH, afDomain: d.Domain, checkNode: d.CheckNode}
+}
 
 func (a *API) ssh(host, script string) (string, error) {
 	if a.sshFn == nil {
@@ -42,19 +49,7 @@ func (a *API) ssh(host, script string) (string, error) {
 	return a.sshFn(host, script)
 }
 
-// F2bSetupScript — только для ноды; без аргумента порт берётся из SSH-сессии.
-func F2bSetupScript(ports ...int) string {
-	expected := ""
-	if len(ports) > 1 {
-		return "exit 1"
-	}
-	if len(ports) == 1 {
-		expected = fmt.Sprint(ports[0])
-	}
-	return `set -e
-python3 -I - '` + expected + `' <<'PY'
-` + nodeJailPython + `
-try:
+const nodeSessionPython = `try:
     src, sport, dst, port = os.environ.get('SSH_CONNECTION', '').split(' ')
     peer, local_ip = ipaddress.ip_address(src), ipaddress.ip_address(dst)
     if '%' in src + dst or peer.version != local_ip.version:
@@ -70,6 +65,21 @@ try:
 except ValueError:
     sys.exit('F2B_FAIL: проверьте SSH_CONNECTION и SSH-порт ноды')
 
+`
+
+// F2bSetupScript — только для ноды; без аргумента порт берётся из SSH-сессии.
+func F2bSetupScript(ports ...int) string {
+	expected := ""
+	if len(ports) > 1 {
+		return "exit 1"
+	}
+	if len(ports) == 1 {
+		expected = fmt.Sprint(ports[0])
+	}
+	return `set -e
+python3 -I - '` + expected + `' <<'PY'
+` + nodeJailPython + `
+` + nodeSessionPython + `
 fresh = not shutil.which(client)
 if fresh:
     if os.path.lexists(base):
@@ -78,7 +88,13 @@ if fresh:
     f2b_run('apt-get', 'update', '-qq')
     f2b_run('apt-get', 'install', '-y', '-qq', 'fail2ban')
 
+def verify_boot():
+    if f2b_run('systemctl', 'is-enabled', 'fail2ban').stdout.strip() != 'enabled':
+        sys.exit('F2B_FAIL: автозапуск Fail2ban не подтверждён')
+
 state, old = open_jail(peer, fresh)
+if not fresh:
+    verify_boot()
 new = config.format(port=port, peer=peer).encode()
 if old is not None and re.sub(b'(?m)^port = [0-9]+$', b'port = '+port.encode(), old) != new:
     sys.exit(conflict)
@@ -95,6 +111,8 @@ try:
         reloading = True
         f2b_run(client, 'reload', 'sshd')
     verify_jail(port)
+    f2b_run('systemctl', 'is-active', '--quiet', 'fail2ban')
+    verify_boot()
 except (SystemExit, Exception):
     if new != old:
         replace(new, old)
@@ -211,6 +229,7 @@ def replace(before, after):
         if os.path.exists(tmp.name):
             os.unlink(tmp.name)
 
+` + actionPython + `
 def verify_jail(port, migration=False):
     for _ in range(10):
         if not f2b_run(client, 'status', 'sshd', check=False).returncode:
@@ -218,16 +237,15 @@ def verify_jail(port, migration=False):
         time.sleep(0.25)
     else:
         sys.exit('F2B_FAIL: не активен jail sshd')
-    actions = f2b_run(client, 'get', 'sshd', 'actions').stdout.rsplit(':', 1)[-1].split()
+    actions = active_actions()
     if migration and len(actions) != 1:
         sys.exit(conflict)
     for action in actions:
-        result = f2b_run(client, 'get', 'sshd', 'action', action, 'port', check=False)
-        actual = result.stdout.strip()
-        if not result.returncode and (actual == port or migration and port == '22' and actual == 'ssh'):
+        actual, is_tcp = action_properties(action)
+        if is_tcp and (actual == port or migration and port == '22' and actual == 'ssh'):
             break
     else:
-        sys.exit('F2B_FAIL: не подтверждён порт действия jail sshd')
+        sys.exit('F2B_FAIL: не подтверждён TCP-порт действия jail sshd')
 `
 
 // F2bMovePython is linked only into the legacy supervisor. Never install or
@@ -276,66 +294,28 @@ class MigrationJail:
         verify_jail(ports, migration=True)
 `
 
-// f2bStatus — статус jail + бан-лист (через fail2ban-client).
-func f2bStatus(jail string) map[string]any {
-	out, err := exec.Command("fail2ban-client", "status", jail).Output()
-	if err != nil {
-		return map[string]any{"running": false, "jail": jail}
-	}
-	res := map[string]any{"running": true, "jail": jail, "banned": []string{}, "total_banned": 0, "total_failed": 0, "currently_banned": 0, "currently_failed": 0}
-	var totalBanned, totalFailed, curBanned, curFailed int
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.Contains(line, "Banned IP list:") {
-			ips := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
-			if ips != "" {
-				res["banned"] = strings.Fields(ips)
-			}
-		}
-		if strings.Contains(line, "Total banned:") {
-			fmt.Sscanf(strings.TrimSpace(strings.SplitN(line, ":", 2)[1]), "%d", &totalBanned)
-		}
-		if strings.Contains(line, "Total failed:") {
-			fmt.Sscanf(strings.TrimSpace(strings.SplitN(line, ":", 2)[1]), "%d", &totalFailed)
-		}
-		if strings.Contains(line, "Currently banned:") {
-			fmt.Sscanf(strings.TrimSpace(strings.SplitN(line, ":", 2)[1]), "%d", &curBanned)
-		}
-		if strings.Contains(line, "Currently failed:") {
-			fmt.Sscanf(strings.TrimSpace(strings.SplitN(line, ":", 2)[1]), "%d", &curFailed)
-		}
-	}
-	res["total_banned"] = totalBanned
-	res["total_failed"] = totalFailed
-	res["currently_banned"] = curBanned
-	res["currently_failed"] = curFailed
-	return res
-}
-
 // fail2banStatus — GET /api/fail2ban: статус мастера (+ нод если ?node=id).
 func (a *API) Fail2banStatus(w http.ResponseWriter, r *http.Request) {
 	nodeID := r.URL.Query().Get("node")
-	if nodeID != "" {
-		var host string
-		if err := a.Store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, nodeID).Scan(&host); err != nil {
-			http.Error(w, "нода не найдена", 404)
+	if r.URL.Query().Has("node") {
+		if nodeID == "" || len(r.URL.Query()["node"]) != 1 {
+			http.Error(w, "нужен идентификатор ноды", http.StatusBadRequest)
 			return
 		}
-		out, err := a.ssh(host, "fail2ban-client status sshd 2>/dev/null || echo F2B_NOT_RUNNING")
-		running := err == nil && !strings.Contains(out, "F2B_NOT_RUNNING")
-		var banned []string
-		for _, line := range strings.Split(out, "\n") {
-			if strings.Contains(line, "Banned IP list:") {
-				ips := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
-				if ips != "" {
-					banned = strings.Fields(ips)
-				}
-			}
+		result, err := a.CheckNodeSecurity(r.Context(), nodeID)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "нода не найдена", http.StatusNotFound)
+			return
 		}
-		httpx.WriteJSON(w, map[string]any{"node": nodeID, "running": running, "banned": banned})
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			result.Detail = err.Error()
+		}
+		httpx.WriteJSON(w, result)
 		return
 	}
-	httpx.WriteJSON(w, map[string]any{"master": f2bStatus("sshd")})
+	httpx.WriteJSON(w, map[string]any{"master": MasterFail2ban(r.Context(), a.Store)})
 }
 
 // fail2banUnban — POST /api/fail2ban/unban {ip, node?}: разбанить IP.

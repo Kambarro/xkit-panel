@@ -191,6 +191,10 @@ func (s *Server) nodePath(w http.ResponseWriter, r *http.Request) {
 		s.pathGuard.Lock()
 		defer s.pathGuard.Unlock()
 		fresh := s.pathNode(n.ID)
+		if nodesapi.SiteMigrationPending(s.store, n.ID) {
+			http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
+			return
+		}
 		if fresh == nil || fresh.Host != n.Host || fresh.Port != n.Port || fresh.Tunnel != n.Tunnel {
 			http.Error(w, "Нода изменилась, обновите страницу", 409)
 			return
@@ -319,6 +323,10 @@ func (s *Server) pathEvent(id, status, text string) {
 // Serialize configuration edits against the start of a path transaction.
 // The existing apply-job lock covers async changes after the handler returns.
 func (s *Server) guardNodePath(next http.HandlerFunc) http.HandlerFunc {
+	return s.guardPathChange(next, false)
+}
+
+func (s *Server) guardPathChange(next http.HandlerFunc, reconcileSite bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.pathGuard.Lock()
 		defer s.pathGuard.Unlock()
@@ -350,6 +358,10 @@ func (s *Server) guardNodePath(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		for _, id := range body.IDs {
+			if !reconcileSite && nodesapi.SiteMigrationPending(s.store, id) {
+				http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
+				return
+			}
 			p, e := s.preference(id)
 			status, _, _, _ := applyJobStatus(id)
 			if e != nil || p.Mode != "legacy" || status == "pending" {

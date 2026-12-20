@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nginxlock"
 	"github.com/kambarro/xkit-panel/internal/tgproxy"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
@@ -769,6 +770,11 @@ func (s *Server) syncTGWebNginx(slug string) error {
 	if slug == "" {
 		return nil
 	}
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 	orig, err := os.ReadFile(nginxConfPath)
 	if err != nil {
 		return fmt.Errorf("read nginx conf: %w", err)
@@ -784,6 +790,11 @@ func (s *Server) syncTGWebNginx(slug string) error {
 // removeTGWebNginx — removes the WEB location block and decoy server.
 // Transactional: backup → write → nginx -t → reload; rollback on any failure.
 func (s *Server) removeTGWebNginx() error {
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 	orig, err := os.ReadFile(nginxConfPath)
 	if err != nil {
 		return nil // no config = nothing to remove

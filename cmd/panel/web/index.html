@@ -2400,6 +2400,7 @@ function modal(html){
 }
 function closeModal(){
   const m=document.getElementById('modal');if(!m)return;
+  if(document.getElementById('panel-update-progress'))rememberUpdate(null);
   // The dialog belongs to the top layer; keep feedback visible after closing.
   const notice=m.querySelector(':scope > .notice');
   if(notice)document.body.appendChild(notice);
@@ -3080,33 +3081,48 @@ function useMaskTarget(sni){
 }
 
 
-async function migrateLegacySSH(id,button){
+async function migrateLegacySSH(id,button){return migrateNode(id,button,false)}
+async function migrateNodeSite(id,button){return migrateNode(id,button,true)}
+async function migrateNode(id,button,site){
+  const active=site?siteMigrations:sshMigrations;
   const en=locale==='en';
-  if(!expertMode||button.disabled||sshMigrations.has(id))return;
-  if(!await askPanel(en?'Change SSH from 22 to a random port? A firewall may allow only the master. Make sure the provider console is available. Keep your SSH session open until you verify the new login.':'Сменить SSH с 22 на случайный порт? Firewall может разрешить вход только с мастера. Проверьте доступ к консоли провайдера и не закрывайте SSH-сессию до проверки нового входа.'))return;
-  if(sshMigrations.has(id))return;
-  sshMigrations.add(id);
+  if(!expertMode||button.disabled||active.has(id))return;
+  const question=site?(en?'Connect the site to REALITY on TCP 443? Xray on this node will restart. Clients may reconnect. SSH and the master stay unchanged.':'Подключить сайт к REALITY на TCP 443? Xray этой ноды перезапустится. Возможен краткий перерыв связи. SSH и мастер не меняются.'):(en?'Change SSH from 22 to a random port? A firewall may allow only the master. Make sure the provider console is available. Keep your SSH session open until you verify the new login.':'Сменить SSH с 22 на случайный порт? Firewall может разрешить вход только с мастера. Проверьте доступ к консоли провайдера и не закрывайте SSH-сессию до проверки нового входа.');
+  if(!await askPanel(question))return;
+  if(active.has(id))return;
+  active.add(id);
+  const previousLabel=button.textContent;
   button.disabled=true;
-  button.textContent=en?'Checking SSH…':'Проверка SSH…';
-  const unknown=en?'New SSH port not confirmed':'Новый SSH-порт не подтверждён';
+  button.textContent=site?'HTTPS…':(en?'Checking SSH…':'Проверка SSH…');
+  const unknown=site?(en?'Site not confirmed':'Подключение сайта не подтверждено'):(en?'New SSH port not confirmed':'Новый SSH-порт не подтверждён');
   try{
-    const r=await fetch(BASE+'/api/nodes/migrate-ssh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,confirm:true}),signal:AbortSignal.timeout(15000)});
+    const r=await fetch(BASE+(site?'/api/nodes/migrate-site':'/api/nodes/migrate-ssh'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,confirm:true}),signal:AbortSignal.timeout(15000)});
+    // A pre-dispatch conflict is safe to retry manually; a lost 202 is not.
+    if(site&&r.status===409){
+      active.delete(id);button.disabled=false;button.textContent=previousLabel;
+      toast(en?'Migration not started. Check the node and its route, then try again.':'Миграция не началась. Проверьте состояние ноды и маршрут, затем повторите.',false);
+      return;
+    }
     if(r.status!==202)throw Error('HTTP '+r.status);
     const accepted=await r.json(),job=accepted.job_id;
     if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
     const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
-    const deadline=Date.now()+270000; // Legacy SSH can take 250 s, unlike MTU/transport.
+    const deadline=Date.now()+(site?370000:270000); // Legacy SSH can take 250 s, unlike MTU/transport.
     while(Date.now()<deadline){
       await new Promise(resolve=>setTimeout(resolve,2000));
       const left=deadline-Date.now();if(left<=0)break;
       const status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});
       if(!status.ok)throw Error('HTTP '+status.status);
       const d=await status.json();
-      if(Date.now()>=deadline||d.id!==id||d.kind!=='node_ssh'||d.job_id!==job)throw Error(unknown);
+      if(Date.now()>=deadline||d.id!==id||d.kind!==(site?'node_site':'node_ssh')||d.job_id!==job)throw Error(unknown);
       if(d.status==='pending'&&d.done===false)continue;
+      if(site){
+        if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
+        active.delete(id);button.textContent='HTTPS ✓';toast(en?'Site and tunnel verified':'Сайт и туннель проверены');return;
+      }
       const port=d.ssh_port;
       if(d.status!=='applied'||d.done!==true||d.error||!Number.isInteger(port)||port<10000||port>65535)throw Error(d.error||unknown);
-      sshMigrations.delete(id);
+      active.delete(id);
       button.textContent='SSH: '+port;
       toast((en?'Verified SSH port: ':'Подтверждён SSH-порт: ')+port);
       return;
@@ -3114,10 +3130,10 @@ async function migrateLegacySSH(id,button){
     throw Error(unknown);
   }catch(e){
     button.textContent=unknown;
-    toast((en?'Check SSH and events: ':'Проверьте SSH и события: ')+e.message,false);
+    toast((site?(en?'Check Doctor and events: ':'Проверьте Доктор и события: '):(en?'Check SSH and events: ':'Проверьте SSH и события: '))+e.message,false);
   }
 }
-const sshMigrations=new Set();
+const sshMigrations=new Set(),siteMigrations=new Set();
 async function openNodeHub(id,name){
   const en=locale==='en';
   const nd=await(await fetch(BASE+'/api/nodes')).json();
@@ -3145,6 +3161,7 @@ async function openNodeHub(id,name){
       <div><label class="text-xs muted">${en?'Rental ends (empty = forever)':'Аренда до (пусто = навсегда)'}</label><input id="ns-expiry" type="date" class="panel-field" value="${expVal}"></div>
       <div><label class="text-xs muted">${en?'Note':'Заметка'}</label><textarea id="ns-note" rows="2" class="panel-field">${escHtml(n.note||'')}</textarea></div>
       <div data-expert style="display:none" class="text-xs muted">${sshMigrations.has(id)?(en?'SSH: check events':'SSH: проверьте события'):n.ssh_port===22&&enabled?`<button class="${btn}" onclick="migrateLegacySSH(${idArg},this)">${en?'SSH: 22 · Change to random port':'SSH: 22 · Сменить на случайный порт'}</button>`:`SSH: ${escHtml(String(n.ssh_port||'—'))}`}</div>
+      ${n.site_migration&&enabled?`<div data-expert style="display:none"><button class="${btn}" ${siteMigrations.has(id)?'disabled':''} onclick="migrateNodeSite(${idArg},this)">${siteMigrations.has(id)?(en?'Check site events':'Проверьте события сайта'):(en?'Connect site to REALITY · TCP 443':'Подключить сайт к REALITY · TCP 443')}</button></div>`:''}
       <p id="ns-msg" class="text-xs"></p>
       <button onclick="saveNodeSettings(${idArg})" class="w-full py-2 rounded-lg bg-acc-dim text-white text-sm">${en?'Save settings':'Сохранить настройки'}</button>
     </div>
@@ -3247,8 +3264,9 @@ async function deleteNodeUI(id,name){
   const en=locale==='en';
   if(!await askPanel(en?'Delete node '+name+'? Clients will be reassigned to other nodes.':'Удалить ноду '+name+'? Клиенты будут переназначены на другие ноды.'))return;
   const r=await fetch(BASE+'/api/nodes/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  if(r.ok){toast(en?'Node deleted':'Нода удалена');closeModal();show('nodes');}
-  else toast(await r.text());
+  const d=await mutationReceipt(r);
+  if(d.ok){toast(en?'Node deleted':'Нода удалена');closeModal();show('nodes');}
+  else toast(d.error,false);
 }
 const checkLabels={
   en:{
@@ -3805,9 +3823,11 @@ async function loadFirewall(){
 }
 async function syncFirewall(){
   const msg=document.getElementById('fw-msg');
-  const r=await fetch(BASE+'/api/firewall/sync',{method:'POST'});
-  if(r.ok){msg.style.color='var(--ok)';msg.textContent=locale==='en'?'Rules applied':'Правила применены';loadFirewall();}
-  else{msg.style.color='var(--bad)';msg.textContent=await r.text();}
+  try{
+    const d=await mutationReceipt(await fetch(BASE+'/api/firewall/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}));
+    if(!d.ok)throw Error(d.error);
+    msg.style.color='var(--ok)';msg.textContent=tr('Правила проверены','Rules verified');loadFirewall();
+  }catch(e){msg.style.color='var(--bad)';msg.textContent=e.message||tr('Проверка не подтверждена','Verification pending');}
 }
 
 async function openXrayVersions(){
@@ -4059,7 +4079,7 @@ async function quickPanelUpdate(){
     const cur=d.current||'?';const latest=d.latest||'';
     modal(`<h2 class="text-lg font-semibold mb-3">${en?'Panel update':'Обновление панели'}</h2><div id="panel-update-installed" class="text-xs muted mb-3">${en?'Current: ':'Текущая: '}<b>${escHtml(cur)}</b>${d.update_available?(' → '+escHtml(latest)):''}</div><p id="panel-update-progress" class="text-sm muted"></p>`);
     if(!d.update_available||!latest){const m=document.getElementById('panel-update-progress');if(m){m.style.color='var(--muted)';m.textContent=en?'Latest stable version is already installed.':'Установлена последняя стабильная версия.';}return;}
-    if(!await askPanel((en?'Update panel to '+latest+' (stable)? The panel restarts briefly.':'Обновить панель до '+latest+' (стабильная)? Панель кратко перезапустится.'))){closeModal();return;}
+    // Confirm only once, after verification, when the complete path is known.
     await startPanelDownload('main',latest,en);
   }catch(e){panelUpdateShowError(e.message||String(e),en);}
 }
@@ -4135,20 +4155,30 @@ function selectPanelRelease(channel,tag,en){
 }
 
 // startPanelDownload — POST {channel,tag}, poll status until ready/error.
-async function startPanelDownload(channel,tag,en){
+async function startPanelDownload(channel,tag,en,previous,afterJob){
   const downloadBtn=document.getElementById('panel-update-download');
   if(downloadBtn)downloadBtn.disabled=true;
-  const progress=document.getElementById('panel-update-progress');
-  if(progress){progress.textContent=en?'Downloading and verifying the release…':'Скачивание и проверка релиза…';}
+  const msg=document.getElementById('panel-update-progress');
+  if(msg){msg.textContent=en?'Downloading and verifying the release…':'Скачивание и проверка релиза…';}
   document.getElementById('panel-update-releases')?.remove();
   document.getElementById('panel-update-channels')?.remove();
   document.getElementById('panel-update-installed')?.remove();
   try{
-    const r=await fetch(BASE+'/api/system/panel-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({channel:channel,tag:tag})});
+    // Replace the previous resumable step before sending a non-idempotent request.
+    rememberUpdate({pending:true,tag});
+    const body={channel,tag};
+    if(previous)body.after_job_id=afterJob;
+    const r=await fetch(BASE+'/api/system/panel-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({error:'HTTP '+r.status}));
-    if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
-    await watchPanelDownload(channel,String(d.version||tag).replace(/^v/,''),en);
-  }catch(e){panelUpdateShowError(e.message||String(e),en);}
+    if(document.getElementById('panel-update-progress')!==msg)return;
+    if(!r.ok||d?.ok!==true)throw Error(d?.error||'HTTP '+r.status);
+    if(d.route||previous){
+      checkPanelRoute(d,channel,tag,en,previous);
+    }else if((d.channel&&d.channel!==channel)||(d.version&&String(d.version).replace(/^v/,'')!==tag)){
+      throw Error(en?'Update changed or expired':'Обновление сменилось или устарело');
+    }
+    await watchPanelDownload(d.channel||channel,d.route?d.version:tag,en,d.route,!!previous);
+  }catch(e){panelUpdateFailed(msg,e,en);}
 }
 function downloadView(st,en){
   const n=Math.max(0,Number(st.downloaded_bytes)||0),total=Number(st.total_bytes)||0;
@@ -4169,37 +4199,42 @@ function downloadView(st,en){
 function drawPanelDownload(msg,st,en){
   const view=downloadView(st,en);
   msg.style.whiteSpace='pre-line';msg.style.lineHeight='1.7';msg.style.fontVariantNumeric='tabular-nums';
-  msg.style.color='var(--text)';msg.textContent=view.text;
+  msg.style.color='var(--text)';msg.textContent=panelRouteText(st.route,en)+view.text;
   if(view.percent!==null){
     const bar=document.createElement('progress');bar.max=100;bar.value=view.percent;
     bar.style.cssText='display:block;width:100%;height:10px;accent-color:var(--acc);margin:10px 0';
     bar.setAttribute('aria-label',en?'Download':'Скачивание');msg.append(bar);
   }
 }
-async function watchPanelDownload(channel,tag,en){
+async function watchPanelDownload(channel,tag,en,route,auto=false){
   const msg=document.getElementById('panel-update-progress');if(!msg)return;
-  rememberUpdate({channel,tag});
+  rememberUpdate({channel,tag,route,auto});
   let missed=0;
   try{
     while(document.getElementById('panel-update-progress')===msg){
       let sr;
       try{sr=await fetch(BASE+'/api/system/panel-update/status',updateReadOptions());missed=0;}
       catch(e){if(++missed>12)throw e;msg.textContent=en?'Waiting for the panel…':'Ждём ответа панели…';await new Promise(resolve=>setTimeout(resolve,2000));continue;}
-      if(document.getElementById('panel-update-progress')!==msg)return;
       const st=await sr.json().catch(()=>({error:'HTTP '+sr.status}));
-      if(!sr.ok)throw Error(st.error||'HTTP '+sr.status);
+      if(document.getElementById('panel-update-progress')!==msg)return;
+      if(!sr.ok||st?.ok===false)throw Error(st?.error||'HTTP '+sr.status);
       if(st.status==='error')throw Error(st.error||(en?'Download failed':'Не удалось скачать обновление'));
-      if(String(st.version||'').replace(/^v/,'')!==tag||st.channel!==channel)throw Error(en?'Update changed or expired':'Обновление сменилось или устарело');
-      if(st.status==='installing'&&st.job_id)return installPanelUpdate(tag,en,st.job_id);
+      checkPanelStep(st,tag,channel,route,en);
+      if(st.status==='installing'&&st.job_id&&!route)return installPanelUpdate(tag,en,st.job_id);
       if(st.status==='ready'){
-        const version=String(st.version||tag).replace(/^v/,'');
-        if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Update v'+version+' downloaded and verified ✓':'Обновление v'+version+' скачано и проверено ✓');}
+        const version=tag;
+        const install=()=>installPanelUpdate(version,en,null,route,channel);
+        if(auto)return install();
+        msg.style.color='var(--ok)';msg.textContent=panelRouteText(route,en)+(en?'Update v'+version+' downloaded and verified ✓':'Обновление v'+version+' скачано и проверено ✓');
         const btn=document.createElement('button');
         btn.id='panel-update-install';
         btn.className='w-full mt-4 py-2 rounded-lg cell border bd text-sm btn-neon';
         btn.style.color='var(--acc)';
         btn.textContent=en?'Install and restart':'Установить и перезапустить';
-        btn.onclick=()=>installPanelUpdate(version,en);
+        if(route)btn.textContent=en?'Install all steps and restart':'Установить все шаги с перезапусками';
+        btn.onclick=()=>{
+          if(!btn.disabled&&document.getElementById('panel-update-progress')===msg)return install();
+        };
         msg.after(btn);
         return;
       }
@@ -4207,7 +4242,7 @@ async function watchPanelDownload(channel,tag,en){
       drawPanelDownload(msg,st,en);
       await new Promise(resolve=>setTimeout(resolve,2000));
     }
-  }catch(e){if(document.getElementById('panel-update-progress')===msg){rememberUpdate(null);panelUpdateShowError(e.message||String(e),en);}}
+  }catch(e){panelUpdateFailed(msg,e,en);}
 }
 
 function panelUpdateShowError(error,en){
@@ -4224,32 +4259,44 @@ function panelUpdateShowError(error,en){
   msg.after(retry);
 }
 
-async function installPanelUpdate(version,en,resumeJob){
+async function installPanelUpdate(version,en,resumeJob,route,channel){
   const msg=document.getElementById('panel-update-progress');
   const btn=document.getElementById('panel-update-install');
   if(btn)btn.disabled=true;
   if(!msg)return;
-  msg.textContent=en?'Starting installation…':'Запуск установки…';
+  const path=panelRouteText(route,en);
+  msg.textContent=path+(en?'Starting installation…':'Запуск установки…');
   try{
     let d={job_id:resumeJob,version};
     if(!resumeJob){
-    const r=await fetch(BASE+'/api/system/panel-update/install',{method:'POST'});
-    d=await r.json().catch(()=>({error:'HTTP '+r.status}));
-    if(!r.ok||!d.ok){panelUpdateShowError(d.error||'HTTP '+r.status,en);return;}
-    if(!d.job_id){panelUpdateShowError(en?'Server did not confirm an independent update job':'Сервер не подтвердил независимую задачу обновления',en);return;}
+      const options={method:'POST'};
+      if(route){
+        options.headers={'Content-Type':'application/json'};
+        options.body=JSON.stringify({route_id:route.id,version,channel});
+      }
+      rememberUpdate({pending:true,tag:version});
+      const r=await fetch(BASE+'/api/system/panel-update/install',options);
+      d=await r.json().catch(()=>({error:'HTTP '+r.status}));
+      if(document.getElementById('panel-update-progress')!==msg)return;
+      if(!r.ok||d?.ok!==true)throw Error(d?.error||'HTTP '+r.status);
+      if(route||d.route)checkPanelStep(d,version,channel,route,en);
     }
+    if(typeof d.job_id!=='string'||!d.job_id.trim())throw Error(en?'Server did not confirm an independent update job':'Сервер не подтвердил независимую задачу обновления');
     const target=String(d.version||version||'').replace(/^v/,'');
-    rememberUpdate({job:d.job_id,tag:target});
+    rememberUpdate({job:d.job_id,tag:target,route,channel});
+    const continuing=route&&route.target!==target;
+    const resultURL=BASE+'/api/system/panel-update/result'+(continuing?'?continue_to='+encodeURIComponent(route.target)+'&job_id='+encodeURIComponent(d.job_id):'');
     const started=Date.now(),deadline=started+240000;
     let timeline='',stage=en?'Installing…':'Установка…';
     while(Date.now()<deadline){
       msg.style.color='var(--muted)';
-      msg.textContent=(timeline?timeline+'\n':'')+stage+' · '+Math.floor((Date.now()-started)/1000)+(en?' s':' с');
+      msg.textContent=path+(timeline?timeline+'\n':'')+stage+' · '+Math.floor((Date.now()-started)/1000)+(en?' s':' с');
       await new Promise(resolve=>setTimeout(resolve,1000));
       try{
-        const rr=await fetch(BASE+'/api/system/panel-update/result',updateReadOptions());
+        const rr=await fetch(resultURL,updateReadOptions());
         if(!rr.ok){stage=en?'Waiting for the panel…':'Ждём ответа панели…';continue;}
         const rd=await rr.json();
+        if(document.getElementById('panel-update-progress')!==msg)return;
         // A stale result or an old healthy process is not this job's success.
         if(rd.job_id!==d.job_id)continue;
         timeline=updateStepText(rd.steps,en);
@@ -4261,12 +4308,16 @@ async function installPanelUpdate(version,en,resumeJob){
           panelUpdateShowError((rd.status==='rolled_back'?(en?'Rolled back: ':'Выполнен откат: '):'')+detail+(timeline?'\n'+timeline:''),en);return;
         }
         if(rd.status!=='applied'||String(rd.version||'').replace(/^v/,'')!==target)continue;
+        if(route&&(rd.channel!==channel||typeof rd.commit!=='string'||!rd.commit.trim()||(rd.target_version&&rd.target_version!==target)))continue;
+        if(continuing&&rd.continuation_ready!==true)continue;
         stage=en?'Checking the running version…':'Проверяем запущенную версию…';
-        msg.textContent=stage;
+        msg.textContent=path+stage;
         const hr=await fetch(BASE+'/api/health',updateReadOptions());
         if(!hr.ok)continue;
         const h=await hr.json();
+        if(document.getElementById('panel-update-progress')!==msg)return;
         if(h.panel==='ok'&&String(h.version||'').replace(/^v/,'')===target&&(!rd.commit||h.commit===rd.commit)&&(!rd.channel||h.channel===rd.channel)){
+          if(continuing)return startPanelDownload(route.channel,route.target,en,route,d.job_id);
           rememberUpdate({done:true,tag:target,steps:rd.steps});
           msg.style.color='var(--ok)';msg.textContent=(en?'Installed: ':'Установлена версия ')+target+' ✓';
           location.reload();return;
@@ -4275,7 +4326,33 @@ async function installPanelUpdate(version,en,resumeJob){
     }
     msg.style.color='var(--warn)';
     msg.textContent=en?'Update outcome not confirmed. Check the result or use SSH recovery; success is not claimed.':'Результат обновления не подтверждён. Проверьте статус или используйте SSH-восстановление; успех не подтверждён.';
-  }catch(e){panelUpdateShowError(e.message||String(e),en);}
+  }catch(e){panelUpdateFailed(msg,e,en);}
+}
+function panelRouteText(route,en){
+  return route?(en?'Update path: ':'Маршрут обновления: ')+route.steps.join(' → ')+'\n':'';
+}
+function panelUpdateFailed(msg,error,en){
+  if(document.getElementById('panel-update-progress')!==msg)return;
+  rememberUpdate(null);
+  panelUpdateShowError(error.message||String(error),en);
+}
+// The final channel may be dev even when the current checkpoint is stable.
+function checkPanelRoute(d,channel,tag,en,previous){
+  const r=d.route,steps=r?.steps;
+  const valid=(v,c)=>typeof v==='string'&&(c==='main'?/^\d+\.\d+\.\d+$/.test(v):c==='dev'&&/^\d+\.\d+\.\d+-dev\.\d+$/.test(v));
+  if(!r||typeof r.id!=='string'||!r.id.trim()||r.target!==tag||r.channel!==channel||
+     !Array.isArray(steps)||!steps.length||steps[0]!==d.version||steps.at(-1)!==tag||
+     !valid(d.version,d.channel)||new Set(steps).size!==steps.length||
+     !steps.every((v,i)=>valid(v,i===steps.length-1?channel:'main'))||
+     (previous&&(r.id===previous.id||JSON.stringify(steps)!==JSON.stringify(previous.steps.slice(1)))))
+    throw Error(en?'Update path changed or invalid':'Маршрут обновления изменился или некорректен');
+}
+function checkPanelStep(d,version,channel,route,en){
+  const r=d.route;
+  const sameRoute=route?r&&r.id===route.id&&r.channel===route.channel&&r.target===route.target&&
+    JSON.stringify(r.steps)===JSON.stringify(route.steps):!r;
+  if(!sameRoute||String(d.version||'').replace(/^v/,'')!==version||d.channel!==channel)
+    throw Error(en?'Update changed or expired':'Обновление сменилось или устарело');
 }
 function updateStepText(steps,en){
   const names={prepare:['Подготовка','Preparation'],backup:['Резервная копия','Backup'],database:['Проверка базы','Database check'],stop:['Остановка панели','Panel stop'],snapshot:['Сохранение последних данных','Final snapshot'],replace:['Замена файлов','File replacement'],start:['Запуск панели','Panel start'],health:['Проверка версии и работы','Health and version check'],rollback:['Восстановление','Recovery']};
@@ -4294,7 +4371,9 @@ function updateReadOptions(){
 function rememberUpdate(state){
   try{
     const key='xkit-update:'+BASE;
-    if(state)sessionStorage.setItem(key,JSON.stringify({...state,at:Date.now()}));else sessionStorage.removeItem(key);
+    // A failed write must never leave the old automatic POST resumable.
+    sessionStorage.removeItem(key);
+    if(state)sessionStorage.setItem(key,JSON.stringify({...state,at:Date.now()}));
   }catch(e){}
 }
 function restoreUpdate(){
@@ -4314,8 +4393,13 @@ function restoreUpdate(){
     return;
   }
   modal('<h2 class="text-lg font-semibold mb-3">'+(en?'Panel update':'Обновление панели')+'</h2><p id="panel-update-progress" class="text-sm muted" role="status"></p>');
-  if(saved.job)installPanelUpdate(saved.tag,en,saved.job);
-  else watchPanelDownload(saved.channel,saved.tag,en);
+  const {tag,channel,route,auto,job}=saved;
+  try{
+    if(saved.pending)throw Error(en?'Request outcome unknown. The request was not repeated.':'Результат запроса неизвестен. Запрос не повторялся.');
+    if(route||auto)checkPanelRoute({version:tag,channel,route},route?.channel,route?.target,en);
+    if(job)return installPanelUpdate(tag,en,job,route,channel);
+    return watchPanelDownload(channel,tag,en,route,auto===true);
+  }catch(e){rememberUpdate(null);panelUpdateShowError(e.message||String(e),en);}
 }
 async function runDoctor(){
   const btn=document.getElementById('doctor-btn');
@@ -4342,8 +4426,8 @@ async function doctorFix(id,btn){
     btn.disabled=true;btn.textContent='…';
     try{
       const r=await fetchWithTimeout(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,confirm:true})},210000);
-      const d=await r.json();
-      if(!r.ok||d.ok!==true)throw new Error(d.error||tr('Восстановление не подтверждено','Restore not confirmed'));
+      const d=await mutationReceipt(r);
+      if(!d.ok)throw new Error(d.error);
       btn.textContent='✓';toast(tr('Сайт восстановлен','Site restored'));
     }catch(e){
       btn.textContent='✗';toast(tr('Восстановление не подтверждено: ','Restore not confirmed: ')+(e.message||e),false);
@@ -4355,10 +4439,20 @@ async function doctorFix(id,btn){
   }
   btn.disabled=true;btn.textContent='…';
   const r=await fetch(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  const d=await r.json();
+  const d=await mutationReceipt(r);
   if(d.ok){btn.textContent='✓';btn.style.color='var(--ok)';toast('Исправлено: '+id);}
   else{btn.textContent='✗';btn.style.color='var(--bad)';toast('Ошибка: '+(d.error||'').slice(0,80),false);}
   setTimeout(()=>runDoctor(),1500);
+}
+// Old nginx configurations return an HTML page with 200 during restarts or on upstream errors.
+async function mutationReceipt(r){
+  const type=r.headers.get('content-type')||'';
+  if(/text\/html/i.test(type))return {ok:false,error:tr('Получен HTML вместо ответа API. Проверьте журнал событий.','Received HTML instead of an API response. Check the event log.')};
+  if(!r.ok&&/text\/plain/i.test(type))return {ok:false,error:(await r.text()).trim()||'HTTP '+r.status};
+  const d=await r.json().catch(()=>null);
+  if(r.ok&&d?.ok===true)return d;
+  const reason=typeof d?.error==='string'&&d.error;
+  return {ok:false,error:reason||(!r.ok?'HTTP '+r.status:tr('Нет подтверждения от API','No confirmation from the API'))};
 }
 async function doctorReport(){
   const r=await fetch(BASE+'/api/doctor/report');if(!r.ok){toast(await r.text(),false);return;}const d=await r.json();
@@ -5066,8 +5160,10 @@ async function saveClientSquad(email){
   const en=locale==='en';const msg=document.getElementById('cl-squad-msg');
   const id=document.getElementById('cl-squad').value;
   const r=await fetch(BASE+'/api/squads/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,squad_id:id})});
-  if(r.ok){toast(en?'Group applied':'Группа применена');if(msg){msg.style.color='var(--ok)';msg.textContent=en?'Applied — protocols re-synced':'Применено — протоколы пересинхронизированы';}loadClientProtocols(email);}
-  else if(msg){msg.style.color='var(--bad)';msg.textContent=await r.text();}
+  const d=await mutationReceipt(r);
+  if(d.ok){toast(en?'Group applied':'Группа применена');if(msg){msg.style.color='var(--ok)';msg.textContent=en?'Applied — protocols re-synced':'Применено — протоколы пересинхронизированы';}loadClientProtocols(email);}
+  else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error;}
+  else toast(d.error,false);
 }
 async function loadSquads(){
   const en=locale==='en';const box=document.getElementById('squads-list');if(!box)return;
@@ -5126,14 +5222,17 @@ async function saveClientProtocols(email){
   const en=locale==='en';const msg=document.getElementById('cl-protos-msg');
   const tags=[...document.querySelectorAll('.cl-proto-cb:checked')].map(c=>c.value);
   const r=await fetch(BASE+'/api/clients/protocols',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,protocols:tags})});
-  const d=await r.json();
+  const d=await mutationReceipt(r);
   if(d.ok){toast(en?'Protocol access saved':'Доступ сохранён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Active: ':'Действует: ')+d.source+' ('+(d.effective||[]).length+')';}loadClientProtocols(email);}
-  else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error||'error';}
+  else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error;}
+  else toast(d.error,false);
 }
 async function resetClientProtocols(email){
   const en=locale==='en';
   const r=await fetch(BASE+'/api/clients/protocols',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,protocols:null})});
-  if(r.ok){toast(en?'Inherited':'Наследует');loadClientProtocols(email);}
+  const d=await mutationReceipt(r);
+  if(d.ok){toast(en?'Inherited':'Наследует');loadClientProtocols(email);}
+  else toast(d.error,false);
 }
 async function loadClientMTU(email){
   const d=await(await fetch(BASE+'/api/mtu')).json();

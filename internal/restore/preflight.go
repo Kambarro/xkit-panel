@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
@@ -143,7 +144,18 @@ func ValidateStaging(staging string, lay Layout) error {
 	if _, err := os.Stat(dbPath); err != nil {
 		return fmt.Errorf("panel.db отсутствует в архиве (ожидался %q)", lay.DB)
 	}
-	return validateArchiveDB(dbPath)
+	if err := validateArchiveDB(dbPath); err != nil {
+		return err
+	}
+	return checkMigration(dbPath)
+}
+
+func checkMigration(path string) error {
+	// Offline archive tools do not have a target panel build.
+	if version := panelupdate.CurrentBuild().Version; version != "" {
+		return panelupdate.CheckMigrationPrerequisite(path, version)
+	}
+	return nil
 }
 
 func validateArchiveDB(dbPath string) error {

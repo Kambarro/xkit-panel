@@ -20,6 +20,7 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nginxlock"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
 
@@ -129,7 +130,7 @@ func (a *API) CamoUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "extract: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := replaceCamoDirectory(stagingDir, camoCustomDir, a.SyncCamoNginx); err != nil {
+	if err := replaceCamoDirectory(stagingDir, camoCustomDir, syncCamoNginxLocked); err != nil {
 		http.Error(w, "replace camo site: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -188,6 +189,12 @@ func replaceCamoDirectory(stagingDir, activeDir string, postSwap func() error) e
 	if filepath.Dir(stagingDir) != parent {
 		return fmt.Errorf("staging и active должны находиться на одном filesystem")
 	}
+	// Recovery must see the site and nginx root together, including on rollback.
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 	backupDir, err := os.MkdirTemp(parent, ".camo-backup-")
 	if err != nil {
 		return fmt.Errorf("create backup slot: %w", err)
@@ -236,6 +243,15 @@ func wrapError(prefix string, err error) error {
 }
 
 func (a *API) SyncCamoNginx() error {
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return syncCamoNginxLocked()
+}
+
+func syncCamoNginxLocked() error {
 	root := camoDefaultDir
 	if _, err := os.Stat(filepath.Join(camoCustomDir, "index.html")); err == nil {
 		root = camoCustomDir

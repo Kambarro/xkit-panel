@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/mtuprobe"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
@@ -62,6 +63,10 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			p, e := s.preference(n.ID)
+			if nodesapi.SiteMigrationPending(s.store, n.ID) {
+				http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
+				return
+			}
 			status, _, _, _ := applyJobStatus(n.ID)
 			if e != nil || p.Mode != "legacy" || status == "pending" {
 				http.Error(w, "Сначала верните исходный маршрут нод с общим MTU", 409)
@@ -289,6 +294,12 @@ func (s *Server) probeClientMTU(w http.ResponseWriter, r *http.Request) {
 // reapplyNodeTunnel — переприменить текущий xray-транспорт ноды с актуальным MTU
 // (оба конца атомарно, без смены транспорта/ключей). AWG-каскад — отдельный механизм.
 func (s *Server) reapplyNodeTunnel(nodeID string) error {
+	// Startup MTU reconciliation does not pass through the HTTP job guard.
+	unlock, err := s.nodesAPI().LockNodeChange(nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var host, tr, tunnelCfg string
 	var port int
 	if err := s.store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, nodeID).Scan(&host, &port, &tr, &tunnelCfg); err != nil {
@@ -328,6 +339,10 @@ func (s *Server) paramsFromCfg(tr, host string, port int, tunnelCfg string) tunn
 	tp := tunnel.Params{Transport: canonicalTransport(tr), Host: host, Port: port,
 		UUID: str("uuid"), SNI: str("sni"), PublicKey: str("publicKey"), ShortID: str("shortId"),
 		Hy2Pass: str("hy2Pass"), Hy2Obfs: str("hy2Obfs"), Path: str("path"), ServiceName: str("serviceName")}
+	if site := str("siteName"); site != "" && strings.EqualFold(site, host) {
+		tp.SiteName = site
+		tp.LegacySNI, _ = tc["legacySNI"].(bool)
+	}
 	if tp.SNI == "" {
 		tp.SNI = host
 	}

@@ -53,6 +53,45 @@ for status, body, valid in [(200,b'old',True),(200,b'oldx',False),(200,b'other',
 `)
 }
 
+func TestCamoWebVoteTimeout(t *testing.T) {
+	camoWebUnit(t, `
+for port,seconds in [(443,15),(8443,120)]:
+    env['TLS_PORT']=port
+    with patch('signal.alarm') as alarm, patch('sys.stdin') as stream:
+        stream.buffer.readline.return_value=b'commit\n'
+        await_commit('digest')
+        assert [c.args for c in alarm.call_args_list]==[(seconds,),(0,)],alarm.call_args_list
+`)
+}
+
+func TestCamoWebRenewalUndoOnMigrationConflict(t *testing.T) {
+	camoWebUnit(t, `
+domain='web.example.org'
+renewal=root/'renewal'/(domain+'.conf')
+renewal.parent.mkdir()
+pending=renewal.with_suffix('.xkit')
+def certbot(*args, **kwargs):
+    assert args[:2]==('certbot','certonly')
+    renewal.write_text('ours')
+env.update(LE=root,run=certbot,lineage=lambda d:'complete' if renewal.exists() else 'absent',
+           trusted=lambda p:p.is_file() and not p.is_symlink())
+for foreign in (False,True):
+    commit=issue(domain,False,'absent')
+    assert pending.exists() and not renewal.exists()
+    try:
+        with ExitStack() as undo:
+            commit(undo)
+            assert renewal.exists() and not pending.exists()
+            if foreign: renewal.write_text('foreign')
+            raise CamoError('late conflict')
+    except CamoError: pass
+    if foreign: assert renewal.read_text()=='foreign' and not pending.exists()
+    else:
+        assert not renewal.exists() and pending.read_text()=='ours'
+        pending.unlink()
+`)
+}
+
 func TestCamoWebArchive(t *testing.T) {
 	camoWebUnit(t, `
 import tarfile, io, tempfile, stat
@@ -91,6 +130,12 @@ with tempfile.TemporaryDirectory() as d:
 
 // Actual nginx, sockets and TLS. No access to host services, configs, network or PID space.
 func TestCamoWebNamespace(t *testing.T) {
+	for _, auth := range []string{"nginx", "webroot", "local-tls"} {
+		t.Run(auth, func(t *testing.T) { camoWebNamespace(t, auth) })
+	}
+}
+
+func camoWebNamespace(t *testing.T, auth string) {
 	for _, name := range []string{"unshare", "ip", "nginx", "openssl", "mount", "python3"} {
 		if _, e := exec.LookPath(name); e != nil {
 			t.Skip(name + " unavailable")
@@ -102,8 +147,8 @@ func TestCamoWebNamespace(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", camoWebLab, "lab", camoWebTestScript)...)
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "OPENSSL_CONF=/dev/null", "SSL_CERT_FILE=/run/ca.crt"}
+	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", camoWebLab, "lab", camoWebTestScript, auth)...)
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/run", "OPENSSL_CONF=/dev/null", "SSL_CERT_FILE=/run/ca.crt"}
 	cmd.Dir = t.TempDir()
 	if out, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("%v: %s", e, out)
@@ -133,6 +178,8 @@ for unit do :; done
 if test "$unit" = nginx.service; then unit=nginx; fi
 case "$1" in
  show) case "$*" in
+   *xray.service) if test -f /run/inactive; then echo ActiveState=inactive; else echo ActiveState=active; fi
+      printf 'MainPID='; /bin/cat /run/xray.pid;;
    *MainPID*) test -x /run/bin/nginx || exit 4; if test -s /run/nginx.pid; then /bin/cat /run/nginx.pid; else echo 0; fi;;
    *) if ! test -x /run/bin/"${unit%.timer}"; then printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'; exit 0; fi
       echo LoadState=loaded
@@ -144,7 +191,16 @@ case "$1" in
  daemon-reload) :;;
  start) if test "$unit" = nginx; then nginx; else /bin/touch /run/certbot.timer.pid; fi;;
  reload) if test -f /run/fail-reload; then /bin/rm /run/fail-reload; exit 1; fi; nginx -s reload;;
- stop) if test "$unit" = nginx; then nginx -s stop; else /bin/rm -f /run/certbot.timer.pid; fi;;
+ stop) if test "$unit" = nginx; then
+    # systemctl stop waits for shutdown; nginx -s stop only sends a signal.
+    nginx -s stop || exit 1
+    left=100
+    while test -e /run/nginx.pid; do
+        test "$left" -gt 0 || exit 1
+        /bin/sleep .02
+        left=$((left-1))
+    done
+ else /bin/rm -f /run/certbot.timer.pid; fi;;
  enable) /bin/touch "/run/$unit.enabled"
     if test "$2" = --now; then /bin/touch "/run/$unit.pid"; fi
     if test -f "/run/fail-$unit"; then exit 6; fi;;
@@ -174,6 +230,12 @@ cat >issue <<'EOF'
 #!/bin/sh
 set -e
 echo "$*" >> /run/commands
+if test "$1" = plugins; then
+ test "$2" = --authenticators
+ echo '* webroot'
+ if test -f /run/no-plugin; then echo '* nginx-other'; else echo '* nginx'; fi
+ exit 0
+fi
 while [ $# -gt 0 ]; do
  case $1 in -w|--webroot-path) web=$2;; -d) domain=$2;; --keep-until-expiring) keep=yes;; esac; shift
 done
@@ -205,14 +267,17 @@ done
 printf '[renewalparams]\naccount = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ninstaller = None\nserver = https://acme-v02.api.letsencrypt.org/directory\nkey_type = ecdsa\nauthenticator = webroot\nwebroot_path = %s,\n[[webroot_map]]\n%s = %s\n' "$web" "$domain" "$web" >>"$renew"
 EOF
 chmod +x bin/* issue
+ln -s /usr/bin/openssl bin/openssl
+if test "$2" = local-tls; then cp /usr/bin/python3 bin/xray; fi
 printf '[req]\ndistinguished_name=dn\n[dn]\n' > req.conf
 openssl req -config req.conf -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=test -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -addext subjectKeyIdentifier=hash -keyout ca.key -out ca.crt
 openssl req -config req.conf -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=web.example.org -keyout server.key -out server.csr
 printf 'subjectAltName=DNS:web.example.org\nauthorityKeyIdentifier=keyid:always\n' > san
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile san -out server.crt
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -days 1 -extfile san -out another.crt
 printf 'subjectAltName=DNS:web.example.org,DNS:other.example.org\n' > san
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -days 1 -extfile san -out multi.crt
-PATH=/run/bin /usr/bin/python3 - "$1" <<'PY'
+PATH=/run/bin /usr/bin/python3 - "$1" "$2" <<'PY'
 import sys, tarfile, io, subprocess, hashlib, os, time, socket
 from pathlib import Path
 site=Path('/var/www/camo'); index=site/'index.html'
@@ -223,14 +288,17 @@ def archive(page):
         with tarfile.open(fileobj=buf,mode='w:gz') as tar:
             h=tarfile.TarInfo('index.html');h.size=len(page);tar.addfile(h,io.BytesIO(page))
     return buf.getvalue()
-def run(action, page=None, failure=False, domain='web.example.org', trust='ca.crt', raw=None):
-    p=subprocess.run([sys.executable,'-I','-c',sys.argv[1],domain,action],input=archive(page) if raw is None else raw,capture_output=True,env=dict(os.environ,SSL_CERT_FILE='/run/'+trust))
+mode=['local-tls'] if sys.argv[2]=='local-tls' else []
+# Only tmpfs paths have a mapped root owner in the user namespace.
+if mode: sys.argv[1]=sys.argv[1].replace('/usr/local/bin/xray','/run/bin/xray')
+def run(action, page=None, failure=False, domain='web.example.org', trust='ca.crt', raw=None, args=mode):
+    p=subprocess.run([sys.executable,'-I','-c',sys.argv[1],domain,action,*args],input=archive(page) if raw is None else raw,capture_output=True,env=dict(os.environ,SSL_CERT_FILE='/run/'+trust))
     if failure:
         assert p.returncode and not p.stdout and p.stderr and b'sensitive-token' not in p.stderr and b'Traceback' not in p.stderr,p.stderr
     else:
         assert p.returncode==0 and p.stdout==b'CAMO_READY '+hashlib.sha256(index.read_bytes()).hexdigest().encode()+b'\n',(p.stderr.decode(), log.read_text() if log.exists() else '',Path('error.log').read_text() if Path('error.log').exists() else '')
-def begin(action,page,script=sys.argv[1]):
-    p=subprocess.Popen([sys.executable,'-I','-c',script,'web.example.org',action+'-confirm'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+def begin(action,page,script=sys.argv[1],args=mode):
+    p=subprocess.Popen([sys.executable,'-I','-c',script,'web.example.org',action+'-confirm',*args],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     data=archive(page)
     p.stdin.write(str(len(data)).encode()+b'\n'+data);p.stdin.flush()
     return p
@@ -238,7 +306,7 @@ def confirm(action,page,reply,expected):
     p=begin(action,page)
     digest=hashlib.sha256(expected).hexdigest().encode()+b'\n'
     line=p.stdout.readline()
-    assert line==b'CAMO_VERIFY '+digest,(line,p.stderr.read())
+    assert line==b'CAMO_VERIFY '+digest,(line,p.stderr.read().decode())
     assert index.read_bytes()==expected and p.poll() is None
     if reply==b'timeout':
         started=time.monotonic()
@@ -254,6 +322,89 @@ def confirm(action,page,reply,expected):
         assert p.returncode==0 and out==b'CAMO_READY '+digest,(out,err)
     else:
         assert p.returncode and not out and b'Traceback' not in err,(out,err)
+if mode:
+    # A separate executable and a real listening inode, not a mocked /proc table.
+    xray=subprocess.Popen(['/run/bin/xray','-I','-c','''
+import socket, sys
+s=socket.socket();s.bind(('0.0.0.0',443));s.listen()
+print('ready',flush=True)
+sys.stdin.read()
+'''],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+    assert xray.stdout.readline()==b'ready\n'
+    pid=Path('xray.pid')
+    def refuse(args=mode,page=None):
+        before=log.read_text()
+        p=begin('publish' if page else 'repair',page,args=args)
+        assert not p.stdout.readline() and p.wait(timeout=3) and p.stderr.read().startswith(b'CAMO_ERROR ')
+        assert all(op.startswith('show ') for op in log.read_text()[len(before):].splitlines())
+    pid.write_text(str(os.getpid()))
+    refuse(page=b'unsafe')
+    pid.write_text(str(xray.pid)+'\n')
+    Path('inactive').touch();refuse(page=b'unsafe');Path('inactive').unlink()
+    for host,port in [('::1',443),('::',8443),('::1',8443),('0.0.0.0',8443),('127.0.0.1',8443)]:
+        with socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET) as other:
+            other.bind((host,port));other.listen()
+            refuse(page=b'unsafe')
+    site.mkdir(parents=True,exist_ok=True);index.write_bytes(b'owner')
+    refuse()
+    assert index.read_bytes()==b'owner' and 'install' not in log.read_text()
+    index.unlink();site.rmdir()
+    confirm('publish',b'preview',b'',b'preview')
+    assert not Path('nginx.pid').exists(), 'nginx still running after rollback'
+    assert not conf.exists() and not index.exists() and not list(Path('/etc/letsencrypt/renewal').glob('*.conf'))
+    confirm('publish',b'local',b'commit\n',b'local')
+    assert [l.strip() for l in conf.read_text().splitlines() if ' ssl;' in l]==['listen 127.0.0.1:8443 ssl;']
+    run('check');run('check',failure=True,trust='missing')
+    Path('/etc/letsencrypt/live/web.example.org/fullchain.pem').resolve().unlink()
+    confirm('repair',b'',b'commit\n',b'local')
+    marker='if __name__ == "__main__":'
+    hook='''
+def lock_migration(locks):
+    lock_directory(locks, Path('/run'))
+def migration_prepare(domain, undo):
+    global deadline
+    assert remaining()>110 and check(domain)==hashlib.sha256(b'new').hexdigest()
+    assert Path('nginx.enabled').exists() and Path('certbot.timer.enabled').exists()
+    def restore_target():
+        assert remaining()>30 and (SITE/'index.html').read_bytes()==b'new'
+        Path('prepared').unlink()
+    undo.callback(restore_target)
+    Path('prepared').touch()
+    deadline=time.monotonic()+1
+'''
+    p=begin('publish',b'new',sys.argv[1].replace(marker,hook+marker))
+    assert p.stdout.readline().startswith(b'CAMO_VERIFY ') and Path('prepared').exists()
+    time.sleep(1.1)
+    out,err=p.communicate(b'',timeout=5)
+    assert p.returncode and not out and not Path('prepared').exists() and index.read_bytes()==b'local',(out,err)
+    for reply in (b'',b'signal',b'no\n'):
+        confirm('publish',b'tentative',reply,b'tentative')
+        assert index.read_bytes()==b'local'
+        run('check')
+    assert xray.poll() is None and all('xray' not in op or op.startswith('show ') for op in log.read_text().splitlines())
+    xray.communicate(timeout=3)
+    run('check')  # 443 may also be free before the tunnel starts.
+    refuse(args=[])  # Even a free public socket is not permission to move nginx.
+    p=begin('publish',b'race')
+    assert p.stdout.readline().startswith(b'CAMO_VERIFY ')
+    with socket.socket(socket.AF_INET6) as other:
+        other.bind(('::1',8443));other.listen()
+        run('check',failure=True)
+        out,err=p.communicate(b'commit\n',timeout=5)
+        assert p.returncode and not out and index.read_bytes()==b'local',(out,err)
+    run('check')
+    # Stale on-disk config must not hide a wildcard in the running nginx.
+    original=conf.read_text()
+    conf.write_text(original.replace('127.0.0.1:8443','[::]:8443'))
+    subprocess.run(['nginx','-s','reload'],check=True)
+    for i in range(100):
+        try:
+            socket.create_connection(('::1',8443),.2).close();break
+        except OSError: time.sleep(.02)
+    else: raise AssertionError('no IPv6 listener')
+    conf.write_text(original)
+    refuse();run('check',failure=True)
+    sys.exit(0)
 run('check',failure=True)
 for domain in ('127.0.0.1','-x.example.org','thing','x.example.org;','in\nvalid.org'):
     run('publish',b'unsafe',True,domain)
@@ -301,13 +452,22 @@ for cancel in ('eof','hangup','deadline'):
     Path('installing').unlink()
 Path('fail-unmask').unlink(); Path('slow').unlink()
 cli=Path('/etc/letsencrypt/cli.ini');cli.parent.mkdir(exist_ok=True)
-cli.write_text('  pre-hook = unknown\n')
-before=log.read_text()
-run('publish',b'unsafe',True)
-assert 'certonly' not in log.read_text()[len(before):]
-cli.write_text('# Debian logrotate\nmax-log-backups = 0\n')
+ubuntu='# Ubuntu\nmax-log-backups = 0\npreconfigured-renewal = True\n'
+user_cli=Path.home()/'.config/letsencrypt/cli.ini'
+user_cli.parent.mkdir(parents=True,exist_ok=True)
+for path,extra in [(cli,'pre-hook = unknown'), (cli,'preconfigured-renewal = False'),
+                   (cli,'preconfigured-renewal = True'), (cli,'max-log-backups = 0'),
+                   (user_cli,'preconfigured-renewal = True')]:
+    cli.write_text(ubuntu)
+    path.write_text(path.read_text()+extra+'\n' if path==cli else extra+'\n')
+    before=log.read_text()
+    run('publish',b'unsafe',True)
+    assert log.read_text()==before
+    path.unlink()
+cli.write_text(ubuntu)
 Path('fail').touch()
 run('publish',b'broken',True)
+assert 'certonly --webroot' in log.read_text()[len(before):], 'Ubuntu cli.ini blocked webroot issuance'
 assert not conf.exists() and not index.exists()
 Path('fail').unlink()
 for i in range(50):
@@ -348,6 +508,78 @@ for reply in (b'',b'no\n'):
 # A successful vote cannot overwrite a concurrent renewal or publish a changed one.
 pending=renewal.with_suffix('.xkit')
 saved=pending.read_bytes()
+if sys.argv[2]=='nginx':
+    # Reuse the local CA fixture, not the webroot renewal or a real ACME call.
+    stock_renewal=saved.split(b'authenticator =')[0].replace(b'installer = None',b'installer = nginx')+b'authenticator = nginx\n'
+    pending.unlink()
+    renewal.write_bytes(stock_renewal)
+    hook=Path('/etc/letsencrypt/renewal-hooks/deploy/xkit-node-camo')
+    def snapshot():
+        return [(p,p.stat().st_ino,p.read_bytes()) for p in (cli,renewal,*sorted(live.glob('*.pem')))]
+    original=snapshot()
+    def reject_stock():
+        before=log.read_text()
+        run('repair',b'unsafe',True)
+        ops=log.read_text()[len(before):].splitlines()
+        assert all(op.startswith(('show ','plugins ')) for op in ops),ops
+        assert default.is_symlink() and not conf.exists() and not index.exists()
+    Path('no-plugin').touch();reject_stock();Path('no-plugin').unlink()
+    for extra in (b'autorenew = False', b'authenticator = nginx', b'pre_hook = custom',
+                  b'post_hook = custom', b'renew_hook = custom', b'deploy_hook = custom',
+                  b'nginx_server_root = /other', b'webroot_path = /var/www/xkit-node-acme,', b'[[webroot_map]]'):
+        renewal.write_bytes(stock_renewal+extra+b'\n')
+        reject_stock()
+    for a,b in [(b'installer = nginx',b'installer = custom'), (b'/live/',b'/other/'),
+                (b'api.letsencrypt.org',b'other.example.org')]:
+        renewal.write_bytes(stock_renewal.replace(a,b))
+        reject_stock()
+    renewal.write_bytes(stock_renewal)
+    renewal.rename(pending);reject_stock();pending.rename(renewal)
+    duplicate=renewal.with_name('web.example.org-0001.conf')
+    duplicate.write_bytes(stock_renewal);reject_stock();duplicate.unlink()
+    foreign_hook=hook.with_name('custom')
+    foreign_hook.touch(mode=0o755);reject_stock();foreign_hook.unlink()
+    newer=(live/'cert.pem').resolve().with_name('cert2.pem')
+    newer.write_bytes(Path('another.crt').read_bytes());reject_stock();newer.unlink()
+    for name,file in [('privkey','ca.key'),('cert','another.crt'),('cert','multi.crt')]:
+        path=live/(name+'.pem')
+        data=path.read_bytes()
+        path.write_bytes(Path(file).read_bytes());reject_stock();path.write_bytes(data)
+    key=(live/'privkey.pem').resolve()
+    key.chmod(0o644);reject_stock();key.chmod(0o600)
+    key.rename('/etc/letsencrypt/saved.key');reject_stock();Path('/etc/letsencrypt/saved.key').rename(key)
+    before=log.read_text()
+    confirm('repair',b'preview',b'no\n',b'preview')
+    assert default.is_symlink() and not conf.exists() and not index.exists() and not hook.exists()
+    assert unit_state()==[False,True,True,True] and snapshot()==original
+    time.sleep(.4)
+    confirm('repair',b'first',b'commit\n',b'first')
+    confirm('repair',b'ignored',b'commit\n',b'first')
+    for installer in (b'installer = None\n',b''):
+        settings=stock_renewal.replace(b'installer = nginx\n',installer)
+        renewal.write_bytes(settings)
+        confirm('repair',b'ignored',b'commit\n',b'first')
+        assert renewal.read_bytes()==settings
+    renewal.write_bytes(stock_renewal)
+    confirm('publish',b'preview',b'no\n',b'preview')
+    run('check')
+    assert index.read_bytes()==b'first' and hook.stat().st_mode & 0o111 and all(unit_state())
+    ops=log.read_text()[len(before):]
+    assert 'plugins --authenticators' in ops and 'certonly' not in ops and 'renew ' not in ops,ops
+    assert snapshot()==original and not pending.exists()
+    p=begin('publish',b'changed')
+    assert p.stdout.readline().startswith(b'CAMO_VERIFY ')
+    changed=stock_renewal+b'autorenew = False\n'
+    renewal.write_bytes(changed)
+    out,err=p.communicate(b'commit\n',timeout=5)
+    assert p.returncode and not out and renewal.read_bytes()==changed and index.read_bytes()==b'first'
+    renewal.write_bytes(stock_renewal)
+    key.rename('/etc/letsencrypt/saved.key')
+    before=log.read_text()
+    run('repair',failure=True)
+    assert 'certonly' not in log.read_text()[len(before):] and renewal.read_bytes()==stock_renewal
+    run('check')
+    sys.exit(0)
 Path('fail').touch();run('repair',b'first',True);Path('fail').unlink()
 assert not renewal.exists() and pending.read_bytes()==saved
 time.sleep(.4)
@@ -385,6 +617,7 @@ assert 'certonly' in log.read_text() and '--webroot' in log.read_text() and 'cer
 assert not Path('/etc/nginx/sites-enabled/default').is_symlink()
 saved=log.read_text()
 run('check')
+run('repair-confirm',failure=True,raw=b'0\n',args=['local-tls'])
 run('check',failure=True,trust='missing')
 assert all(line.startswith('show ') for line in log.read_text()[len(saved):].splitlines())
 run('repair',b'ignored')

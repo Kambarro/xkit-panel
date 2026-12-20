@@ -146,7 +146,7 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 // обновляет nodes.tunnel/tunnel_cfg, открывает порт на ноде. Ключи транспортов
 // генерируются заново. Для диагностики этот путь использовать нельзя.
 func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
-	unlock, err := lockMaintenance(nodeID)
+	unlock, err := a.LockNodeChange(nodeID)
 	if err != nil {
 		return err
 	}
@@ -181,6 +181,10 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 		uuid = util.RandomHex(8) + "-" + util.RandomHex(4) + "-4" + util.RandomHex(3) + "-8" + util.RandomHex(3) + "-" + util.RandomHex(12)
 	}
 	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: uuid, SNI: sni, MTU: a.Store.NodeMTU(nodeID)}
+	managedSite := inheritSite(&tp, tunnelCfg)
+	if err := a.checkTransportSite(nodeID, managedSite); err != nil {
+		return err
+	}
 	// REALITY: перегенерим ключи (новый транспорт — новые ключи)
 	if tr == tunnel.TCPReality || tr == tunnel.XHTTPReality {
 		priv, pub, err := a.genKeys()
@@ -262,6 +266,10 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	}
 	// 2) обновим tunnel_cfg в БД
 	newTC := map[string]any{"publicKey": tp.PublicKey, "privateKey": tp.PrivateKey, "shortId": tp.ShortID, "sni": sni, "uuid": uuid, "transport": string(tr)}
+	recordSite(newTC, tp)
+	if managedSite && tp.SiteName == "" {
+		newTC["siteManaged"] = true
+	}
 	if tr == tunnel.Hysteria2 {
 		newTC["hy2Pass"] = tp.Hy2Pass
 		newTC["hy2Obfs"] = tp.Hy2Obfs
@@ -286,7 +294,11 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	// остановка удаляет также ключи каскада и мешает восстановлению мастера.
 	// Не перечитываем общий MTU после записи ноды. При откате сравниваем
 	// с тем же outbound, который передали на запись, даже если изменился дефолт.
-	if err := a.applyMasterOutbound(nodeID, tp, expected); err != nil {
+	err = a.applyMasterOutbound(nodeID, tp, expected)
+	if err == nil {
+		err = a.checkTransportSite(nodeID, managedSite)
+	}
+	if err != nil {
 		cause := restoreNode(err)
 		if e := save(prevTunnel, tunnelCfg, prevHealth, string(tr), string(tcBytes)); e != nil {
 			cause = errors.Join(cause, fmt.Errorf("откат БД не подтверждён: %w", e))

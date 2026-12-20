@@ -131,6 +131,21 @@ func TestNodeCamoRepairHasOwnBudget(t *testing.T) {
 	})
 }
 
+func TestNodeCamoRepairLog(t *testing.T) {
+	st := camoStore(t)
+	a := New(Deps{Store: st, CanRepairNodeCamo: func(*http.Request) bool { return true },
+		CheckNodeCamo: func(context.Context, string) (string, string) { return "error", "missing" },
+		RepairNodeCamo: func(context.Context, string) error {
+			return errors.New("Certbot: проверка не пройдена")
+		}})
+	w := httptest.NewRecorder()
+	a.Fix(w, httptest.NewRequest("POST", "/api/doctor/fix", strings.NewReader(`{"id":"node-camo:b","confirm":true}`)))
+	events, err := st.RecentEvents(1)
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "Certbot") || err != nil || len(events) != 1 || events[0]["kind"] != "node_camo" || !strings.Contains(fmt.Sprint(events[0]["message"]), "Certbot") || events[0]["severity"] != "error" {
+		t.Fatal(w.Code, w.Body, events, err)
+	}
+}
+
 func TestNodeCamoManualRepair(t *testing.T) {
 	st := camoStore(t)
 	for _, tc := range []struct {

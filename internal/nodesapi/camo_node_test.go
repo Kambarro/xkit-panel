@@ -176,6 +176,12 @@ func TestCamoIndexProbe(t *testing.T) {
 		if (err == nil) != tc.pass {
 			t.Fatal(tc, err)
 		}
+		if err != nil {
+			reason, ok := err.(interface{ CamoCode() string })
+			if !ok || reason.CamoCode() == "" || strings.Contains(err.Error(), "wrong.invalid") {
+				t.Errorf("unclassified or raw HTTPS refusal: %v", err)
+			}
+		}
 	}
 }
 func TestLegacySSHSafety(t *testing.T) {

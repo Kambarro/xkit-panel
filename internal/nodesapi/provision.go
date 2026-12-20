@@ -169,6 +169,26 @@ func (a *API) provisionNode(nodeID, host string, sshPort, port int, tunnelType, 
 	// SSH команда helper
 	checking := "accept-new"
 	if pathMode == "" {
+		// The legacy SSH installer rebuilds the entire config. Only the
+		// transactional ApplyTransport path may change a managed site.
+		unlock, err := a.LockNodeChange(nodeID)
+		if err != nil {
+			logEvent("error", err.Error())
+			return false
+		}
+		defer unlock()
+		var cfg string
+		var site struct {
+			SiteName    string
+			SiteManaged bool
+		}
+		err = a.Store.DB().QueryRow(`SELECT tunnel_cfg FROM nodes AS n
+			WHERE id=? AND host=? AND ssh_port=? AND port=?
+			AND (SELECT count(*) FROM nodes WHERE lower(host)=lower(n.host))=1`, nodeID, host, sshPort, port).Scan(&cfg)
+		if err != nil || (cfg != "" && json.Unmarshal([]byte(cfg), &site) != nil) || site.SiteName != "" || site.SiteManaged {
+			logEvent("error", "Повторная установка недоступна: проверьте ноду и используйте смену транспорта без переустановки")
+			return false
+		}
 		checking = "yes"
 	}
 	connectionArgs := func(flag string) []string {
@@ -393,7 +413,8 @@ if command -v ufw >/dev/null || [ -x /usr/sbin/ufw ]; then python3 -I -c 'import
 	step(3, "Туннель и TLS")
 	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: tunnelUUID,
 		PublicKey: pub, PrivateKey: priv, ShortID: sid, SNI: host, MTU: a.Store.NodeMTU(nodeID)}
-	// REALITY dest/SNI задаёт пакет tunnel (публичный fallback). Для TLS-транспортов
+	// Phase one publishes HTTPS separately; it never changes REALITY for a new node.
+	// Для TLS-транспортов
 	// serverName должен совпадать с camo-cert: при host=IP читаем домен из nginx cert.
 	if net.ParseIP(host) != nil && tr != tunnel.TCPReality && tr != tunnel.XHTTPReality {
 		// grep -R (следует по symlink sites-enabled), читаем домен из letsencrypt cert пути
@@ -476,6 +497,9 @@ WantedBy=multi-user.target`
 	}
 	// сохраняем tunnel_cfg (pub/sid/transport для мастера outbound)
 	tunnelCfgMap := map[string]any{"publicKey": pub, "privateKey": priv, "shortId": sid, "sni": tp.SNI, "uuid": tunnelUUID, "transport": string(tr)}
+	if checkSite != nil {
+		tunnelCfgMap["siteManaged"] = true
+	}
 	if tr == tunnel.Hysteria2 {
 		tunnelCfgMap["hy2Pass"] = tp.Hy2Pass
 		tunnelCfgMap["hy2Obfs"] = tp.Hy2Obfs

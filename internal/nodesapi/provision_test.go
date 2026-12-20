@@ -233,8 +233,11 @@ func TestNewNodeUnavailableUntilOutbound(t *testing.T) {
 				}
 				checkPending()
 			}
-			a.RewriteMasterOutbound = func(id string, _ map[string]any) error {
+			a.RewriteMasterOutbound = func(id string, ob map[string]any) error {
 				checkPending()
+				if mode == "site-ok" && ob["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)["serverName"] != "cloudflare-dns.com" {
+					t.Error("phase one unexpectedly changed the transport SNI")
+				}
 				if mode == "site-fail" || mode == "site-ok" && checks != 2 {
 					t.Error("outbound before site verification")
 				}
@@ -269,6 +272,9 @@ func TestNewNodeUnavailableUntilOutbound(t *testing.T) {
 				if strings.HasPrefix(mode, "site-") && checks != 2 {
 					t.Errorf("site checks=%d", checks)
 				}
+				if mode == "site-ok" && (!strings.Contains(n.TunnelCfg, `"siteManaged":true`) || strings.Contains(n.TunnelCfg, `"siteName"`)) {
+					t.Error("phase one must remember the site without migrating the tunnel")
+				}
 				want := mode == "ok" || mode == "site-ok" || mode == "disable" || mode == "bulk-disable"
 				if ok != want || n.Enabled != (mode == "ok" || mode == "site-ok") || want && (n.Health != "alive" || n.TunnelCfg == "") || !want && n.Health != "down" {
 					t.Fatalf("ok=%v enabled=%v health=%s", ok, n.Enabled, n.Health)
@@ -277,6 +283,40 @@ func TestNewNodeUnavailableUntilOutbound(t *testing.T) {
 				t.Fatal("installation stuck")
 			}
 		})
+	}
+}
+
+func TestLegacyProvisionRejectsManagedSiteBeforeSSH(t *testing.T) {
+	for _, tc := range []struct {
+		cfg       string
+		duplicate bool
+	}{
+		{`{"siteName":"site.example.org","legacySNI":true}`, false},
+		{`{"siteManaged":true}`, false},
+		{`{"siteManaged":true}`, true},
+	} {
+		st := provisionFixture(t, `echo invoked >> "$TRACE"; exit 1`)
+		n := store.Node{ID: "managed", Name: "site", Host: "site.example.org", Enabled: true, Health: "alive", SSHPort: 22002, Port: 443, Tunnel: "xhttp-reality", TunnelCfg: tc.cfg}
+		if e := st.UpsertNode(n); e != nil {
+			t.Fatal(e)
+		}
+		target := n
+		if tc.duplicate {
+			target = store.Node{ID: "other", Name: "other", Host: "Site.EXAMPLE.org", Enabled: true, Health: "alive", SSHPort: 2222, Port: 8443, Tunnel: "reality"}
+			if e := st.UpsertNode(target); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if New(st).ProvisionNode(target.ID, target.Name, "DE", target.Host, target.SSHPort, target.Port, "reality", "root", "", "custom", 1) {
+			t.Fatal("legacy reprovision bypassed transactional retunnel")
+		}
+		if _, e := os.Stat(os.Getenv("TRACE")); !os.IsNotExist(e) {
+			t.Fatalf("attempted SSH before checking managed site for %s", target.ID)
+		}
+		got, e := New(st).camoNode(t.Context(), n.ID)
+		if e != nil || got.config != n.TunnelCfg {
+			t.Fatal("lost managed site", e)
+		}
 	}
 }
 

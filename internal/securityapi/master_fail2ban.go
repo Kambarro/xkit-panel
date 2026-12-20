@@ -34,12 +34,21 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		return nil
 	}
+	if manual {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+			return errors.New("не подтверждён сохранённый SSH-порт мастера")
+		}
+	}
 	_, lookup := exec.LookPath("fail2ban-client")
 	if lookup == nil {
 		if !manual {
 			return nil
 		}
-		if run("systemctl", "is-active", "--quiet", "fail2ban") != nil {
+		if err := run("systemctl", "is-active", "--quiet", "fail2ban"); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+				return err
+			}
 			if err := run("systemctl", "enable", "--now", "fail2ban"); err != nil {
 				return err
 			}
@@ -101,13 +110,22 @@ bantime.factor = 12
 		if err := run("systemctl", "enable", "fail2ban"); err != nil {
 			return err
 		}
-		if err := run("systemctl", "restart", "fail2ban"); err != nil {
+		// Пакет мог уже запустить службу. Не сбрасываем баны перезапуском.
+		if run("systemctl", "is-active", "--quiet", "fail2ban") == nil {
+			if err := run("fail2ban-client", "reload", "sshd"); err != nil {
+				return err
+			}
+		} else if err := run("systemctl", "start", "fail2ban"); err != nil {
 			return err
 		}
 	}
 	// Type=simple: сокет может появиться чуть позже успешного systemctl.
 	for i := 0; i < 10; i++ {
 		if run("fail2ban-client", "status", "sshd") == nil {
+			state := masterProtection(ctx, port)
+			if !state.Protected {
+				return errors.New(state.Detail)
+			}
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)

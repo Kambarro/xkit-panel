@@ -544,6 +544,20 @@ server {
         proxy_send_timeout 300s;
         proxy_intercept_errors on;
         error_page 502 504 = @updating;
+        location /$SECRET/api/ {
+            proxy_pass http://127.0.0.1:8080/$SECRET/api/;
+            proxy_intercept_errors off;
+            error_page 502 = @api_502;
+            error_page 504 = @api_504;
+        }
+    }
+    location @api_502 {
+        default_type application/json;
+        return 502 '{"error":"Bad Gateway"}';
+    }
+    location @api_504 {
+        default_type application/json;
+        return 504 '{"error":"Gateway Timeout"}';
     }
     location @updating {
         default_type text/html;
@@ -579,6 +593,20 @@ server {
         proxy_send_timeout 300s;
         proxy_intercept_errors on;
         error_page 502 504 = @updating;
+        location /$SECRET/api/ {
+            proxy_pass http://127.0.0.1:8080/$SECRET/api/;
+            proxy_intercept_errors off;
+            error_page 502 = @api_502;
+            error_page 504 = @api_504;
+        }
+    }
+    location @api_502 {
+        default_type application/json;
+        return 502 '{"error":"Bad Gateway"}';
+    }
+    location @api_504 {
+        default_type application/json;
+        return 504 '{"error":"Gateway Timeout"}';
     }
     location @updating {
         default_type text/html;

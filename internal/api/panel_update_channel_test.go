@@ -62,7 +62,7 @@ func TestPanelUpdateApplyWithChannelMain(t *testing.T) {
 // TestPanelUpdateApplyWithTagPinsSpecificRelease — POST {channel:main,tag:7.5.0}
 // выбирает указанный тег, не auto-latest.
 func TestPanelUpdateApplyWithTagPinsSpecificRelease(t *testing.T) {
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 	seedMixedReleases(t, "kambarro/xkit-panel", []githubRelease{
 		{Tag: "9.0.0", Prerelease: true},
 		{Tag: "8.0.0", Prerelease: false},

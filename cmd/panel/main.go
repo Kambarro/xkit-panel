@@ -45,7 +45,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.0.1-dev.8"
+var Version = "2.1.0-dev.1"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -103,7 +103,7 @@ func main() {
 	if err := os.MkdirAll(parentDir(*dbPath), 0750); err != nil {
 		log.Fatalf("db dir: %v", err)
 	}
-	st, err := store.Open(*dbPath)
+	st, err := panelupdate.OpenPanelStore(*dbPath, Version)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
@@ -738,6 +738,7 @@ func main() {
 			log.Fatalf("http: %v", err)
 		}
 	}()
+	go srv.MigrateNginxAPI()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)

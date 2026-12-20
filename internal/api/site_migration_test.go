@@ -1,0 +1,93 @@
+package api
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/kambarro/xkit-panel/internal/store"
+)
+
+func TestSiteMigrationPermissions(t *testing.T) {
+	s, admin := newAPITestServer(t)
+	if err := s.store.UpsertNode(store.Node{ID: "ssh-test", Name: "Fixture", Host: "site.example.org", Port: 443, SSHPort: 22, Tunnel: "hysteria2", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		name string
+		want int
+	}{{"anonymous", 401}, {"foreign", 403}, {"key", 403}, {"unconfirmed", 400}, {"wrong-transport", 409}} {
+		body := migrationBody
+		if x.name == "unconfirmed" {
+			body = strings.Replace(body, "true", "false", 1)
+		}
+		r := migrationRequest(body)
+		r.URL.Path = "/api/nodes/migrate-site"
+		if x.name != "anonymous" {
+			admin(r)
+		}
+		if x.name == "key" {
+			r.Header.Set("Authorization", "Bearer fixture")
+		}
+		if x.name == "foreign" {
+			r.Header.Set("Origin", "https://other.invalid")
+		}
+		w := httptest.NewRecorder()
+		s.Router().ServeHTTP(w, r)
+		if w.Code != x.want {
+			t.Errorf("%s got %d", x.name, w.Code)
+		}
+	}
+}
+
+func TestPhaseOneMigrationEndpoint(t *testing.T) {
+	s, admin := newAPITestServer(t)
+	if err := s.store.UpsertNode(store.Node{ID: "ssh-test", Name: "fixture", Host: "site.example.org", Port: 443, SSHPort: 22002, Tunnel: "xhttp-reality", Enabled: true, TunnelCfg: `{}`}); err != nil {
+		t.Fatal(err)
+	}
+	r := migrationRequest(migrationBody)
+	r.URL.Path = "/api/nodes/migrate-site"
+	admin(r)
+	w := httptest.NewRecorder()
+	s.Router().ServeHTTP(w, r)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "этап") {
+		t.Fatalf("unexpected dispatch: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPendingSiteBlocksNodeChanges(t *testing.T) {
+	s, admin := newAPITestServer(t)
+	n := store.Node{ID: "ssh-test", Name: "fixture", Host: "site.example.org", Port: 443, SSHPort: 22002, Tunnel: "xhttp-reality", Enabled: true, TunnelCfg: `{"privateKey":"fixture"}`}
+	if err := s.store.UpsertNode(n); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetSetting("site_migration_pending:"+n.ID, "unconfirmed"); err != nil {
+		t.Fatal(err)
+	}
+	if e := s.reapplyNodeTunnel(n.ID); e == nil || !strings.Contains(e.Error(), "миграц") {
+		t.Fatalf("startup MTU ignored pending site: %v", e)
+	}
+	for _, route := range []string{"mtu", "tunnel/update", "transport", "retunnel", "migrate-ssh", "delete"} {
+		req := migrationRequest(migrationBody)
+		req.URL.Path = "/api/nodes/" + route
+		admin(req)
+		w := httptest.NewRecorder()
+		s.Router().ServeHTTP(w, req)
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "миграц") {
+			t.Errorf("%s: status %d, response %s", route, w.Code, w.Body)
+		}
+	}
+	if s.getNode(n.ID) == nil {
+		t.Fatal("node deleted while migration unresolved")
+	}
+}
+
+func TestSiteMigrationStoredEndpoint(t *testing.T) {
+	s, _ := newAPITestServer(t)
+	p := s.paramsFromCfg("xhttp-reality", "site.example.org", 443, `{"siteName":"site.example.org","legacySNI":true,"privateKey":"fixture"}`)
+	a, _ := p.NodeInbound()
+	b, _ := p.MasterOutbound("node")
+	if a["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)["dest"] != "127.0.0.1:8443" || b["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)["serverName"] != "cloudflare-dns.com" {
+		t.Fatal("MTU rebuild lost migrated endpoints")
+	}
+}

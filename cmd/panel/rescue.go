@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/auth"
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
@@ -20,11 +21,20 @@ import (
 // CLI нужен ТОЛЬКО для первой установки и аварийного переезда (директива владельца).
 
 func runRescueCLI(cmd string) {
-	dbPath := env("XKIT_DB", "/var/lib/xkit-panel/panel.db")
-	switch cmd {
-	case "help", "--help", "-h":
+	if cmd == "help" || cmd == "--help" || cmd == "-h" {
 		fmt.Print(rescueHelp)
 		return
+	}
+	raw := env("XKIT_DB", "/var/lib/xkit-panel/panel.db")
+	dbPath, err := panelupdate.PanelDBPath(raw)
+	if err == nil && cmd != "restore" {
+		err = panelupdate.CheckMigrationPrerequisite(dbPath, Version)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	switch cmd {
 	case "reset-password":
 		rescueResetPassword(dbPath)
 	case "admin-url":
@@ -32,7 +42,7 @@ func runRescueCLI(cmd string) {
 	case "status":
 		rescueStatus(dbPath)
 	case "restore":
-		rescueRestore(dbPath)
+		rescueRestore(raw) // Имя записи в архиве зависит от исходного пути.
 	}
 }
 

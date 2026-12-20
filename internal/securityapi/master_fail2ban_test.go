@@ -58,15 +58,26 @@ func TestMasterFail2ban(t *testing.T) {
 			}
 			put("systemctl", `#!/bin/sh
  echo systemctl "$@" >> "$D/log"
- if [ "$1" = is-active ]; then exit 3; fi`)
+ case "$1" in
+ is-active) [ -f "$D/active" ] || exit 3;;
+ is-enabled) echo enabled;;
+ start|enable) : > "$D/active";;
+ *) exit 1;;
+ esac`)
 			put("apt-get", `#!/bin/sh
  echo apt-get "$@" >> "$D/log"
  /bin/mkdir -p "$D/fail2ban/jail.d"
  /bin/cp "$D/client" "$D/fail2ban-client"`)
-			put("client", `#!/bin/sh
- echo client "$@" >> "$D/log"`)
+			client := `#!/bin/sh
+ echo client "$@" >> "$D/log"
+ case "$*" in
+ 'get sshd actions') echo iptables-multiport;;
+ 'get sshd action iptables-multiport port') echo 31111;;
+ 'get sshd action iptables-multiport protocol') echo tcp;;
+ esac`
+			put("client", client)
 			if tc.installed {
-				put("fail2ban-client", "#!/bin/sh\necho client \"$@\" >> \"$D/log\"")
+				put("fail2ban-client", client)
 			}
 			if err := setupMasterFail2ban(conf, "31111", tc.manual); err != nil {
 				t.Fatal(err)

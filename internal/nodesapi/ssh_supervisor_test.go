@@ -10,7 +10,7 @@ import (
 func TestSSHMoveSupervisor(t *testing.T) {
 	for _, scenario := range strings.Fields(`active inactive absent v6 deny inactive-deny limit malformed stale socket invalid reload eof armed final done changed recover crash busy enabled deny-status existing unrelated restore-error swap-owner
 		legacy-ok legacy-missing legacy-inactive legacy-owner legacy-banned legacy-wrong-old legacy-stale legacy-db legacy-probe legacy-final legacy-lost legacy-final-lost legacy-reload
-		legacy-conflicting-actions legacy-invalid legacy-managed legacy-late legacy-before-db
+		legacy-conflicting-actions legacy-udp legacy-unknown-protocol legacy-invalid legacy-managed legacy-late legacy-before-db
 		legacy-recover-once legacy-recover-failed legacy-recover-stale legacy-recover-eof legacy-recover-ssh`) {
 		t.Run(scenario, func(t *testing.T) {
 			cmd := exec.Command("python3", "-I", "-c", supervisorHarness, scenario, t.TempDir())
@@ -62,6 +62,9 @@ if legacy:
    elif args[1:]==('get','sshd','action','other','port'):out='12345'
    elif args[1:]==('-t',) and scenario=='legacy-invalid':code=1
    elif args[1:]==('get','sshd','action','iptables-multiport','port'):checks.append(active);out=active
+   elif args[1:]==('get','sshd','action','iptables-multiport','protocol'):
+    out='udp' if scenario=='legacy-udp' else 'tcp'
+    if scenario=='legacy-unknown-protocol':code=1
    elif args[1:]==('reload','sshd'):
     dest=next(l[7:] for l in managed.read_text().splitlines() if l.startswith('port = ')) if managed.exists() else '22'
     changes.append(dest)

@@ -39,7 +39,7 @@ func runUpdateCLI(args []string) bool {
 		if len(args) != 2 {
 			err = fmt.Errorf("DB path required")
 		} else {
-			err = panelupdate.CheckDatabase(args[1])
+			err = panelupdate.CheckDatabaseForVersion(args[1], Version)
 		}
 	case "--snapshot-db":
 		if len(args) != 3 {

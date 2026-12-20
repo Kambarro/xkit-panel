@@ -22,7 +22,7 @@ const (
 	Hysteria2    Transport = "hysteria2" // UDP, нативный, brutal congestion
 )
 
-// Provision не поднимает TLS camo на 127.0.0.1:8443 — используем живой публичный dest.
+// Old nodes without a verified site must retain their original endpoints.
 const (
 	nodeRealityDest = "1.1.1.1:443"
 	nodeRealitySNI  = "cloudflare-dns.com"
@@ -39,6 +39,8 @@ type Params struct {
 	PrivateKey     string // REALITY priv (нода inbound)
 	ShortID        string
 	SNI            string // REALITY serverName / TLS SNI
+	SiteName       string // Verified node site; independent of the selected transport IP.
+	LegacySNI      bool   // During migration keep the working master's serverName.
 	TLSCert        string // путь к серту на ноде (для *-tls)
 	TLSKey         string
 	Hy2Pass        string // hysteria2 auth password
@@ -103,6 +105,21 @@ func (t Transport) PortProtocol() string {
 	}
 }
 
+// A local site can share the outer TCP socket only if its TLS backend is separate.
+func (p Params) realitySite() (dest, sni string, names []string) {
+	if p.SiteName == "" {
+		return nodeRealityDest, nodeRealitySNI, []string{nodeRealitySNI}
+	}
+	dest = "127.0.0.1:443"
+	if p.Port == 443 {
+		dest = "127.0.0.1:8443"
+	}
+	if p.LegacySNI {
+		return dest, nodeRealitySNI, []string{nodeRealitySNI, p.SiteName}
+	}
+	return dest, p.SiteName, []string{p.SiteName}
+}
+
 // NodeInbound — JSON inbound ноды (что слушает нода для туннеля мастера).
 // В Linux pinned Xray 26.11.9 слушает 0.0.0.0 как dual-stack (v6only:0)
 // для TCP и UDP при доступном IPv6. Второй inbound на :: конфликтует с ним.
@@ -113,9 +130,10 @@ func (p Params) NodeInbound() (map[string]any, error) {
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
+		dest, _, names := p.realitySite()
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "dest": nodeRealityDest, "xver": 0,
-				"serverNames": []string{nodeRealitySNI}, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
+			"realitySettings": map[string]any{"show": false, "dest": dest, "xver": 0,
+				"serverNames": names, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}
@@ -174,8 +192,9 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
+		_, sni, _ := p.realitySite()
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": nodeRealitySNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
+			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": sni, "publicKey": p.PublicKey, "shortId": p.ShortID}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}

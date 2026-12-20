@@ -12,6 +12,7 @@ import (
 
 func TestDoctorFail2banOwner(t *testing.T) {
 	st := testStoreAPI(t)
+	st.SetSetting("ssh_port", "32123")
 	srv := NewServer(st, nil, "test", "test.local")
 	au := auth.New(st)
 	srv.SetAuth(au)
@@ -22,16 +23,8 @@ func TestDoctorFail2banOwner(t *testing.T) {
 	if !au.Login(login, httptest.NewRequest("POST", "/", nil), "owner", "fixture") {
 		t.Fatal("login")
 	}
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
-	t.Setenv("LOG", dir+"/log")
-	for _, name := range []string{"systemctl", "fail2ban-client"} {
-		if err := os.WriteFile(dir+"/"+name, []byte(`#!/bin/sh
-echo "$*" >> "$LOG"
-if [ "$1" = is-active ]; then exit 3; fi`), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	dir := stubMasterProtection(t)
+	t.Setenv("PORT", "32123")
 	for _, mode := range []string{"anonymous", "key", "owner"} {
 		req := httptest.NewRequest("POST", "/api/doctor/fix", strings.NewReader(`{"id":"f2b"}`))
 		if mode != "anonymous" {
@@ -44,7 +37,7 @@ if [ "$1" = is-active ]; then exit 3; fi`), 0700); err != nil {
 		srv.doctorFix(rec, req)
 		log, _ := os.ReadFile(dir + "/log")
 		if mode == "owner" {
-			if !strings.Contains(rec.Body.String(), `"ok":true`) || !strings.Contains(string(log), "enable --now fail2ban") || !strings.Contains(string(log), "status sshd") {
+			if !strings.Contains(rec.Body.String(), `"ok":true`) || !strings.Contains(string(log), "enable --now fail2ban") || !strings.Contains(string(log), "status sshd") || !strings.Contains(string(log), "get sshd action iptables-multiport port") {
 				t.Errorf("%s: %s %s", mode, rec.Body, log)
 			}
 		} else if rec.Code != 403 || len(log) != 0 {

@@ -92,10 +92,17 @@ printf '%s %s\n' "${0##*/}" "$*" >> log
 if [ -f failure ] && [ "$(/bin/cat failure)" = "$*" ]; then exit 1; fi
 case "${0##*/} $*" in
  'apt-get install '*) /bin/mkdir -p fail2ban/jail.d && /bin/cp client fail2ban-client;;
+ 'systemctl is-enabled fail2ban') echo enabled;;
  'fail2ban-client get sshd banip') /bin/cat bans;;
  'fail2ban-client get sshd actions') printf 'The jail sshd has the following actions:\niptables-multiport\n';;
+ 'fail2ban-client get sshd action iptables-multiport protocol')
+   if [ -f protocol ]; then /bin/cat protocol; else echo tcp; fi
+   if [ -f reload-after-protocol ]; then echo tcp,udp > protocol; fi;;
  'fail2ban-client get sshd action iptables-multiport port')
-   if [ -f stale ]; then echo 22; else /bin/sed -n 's/^port = //p' fail2ban/jail.d/xkit-node-sshd.local; fi;;
+   if [ -f stale ]; then echo 22
+   elif [ -f reload-after-port ]; then echo 32123; : > stale; echo tcp > protocol
+   elif [ -f reload-after-protocol ]; then echo 32123
+   else /bin/sed -n 's/^port = //p' fail2ban/jail.d/xkit-node-sshd.local; fi;;
 esac
 `), 0700); err != nil {
 			t.Fatal(err)
@@ -263,7 +270,7 @@ func TestSetupNodeRefusesConflictsBeforeChange(t *testing.T) {
 }
 
 func TestSetupNodeRollsBackOnFailure(t *testing.T) {
-	for _, failure := range []string{"-t", "reload sshd"} {
+	for _, failure := range []string{"-t", "reload sshd", "get sshd action iptables-multiport protocol"} {
 		t.Run(failure, func(t *testing.T) {
 			d := installedNode(t, legacyNodeJail)
 			setup := func(port string) (string, error) {

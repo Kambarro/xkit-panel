@@ -333,6 +333,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/nodes/test-tunnel", s.testTunnel)
 	r.Post("/api/nodes/retunnel", s.guardNodePath(s.nodeRetunnel))
 	r.Post("/api/nodes/migrate-ssh", s.guardNodePath(s.nodeMigrateSSH))
+	r.Post("/api/nodes/migrate-site", s.guardPathChange(s.nodeMigrateSite, true))
 	// BUG-01: /api/countries занят availableCountries (схема {country,code} для UI).
 	// Справочник стран перенесён на /api/countries/reference (chi молча перезатирал дубль).
 	r.Get("/api/countries/reference", s.countries)
@@ -743,6 +744,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		Price           float64 `json:"price"`
 		Host            string  `json:"host"`
 		SSHPort         int     `json:"ssh_port"`
+		SiteMigration   bool    `json:"site_migration,omitempty"`
 		MTU             int     `json:"mtu"`
 		Tunnel          string  `json:"tunnel"`
 		XrayTunnel      string  `json:"xray_tunnel"`
@@ -762,7 +764,8 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	awgNodes := s.awgCascadeNodeSet()
 	for _, n := range all {
 		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
-			SSHPort: n.SSHPort, MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
+			SiteMigration: !awgNodes[n.ID] && nodesapi.SiteMigrationAvailable(n),
+			SSHPort:       n.SSHPort, MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
 			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true

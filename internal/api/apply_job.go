@@ -79,7 +79,7 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 		}
 	}
 	j := &applyJob{nodeID: nodeID, jobID: nodeID, kind: kind, running: true}
-	if kind == "node_ssh" {
+	if kind == "node_ssh" || kind == "node_site" {
 		j.jobID = newUUID()
 	}
 	applyJobs[nodeID] = j
@@ -125,7 +125,7 @@ func (s *Server) nodeApplyStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Has("job_id") {
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, sshJobStatus(id, q.Get("job_id")))
+		writeJSON(w, migrationJobStatus(id, q.Get("job_id")))
 		return
 	}
 	status, errMsg, mtu, transport := applyJobStatus(id)

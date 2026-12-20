@@ -115,6 +115,12 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id обязателен", 400)
 		return
 	}
+	unlock, err := a.LockNodeChange(body.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	defer unlock()
 	var host, tr, tunnelCfg string
 	var port int
 	if err := a.Store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, body.ID).Scan(&host, &port, &tr, &tunnelCfg); err != nil {
@@ -125,12 +131,6 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода не на xray-каскаде (AWG — отдельный механизм)", 400)
 		return
 	}
-	unlock, err := lockMaintenance(body.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	defer unlock()
 	if err := a.CheckTransportChange(body.ID); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -202,6 +202,13 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 	// сохраним обновлённый tunnel_cfg + порт в БД
 	newTC := map[string]any{"publicKey": tp.PublicKey, "privateKey": tp.PrivateKey, "shortId": tp.ShortID,
 		"sni": tp.SNI, "uuid": tp.UUID, "transport": string(tp.Transport), "path": tp.Path, "serviceName": tp.ServiceName}
+	recordSite(newTC, tp)
+	if tp.SiteName == "" {
+		var prev struct{ SiteManaged bool }
+		if json.Unmarshal([]byte(tunnelCfg), &prev) == nil && prev.SiteManaged {
+			newTC["siteManaged"] = true
+		}
+	}
 	if tp.Transport == tunnel.Hysteria2 {
 		newTC["hy2Pass"] = tp.Hy2Pass
 		newTC["hy2Obfs"] = tp.Hy2Obfs

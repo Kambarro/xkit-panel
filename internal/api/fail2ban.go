@@ -17,9 +17,10 @@ import (
 // (домен нод), чтобы не дублировать логику доступа.
 func (s *Server) securityAPI() *securityapi.API {
 	return securityapi.New(securityapi.Deps{
-		Store:  s.store,
-		SSH:    func(host, script string) (string, error) { return s.sshToNode(host, script) },
-		Domain: func() string { return s.domain },
+		Store:     s.store,
+		CheckNode: s.nodesAPI().CheckNodeSecurity,
+		SSH:       func(host, script string) (string, error) { return s.sshToNode(host, script) },
+		Domain:    func() string { return s.domain },
 	})
 }
 

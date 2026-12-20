@@ -6,8 +6,8 @@ import (
 )
 
 func TestFail2banCheckReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
+	st := camoStore(t)
+	st.SetSetting("ssh_port", "32123")
 	for _, tc := range []struct {
 		name, service, jail, status string
 		fix                         bool
@@ -18,19 +18,33 @@ func TestFail2banCheckReadOnly(t *testing.T) {
 		{"running", "0", "0", "ok", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			t.Setenv("UNEXPECTED", dir+"/unexpected")
 			if tc.service != "" {
 				for name, body := range map[string]string{
-					"systemctl": `[ "$*" = "is-active --quiet fail2ban" ] || exit 9
-exit ` + tc.service,
-					"fail2ban-client": `[ "$*" = "status sshd" ] || exit 9
-exit ` + tc.jail,
+					"systemctl": `case "$*" in
+ 'is-active --quiet fail2ban') exit ` + tc.service + `;;
+ 'is-enabled fail2ban') echo enabled;;
+ *) echo "$*" >> "$UNEXPECTED"; exit 9;;
+esac`,
+					"fail2ban-client": `case "$*" in
+ 'status sshd') exit ` + tc.jail + `;;
+ 'get sshd actions') echo 'actions: nftables-multiport';;
+ 'get sshd action nftables-multiport port') echo 32123;;
+ 'get sshd action nftables-multiport protocol') echo tcp;;
+ *) echo "$*" >> "$UNEXPECTED"; exit 9;;
+esac`,
 				} {
 					if err := os.WriteFile(dir+"/"+name, []byte("#!/bin/sh\n"+body), 0700); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			c := fail2banCheck()
+			c := fail2banCheck(st)
+			if data, err := os.ReadFile(dir + "/unexpected"); !os.IsNotExist(err) {
+				t.Fatalf("unexpected commands: %s (%v)", data, err)
+			}
 			if c.ID != "f2b" || c.Status != tc.status || c.Fixable != tc.fix {
 				t.Fatalf("%+v", c)
 			}

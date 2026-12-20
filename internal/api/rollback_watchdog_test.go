@@ -254,7 +254,7 @@ func TestRollbackDisabledNoBackup(t *testing.T) {
 	seedPanelUpdateRelease(t)
 	st := testStoreAPI(t)
 	st.SetSetting(panelupdate.SettingAutoRollbackEnabled, "0") // откат отключён
-	srv := NewServer(st, nil, "1.0.0", "test.local")
+	srv := NewServer(st, nil, "7.0.0", "test.local") // Одношаговый переход без промежуточного MAIN.
 	reachPanelUpdateReady(t, srv)
 
 	installCalls, restartCalls, backupCalls, spawnCalls := stubLegacyInProcessSeams(t)
@@ -291,7 +291,7 @@ func TestRollbackEnabledUsesJobNotInProcessWatchdog(t *testing.T) {
 	seedPanelUpdateRelease(t)
 	st := testStoreAPI(t)
 	// auto_rollback_enabled по умолчанию ON (нет записи)
-	srv := NewServer(st, nil, "1.0.0", "test.local")
+	srv := NewServer(st, nil, "7.0.0", "test.local") // Одношаговый переход без промежуточного MAIN.
 	reachPanelUpdateReady(t, srv)
 
 	installCalls, restartCalls, backupCalls, spawnCalls := stubLegacyInProcessSeams(t)

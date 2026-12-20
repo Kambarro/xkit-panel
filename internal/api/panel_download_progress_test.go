@@ -64,7 +64,7 @@ func TestPanelProgressSlow(t *testing.T) {
 			http.Redirect(w, r, "/file", http.StatusFound)
 		}
 	})
-	s := new(Server)
+	s := &Server{version: "7.0.0"}
 	w := httptest.NewRecorder()
 	s.panelUpdateApply(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"tag":"9.9.9"}`)))
 	if w.Code != 200 {

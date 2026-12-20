@@ -9,7 +9,7 @@ import (
 // MigrateLegacySSH is an explicit, per-node administrative operation. Never
 // invoke it from automatic diagnostics, reinstallation or a site repair.
 func (a *API) MigrateLegacySSH(id string) error {
-	unlock, err := lockMaintenance(id)
+	unlock, err := a.LockNodeChange(id)
 	if err != nil {
 		return err
 	}

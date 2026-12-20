@@ -252,9 +252,6 @@ esac
 	trace := filepath.Join(dir, "trace")
 	t.Setenv("TRACE", trace)
 	for _, tc := range []struct{ mode, fail, want string }{{"legacy", "lost", "error"}, {"legacy", "ssh22", "done"}, {"", "ssh22", "done"}, {"optimal", "no", "done:optimal"}, {"ipv6", "yes", "error"}, {"auto", "master", "error"}, {"legacy", "no", "done"}, {"", "no", "done"}, {"", "udp", "error"}, {"auto", "deps", "error"}, {"auto", "ip", "error"}, {"auto", "deny", "error"}} {
-		if err := st.UpsertNode(store.Node{ID: "n", Host: "198.51.100.1", Port: 23456, Enabled: true}); err != nil {
-			t.Fatal(err)
-		}
 		t.Setenv("FAIL", tc.fail)
 		os.Remove(trace)
 		var got string
@@ -273,6 +270,10 @@ esac
 		if tc.fail == "ssh22" || tc.fail == "lost" {
 			initial = 22
 			t.Setenv("INITIAL_PORT", "22")
+		}
+		// Existing nodes must use the exact SSH port stored for their ID.
+		if err := st.UpsertNode(store.Node{ID: "n", Host: "198.51.100.1", SSHPort: initial, Port: 23456, Enabled: true}); err != nil {
+			t.Fatal(err)
 		}
 		a.provisionNode("n", "198.51.100.1", initial, 23456, tr, "root", "", "dummy", "node", tc.mode)
 		data, _ := os.ReadFile(trace)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
@@ -29,8 +31,8 @@ type API struct {
 	Version      string
 	Domain       func() string
 	AgentPort    int
-	NeededPorts  func() map[int]string
-	SyncFirewall func()
+	UFWChecks    func() []Check
+	SyncFirewall http.HandlerFunc
 	FixFail2ban  func(r *http.Request) error
 	FixReality   func(r *http.Request) error
 	FixHysteria2 func(tag string) error
@@ -42,6 +44,8 @@ type API struct {
 	Congestion   func() (string, error)
 	ApplyBBR     func(bool) (string, error)
 
+	CheckMasterCamo   func(string) (status, detail string)
+	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
 	CheckNodeCamo     func(context.Context, string) (status, detail string)
 	RepairNodeCamo    func(context.Context, string) error
 	CanRepairNodeCamo func(*http.Request) bool
@@ -58,19 +62,6 @@ func (a *API) domain() string {
 		return ""
 	}
 	return a.Domain()
-}
-
-func (a *API) neededPorts() map[int]string {
-	if a.NeededPorts == nil {
-		return nil
-	}
-	return a.NeededPorts()
-}
-
-func (a *API) syncFirewall() {
-	if a.SyncFirewall != nil {
-		a.SyncFirewall()
-	}
 }
 
 func (a *API) fixReality(r *http.Request) error {
@@ -142,17 +133,17 @@ func (a *API) Run(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, a.Checks())
 }
 
-func fail2banCheck() Check {
-	c := Check{ID: "f2b", Name: "Fail2ban", Status: "warn"}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	switch {
-	case exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "fail2ban").Run() != nil:
-		c.Detail, c.Fixable, c.FixLabel = "Не работает", true, "Установить/запустить"
-	case exec.CommandContext(ctx, "fail2ban-client", "status", "sshd").Run() != nil:
-		c.Detail = "Служба активна, но jail sshd недоступен. Проверьте настройки вручную."
-	default:
-		c.Status, c.Detail = "ok", "Работает, jail sshd активен"
+func fail2banCheck(stores ...*store.Store) Check {
+	var st *store.Store
+	if len(stores) > 0 {
+		st = stores[0]
+	}
+	state := securityapi.MasterFail2ban(context.Background(), st)
+	c := Check{ID: "f2b", Name: "Fail2ban", Status: "warn", Detail: state.Detail}
+	if state.Protected {
+		c.Status = "ok"
+	} else if !state.ServiceActive {
+		c.Fixable, c.FixLabel = true, "Установить/запустить"
 	}
 	return c
 }
@@ -184,10 +175,10 @@ func (a *API) Checks() []Check {
 	}
 
 	// 2. Camo alive
-	if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "https://"+a.domain()+"/").Output(); err == nil && strings.TrimSpace(string(out)) == "200" {
-		add("camo", "Camo-сайт", "ok", "Отдаёт 200", false, "")
-	} else {
-		add("camo", "Camo-сайт", "error", "Не отвечает или не 200", true, "Сгенерировать")
+	if a.CheckMasterCamo != nil {
+		status, detail := a.CheckMasterCamo(a.domain())
+		// A TLS error is not permission to overwrite the owner's site.
+		add("camo", "Camo-сайт", status, detail, false, "")
 	}
 
 	// 3. Xray alive
@@ -262,24 +253,13 @@ func (a *API) Checks() []Check {
 	}
 
 	// 8. UFW
-	if out, err := exec.Command("ufw", "status").Output(); err == nil && strings.Contains(string(out), "Status: active") {
-		needed := a.neededPorts()
-		missing := []string{}
-		for port, proto := range needed {
-			if !strings.Contains(string(out), fmt.Sprintf("%d", port)) {
-				missing = append(missing, fmt.Sprintf("%d/%s", port, proto))
-			}
-		}
-		if len(missing) == 0 {
-			add("ufw", "Firewall (UFW)", "ok", "Активен, порты открыты", false, "")
-		} else {
-			add("ufw", "Firewall (UFW)", "warn", "Не открыты: "+strings.Join(missing, ", "), true, "Открыть")
-		}
+	if a.UFWChecks != nil {
+		checks = append(checks, a.UFWChecks()...)
 	} else {
-		add("ufw", "Firewall (UFW)", "warn", "Не активен", true, "Включить")
+		add("ufw", "Firewall (UFW)", "warn", "Проверка недоступна", false, "")
 	}
 
-	checks = append(checks, fail2banCheck())
+	checks = append(checks, fail2banCheck(a.Store))
 
 	// 10. Disk space
 	if out, err := exec.Command("df", "--output=avail", "-B1", "/").Output(); err == nil {
@@ -357,11 +337,73 @@ func (a *API) Checks() []Check {
 				continue
 			}
 			for _, nc := range nodeChecks {
+				// Старый агент подтверждал только активность UFW, а не доступ к портам.
+				if nc.ID == "ufw" || nc.ID == "f2b" || nc.ID == "fail2ban" {
+					continue
+				}
 				add(prefix+nc.ID, n.Name+": "+nc.Name, nc.Status, nc.Detail, nc.Fixable, "")
 			}
 		}
+		checks = append(checks, a.nodeSecurityChecks(nodes)...)
 		checks = append(checks, a.nodeCamoChecks(nodes)...)
 	}
+	return checks
+}
+
+// Независимо от доступности агента, один SSH-снимок на обе проверки.
+func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
+	if a.CheckNodeSecurity == nil {
+		return nil
+	}
+	var checks []Check
+	for _, n := range nodes {
+		if n.Enabled {
+			checks = append(checks,
+				Check{ID: "node-f2b:" + n.ID, Name: n.Name + ": Fail2ban", Status: "warn"},
+				Check{ID: "node-ufw:" + n.ID, Name: n.Name + ": UFW", Status: "warn"})
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	jobs := make(chan int, len(checks)/2)
+	for i := 0; i < len(checks); i += 2 {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(4, len(checks)/2) {
+		wg.Go(func() {
+			for i := range jobs {
+				f, u := &checks[i], &checks[i+1]
+				f.Detail, u.Detail = "Время проверки истекло", "Время проверки истекло"
+				probe, stop := context.WithTimeout(ctx, 8*time.Second)
+				deadline, _ := probe.Deadline()
+				if probe.Err() != nil || time.Until(deadline) <= 0 {
+					stop()
+					continue
+				}
+				id := strings.TrimPrefix(f.ID, "node-f2b:")
+				state, err := a.CheckNodeSecurity(probe, id)
+				expired := probe.Err() != nil || time.Until(deadline) <= 0
+				stop()
+				if expired {
+					continue
+				}
+				if err != nil || state.Node != id {
+					f.Detail, u.Detail = "Не подтверждены SSH и права доступа", "Не подтверждены SSH и права доступа"
+					continue
+				}
+				f.Detail, u.Detail = state.Detail, state.UFW.Detail
+				if state.Protected {
+					f.Status = "ok"
+				}
+				if state.UFW.OK {
+					u.Status = "ok"
+				}
+			}
+		})
+	}
+	wg.Wait()
 	return checks
 }
 
@@ -467,9 +509,22 @@ func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 	if id, ok := strings.CutPrefix(body.ID, nodeCamoPrefix); ok {
 		code, err := a.fixNodeCamo(r, id, body.Confirm)
 		if err != nil {
+			failure := map[string]any{"ok": false, "error": err.Error()}
+			if code == http.StatusBadGateway || code == http.StatusGatewayTimeout {
+				reason := "repair_unconfirmed"
+				var diagnostic interface{ CamoCode() string }
+				if errors.As(err, &diagnostic) {
+					reason = diagnostic.CamoCode()
+				} else if code == http.StatusGatewayTimeout {
+					reason = "timeout"
+				}
+				failure["code"] = reason
+				meta, _ := json.Marshal(map[string]string{"node": id, "code": reason})
+				a.Store.AddEvent("node_camo", "error", fmt.Sprintf("CAMO (%s): %s", id, err), string(meta))
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(code)
-			httpx.WriteJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			httpx.WriteJSON(w, failure)
 			return
 		}
 		httpx.WriteJSON(w, map[string]any{"ok": true})
@@ -503,8 +558,14 @@ func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 		out, e := a.applyBBR(true)
 		result, err = out, e
 	case "ufw":
-		a.syncFirewall()
-		result = "UFW synced"
+		if a.SyncFirewall == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "Сверка UFW недоступна"})
+			return
+		}
+		a.SyncFirewall(w, r)
+		return
 	case "f2b":
 		if a.FixFail2ban == nil {
 			http.Error(w, "недоступно", http.StatusForbidden)

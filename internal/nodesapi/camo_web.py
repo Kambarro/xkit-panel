@@ -1,4 +1,4 @@
-"""python3 -I -c SCRIPT DOMAIN publish[-confirm]|repair[-confirm]|check."""
+"""python3 -I -c SCRIPT DOMAIN publish[-confirm]|repair[-confirm]|check [local-tls]."""
 from contextlib import ExitStack
 import ctypes
 import fcntl
@@ -27,16 +27,20 @@ class CamoError(Exception):
     pass
 
 
+TLS_PORT = 443
+migration_prepare = None
+
+
 def verify(domain, index):
     expected = index.read_bytes()
     if not expected:
         raise CamoError("пустой index.html")
     ctx = ssl.create_default_context()
-    conn = http.client.HTTPSConnection(domain, 443, timeout=4, context=ctx)
+    conn = http.client.HTTPSConnection(domain, TLS_PORT, timeout=4, context=ctx)
     try:
-        tcp = socket.create_connection(("127.0.0.1", 443), 4)
+        tcp = socket.create_connection(("127.0.0.1", TLS_PORT), 4)
         conn.sock = ctx.wrap_socket(tcp, server_hostname=domain)
-        conn.request("GET", "/")
+        conn.request("GET", "/", headers={"Host": domain})
         reply = conn.getresponse()
         if reply.status != 200:
             raise CamoError("HTTPS: ожидался код 200")
@@ -45,7 +49,7 @@ def verify(domain, index):
     except ssl.SSLCertVerificationError:
         raise CamoError("HTTPS: недействительный сертификат домена")
     except (OSError, http.client.HTTPException):
-        raise CamoError("HTTPS: нет ответа локального nginx на TCP 443")
+        raise CamoError(f"HTTPS: нет ответа локального nginx на TCP {TLS_PORT}")
     finally:
         conn.close()
     return hashlib.sha256(expected).hexdigest()
@@ -135,7 +139,8 @@ HOOK = LE / "renewal-hooks/deploy/xkit-node-camo"
 def config(domain, tls):
     v6 = Path("/proc/net/if_inet6").exists()
     http6 = "listen [::]:80;" if v6 else ""
-    https6 = "listen [::]:443 ssl;" if v6 else ""
+    https = "443" if TLS_PORT == 443 else "127.0.0.1:8443"
+    https6 = "listen [::]:443 ssl;" if v6 and TLS_PORT == 443 else ""
     http = f"""# xkit-node-camo
 server {{
     listen 80;
@@ -149,7 +154,7 @@ server {{
     if not tls:
         return http
     return http + rf"""server {{
-    listen 443 ssl;
+    listen {https} ssl;
     {https6}
     server_name {domain};
     if ($host != {domain}) {{ return 404; }}
@@ -191,8 +196,7 @@ PEMS = ('cert', 'chain', 'fullchain', 'privkey')
 
 
 def renewal_settings(data, domain, live, archive):
-    # Accept only certbot's single-webroot format. Unknown options, duplicate
-    # keys, alternate paths, hooks and extra sections all require manual review.
+    # Keep certonly --nginx and single-webroot mutually exclusive.
     sections = [{}]
     for line in data.splitlines():
         line = line.strip()
@@ -206,44 +210,78 @@ def renewal_settings(data, domain, live, archive):
         if not sep or key in sections[-1]:
             return False
         sections[-1][key] = value.strip()
-    if len(sections) != 3:
+    if len(sections) < 2:
         return False
-    paths, params, mapping = sections
+    paths, params = sections[:2]
     expected = {key: str(live / (key + '.pem')) for key in PEMS}
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', paths.pop('version', '')):
         return False
     if paths != dict(expected, archive_dir=str(archive)):
         return False
-    if (params.pop('authenticator', '') != 'webroot' or
-            params.pop('server', '') != 'https://acme-v02.api.letsencrypt.org/directory' or
-            params.pop('installer', 'None') != 'None' or
+    auth = params.pop('authenticator', '')
+    installer = params.pop('installer', 'None')
+    account = params.pop('account', None)
+    if (params.pop('server', '') != 'https://acme-v02.api.letsencrypt.org/directory' or
             params.pop('autorenew', 'True') != 'True' or
             params.pop('key_type', 'rsa') not in ('ecdsa', 'rsa') or
-            ('account' in params and not re.fullmatch('[0-9a-f]{32}', params.pop('account')))):
+            (account is not None and not re.fullmatch('[0-9a-f]{32}', account))):
+        return False
+    if auth == 'nginx' and account and installer in ('None', 'nginx') and len(sections) == 2 and not params:
+        return auth
+    if auth != 'webroot' or installer != 'None' or len(sections) != 3:
         return False
     root = params.pop('webroot_path', '')
-    return (not params and root in (str(ACME) + ',', str(ACME) + '/,') and
-            mapping in ({domain: str(ACME)}, {domain: str(ACME) + '/'}))
+    if (not params and root in (str(ACME) + ',', str(ACME) + '/,') and
+            sections[2] in ({domain: str(ACME)}, {domain: str(ACME) + '/'})):
+        return auth
+    return False
 
 
 def single_name(domain, data):
     # The renewal map is not evidence of the names certbot will replace.
     from cryptography import x509
-    cert = x509.load_pem_x509_certificate(data)
-    names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    try:
+        cert = x509.load_pem_x509_certificate(data)
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except (ValueError, x509.ExtensionNotFound, x509.DuplicateExtension):
+        raise CamoError('конфликт: некорректный сертификат или отсутствует SAN')
     if list(names) != [x509.DNSName(domain)]:
         raise CamoError('конфликт: сертификат не только для домена ноды')
 
 
+def verify_nginx_lineage(domain, live):
+    for kind in ('pre', 'post', 'deploy'):
+        hooks = LE / 'renewal-hooks' / kind
+        if trusted(hooks, True) and any(p != HOOK for p in hooks.iterdir()):
+            raise CamoError('конфликт: другие настройки продления сертификата')
+    cert, chain, fullchain, key = (live / (name + '.pem') for name in PEMS)
+    if key.stat().st_mode & 0o077 or fullchain.read_bytes() != cert.read_bytes() + chain.read_bytes():
+        raise CamoError('конфликт: права ключа или состав цепочки сертификата nginx')
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(fullchain, key, password=b'')
+        run('openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', domain,
+            '-untrusted', str(chain), str(cert))
+    except (OSError, CamoError):
+        raise CamoError('не подтверждены ключ и действующий сертификат nginx для домена')
+
+
 def lineage(domain):
     # ConfigArgParse reads its default files even with --config /dev/null.
+    allowed = {'max-log-backups': '0', 'preconfigured-renewal': 'True'}
     for cli in (LE / 'cli.ini', Path.home() / '.config/letsencrypt/cli.ini'):
         if trusted(cli):
             for line in cli.read_text().splitlines():
                 line = line.strip()
-                if line and not line.startswith('#') and not re.fullmatch(r'max-log-backups\s*=\s*0', line):
+                if not line or line.startswith('#'):
+                    continue
+                key, sep, value = line.partition('=')
+                if not sep or allowed.pop(key.strip(), None) != value.strip():
                     raise CamoError('конфликт: нестандартные настройки certbot')
+        allowed.pop('preconfigured-renewal', None)  # Only Ubuntu's system cli.ini.
     renewal = LE / "renewal" / (domain + ".conf")
+    if trusted(renewal.parent, True) and any(p.stem[len(domain)+1:].isdigit()
+                                            for p in renewal.parent.glob(domain + '-*.conf')):
+        raise CamoError('конфликт: несколько сертификатов одного домена')
     pending = renewal.with_suffix('.xkit')
     if trusted(pending):
         if trusted(renewal):
@@ -257,7 +295,8 @@ def lineage(domain):
         if has_live or has_archive:
             raise CamoError("конфликт: сертификат без настроек продления")
         return 'absent'
-    if not renewal_settings(renewal.read_text(), domain, live, archive):
+    auth = renewal_settings(renewal.read_text(), domain, live, archive)
+    if not auth:
         raise CamoError("конфликт: другие настройки продления сертификата")
     # Certbot can automatically promote a previous symlink or an archived
     # version. Do not rely on just the leaf nginx currently sees.
@@ -266,11 +305,13 @@ def lineage(domain):
         if any(p.name not in allowed for p in live.iterdir()):
             raise CamoError('конфликт: неизвестные файлы сертификата')
         trusted(live / 'README')
+    latest = 0
     if has_archive:
         for path in archive.iterdir():
-            match = re.fullmatch(r'(cert|chain|privkey|fullchain)[1-9][0-9]*\.pem', path.name)
+            match = re.fullmatch(r'(cert|chain|privkey|fullchain)([1-9][0-9]*)\.pem', path.name)
             if not match or not trusted(path):
                 raise CamoError('конфликт: посторонний файл в архиве сертификата')
+            latest = max(latest, int(match[2]))
             if match[1] in ('cert', 'fullchain'):
                 single_name(domain, path.read_bytes())
     missing = False
@@ -291,6 +332,13 @@ def lineage(domain):
             missing = True
     if len(versions) > 1:
         raise CamoError('конфликт: разные версии файлов сертификата')
+    if auth == 'nginx':
+        if missing or renewal == pending:
+            raise CamoError('конфликт: неполный или отложенный сертификат nginx')
+        if versions != {str(latest)}:
+            raise CamoError('конфликт: разные версии файлов сертификата')
+        verify_nginx_lineage(domain, live)
+        return 'nginx'
     if renewal == pending:
         if missing:
             raise CamoError('конфликт: неполный отложенный сертификат')
@@ -304,8 +352,12 @@ def move_renewal(src, dst):
         raise CamoError('не удалось безопасно переместить настройки продления')
 
 
-def issue(domain, recovering):
+def issue(domain, recovering, expected):
     state = lineage(domain)
+    if state != expected:
+        raise CamoError('изменились настройки продления сертификата')
+    if state == 'nginx':
+        return  # Never pass an nginx lineage to certonly --webroot, even when due.
     new = state in ('absent', 'pending')
     renewal = LE / 'renewal' / (domain + '.conf')
     pending = renewal.with_suffix('.xkit')
@@ -342,15 +394,18 @@ def issue(domain, recovering):
         undo.pop_all()
         if new:
             saved, data = pending.lstat(), pending.read_bytes()
-            def commit_renewal():
-                if (not trusted(pending) or not os.path.samestat(saved, pending.lstat())
-                        or pending.read_bytes() != data):
+            def move_checked(src, dst):
+                if (not trusted(src) or not os.path.samestat(saved, src.lstat())
+                        or src.read_bytes() != data):
                     raise CamoError('изменились настройки продления сертификата')
-                move_renewal(pending, renewal)
+                move_renewal(src, dst)
+            def commit_renewal(undo):
+                move_checked(pending, renewal)
+                undo.callback(move_checked, renewal, pending)
             return commit_renewal
 
 
-# The master has 175 s including SSH setup, the 15 s vote and rollback.
+# Preparation only; local migration, the vote and rollback have separate budgets.
 WORK_SECONDS = 135
 deadline = time.monotonic() + WORK_SECONDS
 cancelled = False
@@ -408,21 +463,50 @@ def run(*args, timeout=10, cleanup=False):
     try:
         timeout = 3 if cleanup else min(timeout, remaining())
         env = dict(os.environ, DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
-        if args[0] in ('apt-get', 'certbot'):
+        if args[0] == 'apt-get' or args[:2] == ('certbot', 'certonly'):
             long_command(args, timeout, env)
             return ''
         p = subprocess.run(args, check=True, timeout=timeout, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         return p.stdout.decode(errors="replace").strip()
     except (OSError, subprocess.SubprocessError):
+        if args[:2] == ('certbot', 'plugins'):
+            raise CamoError('не удалось проверить плагин nginx для certbot')
         if args[0] == "certbot":
             raise CamoError("certbot: проверьте DNS A/AAAA и доступность TCP 80")
         raise CamoError("ошибка: " + " ".join(args[:2]))
 
 
+def process_sockets(proc):
+    sockets = set()
+    for fd in (proc / 'fd').iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:  # A client disconnected during the scan.
+            continue
+    return sockets
+
+
+def xray_sockets():
+    # Match the live unit, the provisioned executable and the actual listener.
+    try:
+        state = run('systemctl', 'show', '-p', 'MainPID,ActiveState', 'xray.service')
+        props = dict(line.split('=', 1) for line in state.splitlines())
+        pid = props.get('MainPID', '')
+        binary = Path('/usr/local/bin/xray')
+        proc = Path('/proc') / pid
+        if (props.get('ActiveState') == 'active' and pid.isdecimal() and int(pid) > 0
+                and trusted(binary) and binary.samefile(proc / 'exe')):
+            return process_sockets(proc)
+    except (CamoError, OSError, ValueError):
+        pass
+    raise CamoError('конфликт: TCP 443 занят другой службой')
+
+
 def nginx_owner(managed):
     pid = "0"
-    if shutil.which("nginx"):
+    nginx = shutil.which('nginx')
+    if nginx:
         pid = run("systemctl", "show", "-p", "MainPID", "--value", "nginx.service")
     if not pid.isdecimal():
         raise CamoError("не удалось определить владельца nginx")
@@ -430,10 +514,11 @@ def nginx_owner(managed):
     sockets = set()
     if active:
         proc = Path("/proc") / pid
-        if not managed or (proc / "exe").resolve().name != "nginx":
+        if not managed or not nginx or not (proc / 'exe').samefile(nginx):
             raise CamoError("конфликт: работает чужой nginx")
-        sockets = {os.readlink(fd) for fd in (proc / "fd").iterdir()}
+        sockets = process_sockets(proc)
     ports = set()
+    xray = None
     for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
         if table.name == "tcp6" and not table.exists():
             continue
@@ -441,11 +526,23 @@ def nginx_owner(managed):
             fields = row.split()
             if fields[3] != "0A":
                 continue
-            port = int(fields[1].split(":")[1], 16)
-            if port in (80, 443):
-                if "socket:[" + fields[9] + "]" not in sockets:
+            address, port = fields[1].split(':')
+            port = int(port, 16)
+            inode = 'socket:[' + fields[9] + ']'
+            if port == 443 and TLS_PORT == 8443:
+                if xray is None:
+                    xray = xray_sockets()
+                if inode not in xray or inode in sockets:
+                    raise CamoError('конфликт: TCP 443 занят другой службой')
+            elif port in (80, TLS_PORT):
+                if inode not in sockets:
                     raise CamoError(f"конфликт: TCP {port} занят другой службой")
+                if port == 8443 and (table.name != 'tcp' or
+                        int(address, 16).to_bytes(4, sys.byteorder) != socket.inet_aton('127.0.0.1')):
+                    raise CamoError('конфликт: нестандартные порты nginx')
                 ports.add(port)
+            elif inode in sockets and (TLS_PORT == 8443 or port == 8443):
+                raise CamoError('конфликт: нестандартные порты nginx')
     return active, ports
 
 
@@ -574,8 +671,13 @@ def wait_webroot(domain):
 def check(domain):
     if not trusted(CONF) or CONF.read_text() != config(domain, True):
         raise CamoError("нет конфигурации HTTPS для домена")
-    if 443 not in nginx_owner(True)[1]:
-        raise CamoError("nginx не слушает TCP 443")
+    _, ports = nginx_owner(True)
+    if TLS_PORT not in ports:
+        raise CamoError(f"nginx не слушает TCP {TLS_PORT}")
+    if TLS_PORT == 8443:
+        exclusive()
+        if 80 not in ports:
+            raise CamoError('конфликт: нестандартные порты nginx')
     return verify(domain, SITE / "index.html")
 
 
@@ -646,7 +748,7 @@ def await_commit(digest):
     # Bound the entire read, not just the wait for the first byte.
     for sig in STOP_SIGNALS:
         signal.signal(sig, input_timeout)
-    signal.alarm(15)
+    signal.alarm(120 if TLS_PORT == 8443 else 15)
     try:
         print('CAMO_VERIFY', digest, flush=True)
         if sys.stdin.buffer.readline(8) != b'commit\n':
@@ -658,9 +760,14 @@ def await_commit(digest):
 
 
 def publish(domain, stage, old, stock, repair, confirm):
+    global deadline
     active, ports = nginx_owner(bool(old) or bool(stock))
     state = lineage(domain)
-    recovering = repair and active and ports == {80, 443} and old == config(domain, True) and state in ('absent', 'broken')
+    if state == 'nginx':
+        plugins = run('certbot', 'plugins', '--authenticators', '--init', '--non-interactive')
+        if not re.search(r'(?m)^\s*\*\s+nginx\s*$', plugins):
+            raise CamoError('не найден плагин nginx для продления сертификата certbot')
+    recovering = repair and active and ports == {80, TLS_PORT} and old == config(domain, True) and state in ('absent', 'broken')
     if state == 'broken' and not recovering:
         raise CamoError('нужен ремонт сертификата работающего сайта')
     if active:
@@ -672,7 +779,7 @@ def publish(domain, stage, old, stock, repair, confirm):
             # nginx -T opens the missing PEM. Audit with just our HTTP block
             # on disk, never reload it: the old workers still have the key.
             ctx = ssl.create_default_context()
-            with socket.create_connection(('127.0.0.1', 443), 4) as tcp:
+            with socket.create_connection(('127.0.0.1', TLS_PORT), 4) as tcp:
                 with ctx.wrap_socket(tcp, server_hostname=domain) as tls:
                     leaf = tls.getpeercert(True)
                     if not leaf:
@@ -713,7 +820,7 @@ def publish(domain, stage, old, stock, repair, confirm):
             undo.callback(restore, old, active and not stock)
             activate(config(domain, False), active)
         wait_webroot(domain)
-        commit_renewal = issue(domain, recovering)
+        commit_renewal = issue(domain, recovering, state)
         if 80 in ports and not stock:
             undo.callback(restore, old, active)
         if stage:
@@ -735,21 +842,46 @@ def publish(domain, stage, old, stock, repair, confirm):
         run("systemctl", "enable", "nginx")
         run("systemctl", "enable", "--now", "certbot.timer")
         remaining()
+        migrating = confirm and TLS_PORT == 8443 and migration_prepare is not None
         if confirm:
-            await_commit(digest)
+            try:
+                if migrating:
+                    deadline = time.monotonic() + 120
+                    commit_reality = migration_prepare(domain, undo)
+                    remaining()
+                await_commit(digest)
+            finally:
+                if TLS_PORT == 8443:
+                    deadline = time.monotonic() + 60
+            # The tunnel and the listening sockets can change during the vote.
+            if TLS_PORT == 8443 and check(domain) != digest:
+                raise CamoError('HTTPS: содержимое не совпадает с index.html')
+        if state == 'nginx' and lineage(domain) != state:
+            raise CamoError('изменились настройки продления сертификата')
         if commit_renewal:
-            commit_renewal()
+            commit_renewal(undo)
+        if migrating:
+            commit_reality()
         undo.pop_all()
         return digest
 
 
-def main(domain, action):
-    global watch_input
+def lock_directory(locks, directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    locks.callback(os.close, fd)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def main(domain, action, mode=None):
+    global watch_input, TLS_PORT
     domain = domain.lower()
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     if len(domain) > 249 or not re.fullmatch(rf"(?:{label}\.)+[a-z]{{2,63}}", domain):
         raise CamoError("нужен DNS-домен ноды, не IP")
     confirm = action in ('publish-confirm', 'repair-confirm')
+    if mode is not None and (mode != 'local-tls' or not (confirm or action == 'check')):
+        raise CamoError('неизвестное действие')
+    TLS_PORT = 8443 if mode == 'local-tls' else 443
     if confirm:
         action = action.split('-')[0]
     if action not in ("check", "repair", "publish"):
@@ -765,13 +897,16 @@ def main(domain, action):
     signal.signal(signal.SIGALRM, input_timeout)
     stream = read_archive(repair) if confirm else sys.stdin.buffer
     os.umask(0o022)
-    SITE.parent.mkdir(parents=True, exist_ok=True)
-    lock = os.open(SITE.parent, os.O_DIRECTORY)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with ExitStack() as locks:
+        if migration_prepare is not None:
+            lock_migration(locks)
+        SITE.parent.mkdir(parents=True, exist_ok=True)
+        lock_directory(locks, SITE.parent)
         trusted(SITE, True)
         existing = trusted(SITE / "index.html") and (SITE / "index.html").stat().st_size
         old = CONF.read_text() if trusted(CONF) else None
+        if TLS_PORT == 8443 and old is None and SITE.exists() and any(SITE.iterdir()):
+            raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
         stock = stock_site() if old is None else None
         if not stock:
             exclusive()
@@ -795,16 +930,14 @@ def main(domain, action):
             raise
         shutil.rmtree(stage, ignore_errors=True)
         return digest
-    finally:
-        os.close(lock)
 
 
 if __name__ == "__main__":
     try:
         print("CAMO_READY", main(*sys.argv[1:]), flush=True)
     except CamoError as exc:
-        sys.exit(str(exc))
+        sys.exit('CAMO_ERROR ' + str(exc))
     except BlockingIOError:
-        sys.exit("уже идёт публикация сайта")
+        sys.exit("CAMO_ERROR уже идёт публикация сайта")
     except Exception:
         sys.exit("ошибка проверки или установки сайта на ноде")

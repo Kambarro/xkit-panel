@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
@@ -104,6 +105,13 @@ type swappedFile struct {
 // после swap откатывает ВСЕ заменённые ресурсы (DB + файлы) и состояние сервисов,
 // errors.Join rollback/restart ошибок. До swap DB не мутируется.
 func Apply(archivePath string, deps Deps) error {
+	dbPath, err := panelupdate.PanelDBPath(deps.DBPath)
+	if err != nil {
+		return err
+	}
+	// В архиве путь может быть относительным; SQLite и lock используют абсолютный.
+	lay := LayoutOf(strings.TrimPrefix(deps.DBPath, "./"), deps.DataDir)
+	deps.DBPath = dbPath
 	// best-effort status (restore важнее статуса; ошибка логируется в err).
 	write := func(state, msg string) error {
 		if deps.Status != nil {
@@ -125,7 +133,6 @@ func Apply(archivePath string, deps Deps) error {
 	if err := write("running", "предварительная проверка"); err != nil {
 		return fmt.Errorf("initial status: %w", err)
 	}
-	lay := LayoutOf(deps.DBPath, deps.DataDir)
 	// preflight: safe extract + validate ДО stop. На сбое — статус error, возврат,
 	// сервисы не трогаем, DB не мутируем.
 	staging, err := os.MkdirTemp("", "xkit-restore-apply-*")
@@ -139,6 +146,11 @@ func Apply(archivePath string, deps Deps) error {
 		return err
 	}
 	if err := ValidateStaging(staging, lay); err != nil {
+		write("error", err.Error())
+		return err
+	}
+	// Reading the current identity below also opens the store with migrations.
+	if err := checkMigration(deps.DBPath); err != nil {
 		write("error", err.Error())
 		return err
 	}

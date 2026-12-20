@@ -27,12 +27,13 @@ import (
 // row for the same host, or silently retry 22 if the selected key fails.
 type camoTarget struct {
 	id, host, name, transport string
+	config                    string
 	ssh, port                 int
 }
 
 func (a *API) camoNode(ctx context.Context, id string) (camoTarget, error) {
 	n := camoTarget{id: id}
-	err := a.Store.DB().QueryRowContext(ctx, `SELECT host,name,ssh_port,port,tunnel FROM nodes WHERE id=? AND enabled=1`, id).Scan(&n.host, &n.name, &n.ssh, &n.port, &n.transport)
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT host,name,ssh_port,port,tunnel,tunnel_cfg FROM nodes WHERE id=? AND enabled=1`, id).Scan(&n.host, &n.name, &n.ssh, &n.port, &n.transport, &n.config)
 	if err != nil || n.ssh < 1 || n.ssh > 65535 || n.host == "" {
 		return camoTarget{}, fmt.Errorf("не подтверждены адрес и SSH-порт включённой ноды")
 	}
@@ -94,6 +95,18 @@ func (n camoTarget) eligible() error {
 	if n.ssh == 443 || n.ssh == 80 {
 		return errors.New("SSH занимает веб-порт: сначала подтвердите другой вход")
 	}
+	if n.sharedSite() {
+		if n.ssh == 8443 {
+			return errors.New("порт внутреннего HTTPS занят SSH")
+		}
+		return nil
+	}
+	if n.port == 443 && realityNetwork(n.transport) != "" {
+		if !SiteMigrationEnabled {
+			return errors.New("TCP 443 занят REALITY. " + SiteMigrationDeferred)
+		}
+		return errors.New("TCP 443 занят REALITY. В настройках ноды можно отдельно подключить сайт без переноса туннеля")
+	}
 	if (n.port == 80 || n.port == 443) && !usesUDP(n.transport) {
 		return fmt.Errorf("порт %d закреплён за туннелем. Сначала перенесите туннель отдельной операцией; SSH не меняется", n.port)
 	}
@@ -111,20 +124,26 @@ func lockMaintenance(id string) (func(), error) {
 }
 
 func (n camoTarget) pin(ctx context.Context) (netip.Addr, string, error) {
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", n.host)
+	return n.pinResolved(ctx, net.DefaultResolver.LookupNetIP, nil)
+}
+
+type camoResolver func(context.Context, string, string) ([]netip.Addr, error)
+
+func (n camoTarget) pinResolved(ctx context.Context, resolve camoResolver, match func(netip.Addr) bool) (netip.Addr, string, error) {
+	ips, err := resolve(ctx, "ip", n.host)
 	if err != nil || len(ips) == 0 {
 		return netip.Addr{}, "", errors.New("не удалось определить адрес ноды")
 	}
 	for _, ip := range ips {
 		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.Zone() != "" {
+		if !ip.IsGlobalUnicast() || ip.Zone() != "" || match != nil && !match(ip) {
 			continue
 		}
 		out, e := n.command(ctx, ip, `printf '%s\n' "$SSH_CONNECTION"`).Output()
 		if _, _, ok := sshEndpoints(string(out), n.ssh); ok && e == nil {
 			return ip, string(out), nil
 		}
-		if ctx.Err() != nil {
+		if match != nil || ctx.Err() != nil {
 			break
 		}
 	}
@@ -144,16 +163,28 @@ func verifyCamoHTTPS(ctx context.Context, domain, addr, digest string, config *t
 	}
 	res, err := tr.RoundTrip(req)
 	if err != nil {
-		return fmt.Errorf("HTTPS с мастера: %w", err)
+		var cert *tls.CertificateVerificationError
+		var network net.Error
+		switch {
+		case errors.As(err, &cert):
+			return camoFailure{"certificate", "HTTPS с мастера: не подтверждены имя, срок действия или цепочка сертификата"}
+		case errors.As(err, &network) && network.Timeout():
+			return camoFailure{"timeout", "HTTPS с мастера: истекло время ожидания ответа на TCP 443"}
+		default:
+			return camoFailure{"https", "HTTPS с мастера: не удалось получить ответ от ноды на TCP 443"}
+		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTPS CAMO: HTTP %d", res.StatusCode)
+		return camoFailure{"http_status", fmt.Sprintf("HTTPS CAMO: HTTP %d", res.StatusCode)}
 	}
 	h := sha256.New()
 	count, err := io.Copy(h, io.LimitReader(res.Body, 64<<20))
-	if err != nil || count == 0 || count >= 64<<20 || hex.EncodeToString(h.Sum(nil)) != digest {
-		return errors.New("HTTPS отдаёт не опубликованный index.html")
+	if err != nil {
+		return camoFailure{"https", "HTTPS с мастера: не удалось полностью прочитать страницу"}
+	}
+	if count == 0 || count >= 64<<20 || hex.EncodeToString(h.Sum(nil)) != digest {
+		return camoFailure{"site_content", "HTTPS отдаёт не опубликованный index.html"}
 	}
 	return nil
 }
@@ -161,6 +192,13 @@ func verifyCamoHTTPS(ctx context.Context, domain, addr, digest string, config *t
 // Keep the remote rollback scope open until the master verifies the actual
 // HTTPS response. EOF before commit is a refusal, never an implicit success.
 func camoConfirm(ctx context.Context, cmd *exec.Cmd, data []byte, verify func(context.Context, string) error) (err error) {
+	return camoConfirmWithin(ctx, cmd, data, 10*time.Second, verify)
+}
+
+func camoConfirmWithin(ctx context.Context, cmd *exec.Cmd, data []byte, budget time.Duration, verify func(context.Context, string) error) (err error) {
+	var diagnostic camoStderr
+	cmd.Stderr = &diagnostic
+	var decisionStarted, commitSent bool
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -177,8 +215,20 @@ func camoConfirm(ctx context.Context, cmd *exec.Cmd, data []byte, verify func(co
 	}
 	defer func() {
 		in.Close()
-		if e := cmd.Wait(); e != nil && err == nil {
-			err = errors.New("завершение SSH не подтверждено; проверьте CAMO в Докторе")
+		if e := cmd.Wait(); e != nil {
+			// Preserve our own HTTPS failure when EOF causes the node to roll back.
+			reason := camoRefusal(ctx, e, diagnostic)
+			var fault camoFailure
+			switch {
+			case errors.As(reason, &fault) && fault.code == "reality_rollback":
+				err = errors.Join(reason, err)
+			case !decisionStarted && reason != nil:
+				err = reason
+			case commitSent && reason != nil:
+				err = fmt.Errorf("итог публикации не подтверждён: %w", reason)
+			case err == nil:
+				err = errors.New("завершение SSH не подтверждено; проверьте CAMO в Докторе")
+			}
 		}
 	}()
 	if _, err = fmt.Fprintln(in, len(data)); err != nil {
@@ -195,7 +245,8 @@ func camoConfirm(ctx context.Context, cmd *exec.Cmd, data []byte, verify func(co
 	if _, e := hex.DecodeString(digest); !ok || e != nil || len(digest) != 64 {
 		return errors.New("некорректный ответ при подготовке сайта")
 	}
-	probe, stop := context.WithTimeout(ctx, 10*time.Second)
+	decisionStarted = true
+	probe, stop := context.WithTimeout(ctx, budget)
 	defer stop()
 	if err = verify(probe, digest); err != nil {
 		return err
@@ -206,6 +257,7 @@ func camoConfirm(ctx context.Context, cmd *exec.Cmd, data []byte, verify func(co
 	if _, err = fmt.Fprintln(in, "commit"); err != nil {
 		return err
 	}
+	commitSent = true
 	if !lines.Scan() || lines.Text() != "CAMO_READY "+digest {
 		return errors.New("итог публикации неизвестен; проверьте CAMO в Докторе")
 	}
@@ -217,7 +269,7 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 	if action == "check" {
 		budget = 10 * time.Second
 	} else {
-		unlock, err := lockMaintenance(id)
+		unlock, err := a.LockNodeChange(id)
 		if err != nil {
 			return "warn", err
 		}
@@ -253,7 +305,11 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 		}
 		action += "-confirm"
 	}
-	cmd := n.command(ctx, ip, "python3 -I -c "+ShellQuote(camoWebProgram)+" "+ShellQuote(domain)+" "+ShellQuote(action))
+	remote := "python3 -I -c " + ShellQuote(camoWebProgram) + " " + ShellQuote(domain) + " " + ShellQuote(action)
+	if n.sharedSite() {
+		remote += " local-tls"
+	}
+	cmd := n.command(ctx, ip, remote)
 	if action != "check" {
 		err = camoConfirm(ctx, cmd, data, func(probe context.Context, digest string) error {
 			if e := verifyCamoHTTPS(probe, domain, net.JoinHostPort(ip.String(), "443"), digest, nil); e != nil {
@@ -268,6 +324,9 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 		if err != nil {
 			return "error", err
 		}
+		if e := a.rememberSite(ctx, n); e != nil {
+			return "warn", e
+		}
 		return "ok", nil
 	}
 	out, err := cmd.Output()
@@ -276,8 +335,13 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 			return "warn", errors.New("истекло время проверки CAMO; результат не подтверждён")
 		}
 		var x *exec.ExitError
-		if errors.As(err, &x) && x.ExitCode() == 255 {
-			return "warn", errors.New("потеряно SSH-соединение; результат не подтверждён")
+		if errors.As(err, &x) {
+			if reason := camoRefusal(ctx, x, x.Stderr); reason != nil {
+				if x.ExitCode() == 255 {
+					return "warn", reason
+				}
+				return "error", reason
+			}
 		}
 		return "error", errors.New("CAMO: проверьте nginx, доступность 80/443, DNS и сертификат ноды")
 	}
@@ -304,6 +368,15 @@ func (a *API) RepairNodeCamo(ctx context.Context, id string) error {
 
 // Never hand the public web ports over to a transport on a managed site.
 func (a *API) protectWebPorts(id, host string, old, next int, tr tunnel.Transport) error {
+	if old == 443 && camoDomainOK(host) {
+		var cfg, current string
+		if err := a.Store.DB().QueryRow(`SELECT tunnel_cfg,tunnel FROM nodes WHERE id=? AND host=?`, id, host).Scan(&cfg, &current); err != nil {
+			return errors.New("не подтверждено размещение сайта ноды")
+		}
+		if (camoTarget{host: host, port: old, transport: current, config: cfg}).sharedSite() && (next != 443 || realityNetwork(string(tr)) == "") {
+			return errors.New("этот туннель обслуживает HTTPS на TCP 443; сначала требуется отдельный переход сайта")
+		}
+	}
 	if tr.PortProtocol() == "udp" {
 		return nil
 	}
