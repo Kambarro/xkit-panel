@@ -54,15 +54,34 @@ func (n camoTarget) sharedSite() bool {
 	return json.Unmarshal([]byte(n.config), &cfg) == nil && strings.EqualFold(cfg.SiteName, n.host)
 }
 
-// 2.1.0 is the compatibility baseline. It preserves a confirmed shared site
-// and blocks changes during an unresolved vote. It never initiates migration.
-// A later release must verify its saved MAIN baseline before allowing a move.
-const SiteMigrationEnabled = false
-const SiteMigrationDeferred = "Подключение CAMO отложено до следующего этапа после MAIN 2.1.0. Туннель не изменён."
+// Only legacy REALITY nodes can opt in. Recheck the same inputs under the node lock.
+func (n camoTarget) migrationParams() (tunnel.Params, bool) {
+	network := realityNetwork(n.transport)
+	if n.port != 443 || network == "" || !camoDomainOK(n.host) || strings.EqualFold(n.host, "cloudflare-dns.com") ||
+		n.ssh < 1 || n.ssh > 65535 || n.ssh == 80 || n.ssh == 443 || n.ssh == 8443 {
+		return tunnel.Params{}, false
+	}
+	var fields struct {
+		UUID, PublicKey, ShortID, Path string
+		SiteName                       json.RawMessage
+	}
+	if json.Unmarshal([]byte(n.config), &fields) != nil || fields.SiteName != nil || fields.UUID == "" || fields.PublicKey == "" || fields.ShortID == "" {
+		return tunnel.Params{}, false
+	}
+	tr := tunnel.TCPReality
+	if network == "xhttp" {
+		tr = tunnel.XHTTPReality
+	}
+	return tunnel.Params{Host: n.host, Port: n.port, Transport: tr, UUID: fields.UUID, PublicKey: fields.PublicKey, ShortID: fields.ShortID, Path: fields.Path}, true
+}
 
-// SiteMigrationAvailable is only a UI hint; recheck the complete tuple under lock.
+// SiteMigrationAvailable is a hint, not authorization to change the node.
 func SiteMigrationAvailable(n store.Node) bool {
-	return SiteMigrationEnabled && n.Enabled && n.Health != "provisioning" && n.Port == 443 && realityNetwork(n.Tunnel) != "" && camoDomainOK(n.Host) && n.SSHPort > 0 && n.SSHPort != 80 && n.SSHPort != 443 && n.SSHPort != 8443 && !(camoTarget{host: n.Host, port: n.Port, transport: n.Tunnel, config: n.TunnelCfg}).sharedSite()
+	if !n.Enabled || n.Health == "provisioning" {
+		return false
+	}
+	_, ok := (camoTarget{host: n.Host, port: n.Port, transport: n.Tunnel, ssh: n.SSHPort, config: n.TunnelCfg}).migrationParams()
+	return ok
 }
 
 func siteProbeOutbound(raw []byte, id string, p tunnel.Params, ip netip.Addr) (map[string]any, error) {
@@ -224,9 +243,6 @@ func (a *API) runSiteMigration(ctx context.Context, n camoTarget, previous strin
 
 // MigrateNodeSite is never called by routine Doctor, bulk sync or startup.
 func (a *API) MigrateNodeSite(id string) error {
-	if !SiteMigrationEnabled {
-		return errors.New(SiteMigrationDeferred)
-	}
 	unlock, err := lockMaintenance(id)
 	if err != nil {
 		return err
@@ -241,7 +257,8 @@ func (a *API) MigrateNodeSite(id string) error {
 	if err != nil {
 		return err
 	}
-	if n.port != 443 || realityNetwork(n.transport) == "" || !camoDomainOK(n.host) || n.ssh == 443 || n.ssh == 80 || n.ssh == 8443 || n.sharedSite() {
+	p, ok := n.migrationParams()
+	if !ok {
 		return errors.New("не подходит для совместного HTTPS")
 	}
 	previous, pending, err := a.siteIntent(ctx, n.id)
@@ -253,15 +270,6 @@ func (a *API) MigrateNodeSite(id string) error {
 		return err
 	}
 	domain := strings.ToLower(n.host)
-	var fields struct{ UUID, PublicKey, ShortID, Path string }
-	if json.Unmarshal([]byte(n.config), &fields) != nil || fields.PublicKey == "" {
-		return errors.New("неполная запись туннеля ноды")
-	}
-	tr := tunnel.TCPReality
-	if realityNetwork(n.transport) == "xhttp" {
-		tr = tunnel.XHTTPReality
-	}
-	p := tunnel.Params{Host: n.host, Port: n.port, Transport: tr, UUID: fields.UUID, PublicKey: fields.PublicKey, ShortID: fields.ShortID, Path: fields.Path}
 	var data []byte
 	if pending.ID == "" {
 		data, err = a.camoArchive(ctx, domain, n.name)

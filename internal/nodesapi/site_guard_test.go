@@ -68,20 +68,34 @@ func TestPendingSiteBlocksMaintenance(t *testing.T) {
 	}
 }
 
-func TestPhaseOneSiteCompatibility(t *testing.T) {
-	n := store.Node{ID: "phase1", Name: "node", Host: "site.example.org", Port: 443, SSHPort: 22, Enabled: true, Tunnel: "xhttp-reality"}
-	if SiteMigrationAvailable(n) {
-		t.Error("phase one offered migration")
+func TestSiteMigrationAvailability(t *testing.T) {
+	n := store.Node{Host: "site.example.org", Port: 443, SSHPort: 22, Enabled: true, Tunnel: "xhttp-reality", TunnelCfg: `{"publicKey":"fixture","shortId":"abc123","uuid":"demo"}`}
+	for _, tr := range []string{"xhttp-reality", "tcp-reality"} {
+		for _, ssh := range []int{22, 32123} {
+			n.Tunnel, n.SSHPort = tr, ssh
+			if !SiteMigrationAvailable(n) {
+				t.Errorf("missing explicit action: %s SSH %d", tr, ssh)
+			}
+		}
 	}
-	st := provisionFixture(t, `echo invoked >> "$TRACE"; exit 1`)
-	if err := st.UpsertNode(n); err != nil {
-		t.Fatal(err)
+	for _, change := range []func(*store.Node){
+		func(v *store.Node) { v.Enabled = false }, func(v *store.Node) { v.Health = "provisioning" },
+		func(v *store.Node) { v.Host = "192.0.2.1" }, func(v *store.Node) { v.Port = 8443 }, func(v *store.Node) { v.Tunnel = "hysteria2" },
+		func(v *store.Node) { v.TunnelCfg = `{"siteName":"site.example.org"}` },
+		func(v *store.Node) { v.TunnelCfg = `{"siteName":"elsewhere.example.org"}` }, func(v *store.Node) { v.TunnelCfg = `{` }, func(v *store.Node) { v.TunnelCfg = `{}` }, func(v *store.Node) { v.Host = "cloudflare-dns.com" },
+	} {
+		v := n
+		change(&v)
+		if SiteMigrationAvailable(v) {
+			t.Errorf("unexpected action: %+v", v)
+		}
 	}
-	if e := New(st).MigrateNodeSite(n.ID); e == nil || !strings.Contains(e.Error(), "этап") {
-		t.Errorf("expected disabled migration, got %v", e)
-	}
-	if _, e := os.Stat(os.Getenv("TRACE")); !os.IsNotExist(e) {
-		t.Fatal("migration attempted SSH")
+	for _, ssh := range []int{0, 80, 443, 8443, 65536} {
+		v := n
+		v.SSHPort = ssh
+		if SiteMigrationAvailable(v) {
+			t.Errorf("conflicting SSH %d", ssh)
+		}
 	}
 	for _, port := range []int{443, 8443} {
 		p := tunnel.Params{Host: n.Host, Port: port, Transport: tunnel.XHTTPReality}
