@@ -7,10 +7,14 @@ import (
 	"net/http"
 
 	"github.com/kambarro/xkit-panel/internal/firewallapi"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 func (s *Server) firewallAPI() *firewallapi.API {
-	return firewallapi.New(firewallapi.Deps{Store: s.store, DispatcherTag: dispatcherTag})
+	return firewallapi.New(firewallapi.Deps{
+		Store: s.store, DispatcherTag: dispatcherTag,
+		Owner: s.canPublishNodeSite, InstalledSSH: systemapi.SSHPortFromFile,
+	})
 }
 
 // neededPorts — актуальный набор портов, которые панель держит открытыми.

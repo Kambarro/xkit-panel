@@ -14,7 +14,7 @@ func nodeControlsHTML(t *testing.T) string {
 	return string(data)
 }
 
-// Одна иконка (⋮) в строке/карточке ноды открывает ЕДИНУЮ модалку (openNodeHub),
+// Одна кнопка настроек в строке/карточке ноды открывает ЕДИНУЮ модалку (openNodeHub),
 // где собраны настройки, транспорт+MTU, тесты и управление (решение владельца:
 // «разные иконки с разными меню» больше не нужны).
 func TestNodeSingleHubButton(t *testing.T) {
@@ -28,7 +28,7 @@ func TestNodeSingleHubButton(t *testing.T) {
 	table := html[tableStart:cardsStart]
 	cards := html[cardsStart : cardsStart+cardsEnd]
 	for name, view := range map[string]string{"table": table, "cards": cards} {
-		if !strings.Contains(view, "openNodeHub(") {
+		if !strings.Contains(view, "openNodeHub(") || strings.Count(view, "${nodeSettingsButton(n)}") != 1 {
 			t.Errorf("%s missing openNodeHub(", name)
 		}
 		// старые разрозненные иконки/меню не должны остаться в строке/карточке
@@ -39,14 +39,14 @@ func TestNodeSingleHubButton(t *testing.T) {
 		}
 	}
 	// в хаб-модалке присутствуют ключевые секции
-	hubStart := strings.Index(html, "async function openNodeHub(")
-	if hubStart < 0 {
-		t.Fatal("openNodeHub not defined")
-	}
-	hub := html[hubStart:]
-	for _, want := range []string{"saveNodeSettings(", "changeTransport(", "testTunnel(", "doFailover(", "deleteNodeUI(", "ns-tunnel"} {
+	hub := fnBody(html, "async function openNodeHub(", "let passportPollTimer")
+	for _, want := range []string{"saveNodeSettings(", "changeTransport(", "testTunnel(", "doFailover(", "actionTile('trash','deleteNodeUI',{id,name}", "ns-tunnel"} {
 		if !strings.Contains(hub, want) {
 			t.Errorf("openNodeHub missing %s", want)
 		}
+	}
+	dash := fnBody(html, "function renderDashNodes(", "function fetchWithTimeout(")
+	if strings.Contains(html, "data-dash-manage") || !strings.Contains(dash, "nodeSettingsButton(n,") {
+		t.Fatal("dashboard must reuse the node action without a second click handler")
 	}
 }

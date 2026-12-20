@@ -26,9 +26,7 @@ func openTestStore(t *testing.T) *store.Store {
 // panel_version/os/kernel/install_date. Version/IP подставлены через поля Server
 // и кеш systemapi (без сети).
 func TestServerInfoHandler(t *testing.T) {
-	origFetch := systemapi.FetchPublicIP
-	systemapi.FetchPublicIP = func() string { return "203.0.113.42" }
-	defer func() { systemapi.FetchPublicIP = origFetch }()
+	stubServerIPs(t, systemapi.PublicIPs{V4: systemapi.PublicAddress{IP: "203.0.113.42", Status: "ok"}, V6: systemapi.PublicAddress{IP: "2001:db8::1", Status: "ok"}})
 
 	st := openTestStore(t)
 	if err := st.SetSetting("ssh_port", "22222"); err != nil {
@@ -52,6 +50,9 @@ func TestServerInfoHandler(t *testing.T) {
 	if info["domain"] != "vpn.example.com" {
 		t.Errorf("domain=%v; want vpn.example.com", info["domain"])
 	}
+	if info["public_ipv4"] != "203.0.113.42" || info["public_ipv6"] != "2001:db8::1" || info["public_ipv6_status"] != "ok" {
+		t.Fatal(info)
+	}
 	if info["public_ip"] != "203.0.113.42" {
 		t.Errorf("public_ip=%v; want 203.0.113.42", info["public_ip"])
 	}
@@ -67,9 +68,7 @@ func TestServerInfoHandler(t *testing.T) {
 
 // TestServerInfoDefaultsTo22 — без settings и без файла ssh_port → «22».
 func TestServerInfoDefaultsTo22(t *testing.T) {
-	origFetch := systemapi.FetchPublicIP
-	systemapi.FetchPublicIP = func() string { return "" }
-	defer func() { systemapi.FetchPublicIP = origFetch }()
+	stubServerIPs(t, systemapi.PublicIPs{V4: systemapi.PublicAddress{Status: "absent"}, V6: systemapi.PublicAddress{Status: "error"}})
 
 	st := openTestStore(t)
 	s := &Server{store: st, version: "v", domain: "d"}
@@ -79,6 +78,9 @@ func TestServerInfoDefaultsTo22(t *testing.T) {
 	s.serverInfo(rec, req)
 	var info map[string]any
 	json.NewDecoder(rec.Body).Decode(&info)
+	if info["public_ipv4_status"] != "absent" || info["public_ipv6_status"] != "error" || info["public_ip"] != "" {
+		t.Fatal(info)
+	}
 	if info["ssh_port"] != "22" {
 		t.Errorf("ssh_port=%v; want 22 (default)", info["ssh_port"])
 	}
@@ -86,6 +88,7 @@ func TestServerInfoDefaultsTo22(t *testing.T) {
 
 // TestServerInfoExposesSSHPortFromSettings — settings ssh_port имеет приоритет.
 func TestServerInfoExposesSSHPortFromSettings(t *testing.T) {
+	stubServerIPs(t, systemapi.PublicIPs{V6: systemapi.PublicAddress{IP: "2001:db8::1", Status: "ok"}})
 	st := openTestStore(t)
 	if err := st.SetSetting("ssh_port", "33333"); err != nil {
 		t.Fatal(err)
@@ -96,6 +99,9 @@ func TestServerInfoExposesSSHPortFromSettings(t *testing.T) {
 	s.serverInfo(rec, req)
 	var info map[string]any
 	json.NewDecoder(rec.Body).Decode(&info)
+	if info["public_ip"] != "2001:db8::1" {
+		t.Fatal(info)
+	}
 	if info["ssh_port"] != "33333" {
 		t.Errorf("ssh_port=%v; want 33333 (from settings)", info["ssh_port"])
 	}
@@ -116,4 +122,12 @@ func TestNodesResponseIncludesSSHPort(t *testing.T) {
 	if len(out) != 1 || out[0]["ssh_port"] != float64(22222) {
 		t.Fatalf("nodes ssh_port: %+v", out)
 	}
+}
+
+func stubServerIPs(t *testing.T, ips systemapi.PublicIPs) {
+	t.Helper()
+	old, legacy := systemapi.FetchPublicIPs, systemapi.FetchPublicIP
+	systemapi.FetchPublicIPs = func() systemapi.PublicIPs { return ips }
+	systemapi.FetchPublicIP = func() string { t.Fatal("unexpected SSH IP lookup"); return "" }
+	t.Cleanup(func() { systemapi.FetchPublicIPs, systemapi.FetchPublicIP = old, legacy })
 }

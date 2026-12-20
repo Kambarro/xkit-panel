@@ -1,227 +1,230 @@
 package firewall
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
-// Менеджер UFW для панели. ПРИНЦИП (требование владельца, «домохозяйка»):
-// firewall — автоматика панели, не ручная работа. Default deny incoming.
-// Включили протокол → открыли его порт. Выключили/удалили → закрыли.
-// Лишние порты закрыты. SSH-порт НЕ трогаем никогда (иначе потеряем доступ):
-// читаем из /var/lib/xkit-panel/ssh_port (случайный высокий порт от install.sh).
-//
-// Все правила панели помечены комментарием "XKIT:auto" чтобы отличать от ручных
-// и безопасно чистить. Базовые (22/80/443) управляются отдельно и не удаляются.
-
 const tag = "XKIT:auto"
+const legacy = "XKIT:xhttp"
+const Both = "tcp,udp"
 
 var errUFWNotInstalled = errors.New("ufw не установлен (image без пакета)")
+var rulesMu sync.Mutex
 
-// Бинарь ставит install.sh; панель только сообщает об отсутствии ufw.
-func requireUFW() error {
-	if _, err := exec.LookPath("ufw"); err != nil {
-		return errUFWNotInstalled
+func ufw(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ufw", args...)
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		return "", errUFWNotInstalled
 	}
-	return nil
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("ufw %s: %w", strings.Join(args, " "), err)
+	}
+	return string(out), nil
 }
 
-// UFWActive — активен ли ufw (единая точка проверки).
 func UFWActive() bool {
-	return exec.Command("bash", "-c", "command -v ufw >/dev/null && ufw status | grep -q 'Status: active'").Run() == nil
+	out, err := ufw("status")
+	return err == nil && activeStatus(out)
 }
 
-// EnsureBase — базовая политика: deny incoming, allow outgoing, SSH/HTTP/HTTPS открыты.
-// Вызывается при старте панели и установке. НЕ закрывает SSH.
-// sshPort — порт из БД (settings.ssh_port), не хардкод.
-func EnsureBase(sshPort int) error {
-	if err := requireUFW(); err != nil {
-		return err
-	}
-	if sshPort < 1 || sshPort > 65535 {
-		sshPort = 22
-	}
-	if !UFWActive() {
-		// включаем ufw с дефолтной политикой (ssh уже разрешён правилом ниже)
-		exec.Command("ufw", "default", "deny", "incoming").Run()
-		exec.Command("ufw", "default", "allow", "outgoing").Run()
-		exec.Command("ufw", "allow", fmt.Sprintf("%d/tcp", sshPort), "comment", "XKIT:ssh").Run()
-		exec.Command("ufw", "--force", "enable").Run()
-	}
-	// базовые порты всегда открыты (ssh/http/https) — идемпотентно
-	exec.Command("ufw", "allow", fmt.Sprintf("%d/tcp", sshPort), "comment", "XKIT:ssh").Run()
-	exec.Command("ufw", "allow", "80/tcp", "comment", "XKIT:http").Run()
-	exec.Command("ufw", "allow", "443/tcp", "comment", "XKIT:https").Run()
-	exec.Command("ufw", "allow", "8443/tcp", "comment", "XKIT:camo-hy2").Run()
-	return nil
+func activeStatus(status string) bool {
+	first, _, _ := strings.Cut(status, "\n")
+	return strings.TrimSpace(first) == "Status: active"
 }
 
-// OpenPort — открыть порт протокола (tcp/udp) с меткой XKIT:auto. Идемпотентно.
-func OpenPort(port int, proto string) error {
-	if port <= 0 || port > 65535 {
-		return fmt.Errorf("неверный порт %d", port)
+var interfaceAddrs = net.InterfaceAddrs
+
+func Inspect() (Snapshot, error) {
+	out, err := ufw("status", "verbose")
+	if err != nil {
+		return Snapshot{}, err
 	}
-	if proto != "tcp" && proto != "udp" {
-		proto = "tcp"
+	s, err := parse(out, false)
+	if err != nil || s.ipv6 {
+		return s, err
 	}
-	if !UFWActive() {
-		if err := EnsureBase(22); err != nil {
-			return err
+	// Пустая секция IPv6 не означает, что мастер доступен только по IPv4.
+	addrs, err := interfaceAddrs()
+	if err != nil {
+		return s, errors.New("UFW: не удалось проверить адреса мастера")
+	}
+	for _, addr := range addrs {
+		if n, ok := addr.(*net.IPNet); ok && n.IP.To4() == nil && n.IP.IsGlobalUnicast() && !n.IP.IsPrivate() {
+			s.ipv6 = true
+			break
 		}
 	}
-	rule := fmt.Sprintf("%d/%s", port, proto)
-	out, err := exec.Command("ufw", "allow", rule, "comment", tag).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("ufw allow %s: %v: %s", rule, err, out)
-	}
-	return nil
+	return s, nil
 }
 
-// ClosePort — закрыть порт протокола (удалить XKIT:auto правило). Базовые 22/80/443 не трогаем.
-func ClosePort(port int, proto string) error {
-	if port == 22 || port == 80 || port == 443 {
-		return nil // базовые порты не закрываем
+func (r rule) managed() (int, string, bool) {
+	if !r.public || r.action != "ALLOW" || r.comment != tag && r.comment != legacy {
+		return 0, "", false
 	}
-	if proto != "tcp" && proto != "udp" {
-		proto = "tcp"
-	}
-	if !UFWActive() {
-		return nil
-	}
-	rule := fmt.Sprintf("%d/%s", port, proto)
-	exec.Command("ufw", "delete", "allow", rule).Run()
-	return nil
+	port, proto, _ := strings.Cut(r.ports, "/")
+	p, err := strconv.Atoi(port)
+	return p, proto, err == nil && p >= 1 && p <= 65535 && port == strconv.Itoa(p) && (proto == "tcp" || proto == "udp")
 }
 
-// AutoPorts — список портовcurrently открытых панелью (XKIT:auto), для сверки.
-func AutoPorts() []string {
-	out, err := exec.Command("bash", "-c", "ufw status | grep '"+tag+"' | awk '{print $1}'").Output()
-	if err != nil {
-		return nil
-	}
-	var ports []string
-	for _, l := range strings.Split(string(out), "\n") {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			ports = append(ports, l)
+func (s Snapshot) AutoPorts() []string {
+	ports := []string{}
+	for _, r := range s.rules {
+		if _, _, ok := r.managed(); ok && r.comment == tag && !slices.Contains(ports, r.ports) {
+			ports = append(ports, r.ports)
 		}
 	}
 	return ports
 }
 
-// CleanupLegacy — закрыть ВСЕ лишние ALLOW-порты кроме базовых (22/80/443/SSH) и нужных (needed).
-// УРОК (директива «закрыть ufw полностью кроме нужных»): на стенде накопились старые
-// ручные/XKIT-порты (xhttp/случайные) от прошлых тестов. Default deny уже блокирует остальное,
-// но явные ALLOW лишних портов = дыры. Чистим их. SSH/базовые НЕ трогаем. DENY не трогаем.
-func CleanupLegacy(needed map[int]string, sshPort int) {
-	if !UFWActive() {
-		return
+func (s Snapshot) protected(port, sshPort int, proto string) bool {
+	if proto != "tcp" {
+		return false
 	}
-	// базовые порты которые всегда открыты (включая кастомный SSH)
-	if sshPort < 1 || sshPort > 65535 {
-		sshPort = 22
+	if port == 22 || port == sshPort {
+		return true
 	}
-	base := map[int]bool{22: true, 80: true, 443: true, 8443: true, sshPort: true}
-	out, _ := exec.Command("bash", "-c", "ufw status numbered").Output()
-	// собираем номера правил ALLOW на лишние порты (удаляем с конца чтобы номера не съезжали)
-	type rule struct {
-		num  int
-		rule string
+	for _, r := range s.rules {
+		if strings.HasPrefix(r.comment, "XKIT:ssh") && overlaps(r.ports, port, proto) {
+			return true
+		}
 	}
-	var toDelete []rule
-	for _, line := range strings.Split(string(out), "\n") {
-		// формат: "[ 3] 43419/tcp ALLOW IN Anywhere # XKIT:xhttp"
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "[") || !strings.Contains(line, "ALLOW IN") {
-			continue
-		}
-		if strings.Contains(line, "(v6)") {
-			continue // v6 обработаем отдельно ниже
-		}
-		// извлечём номер и порт
-		closeBracket := strings.Index(line, "]")
-		if closeBracket < 0 {
-			continue
-		}
-		numStr := strings.TrimSpace(line[1:closeBracket])
-		n, err := strconv.Atoi(numStr)
-		if err != nil {
-			continue
-		}
-		rest := strings.TrimSpace(line[closeBracket+1:])
-		portField := strings.Fields(rest)[0] // "43419/tcp"
-		pp := strings.SplitN(portField, "/", 2)
-		port, _ := strconv.Atoi(pp[0])
-		if base[port] {
-			continue
-		}
-		if _, ok := needed[port]; ok {
-			continue
-		}
-		toDelete = append(toDelete, rule{n, portField})
-	}
-	// удаляем с конца (номера не съезжают)
-	for i := len(toDelete) - 1; i >= 0; i-- {
-		exec.Command("bash", "-c", fmt.Sprintf("echo y | ufw delete %d", toDelete[i].num)).Run()
-	}
-	// v6: удалим лишние ALLOW v6 по правилу (ufw delete allow <port>/<proto> удаляет и v4 и v6)
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.Contains(line, "(v6)") || !strings.Contains(line, "ALLOW IN") {
-			continue
-		}
-		closeBracket := strings.Index(line, "]")
-		if closeBracket < 0 {
-			continue
-		}
-		rest := strings.TrimSpace(line[closeBracket+1:])
-		portField := strings.Fields(rest)[0]
-		pp := strings.SplitN(portField, "/", 2)
-		port, _ := strconv.Atoi(pp[0])
-		if base[port] {
-			continue
-		}
-		if _, ok := needed[port]; ok {
-			continue
-		}
-		exec.Command("ufw", "delete", "allow", portField).Run()
-	}
+	return false
 }
 
-// Sync — привести firewall к актуальному набору портов: открыть нужные, закрыть лишние XKIT:auto.
-// needed = map[port]proto для всех активных протоколов/сервисов панели.
-// Базовые 22/80/443 и SSH не трогаются. Лишние auto-порты (которых нет в needed) закрываются.
-func Sync(needed map[int]string, sshPort int) error {
-	if err := EnsureBase(sshPort); err != nil {
+func (s Snapshot) stale(r rule, needed map[int]string, sshPort int, cleanupLegacy bool) bool {
+	p, proto, ok := r.managed()
+	if !ok || s.protected(p, sshPort, proto) || proto == "tcp" && (p == 80 || p == 443) {
+		return false
+	}
+	if r.comment == legacy {
+		// При смене транспорта старый TCP закрываем сразу, не ждём перезапуска.
+		return proto == "tcp" && p != 8443 && (needed[p] == "udp" || cleanupLegacy && needed[p] == "")
+	}
+	return needed[p] != Both && needed[p] != proto
+}
+
+// Сверяем весь список с планом непосредственно перед каждым удалением и
+// проверяем единственное ожидаемое изменение после него. При дрейфе — стоп.
+func (s *Snapshot) closeAuto(needed map[int]string, sshPort int, cleanupLegacy, onlyLegacy bool) error {
+	var errs []error
+	for i := len(s.rules) - 1; i >= 0; i-- {
+		r := s.rules[i]
+		if onlyLegacy && r.comment != legacy || !s.stale(r, needed, sshPort, cleanupLegacy) {
+			continue
+		}
+		out, err := ufw("status", "numbered")
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		numbered, err := parse(out, true)
+		if err != nil || !slices.Equal(s.rules, numbered.rules) {
+			return errors.Join(append(errs, errors.New("UFW: список правил изменился, удаление остановлено"))...)
+		}
+		_, delErr := ufw("--force", "delete", strconv.Itoa(i+1))
+		expected := s.rules
+		if delErr != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", r.ports, delErr))
+		} else {
+			expected = slices.Delete(expected, i, i+1)
+		}
+		after, err := Inspect()
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if !slices.Equal(expected, after.rules) {
+			return errors.Join(append(errs, fmt.Errorf("UFW: удаление %s не подтверждено, сверка остановлена", r.ports))...)
+		}
+		*s = after
+	}
+	return errors.Join(errs...)
+}
+
+func CleanupLegacy(needed map[int]string, sshPort int) error {
+	rulesMu.Lock()
+	defer rulesMu.Unlock()
+	if sshPort < 1 || sshPort > 65535 {
+		return errors.New("не определён SSH-порт")
+	}
+	s, err := Inspect()
+	if err != nil {
 		return err
 	}
-	// открываем нужные
-	for port, proto := range needed {
-		OpenPort(port, proto)
-	}
-	// закрываем лишние auto-порты
-	for _, rule := range AutoPorts() {
-		// rule вида "8444/tcp"
-		parts := strings.SplitN(rule, "/", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		p, _ := strconv.Atoi(parts[0])
-		if _, ok := needed[p]; !ok {
-			ClosePort(p, parts[1])
-		}
-	}
-	return nil
+	return s.closeAuto(needed, sshPort, true, true)
 }
 
-// Status — текстовый статус ufw для UI.
-func Status() string {
-	if err := requireUFW(); err != nil {
-		return "ufw не установлен"
+func Sync(needed map[int]string, sshPort int) error {
+	_, err := Reconcile(needed, sshPort, false)
+	return err
+}
+
+// Reconcile не меняет политику, не включает UFW и не присваивает чужие ALLOW.
+func Reconcile(needed map[int]string, sshPort int, cleanupLegacy bool) (Snapshot, error) {
+	rulesMu.Lock()
+	defer rulesMu.Unlock()
+	if sshPort < 1 || sshPort > 65535 {
+		return Snapshot{}, errors.New("не определён SSH-порт")
 	}
-	out, _ := exec.Command("ufw", "status", "verbose").CombinedOutput()
-	return string(out)
+	for p, v := range needed {
+		if p < 1 || p > 65535 || v != "tcp" && v != "udp" && v != Both {
+			return Snapshot{}, fmt.Errorf("неверный порт/протокол %d/%s", p, v)
+		}
+	}
+	s, err := Inspect()
+	if err != nil {
+		return s, err
+	}
+	var errs []error
+	for port, protocols := range needed {
+		for _, proto := range strings.Split(protocols, ",") {
+			if s.protected(port, sshPort, proto) {
+				continue
+			}
+			fixable, _ := s.Check(port, proto)
+			if !fixable {
+				continue
+			}
+			key := pair(port, proto)
+			_, allowErr := ufw("allow", key, "comment", tag)
+			if allowErr != nil {
+				errs = append(errs, allowErr)
+			}
+			after, err := Inspect()
+			if err != nil {
+				return after, errors.Join(append(errs, err)...)
+			}
+			before := slices.DeleteFunc(slices.Clone(after.rules), func(r rule) bool {
+				_, _, ok := r.managed()
+				return ok && r.ports == key && r.comment == tag
+			})
+			if !slices.Equal(before, s.rules) {
+				return after, errors.Join(append(errs, errors.New("UFW: список правил изменился, сверка остановлена"))...)
+			}
+			s = after
+		}
+	}
+	errs = append(errs, s.closeAuto(needed, sshPort, cleanupLegacy, false))
+	for port, protocols := range needed {
+		for _, proto := range strings.Split(protocols, ",") {
+			if !s.protected(port, sshPort, proto) {
+				_, err := s.Check(port, proto)
+				errs = append(errs, err)
+			}
+		}
+	}
+	return s, errors.Join(errs...)
 }

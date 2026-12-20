@@ -25,9 +25,7 @@ func newServerInfoBot(t *testing.T, domain, version string) *Bot {
 // TestServerInfoTextContainsSSHCommand — сводка содержит команду ssh -p <port>
 // с доменом, версию панели и все поля.
 func TestServerInfoTextContainsSSHCommand(t *testing.T) {
-	origFetch := systemapi.FetchPublicIP
-	systemapi.FetchPublicIP = func() string { return "203.0.113.7" }
-	defer func() { systemapi.FetchPublicIP = origFetch }()
+	stubServerIPs(t, systemapi.PublicIPs{V4: systemapi.PublicAddress{IP: "203.0.113.7", Status: "ok"}, V6: systemapi.PublicAddress{IP: "2001:db8::1", Status: "ok"}})
 
 	b := newServerInfoBot(t, "vpn.example.com", "1.7.7-test")
 	b.store.SetSetting("ssh_port", "22222")
@@ -39,7 +37,7 @@ func TestServerInfoTextContainsSSHCommand(t *testing.T) {
 	if !strings.Contains(txt, "Версия панели: 1.7.7-test") {
 		t.Errorf("нет версии панели: %q", txt)
 	}
-	if !strings.Contains(txt, "IP: 203.0.113.7") {
+	if !strings.Contains(txt, "IPv4: 203.0.113.7") || !strings.Contains(txt, "IPv6: 2001:db8::1") {
 		t.Errorf("нет public IP: %q", txt)
 	}
 	if !strings.Contains(txt, "Домен: vpn.example.com") {
@@ -54,12 +52,18 @@ func TestServerInfoTextContainsSSHCommand(t *testing.T) {
 
 // TestServerInfoTextDefaultsTo22 — без settings/файла → «22 (по умолчанию)».
 func TestServerInfoTextDefaultsTo22(t *testing.T) {
-	origFetch := systemapi.FetchPublicIP
-	systemapi.FetchPublicIP = func() string { return "" }
-	defer func() { systemapi.FetchPublicIP = origFetch }()
+	stubServerIPs(t, systemapi.PublicIPs{V4: systemapi.PublicAddress{Status: "absent"}, V6: systemapi.PublicAddress{Status: "error"}})
 
 	b := newServerInfoBot(t, "host.test", "")
 	txt := b.serverInfoText()
+	if !strings.Contains(txt, "IPv4: нет") || !strings.Contains(txt, "IPv6: ошибка проверки") {
+		t.Fatal(txt)
+	}
+	b.store.SetSetting("locale", "en")
+	en := b.serverInfoText()
+	if !strings.Contains(en, "IPv4: not configured") || !strings.Contains(en, "IPv6: lookup failed") || !strings.Contains(en, "Server info") {
+		t.Fatal(en)
+	}
 	if !strings.Contains(txt, "ssh -p 22 (по умолчанию) root@host.test") {
 		t.Errorf("нет дефолтного 22: %q", txt)
 	}
@@ -67,18 +71,21 @@ func TestServerInfoTextDefaultsTo22(t *testing.T) {
 
 // TestServerInfoTextUsesSettingsIP — IP из settings приоритетнее сети.
 func TestServerInfoTextUsesSettingsIP(t *testing.T) {
-	called := false
-	origFetch := systemapi.FetchPublicIP
-	systemapi.FetchPublicIP = func() string { called = true; return "SHOULD-NOT-USE" }
-	defer func() { systemapi.FetchPublicIP = origFetch }()
+	stubServerIPs(t, systemapi.PublicIPs{V4: systemapi.PublicAddress{Status: "absent"}, V6: systemapi.PublicAddress{Status: "error"}})
 
 	b := newServerInfoBot(t, "d.test", "v")
 	b.store.SetSetting("public_ip", "198.51.100.9")
 	txt := b.serverInfoText()
-	if called {
-		t.Errorf("FetchPublicIP вызвался при наличии settings public_ip")
-	}
-	if !strings.Contains(txt, "IP: 198.51.100.9") {
+
+	if !strings.Contains(txt, "IPv4: 198.51.100.9") {
 		t.Errorf("IP не из settings: %q", txt)
 	}
+}
+
+func stubServerIPs(t *testing.T, ips systemapi.PublicIPs) {
+	t.Helper()
+	old, legacy := systemapi.FetchPublicIPs, systemapi.FetchPublicIP
+	systemapi.FetchPublicIPs = func() systemapi.PublicIPs { return ips }
+	systemapi.FetchPublicIP = func() string { t.Fatal("unexpected SSH IP lookup"); return "" }
+	t.Cleanup(func() { systemapi.FetchPublicIPs, systemapi.FetchPublicIP = old, legacy })
 }

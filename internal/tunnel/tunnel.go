@@ -8,6 +8,7 @@ package tunnel
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 )
 
 // Transport — тип каскадного туннеля.
@@ -21,7 +22,7 @@ const (
 	Hysteria2    Transport = "hysteria2" // UDP, нативный, brutal congestion
 )
 
-// Provision не поднимает TLS camo на 127.0.0.1:8443 — используем живой публичный dest.
+// Old nodes without a verified site must retain their original endpoints.
 const (
 	nodeRealityDest = "1.1.1.1:443"
 	nodeRealitySNI  = "cloudflare-dns.com"
@@ -29,20 +30,23 @@ const (
 
 // Params — параметры туннеля (генерируются при provision ноды).
 type Params struct {
-	Transport   Transport
-	Host        string // адрес ноды (IP или домен)
-	Port        int
-	UUID        string // tunnel uuid (общий для каскада)
-	PublicKey   string // REALITY pub (для *-reality)
-	PrivateKey  string // REALITY priv (нода inbound)
-	ShortID     string
-	SNI         string // REALITY serverName / TLS SNI
-	TLSCert     string // путь к серту на ноде (для *-tls)
-	TLSKey      string
-	Hy2Pass     string // hysteria2 auth password
-	Hy2Obfs     string // hysteria2 salamander obfs password (опц.)
-	MTU         int    // MTU туннеля (0 = не задавать sockopt). Для TCP-транспортов
-	// применяется как tcpMaxSeg = MTU-40 (Xray SocketConfig не имеет поля `mtu`;
+	Transport      Transport
+	Host           string // адрес ноды (IP или домен)
+	ExplicitFamily bool   `json:"-"` // Только для явно выбранного пути, не для прежних конфигураций.
+	Port           int
+	UUID           string // tunnel uuid (общий для каскада)
+	PublicKey      string // REALITY pub (для *-reality)
+	PrivateKey     string // REALITY priv (нода inbound)
+	ShortID        string
+	SNI            string // REALITY serverName / TLS SNI
+	SiteName       string // Verified node site; independent of the selected transport IP.
+	LegacySNI      bool   // During migration keep the working master's serverName.
+	TLSCert        string // путь к серту на ноде (для *-tls)
+	TLSKey         string
+	Hy2Pass        string // hysteria2 auth password
+	Hy2Obfs        string // hysteria2 salamander obfs password (опц.)
+	MTU            int    // MTU туннеля (0 = не задавать sockopt). Для TCP-транспортов
+	// применяется как tcpMaxSeg = MTU за вычетом заголовков IP и TCP (Xray SocketConfig не имеет поля `mtu`;
 	// `mtu` существует только для KCP/mKCP, которого каскад не использует).
 	// Hysteria2 — UDP: pinned HysteriaConfig не имеет udpMTU, поэтому MTU не
 	// применяется (см. MTUSupported). НЕ пишем проигнорированное ядром поле.
@@ -50,13 +54,18 @@ type Params struct {
 	ServiceName string // grpc serviceName ("" → tunnel)
 }
 
-// tcpMSS переводит link MTU в TCP_MAXSEG для IPv4 (проект IPv4-only:
-// ipv4OnlyDNS + freedomIPv4). MSS = MTU − 20(IP) − 20(TCP).
+// Внешнее семейство туннеля не определяет DNS или адрес выхода клиентов.
+// Для доменных имён сохраняем прежний расчёт, пока адрес не выбран явно.
+func (p Params) TCPMSS() int { return p.tcpMSS() }
 func (p Params) tcpMSS() int {
-	if p.MTU <= 40 {
+	headers := 40
+	if ip, err := netip.ParseAddr(p.Host); p.ExplicitFamily && err == nil && ip.Unmap().Is6() {
+		headers = 60
+	}
+	if p.MTU <= headers {
 		return 0
 	}
-	return p.MTU - 40
+	return p.MTU - headers
 }
 
 // MTUSupported сообщает, может ли транспорт применить MTU через конфиг Xray.
@@ -84,7 +93,36 @@ func (p Params) svc() string {
 	return "tunnel"
 }
 
+// PortProtocol — протокол рабочего порта; AWG обслуживается агентом, не Xray.
+func (t Transport) PortProtocol() string {
+	switch t {
+	case TCPReality, XHTTPReality, WSTLS, GRPCTLS:
+		return "tcp"
+	case Hysteria2, "awg":
+		return "udp"
+	default:
+		return ""
+	}
+}
+
+// A local site can share the outer TCP socket only if its TLS backend is separate.
+func (p Params) realitySite() (dest, sni string, names []string) {
+	if p.SiteName == "" {
+		return nodeRealityDest, nodeRealitySNI, []string{nodeRealitySNI}
+	}
+	dest = "127.0.0.1:443"
+	if p.Port == 443 {
+		dest = "127.0.0.1:8443"
+	}
+	if p.LegacySNI {
+		return dest, nodeRealitySNI, []string{nodeRealitySNI, p.SiteName}
+	}
+	return dest, p.SiteName, []string{p.SiteName}
+}
+
 // NodeInbound — JSON inbound ноды (что слушает нода для туннеля мастера).
+// В Linux pinned Xray 26.11.9 слушает 0.0.0.0 как dual-stack (v6only:0)
+// для TCP и UDP при доступном IPv6. Второй inbound на :: конфликтует с ним.
 func (p Params) NodeInbound() (map[string]any, error) {
 	base := map[string]any{
 		"tag": "vless-tunnel", "listen": "0.0.0.0", "port": p.Port,
@@ -92,9 +130,10 @@ func (p Params) NodeInbound() (map[string]any, error) {
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
+		dest, _, names := p.realitySite()
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "dest": nodeRealityDest, "xver": 0,
-				"serverNames": []string{nodeRealitySNI}, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
+			"realitySettings": map[string]any{"show": false, "dest": dest, "xver": 0,
+				"serverNames": names, "privateKey": p.PrivateKey, "shortIds": []string{p.ShortID}}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}
@@ -136,7 +175,7 @@ func (p Params) NodeInbound() (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("неизвестный транспорт: %s", p.Transport)
 	}
-	// A-01: TCP-транспорты применяют MTU через tcpMaxSeg (= MTU-40, IPv4).
+	// TCP-транспорты применяют MTU через tcpMaxSeg.
 	// sockopt.mtu у SocketConfig отсутствует — ядро его игнорирует.
 	// Hysteria2 (UDP) сюда не доходит: tcpMaxSeg к UDP неприменим.
 	if p.MTUSupported() {
@@ -153,8 +192,9 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	switch p.Transport {
 	case TCPReality, XHTTPReality:
 		network := "tcp"
+		_, sni, _ := p.realitySite()
 		stream := map[string]any{"network": network, "security": "reality",
-			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": nodeRealitySNI, "publicKey": p.PublicKey, "shortId": p.ShortID}}
+			"realitySettings": map[string]any{"show": false, "fingerprint": "firefox", "serverName": sni, "publicKey": p.PublicKey, "shortId": p.ShortID}}
 		if p.Transport == XHTTPReality {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}

@@ -91,7 +91,7 @@ func TestPanelUpdateJobStartOnlyAfterVerifiedMetadataAndHash(t *testing.T) {
 // state с pinned tag/channel/hash из verified ready (те, что fetch проверил).
 func TestPanelUpdateJobReceivesPinnedTagChannelHash(t *testing.T) {
 	seedPanelUpdateRelease(t)
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 	isolateRestoreLock(t)
 	reachPanelUpdateReady(t, srv)
 
@@ -145,7 +145,7 @@ func TestPanelUpdateJobReceivesPinnedTagChannelHash(t *testing.T) {
 // вызваны (handler не устанавливает в процессе — установку делает worker).
 func TestPanelUpdateJobLaunchErrorReturnsHTTP500NoInProcessInstall(t *testing.T) {
 	seedPanelUpdateRelease(t)
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 	isolateRestoreLock(t)
 	reachPanelUpdateReady(t, srv)
 
@@ -181,7 +181,7 @@ func TestPanelUpdateJobLaunchErrorReturnsHTTP500NoInProcessInstall(t *testing.T)
 // + RestoreLockHeld).
 func TestPanelUpdateConcurrentInstallExactlyOneJob(t *testing.T) {
 	seedPanelUpdateRelease(t)
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 	isolateRestoreLock(t)
 	reachPanelUpdateReady(t, srv)
 

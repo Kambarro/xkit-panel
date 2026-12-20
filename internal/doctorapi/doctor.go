@@ -5,17 +5,22 @@
 package doctorapi
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
@@ -26,16 +31,24 @@ type API struct {
 	Version      string
 	Domain       func() string
 	AgentPort    int
-	NeededPorts  func() map[int]string
-	SyncFirewall func()
+	UFWChecks    func() []Check
+	SyncFirewall http.HandlerFunc
+	FixFail2ban  func(r *http.Request) error
 	FixReality   func(r *http.Request) error
 	FixHysteria2 func(tag string) error
 	Hy2Smoke     func() []Check
 	BackupMgr    func() *backup.Manager
 	AgentToken   func(nodeID string) string
 	SSH          func(host, script string) (string, error)
+	NodePaths    func(id, host string) (status, detail string)
 	Congestion   func() (string, error)
 	ApplyBBR     func(bool) (string, error)
+
+	CheckMasterCamo   func(string) (status, detail string)
+	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
+	CheckNodeCamo     func(context.Context, string) (status, detail string)
+	RepairNodeCamo    func(context.Context, string) error
+	CanRepairNodeCamo func(*http.Request) bool
 }
 
 // Deps — зависимости домена (те же поля, что у API; отдельный тип для читаемости).
@@ -49,19 +62,6 @@ func (a *API) domain() string {
 		return ""
 	}
 	return a.Domain()
-}
-
-func (a *API) neededPorts() map[int]string {
-	if a.NeededPorts == nil {
-		return nil
-	}
-	return a.NeededPorts()
-}
-
-func (a *API) syncFirewall() {
-	if a.SyncFirewall != nil {
-		a.SyncFirewall()
-	}
 }
 
 func (a *API) fixReality(r *http.Request) error {
@@ -121,16 +121,40 @@ func (a *API) applyBBR(on bool) (string, error) {
 }
 
 type Check struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Status   string `json:"status"` // ok, warn, error, checking
-	Detail   string `json:"detail"`
-	Fixable  bool   `json:"fixable"`
-	FixLabel string `json:"fix_label,omitempty"`
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Status     string      `json:"status"` // ok, warn, error, checking
+	Detail     string      `json:"detail"`
+	Fixable    bool        `json:"fixable"`
+	Repairable bool        `json:"repairable,omitempty"` // отдельное подтверждение, не установка через /fix
+	FixLabel   string      `json:"fix_label,omitempty"`
+	RepairHint *RepairHint `json:"repair_hint,omitempty"`
 }
 
 func (a *API) Run(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, a.Checks())
+}
+
+func fail2banCheck(stores ...*store.Store) Check {
+	var st *store.Store
+	if len(stores) > 0 {
+		st = stores[0]
+	}
+	return masterSecurityCheck(securityapi.MasterFail2ban(context.Background(), st))
+}
+
+func masterSecurityCheck(state securityapi.Fail2banState) Check {
+	c := Check{ID: "f2b", Name: "Fail2ban", Status: "warn", Detail: state.Detail}
+	if state.Protected {
+		c.Status = "ok"
+	} else if !state.ServiceActive && state.RepairBlock == "" {
+		c.Fixable, c.FixLabel = true, "Установить/запустить"
+	} else if state.ServiceActive && state.Repairable {
+		c.Fixable, c.Repairable, c.FixLabel = true, true, "Исправить защиту SSH"
+	} else {
+		c.RepairHint = repairHint(masterHints, state.RepairBlock)
+	}
+	return c
 }
 
 func (a *API) Checks() []Check {
@@ -160,10 +184,10 @@ func (a *API) Checks() []Check {
 	}
 
 	// 2. Camo alive
-	if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "https://"+a.domain()+"/").Output(); err == nil && strings.TrimSpace(string(out)) == "200" {
-		add("camo", "Camo-сайт", "ok", "Отдаёт 200", false, "")
-	} else {
-		add("camo", "Camo-сайт", "error", "Не отвечает или не 200", true, "Сгенерировать")
+	if a.CheckMasterCamo != nil {
+		status, detail := a.CheckMasterCamo(a.domain())
+		// A TLS error is not permission to overwrite the owner's site.
+		add("camo", "Camo-сайт", status, detail, false, "")
 	}
 
 	// 3. Xray alive
@@ -238,29 +262,13 @@ func (a *API) Checks() []Check {
 	}
 
 	// 8. UFW
-	if out, err := exec.Command("ufw", "status").Output(); err == nil && strings.Contains(string(out), "Status: active") {
-		needed := a.neededPorts()
-		missing := []string{}
-		for port, proto := range needed {
-			if !strings.Contains(string(out), fmt.Sprintf("%d", port)) {
-				missing = append(missing, fmt.Sprintf("%d/%s", port, proto))
-			}
-		}
-		if len(missing) == 0 {
-			add("ufw", "Firewall (UFW)", "ok", "Активен, порты открыты", false, "")
-		} else {
-			add("ufw", "Firewall (UFW)", "warn", "Не открыты: "+strings.Join(missing, ", "), true, "Открыть")
-		}
+	if a.UFWChecks != nil {
+		checks = append(checks, a.UFWChecks()...)
 	} else {
-		add("ufw", "Firewall (UFW)", "warn", "Не активен", true, "Включить")
+		add("ufw", "Firewall (UFW)", "warn", "Проверка недоступна", false, "")
 	}
 
-	// 9. fail2ban
-	if out, err := exec.Command("systemctl", "is-active", "fail2ban").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
-		add("f2b", "Fail2ban", "ok", "Работает", false, "")
-	} else {
-		add("f2b", "Fail2ban", "warn", "Не работает", true, "Установить/запустить")
-	}
+	checks = append(checks, fail2banCheck(a.Store))
 
 	// 10. Disk space
 	if out, err := exec.Command("df", "--output=avail", "-B1", "/").Output(); err == nil {
@@ -328,24 +336,217 @@ func (a *API) Checks() []Check {
 				add(prefix+"ssh", n.Name+": SSH/агент", "error", "Недоступен: "+err.Error(), false, "")
 				continue
 			}
+			if a.NodePaths != nil {
+				status, detail := a.NodePaths(n.ID, n.Host)
+				add(prefix+"paths", n.Name+": мастер → нода", status, detail, false, "")
+			}
 			var nodeChecks []Check
 			if httpx.UnmarshalLogged([]byte(strings.TrimSpace(out)), &nodeChecks) != nil {
 				add(prefix+"agent", n.Name+": агент", "warn", "Не удалось разобрать ответ", false, "")
 				continue
 			}
 			for _, nc := range nodeChecks {
+				// Старый агент подтверждал только активность UFW, а не доступ к портам.
+				if nc.ID == "ufw" || nc.ID == "f2b" || nc.ID == "fail2ban" {
+					continue
+				}
 				add(prefix+nc.ID, n.Name+": "+nc.Name, nc.Status, nc.Detail, nc.Fixable, "")
 			}
 		}
+		checks = append(checks, a.nodeSecurityChecks(nodes)...)
+		checks = append(checks, a.nodeCamoChecks(nodes)...)
 	}
 	return checks
 }
 
+// Независимо от доступности агента, один SSH-снимок на обе проверки.
+func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
+	if a.CheckNodeSecurity == nil {
+		return nil
+	}
+	var checks []Check
+	for _, n := range nodes {
+		if n.Enabled {
+			checks = append(checks,
+				Check{ID: "node-f2b:" + n.ID, Name: n.Name + ": Fail2ban", Status: "warn"},
+				Check{ID: "node-ufw:" + n.ID, Name: n.Name + ": UFW", Status: "warn"})
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	jobs := make(chan int, len(checks)/2)
+	for i := 0; i < len(checks); i += 2 {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(4, len(checks)/2) {
+		wg.Go(func() {
+			for i := range jobs {
+				f, u := &checks[i], &checks[i+1]
+				f.Detail, u.Detail = "Время проверки истекло", "Время проверки истекло"
+				u.RepairHint = repairHint(nodeHints, "ufw_check")
+				probe, stop := context.WithTimeout(ctx, 8*time.Second)
+				deadline, _ := probe.Deadline()
+				if probe.Err() != nil || time.Until(deadline) <= 0 {
+					stop()
+					continue
+				}
+				id := strings.TrimPrefix(f.ID, "node-f2b:")
+				state, err := a.CheckNodeSecurity(probe, id)
+				expired := probe.Err() != nil || time.Until(deadline) <= 0
+				stop()
+				if expired {
+					continue
+				}
+				if err != nil || state.Node != id {
+					f.Detail, u.Detail = "Не подтверждены SSH и права доступа", "Не подтверждены SSH и права доступа"
+					u.RepairHint = repairHint(nodeHints, "ufw_ssh")
+					continue
+				}
+				f.Detail, u.Detail = state.Detail, state.UFW.Detail
+				u.RepairHint = nil
+				if state.Protected {
+					f.Status = "ok"
+				}
+				if state.UFW.OK {
+					u.Status = "ok"
+				} else if state.UFW.Repairable {
+					u.Fixable, u.Repairable, u.FixLabel = true, true, "Ограничить UDP"
+				} else {
+					u.RepairHint = repairHint(nodeHints, state.UFW.RepairBlock)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return checks
+}
+
+const nodeCamoPrefix = "node-camo:"
+
+func (a *API) checkNodeCamo(parent context.Context, id string) (string, string) {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if ctx.Err() != nil || time.Until(deadline) <= 0 {
+		return "warn", "Не проверено: истекло время проверки сайтов"
+	}
+	status, detail := a.CheckNodeCamo(ctx, id)
+	if ctx.Err() != nil || time.Until(deadline) <= 0 {
+		return "warn", "Не удалось проверить сайт за отведённое время"
+	}
+	if status != "ok" && status != "warn" && status != "error" {
+		return "warn", "Неизвестный результат проверки сайта"
+	}
+	return status, detail
+}
+
+func (a *API) nodeCamoChecks(nodes []store.Node) []Check {
+	if a.CheckNodeCamo == nil {
+		return nil
+	}
+	var checks []Check
+	for _, n := range nodes {
+		if n.Enabled {
+			checks = append(checks, Check{ID: nodeCamoPrefix + n.ID, Name: n.Name + ": статический сайт"})
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	jobs := make(chan *Check, len(checks))
+	for i := range checks {
+		jobs <- &checks[i]
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(4, len(checks)) {
+		wg.Go(func() {
+			for c := range jobs {
+				c.Status, c.Detail = a.checkNodeCamo(ctx, strings.TrimPrefix(c.ID, nodeCamoPrefix))
+				if c.Status == "error" && a.RepairNodeCamo != nil {
+					c.Fixable, c.FixLabel = true, "Восстановить сайт"
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return checks
+}
+
+func (a *API) fixNodeCamo(r *http.Request, id string, confirm bool) (int, error) {
+	if a.CanRepairNodeCamo == nil || !a.CanRepairNodeCamo(r) {
+		return http.StatusForbidden, fmt.Errorf("нужна сессия администратора")
+	}
+	if !confirm || strings.TrimSpace(id) == "" {
+		return http.StatusBadRequest, fmt.Errorf("укажите ноду и подтвердите восстановление сайта")
+	}
+	ctx := r.Context()
+	var enabled bool
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT enabled FROM nodes WHERE id=?`, id).Scan(&enabled)
+	if err == sql.ErrNoRows || (err == nil && !enabled) {
+		return http.StatusNotFound, fmt.Errorf("нода отсутствует или отключена")
+	}
+	if err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("не удалось проверить состояние ноды")
+	}
+	if a.CheckNodeCamo == nil || a.RepairNodeCamo == nil {
+		return http.StatusServiceUnavailable, fmt.Errorf("восстановление сайта недоступно")
+	}
+	// Снимок на дашборде может устареть: warn и ok не разрешают запись.
+	if status, detail := a.checkNodeCamo(ctx, id); status != "error" {
+		return http.StatusConflict, fmt.Errorf("восстановление не запущено: %s", detail)
+	}
+	// Предварительная и контрольная проверки не расходуют бюджет самого ремонта.
+	repairCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	err = a.RepairNodeCamo(repairCtx, id)
+	if repairCtx.Err() != nil {
+		return http.StatusGatewayTimeout, fmt.Errorf("время восстановления сайта истекло; проверьте ноду повторно")
+	}
+	if err != nil {
+		return http.StatusBadGateway, err
+	}
+	if status, detail := a.checkNodeCamo(ctx, id); status != "ok" {
+		return http.StatusBadGateway, fmt.Errorf("восстановление не подтверждено: %s", detail)
+	}
+	return http.StatusOK, nil
+}
+
 func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID string `json:"id"`
+		ID      string `json:"id"`
+		Confirm bool   `json:"confirm"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if id, ok := strings.CutPrefix(body.ID, nodeCamoPrefix); ok {
+		code, err := a.fixNodeCamo(r, id, body.Confirm)
+		if err != nil {
+			failure := map[string]any{"ok": false, "error": err.Error()}
+			if code == http.StatusBadGateway || code == http.StatusGatewayTimeout {
+				reason := "repair_unconfirmed"
+				var diagnostic interface{ CamoCode() string }
+				if errors.As(err, &diagnostic) {
+					reason = diagnostic.CamoCode()
+				} else if code == http.StatusGatewayTimeout {
+					reason = "timeout"
+				}
+				failure["code"] = reason
+				meta, _ := json.Marshal(map[string]string{"node": id, "code": reason})
+				a.Store.AddEvent("node_camo", "error", fmt.Sprintf("CAMO (%s): %s", id, err), string(meta))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			httpx.WriteJSON(w, failure)
+			return
+		}
+		httpx.WriteJSON(w, map[string]any{"ok": true})
+		return
+	}
+
 	var result string
 	var err error
 	switch body.ID {
@@ -373,11 +574,26 @@ func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 		out, e := a.applyBBR(true)
 		result, err = out, e
 	case "ufw":
-		a.syncFirewall()
-		result = "UFW synced"
+		if a.SyncFirewall == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "Сверка UFW недоступна"})
+			return
+		}
+		a.SyncFirewall(w, r)
+		return
 	case "f2b":
-		out, e := exec.Command("bash", "-c", "command -v fail2ban-client >/dev/null || apt-get install -y -qq fail2ban; systemctl enable --now fail2ban").CombinedOutput()
-		result, err = string(out), e
+		if a.FixFail2ban == nil {
+			http.Error(w, "недоступно", http.StatusForbidden)
+			return
+		}
+		err = a.FixFail2ban(r)
+		if err == os.ErrPermission {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "нужна сессия владельца"})
+			return
+		}
 	case "geo":
 		out, e := exec.Command("bash", "-c", "mkdir -p /usr/local/share/xray; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat -o /usr/local/share/xray/geoip.dat; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat -o /usr/local/share/xray/geosite.dat").CombinedOutput()
 		result, err = string(out), e

@@ -19,15 +19,22 @@ func setupAWGTransportFixture(t *testing.T, st *store.Store) (*Server, string) {
 	t.Helper()
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "bin")
+	t.Setenv("AWG_TEST_NODE", filepath.Join(dir, "node.json"))
 	if err := os.Mkdir(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	stubs := map[string]string{
 		"ssh": `#!/bin/sh
 case "$*" in
+  *"ip -j addr show"*) printf '%s\n' '192.0.2.1 23000 192.0.2.2 22' '[]' ;;
+  *"ufw status verbose"*) [ "${TEST_BLOCK_UDP:-0}" != 1 ] || exit 1 ;;
   *TLS_CERT_OK*) echo TLS_CERT_OK ;;
+  *"base64 -d > /usr/local/etc/xray/config.json"*)
+    for remote do :; done
+    printf '%s' "$remote" | cut -d "'" -f2 | head -1 | base64 -d > "$AWG_TEST_NODE" || exit 1
+    echo active ;;
   *"systemctl restart xray"*) echo active ;;
-  *"cat /usr/local/etc/xray/config.json"*) echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}' ;;
+  *"cat /usr/local/etc/xray/config.json"*) if [ -f "$AWG_TEST_NODE" ];then cat "$AWG_TEST_NODE";else echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}';fi ;;
   *) echo OK ;;
 esac
 `,
@@ -55,7 +62,7 @@ esac
 		"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": 34715}}},
 	})
 	if err := st.UpsertNode(store.Node{
-		ID: awgRegressionNode, Name: "AWG regression", Host: "node.example.com", Port: 443,
+		ID: awgRegressionNode, Name: "AWG regression", Host: "192.0.2.2", Port: 443,
 		Tunnel: "hysteria2", TunnelCfg: `{"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811","sni":"node.example.com","hy2Pass":"old-pass","hy2Obfs":"old-obfs"}`,
 		Health: "alive", Enabled: true,
 	}); err != nil {
@@ -100,6 +107,19 @@ func awgRegressionOutbound(t *testing.T, path string) map[string]any {
 	}
 	t.Fatalf("outbound %s не найден", awgRegressionNode)
 	return nil
+}
+
+func TestAWGPortDeniedKeepsExistingCascade(t *testing.T) {
+	st := testStoreAPI(t)
+	srv, cfg := setupAWGTransportFixture(t, st)
+	t.Setenv("TEST_BLOCK_UDP", "1")
+	_, err := srv.startAWGCascade(awgRegressionNode, "192.0.2.2", 51821)
+	if err == nil || !strings.Contains(err.Error(), "51821/udp") {
+		t.Fatalf("missing UDP preflight: %v", err)
+	}
+	if len(st.EnabledAWGCascades()) != 1 || awgRegressionOutbound(t, cfg)["protocol"] != "socks" {
+		t.Fatal("cascade changed")
+	}
 }
 
 func TestApplyTransportDisablesAWGRestore(t *testing.T) {
@@ -160,11 +180,18 @@ func TestNodesReportsActiveAWGCascade(t *testing.T) {
 
 func TestAWGStartErrorReachesHTTP(t *testing.T) {
 	st := testStoreAPI(t)
-	if err := st.UpsertNode(store.Node{ID: awgRegressionNode, Host: "node.example.com", Enabled: true}); err != nil {
+	if err := st.UpsertNode(store.Node{ID: awgRegressionNode, Host: "192.0.2.2", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()
-	ssh := "#!/bin/sh\necho 'agent unavailable' >&2\nexit 1\n"
+	ssh := `#!/bin/sh
+case "$*" in
+ *"ip -j addr show"*) printf '%s\n' '192.0.2.1 23000 192.0.2.2 22' '[]' ;;
+ *"ufw status verbose"*) exit 0 ;;
+ *"9101/tunnel"*) echo 'agent unavailable' >&2; exit 1 ;;
+ *) exit 2 ;;
+esac
+`
 	if err := os.WriteFile(filepath.Join(binDir, "ssh"), []byte(ssh), 0755); err != nil {
 		t.Fatal(err)
 	}

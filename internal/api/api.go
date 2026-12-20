@@ -36,7 +36,11 @@ import (
 )
 
 type Server struct {
+	nodePaths  sync.Map
+	pathGuard  sync.Mutex
+	pathOps    *pathOperations
 	storageMu  sync.Mutex
+	storageJob storageTracker
 	doctorBusy atomic.Bool
 	doctorLast atomic.Pointer[doctorSnapshot]
 	store      *store.Store
@@ -92,6 +96,7 @@ func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 
 func (s *Server) SetController(c *balancer.Controller) {
 	s.ctrl = c
+	c.SetPathProbe(s.probeNodePath)
 	c.ProbeAWG = s.probeAWGCascade
 	c.RevokeAWGFlows = s.revokeAWGFlows
 }
@@ -165,6 +170,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(apiRequestTimeout))
 	r.Use(limitBody) // SEC-06: лимит тела запроса (MaxBytesReader) для JSON-декодеров
+	r.Get("/api/panel-snapshot", s.panelSnapshot)
 	r.Get("/api/dashboard", s.dashboard)
 	r.Get("/api/sysstats", s.sysstatsHandler)
 	r.Get("/api/balancer", s.balancerView)
@@ -175,6 +181,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
 	r.Post("/api/doctor/fix", s.doctorFix)
+	r.Post("/api/doctor/repair-ssh", s.repairMasterSSHProtection)
 	r.Get("/api/doctor/report", s.doctorReport)
 	r.Get("/api/settings", s.getSettings)
 	r.Post("/api/settings", s.setSettings)
@@ -185,6 +192,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/bbr", s.systemBBR)
 	r.Get("/api/metrics", s.metricsHistory)
 	r.Get("/api/storage", s.storage)
+	r.Get("/api/storage/status", s.storageStatus)
 	r.Post("/api/storage", s.storage)
 	r.Get("/api/firewall", s.firewallStatus)
 	r.Post("/api/firewall/sync", s.firewallSync)
@@ -208,16 +216,19 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/nodes/quality/all", s.nodesQualityAll)
 	r.Get("/api/nodes/agent", s.nodeAgentMetrics)
 	r.Post("/api/nodes/agent/install", s.nodeAgentInstall)
-	r.Post("/api/nodes/transport", s.changeNodeTransport)
+	r.Get("/api/nodes/path", s.nodePath)
+	r.Post("/api/nodes/path", s.nodePath)
+	r.Post("/api/nodes/transport", s.guardNodePath(s.changeNodeTransport))
 	// survey транспортов каскада (background job + polling)
 	r.Post("/api/nodes/survey", s.surveyStart)
 	r.Get("/api/nodes/survey", s.surveyStatus)
+	r.Get("/api/nodes/address-families", s.nodesAPI().AddressFamilies)
 	r.Get("/api/nodes/provision-status", s.provisionStatus)
 	r.Get("/api/nodes/tunnel", s.getNodeTunnel)
-	r.Post("/api/nodes/tunnel/update", s.updateNodeTunnel)
+	r.Post("/api/nodes/tunnel/update", s.guardNodePath(s.updateNodeTunnel))
 	r.Get("/api/mtu", s.getMTU)
 	r.Post("/api/mtu/default", s.setMTUDefault)
-	r.Post("/api/nodes/mtu", s.setNodeMTU)
+	r.Post("/api/nodes/mtu", s.guardNodePath(s.setNodeMTU))
 	r.Get("/api/nodes/apply-status", s.nodeApplyStatus)
 	r.Post("/api/nodes/mtu-probe", s.probeNodeMTU)
 	r.Post("/api/clients/mtu", s.setClientMTU)
@@ -228,7 +239,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/nodes/check", s.nodeCheck)
 	r.Get("/api/nodes/passport", s.nodePassport)
 	r.Post("/api/nodes/passport", s.nodePassport)
-	r.Post("/api/nodes/awg-cascade", s.awgCascadeHandler)
+	r.Post("/api/nodes/awg-cascade", s.guardNodePath(s.awgCascadeHandler))
 	r.Get("/api/nodes/awg-cascade", s.awgCascadeStatus)
 	r.Get("/api/nodes/awg-cascade/test", s.awgCascadeTest)
 	// управление балансировщиком
@@ -267,7 +278,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/qr", s.qrCode)
 	r.Post("/api/password", s.changePassword)
 	r.Post("/api/nodes/add", s.addNode)
-	r.Post("/api/nodes/delete", s.deleteNode)
+	r.Post("/api/nodes/delete", s.guardNodePath(s.deleteNode))
 	// трафик-бюджет ноды под биллинг хостера (P1 #5)
 	r.Get("/api/nodes/billing", s.nodeBilling)
 	r.Post("/api/nodes/billing", s.setNodeBilling)
@@ -317,11 +328,14 @@ func (s *Server) Router() http.Handler {
 	// теги нод + bulk (P1 #13)
 	r.Post("/api/nodes/tags", s.setNodeTags)
 	r.Get("/api/nodes/by-tag", s.nodesByTag)
-	r.Post("/api/nodes/bulk-delete", s.bulkDeleteNodes)
+	r.Post("/api/nodes/bulk-delete", s.guardNodePath(s.bulkDeleteNodes))
 	r.Post("/api/nodes/bulk-enable", s.bulkEnableNodes)
-	r.Post("/api/nodes/delete-expired", s.deleteExpiredNodes)
+	r.Post("/api/nodes/delete-expired", s.guardNodePath(s.deleteExpiredNodes))
 	r.Post("/api/nodes/test-tunnel", s.testTunnel)
-	r.Post("/api/nodes/retunnel", s.nodeRetunnel)
+	r.Post("/api/nodes/retunnel", s.guardNodePath(s.nodeRetunnel))
+	r.Post("/api/nodes/migrate-ssh", s.guardNodePath(s.nodeMigrateSSH))
+	r.Post("/api/nodes/repair-ufw", s.guardNodePath(s.repairNodeUFW))
+	r.Post("/api/nodes/migrate-site", s.guardPathChange(s.nodeMigrateSite, true))
 	// BUG-01: /api/countries занят availableCountries (схема {country,code} для UI).
 	// Справочник стран перенесён на /api/countries/reference (chi молча перезатирал дубль).
 	r.Get("/api/countries/reference", s.countries)
@@ -732,6 +746,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		Price           float64 `json:"price"`
 		Host            string  `json:"host"`
 		SSHPort         int     `json:"ssh_port"`
+		SiteMigration   bool    `json:"site_migration,omitempty"`
 		MTU             int     `json:"mtu"`
 		Tunnel          string  `json:"tunnel"`
 		XrayTunnel      string  `json:"xray_tunnel"`
@@ -751,7 +766,8 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	awgNodes := s.awgCascadeNodeSet()
 	for _, n := range all {
 		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
-			SSHPort: n.SSHPort, MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
+			SiteMigration: !awgNodes[n.ID] && nodesapi.SiteMigrationAvailable(n),
+			SSHPort:       n.SSHPort, MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
 			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
 		if awgNodes[n.ID] {
 			v.Tunnel, v.AWGCascade = "awg", true

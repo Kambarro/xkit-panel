@@ -8,6 +8,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,9 @@ import (
 // Xray outbound мастера → socks5://127.0.0.1:<port> → AWG-туннель → нода → интернет.
 
 type awgCascade struct {
+	pathMu     sync.Mutex
+	pathTarget awgPathTarget
+	originalIP netip.Addr
 	mu         sync.Mutex
 	client     *amnezia.Client
 	socksLn    net.Listener
@@ -58,7 +63,7 @@ func (s *Server) awgCascadeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if surveyRunning(req.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
+		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
 		return
 	}
 	switch req.Action {
@@ -178,8 +183,12 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	if awgPort == 0 {
 		awgPort = 51821
 	}
-	// остановим старый если есть
-	s.stopAWGCascade(nodeID)
+	// Do not stop a working cascade when the new UDP path is blocked.
+	target, err := s.nodesAPI().AWGEnsureTunnelAccess(nodeID, host, awgPort)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := net.JoinHostPort(target.IP.String(), strconv.Itoa(awgPort))
 	// ключи мастера-клиента
 	mPriv, mPub, err := amnezia.GenKeyPair()
 	if err != nil {
@@ -203,7 +212,8 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	body := fmt.Sprintf(`{"action":"start","config":%s}`, cfgBytes)
 	token := s.agentToken(nodeID)
 	remote := fmt.Sprintf("curl -s --max-time 20 -X POST -H 'X-Agent-Token: %s' -H 'Content-Type: application/json' -d '%s' http://127.0.0.1:9101/tunnel", token, body)
-	out, err := s.sshToNode(host, remote)
+	s.stopAWGUsing(nodeID, target.Run)
+	out, err := target.Run(remote)
 	if err != nil {
 		return nil, fmt.Errorf("нода AWG start: %v: %s", err, out)
 	}
@@ -215,14 +225,7 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 		return nil, fmt.Errorf("нода AWG не запустился: %s", out)
 	}
 	nodePub, _ := nodeResp["pub_key"].(string)
-	// endpoint AWG должен быть IP:port (UAPI не резолвит домены) — резолвим host
-	endpointHost := host
-	if net.ParseIP(host) == nil {
-		if ips, err := net.LookupHost(host); err == nil && len(ips) > 0 {
-			endpointHost = ips[0]
-		}
-	}
-	endpoint := fmt.Sprintf("%s:%d", endpointHost, awgPort)
+
 	// 2) мастер: AWG-клиент (userspace)
 	client, err := amnezia.NewClient(amnezia.ClientConfig{
 		PrivKey: mPriv, PeerPubKey: nodePub, Endpoint: endpoint,
@@ -251,8 +254,7 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	cascadesMu.Lock()
 	cascades[nodeID] = c
 	cascadesMu.Unlock()
-	// 4) firewall ноды: открыть AWG UDP порт
-	s.sshToNode(host, fmt.Sprintf("ufw allow %d/udp comment 'XKIT:awg-cascade' >/dev/null 2>&1; echo OK", awgPort))
+
 	// 5) персист каскада в БД (переживает рестарт панели). УРОК: мастер-клиент in-memory.
 	paramsJSON := marshalJSONLogged(params)
 	s.store.UpsertAWGCascade(store.AWGCascade{NodeID: nodeID, Port: awgPort, MasterPriv: mPriv, MasterPub: mPub,
@@ -300,6 +302,10 @@ func (s *Server) reapplyAWGCascade(nodeID string) {
 }
 
 func (s *Server) stopAWGCascade(nodeID string) {
+	s.stopAWGUsing(nodeID, nil)
+}
+
+func (s *Server) stopAWGUsing(nodeID string, run func(string) (string, error)) {
 	cascadesMu.Lock()
 	c := cascades[nodeID]
 	delete(cascades, nodeID)
@@ -307,6 +313,7 @@ func (s *Server) stopAWGCascade(nodeID string) {
 	if c == nil {
 		return
 	}
+	c.pathMu.Lock()
 	c.mu.Lock()
 	if c.socksLn != nil {
 		c.socksLn.Close()
@@ -315,15 +322,18 @@ func (s *Server) stopAWGCascade(nodeID string) {
 		c.client.Stop()
 	}
 	c.running = false
-	awgPort := c.nodePort
+
 	c.mu.Unlock()
+	c.pathMu.Unlock()
 	// нода: остановить AWG-сервер
 	var host string
-	if s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, nodeID).Scan(&host) == nil {
+	if run == nil && s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, nodeID).Scan(&host) == nil {
+		run = func(command string) (string, error) { return s.sshToNode(host, command) }
+	}
+	if run != nil {
 		token := s.agentToken(nodeID)
-		s.sshToNode(host, fmt.Sprintf("curl -s --max-time 15 -X POST -H 'X-Agent-Token: %s' -d '{\"action\":\"stop\"}' http://127.0.0.1:9101/tunnel", token))
-		// УРОК: порт каскада мог быть не 51821 — закрываем ФАКТИЧЕСКИЙ порт (+дефолт на всякий)
-		s.sshToNode(host, fmt.Sprintf("ufw delete allow %d/udp >/dev/null 2>&1; ufw delete allow 51821/udp >/dev/null 2>&1; echo OK", awgPort))
+		run(fmt.Sprintf("curl -s --max-time 15 -X POST -H 'X-Agent-Token: %s' -d '{\"action\":\"stop\"}' http://127.0.0.1:9101/tunnel", token))
+		// Never delete a rule by port alone: it may belong to another service.
 	}
 	s.store.AddEvent("awg_cascade", "ok", "AWG-каскад "+nodeID+" остановлен", fmt.Sprintf(`{"node":%q}`, nodeID))
 }

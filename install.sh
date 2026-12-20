@@ -41,6 +41,14 @@ if [[ "${1:-}" == "--restore" ]]; then
   echo "Архив: $RESTORE_ARCHIVE"
 fi
 
+# Fail2ban: preflight
+F2B_FRESH=0
+if [[ -z "$RESTORE_ARCHIVE" && $# == 0 && ! -e "$DATA_DIR" && ! -L "$DATA_DIR" &&
+      ! -e "$INSTALL_DIR/xkit-panel" && ! -L "$INSTALL_DIR/xkit-panel" &&
+      ! -e /etc/systemd/system/xkit-panel.service && ! -L /etc/systemd/system/xkit-panel.service ]]; then
+  F2B_FRESH=1
+fi
+
 # === МИНИМУМ вопросов: только домен/IP ===
 # УРОК XKIT (input_clean): read -r без readline оставляет DEL/BS/escape-хвосты после
 # правки ввода; кириллица/пробелы ломают regex. Чистим управляющие символы + trim
@@ -536,6 +544,20 @@ server {
         proxy_send_timeout 300s;
         proxy_intercept_errors on;
         error_page 502 504 = @updating;
+        location /$SECRET/api/ {
+            proxy_pass http://127.0.0.1:8080/$SECRET/api/;
+            proxy_intercept_errors off;
+            error_page 502 = @api_502;
+            error_page 504 = @api_504;
+        }
+    }
+    location @api_502 {
+        default_type application/json;
+        return 502 '{"error":"Bad Gateway"}';
+    }
+    location @api_504 {
+        default_type application/json;
+        return 504 '{"error":"Gateway Timeout"}';
     }
     location @updating {
         default_type text/html;
@@ -571,6 +593,20 @@ server {
         proxy_send_timeout 300s;
         proxy_intercept_errors on;
         error_page 502 504 = @updating;
+        location /$SECRET/api/ {
+            proxy_pass http://127.0.0.1:8080/$SECRET/api/;
+            proxy_intercept_errors off;
+            error_page 502 = @api_502;
+            error_page 504 = @api_504;
+        }
+    }
+    location @api_502 {
+        default_type application/json;
+        return 502 '{"error":"Bad Gateway"}';
+    }
+    location @api_504 {
+        default_type application/json;
+        return 504 '{"error":"Gateway Timeout"}';
     }
     location @updating {
         default_type text/html;
@@ -586,18 +622,20 @@ XEOF
 rm -f /etc/nginx/sites-enabled/xkit-panel.conf /etc/nginx/sites-enabled/default 2>/dev/null || true
 
 # === SSH HARDENING (мастер) ===
-# ВЫСОКИЙ СЛУЧАЙНЫЙ SSH-порт + MPTCP disable + удаление DSA hostkey.
-# Парольный вход и PermitRootLogin НЕ трогаем (владелец не умеет ключами).
+# На минимальных образах ufw может отсутствовать: без установки сервер останется без файервола.
+if ! command -v ufw >/dev/null 2>&1; then
+  echo "→ UFW не найден, устанавливаем…"
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null 2>&1 || {
+    echo "ОШИБКА: не удалось установить ufw"; exit 1; }
+fi
+mkdir -p "$DATA_DIR"
 # genSSHPort: случайный 10000–65535, исключая системные/панель и занятые (ss/ufw).
 # Список исключений совпадает с nodesapi.ReservedSSHPorts (контракт общий).
 genSSHPort() {
-  local port ex busy
-  local reserved="22 80 443 2222 2200 8022 8443 8444 10250 62789"
+  local port
   for _ in $(seq 1 100); do
-    port=$(( (RANDOM % 55535) + 10000 ))
-    busy=""
-    for ex in $reserved; do [[ "$port" == "$ex" ]] && busy=1 && break; done
-    [[ -n "$busy" ]] && continue
+    port=$(( ((RANDOM << 15 | RANDOM) % 55536) + 10000 ))
+    masterSSHValidTarget "$port" || continue
     ss -tln 2>/dev/null | grep -q ":$port " && continue
     command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "$port/tcp" && continue
     echo "$port"; return
@@ -605,24 +643,280 @@ genSSHPort() {
   echo ""
 }
 
+masterSSHValidTarget() {
+  [[ $1 =~ ^[1-9][0-9]{4}$ && $1 -le 65535 && $1 != 10250 && $1 != 62789 ]]
+}
+
+# Проверяем обмен ключами без входа; одного LISTEN или TCP connect недостаточно.
+masterSSHKeys() {
+  local keys attempt host
+  local -a hosts
+  mapfile -t hosts < <(awk -v p="$1" '
+    $1=="listenaddress" && $2 ~ (":" p "$") {
+      sub(/:[0-9]+$/, "", $2); gsub(/[][]/, "", $2)
+      if ($2=="0.0.0.0" || $2=="*") $2="127.0.0.1"
+      if ($2=="::") $2="::1"
+      print $2
+    }' <<< "$effective")
+  if [[ $effective != *listenaddress* ]]; then hosts=(127.0.0.1 ::1); fi
+  for attempt in 1 2 3; do
+    for host in "${hosts[@]}"; do
+      [[ $host =~ ^[0-9a-fA-F:.]+$ ]] || continue
+      if keys=$(ssh-keyscan -T 3 -p "$1" "$host" 2>/dev/null |
+          awk 'NF>=3 && $2 ~ /^(ssh-|ecdsa-)/ {print $2,$3}' | sort -u) && [[ -n $keys ]]; then
+        printf '%s\n' "$keys"
+        return 0
+      fi
+    done
+    sleep 1
+  done
+  echo "ОШИБКА: локальный SSH на порту $1 не отвечает" >&2
+  return 1
+}
+
+# Только адрес хоста, не сеть, имя, wildcard или параметр командной строки.
+masterSSHPeer() {
+  python3 -I -c 'import ipaddress, sys
+try:
+    src, sport, dst, port = sys.argv[1].split()
+    ip = ipaddress.ip_address(src)
+    if (port != "22" or not 1 <= int(sport) <= 65535 or "%" in src or
+        ip.version != ipaddress.ip_address(dst).version or ip.is_unspecified or
+        ip.is_multicast or ip.is_loopback or getattr(ip, "ipv4_mapped", None)):
+        sys.exit(1)
+    print(ip)
+except ValueError:
+    sys.exit(1)' "${SSH_CONNECTION:-}"
+}
+
+# Не пытаемся интерпретировать произвольные ACL. На активном UFW допускаем
+# только простое разрешение 22 для клиента и уже открытые порты веб-сервера.
+masterSSHKnownACL() {
+  [[ -n $peer && $status == *$'\nDefault: deny (incoming),'* ]] || return 1
+  masterSSHDefaults || return 1
+  awk -v ip="$peer" '
+    NR==1 || !NF {next}
+    {sub(/ comment .*/, "")}
+    $0=="ufw allow from " ip " to any port 22 proto tcp" ||
+    $0=="ufw allow proto tcp from " ip " to any port 22" {ok=1; next}
+    $0~/^ufw allow (80|443|8443)\/tcp$/ {next}
+    {unknown=1}
+    END {exit !ok || unknown}' <<< "$rules"
+}
+
+# Не меняем политики даже временно. При IPV6=no резервный 22 на IPv6
+# окажется доступен в обход UFW. Не исполняем defaults как shell-код.
+masterSSHDefaults() {
+  awk '
+    /^[[:space:]]*#/ {next}
+    /^[[:space:]]*IPV6=/ {v++; if ($0 !~ /^IPV6=(yes|"yes")$/) bad=1}
+    /^[[:space:]]*DEFAULT_INPUT_POLICY=/ {i++; if ($0 !~ /^DEFAULT_INPUT_POLICY=(DROP|"DROP")$/) bad=1}
+    /^[[:space:]]*DEFAULT_OUTPUT_POLICY=/ {o++; if ($0 !~ /^DEFAULT_OUTPUT_POLICY=(ACCEPT|"ACCEPT")$/) bad=1}
+    END {exit bad || v!=1 || i!=1 || o!=1}' /etc/default/ufw
+}
+
 SSH_PORT_FILE="$DATA_DIR/ssh_port"
-SSH_PORT=""
-if [[ -f "$SSH_PORT_FILE" ]]; then
-  SSH_PORT=$(tr -d '[:cntrl:][:space:]' < "$SSH_PORT_FILE" 2>/dev/null || echo "")
-  if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]] || [[ "$SSH_PORT" -lt 10000 || "$SSH_PORT" -gt 65535 ]]; then
-    SSH_PORT=""
+masterSSH() (
+  local cfg=/etc/ssh/sshd_config effective saved='' port target=''
+  local -a ports
+  sshd -t -f "$cfg"
+  effective=$(sshd -T -f "$cfg")
+  mapfile -t ports < <(awk '$1=="port" {print $2}' <<< "$effective" | sort -un)
+  ((${#ports[@]})) || exit 1
+  if [[ -f $SSH_PORT_FILE ]]; then saved=$(<"$SSH_PORT_FILE"); fi
+  for port in "${ports[@]}"; do
+    [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || exit 1
+    if [[ $port != 22 ]]; then
+      if [[ -z $target || $port == "$saved" ]]; then target=$port; fi
+    fi
+  done
+  # sshd -T учитывает Include. Не угадываем порт при расхождении с текущей сессией.
+  if [[ -n ${SSH_CONNECTION:-} ]]; then
+    [[ " ${ports[*]} " == *" ${SSH_CONNECTION##* } "* ]] || exit 1
   fi
-fi
-if [[ -z "$SSH_PORT" ]]; then
-  SSH_PORT=$(genSSHPort)
-  if [[ -z "$SSH_PORT" ]]; then
-    SSH_PORT=22
-    echo "⚠️ Не удалось подобрать свободный SSH-порт — оставлен 22"
+  local unit action keys current status rules peer='' inactive=0
+  local -a opened=()
+  if systemctl is-active --quiet ssh.socket; then unit=ssh.socket; action=restart
+  elif systemctl is-active --quiet sshd.socket; then unit=sshd.socket; action=restart
+  elif systemctl is-active --quiet ssh.service; then unit=ssh.service; action=reload
+  elif systemctl is-active --quiet sshd.service; then unit=sshd.service; action=reload
+  else echo 'ОШИБКА: не найден активный SSH unit' >&2; exit 1; fi
+  keys=$(masterSSHKeys "${ports[0]}")
+  status=$(LC_ALL=C ufw status verbose)
+  rules=$(LC_ALL=C ufw show added)
+  [[ $status == 'Status: active'* || $status == 'Status: inactive'* ]] || exit 1
+  [[ $rules == 'Added user rules'* ]] || exit 1
+  if [[ " ${ports[*]} " == *' 22 '* ]]; then peer=$(masterSSHPeer) || peer=''; fi
+  if [[ $status == 'Status: inactive'* ]]; then
+    inactive=1
+    if [[ " ${ports[*]} " == *' 22 '* && -z $peer ]]; then
+      echo 'ОШИБКА: нет проверенного IP сессии для резервного входа на 22. SSH и UFW не изменены.' >&2
+      exit 1
+    fi
+    if ! masterSSHDefaults || ! awk 'NR>1 && NF {exit 1}' <<< "$rules"; then
+      echo 'ОШИБКА: нестандартные политики или правила неактивного UFW. Настройте его вручную.' >&2
+      exit 1
+    fi
+  elif [[ -z $target ]] && ! masterSSHKnownACL; then
+    echo '⚠️ UFW: не подтверждён доступ на 22 только с IP текущей SSH-сессии. Миграция пропущена, правила не изменены. Проверьте SSH и веб-порты вручную.' >&2
+    target=22
   fi
+  local migrate=0
+  if [[ -z $target ]]; then
+    migrate=1
+    if masterSSHValidTarget "$saved"; then
+      target=$saved
+    else
+      target=$(genSSHPort)
+    fi
+    [[ -n $target ]] || { echo 'ОШИБКА: нет свободного SSH-порта' >&2; exit 1; }
+    current=$(ss -H -ltn "sport = :$target")
+    [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+  fi
+
+  local pending='' backup='' candidate='' changed=0 enabling=0
+  # До начала проверено отсутствие совпадающих правил. Повторяем при
+  # удалении точную форму allow (включая источник), не удаляем по номеру.
+  sshFirewallRule() {
+    local -a spec=("$2/tcp")
+    if [[ $2 == 22 || ( $inactive == 0 && $2 == "$target" ) ]]; then
+      spec=(from "$peer" to any port "$2" proto tcp)
+    fi
+    if [[ $1 == delete ]]; then
+      ufw delete allow "${spec[@]}"
+    else
+      ufw allow "${spec[@]}" comment "XKIT:$1" >/dev/null || return 1
+      opened+=("$2")
+    fi
+  }
+  rollbackSSH() {
+    local rc=$? idx
+    trap - EXIT INT TERM HUP
+    set +e
+    if ((rc)); then
+      echo 'ОШИБКА: настройка SSH не завершена. Не закрывайте текущую сессию.' >&2
+      if ((changed)); then
+        if mv -fT "$backup" "$cfg"; then
+          systemctl daemon-reload && systemctl "$action" "$unit" &&
+            systemctl is-active --quiet "$unit" && [[ $(masterSSHKeys 22) == "$keys" ]] ||
+            echo 'ОШИБКА: старый SSH после отката не подтверждён!' >&2
+        else
+          echo "ОШИБКА: восстановите конфиг из $backup" >&2
+          backup=''
+        fi
+      fi
+      # enable может вернуть ошибку уже после включения. До подтверждения
+      # disable не убираем страховку исходных SSH-портов.
+      if ((enabling)) && ufw --force disable >/dev/null &&
+          current=$(LC_ALL=C ufw status) && [[ $current == 'Status: inactive' ]]; then
+        enabling=0
+      fi
+      for ((idx=${#opened[@]}-1; idx>=0; idx--)); do
+        port=${opened[idx]}
+        if ((enabling)) && [[ " ${ports[*]} " == *" $port "* ]]; then
+          echo "ОШИБКА: отключение UFW не подтверждено, сохранён вход на $port" >&2
+          continue
+        fi
+        sshFirewallRule delete "$port" || echo "Проверьте правило UFW для $port" >&2
+      done
+    fi
+    rm -f -- "$pending" "$candidate" "$backup"
+    exit "$rc"
+  }
+  trap rollbackSSH EXIT
+  trap 'exit 1' INT TERM HUP
+  pending=$(mktemp "$DATA_DIR/.ssh_port.XXXXXX")
+  if ((migrate)); then
+    [[ -f $cfg && ! -L $cfg ]] || exit 1
+    backup=$(mktemp "$cfg.orig.XXXXXX")
+    candidate=$(mktemp "$cfg.new.XXXXXX")
+    cp -p "$cfg" "$backup"
+    cp -p "$backup" "$candidate"
+    # Явный Port отменяет неявный 22; уже заданный 22 не дублируем.
+    { printf 'Port %s\n' "$target"; cat "$backup"; } > "$candidate"
+    current=$(sshd -T -f "$candidate")
+    if ! grep -qx 'port 22' <<< "$current"; then
+      { printf 'Port %s\nPort 22\n' "$target"; cat "$backup"; } > "$candidate"
+    fi
+    sshd -t -f "$candidate"
+    current=$(sshd -T -f "$candidate")
+    grep -qx 'port 22' <<< "$current"
+    grep -qx "port $target" <<< "$current"
+    effective=$current
+    cmp -s "$cfg" "$backup"
+    changed=1
+    mv -fT "$candidate" "$cfg"
+    systemctl daemon-reload
+    systemctl "$action" "$unit"
+  fi
+  systemctl is-active --quiet "$unit"
+  for port in "${ports[@]}" "$target"; do
+    current=$(masterSSHKeys "$port")
+    [[ $current == "$keys" ]] || { echo "ОШИБКА: другой ключ SSH на $port" >&2; exit 1; }
+  done
+  printf '%s\n' "$target" > "$pending"
+  chmod 600 "$pending"
+  if ((inactive || migrate)); then
+    current=$(LC_ALL=C ufw show added)
+    [[ $current == "$rules" ]] || { echo 'Правила UFW изменились во время проверки SSH' >&2; exit 1; }
+    current=$(LC_ALL=C ufw status verbose)
+    [[ $current == "$status" ]] || { echo 'Состояние UFW изменилось во время проверки SSH' >&2; exit 1; }
+  fi
+  if ((inactive)); then
+    for port in "${ports[@]}"; do
+      [[ $port != "$target" ]] || continue
+      sshFirewallRule ssh-fallback "$port"
+    done
+  fi
+  if ((inactive || migrate)); then
+    sshFirewallRule ssh "$target"
+    local web
+    for web in 80:http 443:https 8443:camo-hy2; do
+      port=${web%%:*}
+      [[ " ${opened[*]} " != *" $port "* ]] || continue
+      if ! grep -Eq "^ufw allow $port/tcp( comment |$)" <<< "$rules"; then
+        sshFirewallRule "${web#*:}" "$port"
+      fi
+    done
+  fi
+  if ((inactive)); then
+    enabling=1
+    ufw --force enable >/dev/null
+  fi
+  current=$(LC_ALL=C ufw status)
+  [[ $current == 'Status: active'* ]] || { echo 'ОШИБКА: UFW не активен' >&2; exit 1; }
+  mv -fT "$pending" "$SSH_PORT_FILE"
+  exit 0
+)
+masterSSH
+SSH_PORT=$(<"$SSH_PORT_FILE")
+echo "→ SSH-порт: $SSH_PORT (проверен локально). Проверьте вход извне в отдельной сессии."
+SSH_FALLBACK_22=0
+if [[ $SSH_PORT != 22 ]] && sshd -T -f /etc/ssh/sshd_config | grep -x 'port 22' >/dev/null; then
+  SSH_FALLBACK_22=1
 fi
-mkdir -p "$DATA_DIR"
-echo "$SSH_PORT" > "$SSH_PORT_FILE"
-chmod 600 "$SSH_PORT_FILE"
+
+# Bootstrap панели принимает один порт. Расширяем только созданный им
+# новый jail, не меняя существующие настройки владельца.
+masterSSHProtectFallback() (
+  local jail=$1 backup='' candidate=''
+  [[ ! -L /etc/fail2ban && ! -L /etc/fail2ban/jail.d && -f $jail && ! -L $jail ]] || return 1
+  backup=$(mktemp "$jail.bak.XXXXXX") || return 1
+  trap 'rm -f -- "$backup" "$candidate"' EXIT
+  candidate=$(mktemp "$jail.new.XXXXXX") || return 1
+  cp -p "$jail" "$backup" && cp -p "$backup" "$candidate" || return 1
+  awk -v p="$SSH_PORT" '$0=="port = " p {$0=$0 ",22"; n++} {print} END {exit n!=1}' \
+    "$backup" > "$candidate" || return 1
+  cmp -s "$backup" "$jail" && mv -fT "$candidate" "$jail" || return 1
+  if fail2ban-client -t && fail2ban-client reload sshd; then return 0; fi
+  if mv -fT "$backup" "$jail"; then
+    fail2ban-client -t && fail2ban-client reload sshd || :
+  else
+    echo "ОШИБКА: восстановите jail из $backup" >&2
+    backup=''
+  fi
+  return 1
+)
 
 # MPTCP disable (runtime + персистент в sysctl.d)
 sysctl -w net.mptcp.enabled=0 >/dev/null 2>&1 || true
@@ -630,61 +924,23 @@ cat > /etc/sysctl.d/99-xkit-mptcp.conf << 'MPTCPEOF'
 net.mptcp.enabled=0
 MPTCPEOF
 
-# DSA hostkey removal + вырезаем HostKey dsa из sshd_config(ов)
-rm -f /etc/ssh/ssh_host_dsa_key /etc/ssh/ssh_host_dsa_key.pub
-sed -i '/^HostKey .*ssh_host_dsa_key/d' /etc/ssh/sshd_config 2>/dev/null || true
-for d in /etc/ssh/sshd_config.d/*.conf; do
-  [ -f "$d" ] || continue
-  sed -i '/^HostKey .*ssh_host_dsa_key/d' "$d"
-done
-
-# Смена SSH-порта: добавить Port в sshd_config, перезапустить sshd.
-# НОВАЯ установка: новый порт, 22 НЕ открываем в ufw (ниже).
-# ПЕРЕУСТАНОВКА (ssh_port файл уже был): используем тот порт; 22 оставляем
-# открытым в ufw как страховку (владелец закроет вручную после проверки доступа).
-if [[ "$SSH_PORT" != "22" ]]; then
-  if grep -qE '^Port ' /etc/ssh/sshd_config; then
-    sed -i "s/^Port .*/Port $SSH_PORT/" /etc/ssh/sshd_config
-  else
-    sed -i "1i Port $SSH_PORT" /etc/ssh/sshd_config
+# Fail2ban: bootstrap
+if [[ "$F2B_FRESH" == 1 && "$PANEL_VERIFIED" == 1 ]]; then
+  new_jail=''
+  ssh_jail=/etc/fail2ban/jail.d/xkit-sshd.local
+  if [[ ${SSH_FALLBACK_22:-0} == 1 && ! -L /etc/fail2ban && ! -L /etc/fail2ban/jail.d &&
+        ! -e $ssh_jail && ! -L $ssh_jail ]]; then
+    new_jail=$ssh_jail
   fi
-  # sshd -t перед рестартом: если sed сломал конфиг — не перезапускаем, откатываем Port.
-  if sshd -t 2>/dev/null; then
-    # Ubuntu 24.04+: sshd-socket-generator читает Port из sshd_config и создаёт
-    # socket на этом порту. Нужен daemon-reload + restart ssh.socket, иначе
-    # останется старый порт (урок msk: 22 продолжил слушать, 19780 — нет).
-    systemctl daemon-reload 2>/dev/null || true
-    if systemctl is-active --quiet ssh.socket 2>/dev/null; then
-      systemctl restart ssh.socket 2>/dev/null || true
-    else
-      systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-    fi
-    echo "→ SSH-порт: $SSH_PORT (сокет/sshd перезапущен)"
-  else
-    echo "⚠️ sshd -t провален после смены Port — откатываю к 22"
-    sed -i "s/^Port .*/Port 22/" /etc/ssh/sshd_config 2>/dev/null || true
-    systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null || true
-    SSH_PORT=22
+  if ! "$INSTALL_DIR/xkit-panel" --bootstrap-fail2ban "$SSH_PORT"; then
+    echo "⚠️ Fail2ban: проверьте защиту SSH в Doctor"
+  elif [[ -n $new_jail ]] && masterSSHProtectFallback "$new_jail"; then
+    SSH_FALLBACK_22=0
   fi
 fi
-
-# === FIREWALL (автоматика панели, директива «домохозяйка») ===
-# Панель сама управляет UFW при старте (InitFirewall): default deny incoming,
-# ssh/http/https + порты активных протоколов. Здесь — базовая страховка до старта панели.
-# На минимальных образах ufw может отсутствовать: без установки сервер останется без файервола.
-if ! command -v ufw >/dev/null 2>&1; then
-  echo "→ UFW не найден, устанавливаем…"
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null 2>&1 || {
-    echo "ОШИБКА: не удалось установить ufw"; exit 1; }
+if [[ ${SSH_FALLBACK_22:-0} == 1 ]]; then
+  echo "⚠️ Fail2ban: проверьте оба порта jail sshd ($SSH_PORT и 22)." >&2
 fi
-ufw default deny incoming >/dev/null 2>&1
-ufw default allow outgoing >/dev/null 2>&1
-ufw allow ${SSH_PORT}/tcp comment 'XKIT:ssh' >/dev/null 2>&1   # новый SSH-порт (22 не открываем)
-ufw allow 80/tcp comment 'XKIT:http' >/dev/null 2>&1
-ufw allow 443/tcp comment 'XKIT:https'
-ufw allow 8443/tcp comment 'XKIT:camo-hy2' >/dev/null 2>&1
-ufw --force enable >/dev/null 2>&1
-echo "→ UFW: deny incoming, открыты SSH ${SSH_PORT}/80/443 (порты протоколов панель откроет сама)"
 
 # === запуск ===
 # УРОК (MSK reinstall, 27.11.2026): `nginx -t` ≠ «nginx встанет». Юнит
@@ -776,7 +1032,7 @@ echo "║         XKIT Panel установлен!               ║"
 echo "╚══════════════════════════════════════════════╝"
 echo ""
 echo "  Панель:  https://$DOMAIN/$SECRET/"
-echo "  SSH:     root@$DOMAIN -p $SSH_PORT"
+echo "  SSH:     $DOMAIN -p $SSH_PORT (проверен локально, вход извне не проверялся)"
 # Печатаем реквизиты ТОЛЬКО после подтверждения bootstrap — иначе здесь окажется
 # старый пароль прошлой установки (гонка first-login.txt).
 if [[ "$CREDS_READY" == "1" ]]; then

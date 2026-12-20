@@ -64,59 +64,67 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода не найдена", 404)
 		return
 	}
-	if req.Priority != nil {
-		n.Priority = *req.Priority
-	}
-	if req.Price != nil {
-		n.Price = *req.Price
-	}
-	if req.Name != "" {
-		n.Name = req.Name
-	}
 	if req.ExpiryDate != nil {
 		expiry, err := NodeExpiry(*req.ExpiryDate, 0)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		n.Expiry = expiry
-	} else if req.Expiry != nil {
-		n.Expiry = *req.Expiry
+		req.Expiry = &expiry
 	}
-	if req.Note != nil {
-		n.Note = *req.Note
+	if req.Capacity != nil && (*req.Capacity < 0 || *req.Capacity > 100000) {
+		http.Error(w, "capacity: 0–100000", 400)
+		return
 	}
-	if req.Capacity != nil {
-		if *req.Capacity < 0 || *req.Capacity > 100000 {
-			http.Error(w, "capacity: 0–100000", 400)
-			return
-		}
-		n.Capacity = *req.Capacity
-	}
-	countryChanged := false
+	var country *string
+	var countryCode *uint32
 	if req.Country != "" && !strings.EqualFold(req.Country, n.Country) {
 		newCountry := strings.ToUpper(req.Country)
-		// УРОК (QA): стабильный код страны из country_codes (не выводить из нод —
-		// иначе смена страны туда-обратно меняет код и ломает старые UUID клиентов).
 		code, err := a.Store.CountryCode(newCountry)
 		if err != nil || code == 0 {
 			http.Error(w, "не удалось выдать код страны", 500)
 			return
 		}
-		n.Country = newCountry
-		n.CountryCode = code
-		countryChanged = true
+		country, countryCode = &newCountry, &code
 	}
-	if err := a.Store.UpsertNode(*n); err != nil {
+	// Не записывать старый снимок поверх смены SSH-порта, транспорта или состояния.
+	res, err := a.Store.DB().ExecContext(r.Context(), `UPDATE nodes SET
+		priority=COALESCE(?,priority),price=COALESCE(?,price),name=COALESCE(NULLIF(?,''),name),
+		expiry=COALESCE(?,expiry),note=COALESCE(?,note),capacity=COALESCE(?,capacity),
+		country=COALESCE(?,country),country_code=COALESCE(?,country_code),updated_at=strftime('%s','now')
+		WHERE id=?`, req.Priority, req.Price, req.Name, req.Expiry, req.Note, req.Capacity, country, countryCode, req.ID)
+	if err != nil {
 		http.Error(w, err.Error(), 500)
+		return
+	}
+	if count, err := res.RowsAffected(); err != nil || count != 1 {
+		http.Error(w, "нода не найдена", 404)
+		return
+	}
+	n = a.getNode(req.ID)
+	if n == nil {
+		http.Error(w, "не удалось прочитать настройки ноды", 500)
 		return
 	}
 	a.Store.AddEvent("node_settings", "ok", fmt.Sprintf("нода %s: priority=%d price=%.2f country=%s", n.ID, n.Priority, n.Price, n.Country), "{}")
 	// смена страны → пересчитать назначения (клиенты старой страны могли потерять ноду)
-	if countryChanged && a.ctrlC() != nil {
+	if country != nil && a.ctrlC() != nil {
 		a.ctrlC().SyncRulesNow(r.Context())
 	}
 	httpx.WriteJSON(w, map[string]any{"ok": true, "node": n})
+}
+
+// Отключение во время установки отзывает разрешение на автовключение.
+// Ни одиночное, ни массовое включение не должно открыть ноду без outbound.
+func (a *API) setNodeEnabled(id string, enabled bool) (bool, error) {
+	res, err := a.Store.DB().Exec(`UPDATE nodes SET enabled=?,
+		health=CASE WHEN health='provisioning' THEN 'down' ELSE health END
+		WHERE id=? AND (?=0 OR (health!='provisioning' AND NOT (health='down' AND tunnel_cfg='')))`, enabled, id, enabled)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (a *API) Toggle(w http.ResponseWriter, r *http.Request) {
@@ -133,12 +141,11 @@ func (a *API) Toggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода не найдена", 404)
 		return
 	}
-	en := 0
-	if body.Enabled {
-		en = 1
-	}
-	if err := a.exec(`UPDATE nodes SET enabled=? WHERE id=?`, en, body.ID); err != nil {
+	if changed, err := a.setNodeEnabled(body.ID, body.Enabled); err != nil {
 		http.Error(w, "toggle node: "+err.Error(), 500)
+		return
+	} else if !changed {
+		http.Error(w, "нода ещё не подключена к мастеру", http.StatusConflict)
 		return
 	}
 	state := "выключена"
@@ -220,10 +227,16 @@ func (a *API) BulkEnable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ids required", 400)
 		return
 	}
-	n, err := a.Store.SetNodesEnabled(body.IDs, body.Enabled)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+	n := 0
+	for _, id := range body.IDs {
+		changed, err := a.setNodeEnabled(id, body.Enabled)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		if changed {
+			n++
+		}
 	}
 	a.Store.AddEvent("node", "ok", fmt.Sprintf("bulk %d нод enabled=%v", n, body.Enabled), "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "changed": n})

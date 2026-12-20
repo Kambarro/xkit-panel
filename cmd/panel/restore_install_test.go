@@ -25,7 +25,7 @@ func TestInstallRecoveryOrder(t *testing.T) {
 	}
 }
 func TestSetupRecoveryActions(t *testing.T) {
-	js := uiFunctionBetween(t, "async function checkSetup()", "function dismissSetup()")
+	js := uiFunctionBetween(t, "async function checkSetup()", "async function openWizard(")
 	runUIJavaScript(t, js+`
  const assert=require('node:assert/strict');let locale='ru',BASE='',html='',btn={},choice='',s={};
  const document={getElementById:()=>btn},modal=h=>html=h,openWizard=()=>choice='clean',openRestoreUpload=()=>choice='restore',fetch=async()=>({json:async()=>s});
@@ -38,7 +38,7 @@ func TestSetupRecoveryChoice(t *testing.T) {
 	}
 	s := string(b)
 	i := strings.Index(s, "async function checkSetup()")
-	j := strings.Index(s, "function dismissSetup()")
+	j := strings.Index(s, "async function openWizard(")
 	if i < 0 || j < i || !strings.Contains(s[i:j], "openRestoreUpload()") || !strings.Contains(s[i:j], "openWizard(") {
 		t.Fatal("missing recovery choice")
 	}

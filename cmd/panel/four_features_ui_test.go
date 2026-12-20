@@ -9,7 +9,7 @@ func TestFourFeaturesUI(t *testing.T) {
 	html := nodeControlsHTML(t)
 	for _, want := range []string{
 		"/api/clients/ads-block", "setClientAdsBlock", "c.ads_block",
-		"client-enabled", "client-disabled",
+		"clientBarClass(c)", "sbar sbar-bad sbar-off", "sbar sbar-ok",
 		"name=\"expiry_date\"", "expiry_date:f.get('expiry_date')", "expiry_date:expD",
 		"/api/nodes/provision-status", "data-provision=\"${n.id}\"", "pollProvisioningNodes",
 	} {

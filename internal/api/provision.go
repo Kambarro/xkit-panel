@@ -39,8 +39,8 @@ func (s *Server) authAPI() *authapi.API {
 func (s *Server) addNode(w http.ResponseWriter, r *http.Request) { s.nodesAPI().AddNode(w, r) }
 
 // provisionNode — SSH-установка ноды (логика в internal/nodesapi/provision.go).
-func (s *Server) provisionNode(nodeID, name, country, host string, sshPort, port int, tunnelType, sshUser, sshPass, sshKey string, code uint32) {
-	s.nodesAPI().ProvisionNode(nodeID, name, country, host, sshPort, port, tunnelType, sshUser, sshPass, sshKey, code)
+func (s *Server) provisionNode(nodeID, name, country, host string, sshPort, port int, tunnelType, sshUser, sshPass, sshKey string, code uint32) bool {
+	return s.nodesAPI().ProvisionNode(nodeID, name, country, host, sshPort, port, tunnelType, sshUser, sshPass, sshKey, code)
 }
 
 // --- обёртки над nodesapi (шаг C1) ---

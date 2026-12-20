@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -38,7 +39,8 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
-	probeMu   sync.Mutex // skip overlapping full rounds, including failover
+	pathProbe func(context.Context, store.Node) (bool, bool, float64) // protected by mu
+	probing   atomic.Bool                                             // skip overlapping full rounds, including failover
 	mu        sync.Mutex
 	loads     map[string]NodeLoad
 	samples   map[string]uint64             // successful quality measurements (under mu)
@@ -164,10 +166,10 @@ func (c *Controller) Stop() {
 
 // probeAllNodes — TCP+TLS проба каждой ноды (host:port). N=3 подряд неудач → down → failover.
 func (c *Controller) probeAllNodes(ctx context.Context) {
-	if ctx.Err() != nil || !c.probeMu.TryLock() {
+	if ctx.Err() != nil || !c.probing.CompareAndSwap(false, true) {
 		return
 	}
-	defer c.probeMu.Unlock()
+	defer c.probing.Store(false)
 	nodes := c.allNodes()
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
@@ -598,6 +600,7 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
+	expected = c.xray.ExpectedPathRules(expected)
 	live, err := c.xray.ListRules(ctx)
 	if err != nil {
 		return false
@@ -674,6 +677,29 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// SetPathOutbound changes only live rule targets. Keep the same lock order as applyBatch.
+func (c *Controller) SetPathOutbound(ctx context.Context, nodeID string, outbound map[string]any) error {
+	if c == nil || c.xray == nil {
+		if outbound == nil {
+			return nil
+		}
+		return fmt.Errorf("routing: Xray недоступен")
+	}
+	c.xray.LockRules()
+	defer c.xray.UnlockRules()
+	if outbound == nil && !c.xray.HasPath(nodeID) {
+		return nil
+	}
+	masterConfigMu.Lock()
+	defer masterConfigMu.Unlock()
+	snapshot, err := readRoutingSnapshot()
+	if err != nil {
+		return err
+	}
+	snapshot.Rule = MergeSurveyRules(snapshot.Rule)
+	return c.xray.SwitchPath(ctx, nodeID, outbound, snapshot)
 }
 
 func (c *Controller) SyncRules(ctx context.Context) { c.syncAllRules(ctx) }

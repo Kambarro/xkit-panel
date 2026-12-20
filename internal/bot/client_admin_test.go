@@ -2,6 +2,10 @@ package bot
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -104,9 +108,11 @@ func TestClientQuotaSet(t *testing.T) {
 	}
 }
 
-// Invite-link: токен сохраняется и ссылка содержит username бота.
+// Проверяем ссылку из сообщения, не привязываясь к формату хранения срока.
 func TestInviteToBot(t *testing.T) {
 	b, st := newTestBot(t, "a@b.c")
+	rec := new(privacyRecorder)
+	b.tr.client = &http.Client{Transport: rec}
 	// без username — токен не создаётся
 	b.inviteToBot(context.Background(), 999, "a@b.c")
 	var tok string
@@ -117,8 +123,22 @@ func TestInviteToBot(t *testing.T) {
 	st.SetSetting("tg_bot_username", "xkit_test_bot")
 	b.inviteToBot(context.Background(), 999, "a@b.c")
 	st.DB().QueryRow(`SELECT tg_claim_token FROM clients WHERE email='a@b.c'`).Scan(&tok)
-	if len(tok) != 32 {
-		t.Fatalf("token=%q, want 32 hex", tok)
+	var event string
+	if err := st.DB().QueryRow(`SELECT message FROM events WHERE kind='tg_claim'`).Scan(&event); err != nil || event != "бот создал ссылку-приглашение для a@b.c" {
+		t.Errorf("событие приглашения: %q, %v", event, err)
+	}
+	if len(rec.calls) != 2 {
+		t.Fatal("expected a warning followed by an invitation")
+	}
+	m := regexp.MustCompile(`https://t\.me/xkit_test_bot\?start=([a-f0-9]{32})<`).FindStringSubmatch(rec.calls[1])
+	if m == nil || !strings.Contains(tok, fmt.Sprintf("%x", sha256.Sum256([]byte(m[1])))) || strings.Contains(tok, m[1]) {
+		t.Fatal("expected the digest of the invitation sent by the bot")
+	}
+	if email, _, err := st.RedeemTelegramClaim(555, m[1]); err != nil || email != "a@b.c" {
+		t.Fatal("issued link does not bind the intended client", err)
+	}
+	if _, _, err := st.RedeemTelegramClaim(556, m[1]); err == nil {
+		t.Fatal("link redeemed twice")
 	}
 }
 

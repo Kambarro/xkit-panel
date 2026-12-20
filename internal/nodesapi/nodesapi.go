@@ -48,33 +48,25 @@ type API struct {
 	SyncFirewall     func()
 
 	MasterSnapshot        func() ([]byte, error)
-	WriteMasterConfig     func([]byte) error
+	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
-	AWGState              func(nodeID string) (running bool, port int)
-	StartAWG              func(nodeID, host string, awgPort int) error
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
 	DeliverNodeConfig     func(nodeID, host, cfg string) error
 	RewriteMasterOutbound func(nodeID string, mob map[string]any) error
 	UserProto             func(proto string) bool
-	AWGSocksPort          func(nodeID string) (port int, running bool)
-	StopAWGAndRestore     func(nodeID string)
-	XrayAvailable         func() bool
-	XrayAddInbound        func(ctx context.Context, inboundJSON string) error
-	XrayRemoveInbound     func(ctx context.Context, tag string) error
-	XrayLockRules         func()
-	XrayUnlockRules       func()
-	XrayRemoveUserRule    func(ctx context.Context, tag string)
-	InsertSurveyRule      func(ctx context.Context, ruleTag, inboundTag, nodeID string) error
-	UnregisterSurveyRule  func(ruleTag string)
-	ProvisionStep         func(id string, step int, name string)
-	ProvisionError        func(id, message string)
-	ProvisionDone         func(id string)
-	TotalSteps            int
-	NewUUID               func() string
+
+	XrayAvailable func() bool
+
+	ProvisionStep  func(id string, step int, name string)
+	ProvisionError func(id, message string)
+	ProvisionDone  func(id string)
+	InstalledPath  func(id, mode string) // Только явный выбор при первичной установке.
+	TotalSteps     int
+	NewUUID        func() string
 	// MasterPublicIP — внешний IP мастера (кешированный): для restrict
 	// authorized_keys ноды (from="<ip>",restrict). nil → restrict не ставится.
 	MasterPublicIP func() string
@@ -105,33 +97,25 @@ type Deps struct {
 	SyncFirewall     func()
 
 	MasterSnapshot        func() ([]byte, error)
-	WriteMasterConfig     func([]byte) error
+	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
-	AWGState              func(nodeID string) (running bool, port int)
-	StartAWG              func(nodeID, host string, awgPort int) error
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
 	DeliverNodeConfig     func(nodeID, host, cfg string) error
 	RewriteMasterOutbound func(nodeID string, mob map[string]any) error
 	UserProto             func(proto string) bool
-	AWGSocksPort          func(nodeID string) (port int, running bool)
-	StopAWGAndRestore     func(nodeID string)
-	XrayAvailable         func() bool
-	XrayAddInbound        func(ctx context.Context, inboundJSON string) error
-	XrayRemoveInbound     func(ctx context.Context, tag string) error
-	XrayLockRules         func()
-	XrayUnlockRules       func()
-	XrayRemoveUserRule    func(ctx context.Context, tag string)
-	InsertSurveyRule      func(ctx context.Context, ruleTag, inboundTag, nodeID string) error
-	UnregisterSurveyRule  func(ruleTag string)
-	ProvisionStep         func(id string, step int, name string)
-	ProvisionError        func(id, message string)
-	ProvisionDone         func(id string)
-	TotalSteps            int
-	NewUUID               func() string
+
+	XrayAvailable func() bool
+
+	ProvisionStep  func(id string, step int, name string)
+	ProvisionError func(id, message string)
+	ProvisionDone  func(id string)
+	InstalledPath  func(id, mode string) // Только явный выбор при первичной установке.
+	TotalSteps     int
+	NewUUID        func() string
 	// MasterPublicIP — внешний IP мастера (кешированный): для restrict
 	// authorized_keys ноды (from="<ip>",restrict). nil → restrict не ставится.
 	MasterPublicIP func() string
@@ -144,16 +128,14 @@ func NewDeps(d Deps) *API {
 		XrayPinned: d.XrayPinned, ValidVersion: d.ValidVersion, Releases: d.Releases,
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,
 		GenKeys: d.GenKeys, ValidTunnelField: d.ValidTunnelField, SyncFirewall: d.SyncFirewall,
-		MasterSnapshot: d.MasterSnapshot, WriteMasterConfig: d.WriteMasterConfig, VerifyMTU: d.VerifyMTU,
-		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4, AWGState: d.AWGState,
-		StartAWG: d.StartAWG, StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
+		MasterSnapshot: d.MasterSnapshot, RestoreMasterOutbound: d.RestoreMasterOutbound, VerifyMTU: d.VerifyMTU,
+		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4,
+		StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
 		SetJobTransport: d.SetJobTransport, DeliverNodeConfig: d.DeliverNodeConfig,
 		RewriteMasterOutbound: d.RewriteMasterOutbound, UserProto: d.UserProto,
-		AWGSocksPort: d.AWGSocksPort, StopAWGAndRestore: d.StopAWGAndRestore, XrayAvailable: d.XrayAvailable,
-		XrayAddInbound: d.XrayAddInbound, XrayRemoveInbound: d.XrayRemoveInbound, XrayLockRules: d.XrayLockRules,
-		XrayUnlockRules: d.XrayUnlockRules, XrayRemoveUserRule: d.XrayRemoveUserRule,
-		InsertSurveyRule: d.InsertSurveyRule, UnregisterSurveyRule: d.UnregisterSurveyRule,
-		ProvisionStep: d.ProvisionStep, ProvisionError: d.ProvisionError, ProvisionDone: d.ProvisionDone,
+		XrayAvailable: d.XrayAvailable,
+
+		ProvisionStep: d.ProvisionStep, ProvisionError: d.ProvisionError, ProvisionDone: d.ProvisionDone, InstalledPath: d.InstalledPath,
 		TotalSteps: d.TotalSteps, NewUUID: d.NewUUID, MasterPublicIP: d.MasterPublicIP}
 }
 

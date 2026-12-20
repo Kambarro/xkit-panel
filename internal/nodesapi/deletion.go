@@ -24,7 +24,7 @@ func (a *API) AddMasterOutbound(nodeID string, tp tunnel.Params) error {
 		a.Store.AddEvent("node_provision", "error", fmt.Sprintf("outbound %s: %v", nodeID, err), "{}")
 		return err
 	}
-	a.Store.AddEvent("node_provision", "ok", fmt.Sprintf("outbound %s (%s) добавлен на мастер", nodeID, tp.Transport), "{}")
+	a.Store.AddEvent("node_provision", "ok", fmt.Sprintf("на основной сервер добавлено исходящее подключение %s (%s)", nodeID, tp.Transport), "{}")
 	return nil
 }
 
@@ -39,39 +39,39 @@ func (a *API) DeleteNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if nodeID == "" {
-		http.Error(w, "id required", 400)
+		http.Error(w, "укажите идентификатор ноды", 400)
 		return
 	}
 	var exists int
 	if err := a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE id=?`, nodeID).Scan(&exists); err != nil || exists == 0 {
-		http.Error(w, "node not found", 404)
+		http.Error(w, "нода не найдена", 404)
 		return
 	}
 	// Сначала читаем полный набор и проверяем Xray до любых мутаций: при недоступном
 	// ядре нельзя снять назначения/выключить ноду и оставить клиентов в полусостоянии.
 	affected, err := a.Store.AssignmentsByNode(nodeID)
 	if err != nil {
-		http.Error(w, "read node assignments: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "не удалось получить список клиентов ноды: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if len(affected) > 0 && (a.XrayAvailable == nil || !a.XrayAvailable() || a.pushAssignmentFn == nil) {
-		http.Error(w, "xray/controller unavailable; node with assignments was not deleted", http.StatusServiceUnavailable)
+		http.Error(w, "Xray или контроллер недоступен. Нода с назначенными клиентами не удалена", http.StatusServiceUnavailable)
 		return
 	}
 	// AUDIT-2: выключаем ноду до выбора replacement; PickNode её уже не увидит.
 	if _, err := a.Store.DB().Exec(`UPDATE nodes SET enabled=0 WHERE id=?`, nodeID); err != nil {
-		http.Error(w, "disable node: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "не удалось отключить ноду: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	directFallbacks := make([]store.Assignment, 0)
 	rollbackDelete := func() error {
 		var rollbackErrs []error
 		if _, err := a.Store.DB().Exec(`UPDATE nodes SET enabled=1 WHERE id=?`, nodeID); err != nil {
-			rollbackErrs = append(rollbackErrs, fmt.Errorf("restore node enabled: %w", err))
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("не удалось снова включить ноду: %w", err))
 		}
 		for _, asg := range directFallbacks {
 			if err := a.Store.SetAssignment(asg); err != nil {
-				rollbackErrs = append(rollbackErrs, fmt.Errorf("restore assignment %s/%s: %w", asg.Email, asg.Country, err))
+				rollbackErrs = append(rollbackErrs, fmt.Errorf("восстановление назначения %s/%s: %w", asg.Email, asg.Country, err))
 			}
 		}
 		return errors.Join(rollbackErrs...)
@@ -83,21 +83,21 @@ func (a *API) DeleteNode(w http.ResponseWriter, r *http.Request) {
 				// Штатный solo/direct fallback: удаляем только старое назначение.
 				if _, deleteErr := a.Store.DB().Exec(`DELETE FROM assignments WHERE email=? AND country=? AND node_id=?`, asg.Email, asg.Country, nodeID); deleteErr != nil {
 					rollbackErr := rollbackDelete()
-					msg := "clear assignment for direct fallback: " + deleteErr.Error()
+					msg := "не удалось отменить назначение для прямого подключения: " + deleteErr.Error()
 					if rollbackErr != nil {
-						msg += "; rollback incomplete: " + rollbackErr.Error()
+						msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 					}
 					http.Error(w, msg, http.StatusInternalServerError)
 					return
 				}
 				directFallbacks = append(directFallbacks, asg)
-				a.Store.AddEvent("node_delete", "warn", fmt.Sprintf("клиент %s: нет живой ноды для %s → direct с мастера", asg.Email, asg.Country), "{}")
+				a.Store.AddEvent("node_delete", "warn", fmt.Sprintf("клиент %s: нет доступной ноды для %s → прямое подключение с основного сервера", asg.Email, asg.Country), "{}")
 				continue
 			}
 			rollbackErr := rollbackDelete()
-			msg := "reassign client " + asg.Email + ": " + err.Error()
+			msg := "не удалось перенести клиента " + asg.Email + ": " + err.Error()
 			if rollbackErr != nil {
-				msg += "; rollback incomplete: " + rollbackErr.Error()
+				msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 			}
 			http.Error(w, msg, http.StatusBadGateway)
 			return
@@ -107,10 +107,10 @@ func (a *API) DeleteNode(w http.ResponseWriter, r *http.Request) {
 	// Очищаем FK-зависимые строки и удаляем ноду одной транзакцией: ошибка DELETE
 	// не должна оставить ноду выключенной с потерянными samples/notifications.
 	if err := a.Store.DeleteNodeRows(r.Context(), nodeID); err != nil {
-		a.Store.AddEvent("node_delete", "error", fmt.Sprintf("DELETE nodes %s: %v", nodeID, err), "{}")
+		a.Store.AddEvent("node_delete", "error", fmt.Sprintf("не удалось удалить ноду %s: %v", nodeID, err), "{}")
 		msg := err.Error()
 		if rollbackErr := rollbackDelete(); rollbackErr != nil {
-			msg += "; rollback incomplete: " + rollbackErr.Error()
+			msg += "; откат выполнен не полностью: " + rollbackErr.Error()
 		}
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNodeDisappeared) {
@@ -140,10 +140,10 @@ func (a *API) RemoveMasterOutbound(nodeID string) {
 		return
 	}
 	if err := a.RewriteMasterOutbound(nodeID, nil); err != nil {
-		a.Store.AddEvent("node_delete", "error", fmt.Sprintf("нода %s: master config не записан: %v", nodeID, err), "{}")
+		a.Store.AddEvent("node_delete", "error", fmt.Sprintf("нода %s: не удалось сохранить конфигурацию основного сервера: %v", nodeID, err), "{}")
 		return
 	}
-	a.Store.AddEvent("node_delete", "ok", fmt.Sprintf("outbound %s убран с мастера", nodeID), "{}")
+	a.Store.AddEvent("node_delete", "ok", fmt.Sprintf("с основного сервера удалено исходящее подключение %s", nodeID), "{}")
 }
 
 // generateUniqueNodeID — A-09: crypto-random suffix + проверка коллизии через

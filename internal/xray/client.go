@@ -35,7 +35,10 @@ type Client struct {
 	// rulesMu сериализует цикл «собрать правила → применить» и точечные мутации
 	// (swap/remove/add). Без него два syncAllRules могут примениться в обратном
 	// порядке и стереть только что добавленное per-user правило.
-	rulesMu sync.Mutex
+	rulesMu     sync.Mutex
+	pendingPath pathHandler            // unconfirmed rollback; reconcile before another switch
+	paths       map[string]pathHandler // logical -> physical, guarded by rulesMu
+	draining    []pathHandler          // oldest first, guarded by rulesMu
 
 	// Loopback SOCKS traffic may be invisible to Xray's per-IP OnlineMap.
 	flowMu       sync.Mutex
@@ -299,6 +302,20 @@ func (c *Client) AppendRules(ctx context.Context, rules []*router.RoutingRule) e
 }
 
 func (c *Client) ReplaceRules(ctx context.Context, rules []*router.RoutingRule, balancers []*router.BalancingRule) error {
+	if len(c.paths) != 0 {
+		live, err := c.outboundTags(ctx)
+		if err != nil {
+			return err
+		}
+		rules, err = c.pathRules(rules, live)
+		if err != nil {
+			return err
+		}
+	}
+	return c.publishRules(ctx, rules, balancers)
+}
+
+func (c *Client) publishRules(ctx context.Context, rules []*router.RoutingRule, balancers []*router.BalancingRule) error {
 	cfg := &router.Config{Rule: rules, BalancingRule: balancers}
 	_, err := c.rt().AddRule(ctx, &routercmd.AddRuleRequest{
 		Config:       serial.ToTypedMessage(cfg),

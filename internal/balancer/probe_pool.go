@@ -8,10 +8,38 @@ import (
 
 const probeWorkers = 4
 
+// SetPathProbe installs an optional transport override. Workers may call it concurrently.
+func (c *Controller) SetPathProbe(fn func(context.Context, store.Node) (handled, ok bool, rtt float64)) {
+	c.mu.Lock()
+	c.pathProbe = fn
+	c.mu.Unlock()
+}
+
 type probeResult struct {
 	node    store.Node
 	ok      bool
 	latency float64
+}
+
+func (c *Controller) probeOne(ctx context.Context, n store.Node, awg bool, timeout int) probeResult {
+	r := probeResult{node: n}
+	c.mu.Lock()
+	probe := c.pathProbe
+	c.mu.Unlock()
+	if probe != nil {
+		if handled, ok, rtt := probe(ctx, n); handled {
+			r.ok, r.latency = ok, rtt
+			return r
+		}
+	}
+	if awg { // AWG replaces the node's Xray outbound.
+		if c.ProbeAWG != nil {
+			r.ok, r.latency = c.ProbeAWG(ctx, n.ID)
+		}
+	} else {
+		r.ok, r.latency = probeNodeTransportContext(ctx, n, timeout)
+	}
+	return r
 }
 
 // Only transport I/O runs concurrently. The controller consumes the results
@@ -27,14 +55,7 @@ func (c *Controller) probeResults(ctx context.Context, nodes []store.Node, awg m
 				if ctx.Err() != nil {
 					return
 				}
-				r := probeResult{node: n}
-				if awg[n.ID] { // AWG replaces the node's Xray outbound.
-					if c.ProbeAWG != nil {
-						r.ok, r.latency = c.ProbeAWG(ctx, n.ID)
-					}
-				} else {
-					r.ok, r.latency = probeNodeTransportContext(ctx, n, timeout)
-				}
+				r := c.probeOne(ctx, n, awg[n.ID], timeout)
 				if ctx.Err() != nil {
 					return
 				}

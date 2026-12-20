@@ -17,14 +17,12 @@ import (
 // (домен нод), чтобы не дублировать логику доступа.
 func (s *Server) securityAPI() *securityapi.API {
 	return securityapi.New(securityapi.Deps{
-		Store:  s.store,
-		SSH:    func(host, script string) (string, error) { return s.sshToNode(host, script) },
-		Domain: func() string { return s.domain },
+		Store:     s.store,
+		CheckNode: s.nodesAPI().CheckNodeSecurity,
+		SSH:       func(host, script string) (string, error) { return s.sshToNode(host, script) },
+		Domain:    func() string { return s.domain },
 	})
 }
-
-// InitFail2ban — установка/настройка fail2ban на мастере при старте панели.
-func (s *Server) InitFail2ban() { s.securityAPI().InitFail2ban() }
 
 func (s *Server) fail2banStatus(w http.ResponseWriter, r *http.Request) {
 	s.securityAPI().Fail2banStatus(w, r)

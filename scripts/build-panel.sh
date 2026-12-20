@@ -65,15 +65,17 @@ echo "Building xkit-panel $VERSION (channel=$CHANNEL, commit=${COMMIT:0:8}, dirt
 LDFLAGS="-X main.Version=$VERSION -X main.BuildChannel=$CHANNEL -X main.BuildCommit=$COMMIT -X main.BuildDirty=$DIRTY"
 
 # --- Build amd64 ---
+source scripts/build-probe.sh
+prepare_probe
 echo "→ linux-64 (amd64)..."
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags xkit_probe -trimpath -buildvcs=false \
     -ldflags "$LDFLAGS" \
     -o "xkit-panel-linux-64" \
     ./cmd/panel
 
 # --- Build arm64 ---
 echo "→ linux-arm64-v8a (aarch64)..."
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false \
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags xkit_probe -trimpath -buildvcs=false \
     -ldflags "$LDFLAGS" \
     -o "xkit-panel-linux-arm64-v8a" \
     ./cmd/panel

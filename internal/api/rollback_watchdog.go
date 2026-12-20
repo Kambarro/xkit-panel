@@ -15,6 +15,7 @@ import (
 	"strconv"
 
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
+	"github.com/kambarro/xkit-panel/internal/restore"
 )
 
 // rollbackSettings — (enabled, timeoutSec) из settings с дефолтами.
@@ -98,7 +99,7 @@ func (s *Server) PublishPendingRollback() {
 func (s *Server) panelUpdateResult(w http.ResponseWriter, r *http.Request) {
 	// 1. Долговечный результат (переживает публикацию).
 	if res, err := panelupdate.ReadUpdateResult(s.resultPath()); err == nil && res != nil {
-		writeJSON(w, map[string]any{
+		result := map[string]any{
 			"status":           res.Status,
 			"version":          s.version,
 			"rollback_reason":  res.RollbackReason,
@@ -111,7 +112,13 @@ func (s *Server) panelUpdateResult(w http.ResponseWriter, r *http.Request) {
 			"channel":          res.Channel,
 			"commit":           res.Commit,
 			"steps":            res.Steps,
-		})
+		}
+		// Worker publishes applied before the private receipt and lock release.
+		if q := r.URL.Query(); q.Has("continue_to") {
+			result["continuation_ready"] = res.Status == "applied" && res.JobID == q.Get("job_id") &&
+				!restore.RestoreLockHeld(restoreDBPath()) && s.verifyUpdateContinuation(q.Get("continue_to"), res.JobID) == nil
+		}
+		writeJSON(w, result)
 		return
 	}
 	// 2. Одноразовый маркер (ещё не опубликован через PublishPendingRollback).

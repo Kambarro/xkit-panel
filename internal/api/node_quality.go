@@ -20,9 +20,10 @@ import (
 // приходят из api (домен нод не знает про *Server).
 func (s *Server) nodesAPI() *nodesapi.API {
 	return nodesapi.NewDeps(nodesapi.Deps{
-		Store:      s.store,
-		ReadOnline: s.onlineSample,
-		Ctrl:       func() *balancer.Controller { return s.ctrl },
+		Store:         s.store,
+		InstalledPath: s.installedPath,
+		ReadOnline:    s.onlineSample,
+		Ctrl:          func() *balancer.Controller { return s.ctrl },
 		PushAssignment: func(ctx context.Context, email, country string) error {
 			if s.ctrl == nil {
 				return fmt.Errorf("controller недоступен")
@@ -42,28 +43,12 @@ func (s *Server) nodesAPI() *nodesapi.API {
 			defer balancer.UnlockMasterConfig()
 			return os.ReadFile(masterConfigPath)
 		},
-		WriteMasterConfig: func(data []byte) error {
-			balancer.LockMasterConfig()
-			defer balancer.UnlockMasterConfig()
-			return writeMasterConfigAtomic(data)
-		},
-		VerifyMTU:   verifyConfigMTU,
-		IPv4OnlyDNS: ipv4OnlyDNS,
-		FreedomIPv4: freedomIPv4,
-		AWGState: func(nodeID string) (bool, int) {
-			cascadesMu.Lock()
-			defer cascadesMu.Unlock()
-			if c := cascades[nodeID]; c != nil {
-				return c.running, c.nodePort
-			}
-			return false, 0
-		},
-		StartAWG: func(nodeID, host string, awgPort int) error {
-			_, err := s.startAWGCascade(nodeID, host, awgPort)
-			return err
-		},
-		StopAWGPersist: s.stopAWGCascadePersist,
-		StartApplyJob:  s.startApplyJob,
+		RestoreMasterOutbound: s.restoreMasterOutbound,
+		VerifyMTU:             verifyConfigMTU,
+		IPv4OnlyDNS:           ipv4OnlyDNS,
+		FreedomIPv4:           freedomIPv4,
+		StopAWGPersist:        s.stopAWGCascadePersist,
+		StartApplyJob:         s.startApplyJob,
 		SetJobTransport: func(nodeID, tr string) {
 			applyJobsMu.Lock()
 			if j := applyJobs[nodeID]; j != nil {
@@ -73,54 +58,13 @@ func (s *Server) nodesAPI() *nodesapi.API {
 			}
 			applyJobsMu.Unlock()
 		},
-		AWGSocksPort: func(nodeID string) (int, bool) {
-			cascadesMu.Lock()
-			c := cascades[nodeID]
-			cascadesMu.Unlock()
-			if c == nil || !c.running {
-				return 0, false
-			}
-			c.mu.Lock()
-			port := c.socksPort
-			c.mu.Unlock()
-			return port, true
-		},
-		StopAWGAndRestore: s.stopAWGCascadeAndRestore,
-		XrayAvailable:     func() bool { return s.xray != nil },
-		XrayAddInbound: func(ctx context.Context, inboundJSON string) error {
-			if s.xray == nil {
-				return errNoXray
-			}
-			return s.xray.AddInbound(ctx, inboundJSON)
-		},
-		XrayRemoveInbound: func(ctx context.Context, tag string) error {
-			if s.xray == nil {
-				return errNoXray
-			}
-			return s.xray.RemoveInbound(ctx, tag)
-		},
-		XrayLockRules: func() {
-			if s.xray != nil {
-				s.xray.LockRules()
-			}
-		},
-		XrayUnlockRules: func() {
-			if s.xray != nil {
-				s.xray.UnlockRules()
-			}
-		},
-		XrayRemoveUserRule: func(ctx context.Context, tag string) {
-			if s.xray != nil {
-				_ = s.xray.RemoveUserRule(ctx, tag)
-			}
-		},
-		ProvisionStep:         provisionSetStep,
-		ProvisionError:        provisionSetError,
-		ProvisionDone:         provisionSetDone,
-		TotalSteps:            provisionTotalSteps,
-		NewUUID:               newUUID,
-		InsertSurveyRule:      s.insertSurveyRule,
-		UnregisterSurveyRule:  balancer.UnregisterSurveyRule,
+		XrayAvailable:  func() bool { return s.xray != nil },
+		ProvisionStep:  provisionSetStep,
+		ProvisionError: provisionSetError,
+		ProvisionDone:  provisionSetDone,
+		TotalSteps:     provisionTotalSteps,
+		NewUUID:        newUUID,
+
 		DeliverNodeConfig:     s.deliverNodeConfig,
 		RewriteMasterOutbound: s.rewriteMasterOutbound,
 		UserProto:             userProto,

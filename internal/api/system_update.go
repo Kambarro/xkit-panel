@@ -268,6 +268,7 @@ type panelUpdateState struct {
 	SHA256  string
 	Build   panelupdate.BuildInfo
 	JobID   string
+	Route   *updateRoute
 
 	progress panelDownloadProgress
 }
@@ -326,6 +327,7 @@ func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"status": state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err,
+		"route": state.Route,
 		"phase": p.phase, "downloaded_bytes": p.size, "total_bytes": p.total, "bytes_per_sec": p.rate, "idle_seconds": idle,
 	})
 }
@@ -337,13 +339,14 @@ func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
 // Без body → latest stable (backward compat). Tag pin — не auto-latest override.
 func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Channel string `json:"channel"`
-		Tag     string `json:"tag"`
+		Channel  string `json:"channel"`
+		Tag      string `json:"tag"`
+		AfterJob string `json:"after_job_id"`
 	}
 	// Пустой body → default main/latest (backward compat)
 	if r.Body != nil {
-		decoder := json.NewDecoder(r.Body)
-		if err := decoder.Decode(&req); err != nil && err != io.EOF {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		if err := decoder.Decode(&req); err != io.EOF && (err != nil || decoder.Decode(new(any)) != io.EOF) {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
 			return
 		}
@@ -358,6 +361,10 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tag := req.Tag
+	if req.AfterJob != "" && tag == "" {
+		updateConflict(w, "продолжение требует точной версии")
+		return
+	}
 	if tag == "" {
 		// Auto-latest for channel: main → stable, dev → prerelease
 		if channel == "dev" {
@@ -385,6 +392,12 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "некорректный тег релиза", 500)
 		return
 	}
+	selection, err := s.updateSelection(tag, req.AfterJob)
+	if err != nil {
+		updateConflict(w, err.Error())
+		return
+	}
+	tag, channel = selection.Version, selection.Channel
 
 	// The independent install job takes the shared lock and captures the final
 	// verified backup after quiesce; downloading never mutates the baseline.
@@ -397,26 +410,27 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 	s.panelUpdateSnapshot() // reconcile a completed worker before accepting a new selection
 	s.panelUpdateMu.Lock()
 	state := s.panelUpdate
-	if state.Status == "downloading" || state.Status == "installing" || (state.Status == "ready" && state.Version == tag && state.Channel == channel) {
+	same := state.Version == tag && state.Channel == channel && state.Route.sameSelection(selection.Route)
+	if state.Status == "downloading" || state.Status == "installing" || (state.Status == "ready" && same) {
 		s.panelUpdateMu.Unlock()
-		if state.Version != tag || state.Channel != channel {
-			http.Error(w, "другая сборка уже загружается или устанавливается", http.StatusConflict)
+		if !same {
+			updateConflict(w, "другая сборка уже загружается или устанавливается")
 			return
 		}
-		writeJSON(w, map[string]any{"ok": true, "status": state.Status, "version": state.Version, "channel": state.Channel})
+		writeJSON(w, map[string]any{"ok": true, "status": state.Status, "version": state.Version, "channel": state.Channel, "route": state.Route})
 		return
 	}
 	if state.BinPath != "" {
 		os.Remove(state.BinPath)
 		os.Remove(filepath.Dir(state.BinPath))
 	}
-	s.panelUpdate = panelUpdateState{Status: "downloading", Version: tag, Channel: channel, Tag: tag,
-		progress: panelDownloadProgress{phase: "connecting", lastByte: time.Now()},
-	}
+	selection.Status = "downloading"
+	selection.progress = panelDownloadProgress{phase: "connecting", lastByte: time.Now()}
+	s.panelUpdate = selection
 	s.panelUpdateMu.Unlock()
 
 	go s.panelUpdateFetch(tag, assetName)
-	writeJSON(w, map[string]any{"ok": true, "status": "downloading", "version": tag, "channel": channel})
+	writeJSON(w, map[string]any{"ok": true, "status": "downloading", "version": tag, "channel": channel, "route": selection.Route})
 }
 
 var panelUpdateInspect = func(path, tag, channel string) (panelupdate.BuildInfo, error) {
@@ -572,20 +586,29 @@ var panelUpdateJobStart = func(s *Server, state panelUpdateState) (string, error
 			return "", fmt.Errorf("independent recovery is not ready: %w", e)
 		}
 	}
-	return panelupdate.StartJob(cfg, panelupdate.JobPlan{Tag: state.Version, Channel: state.Channel, Candidate: state.BinPath, Download: state.BinPath, SHA256: state.SHA256, Timeout: 90})
+	job := panelupdate.JobPlan{Tag: state.Version, Channel: state.Channel, Candidate: state.BinPath, Download: state.BinPath, SHA256: state.SHA256, Timeout: 90}
+	if state.Route != nil {
+		job.RouteTarget = state.Route.Target
+	}
+	return panelupdate.StartJob(cfg, job)
 }
 
 func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	selected, parseErr := readInstallSelection(w, r)
+	if parseErr != nil {
+		updateConflict(w, "неверное подтверждение обновления")
+		return
+	}
 	s.panelUpdateSnapshot()
 	if restore.RestoreLockHeld(restoreDBPath()) {
-		http.Error(w, "update/restore уже выполняется", http.StatusConflict)
+		updateConflict(w, "update/restore уже выполняется")
 		return
 	}
 	s.panelUpdateMu.Lock()
 	state := s.panelUpdate
 	if state.Status != "ready" {
 		s.panelUpdateMu.Unlock()
-		http.Error(w, "обновление не готово", http.StatusConflict)
+		updateConflict(w, "обновление не готово")
 		return
 	}
 	if state.Channel == "" {
@@ -593,7 +616,12 @@ func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if state.SHA256 == "" {
 		s.panelUpdateMu.Unlock()
-		http.Error(w, "нет проверенной контрольной суммы сборки", http.StatusConflict)
+		updateConflict(w, "нет проверенной контрольной суммы сборки")
+		return
+	}
+	if err := s.confirmUpdateStep(state, selected); err != nil {
+		s.panelUpdateMu.Unlock()
+		updateConflict(w, err.Error())
 		return
 	}
 	s.panelUpdate.Status = "installing"
@@ -611,5 +639,5 @@ func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "установка не начата: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "status": "installing", "version": state.Version, "channel": state.Channel, "job_id": job})
+	writeJSON(w, map[string]any{"ok": true, "status": "installing", "version": state.Version, "channel": state.Channel, "job_id": job, "route": state.Route})
 }

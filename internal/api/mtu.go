@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/mtuprobe"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
@@ -49,10 +50,34 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=сброс)", store.MTUMin, store.MTUMax), 400)
 		return
 	}
+	if req.Node != nil && *req.Node != s.store.DefaultNodeMTU() {
+		s.pathGuard.Lock()
+		defer s.pathGuard.Unlock()
+		nodes, err := s.store.AllNodesFull()
+		if err != nil {
+			http.Error(w, "Не удалось проверить маршруты", 503)
+			return
+		}
+		for _, n := range nodes {
+			if !n.Enabled || n.MTU != 0 {
+				continue
+			}
+			p, e := s.preference(n.ID)
+			if nodesapi.SiteMigrationPending(s.store, n.ID) {
+				http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
+				return
+			}
+			status, _, _, _ := applyJobStatus(n.ID)
+			if e != nil || p.Mode != "legacy" || status == "pending" {
+				http.Error(w, "Сначала верните исходный маршрут нод с общим MTU", 409)
+				return
+			}
+		}
+	}
 	if req.Client != nil {
 		s.store.SetDefaultClientMTU(*req.Client)
 	}
-	if req.Node != nil {
+	if req.Node != nil && *req.Node != s.store.DefaultNodeMTU() {
 		s.store.SetDefaultNodeMTU(*req.Node)
 		// A-31: применить новый дефолт к наследующим туннелям (nodes.mtu=0).
 		// Прежде /api/mtu/default менял настройку и сразу возвращал ok, но не
@@ -77,7 +102,7 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reapplyInheritingNodes() {
 	all, err := s.store.AllNodesFull()
 	if err != nil {
-		s.store.AddEvent("mtu", "error", "reapply inheriting nodes: чтение нод: "+err.Error(), "{}")
+		s.store.AddEvent("mtu", "error", "не удалось загрузить список нод для обновления MTU: "+err.Error(), "{}")
 		return
 	}
 	for _, n := range all {
@@ -91,7 +116,7 @@ func (s *Server) reapplyInheritingNodes() {
 		}
 		if err := s.reapplyNodeTunnel(n.ID); err != nil {
 			s.store.AddEvent("mtu", "error",
-				fmt.Sprintf("наследующий MTU reapply ноды %s: %v", n.ID, err),
+				fmt.Sprintf("не удалось применить общий MTU на ноде %s: %v", n.ID, err),
 				fmt.Sprintf(`{"node":%q}`, n.ID))
 		}
 	}
@@ -118,7 +143,7 @@ func (s *Server) setNodeMTU(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if surveyRunning(req.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
+		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
 		return
 	}
 	var previous int
@@ -210,9 +235,16 @@ func (s *Server) probeNodeMTU(w http.ResponseWriter, r *http.Request) {
 	}
 	lo, hi := store.MTUMin, store.MTUMax
 	// Поиск вынесен в internal/mtuprobe: чистая логика + счётчик успешных проб.
-	// payload DF-пинга = MTU − 28 (заголовки IPv4+ICMP).
+	// Inspect the selected transport address, never change the SSH host.
+	slot := s.pathSlot(req.ID)
+	slot.mu.Lock()
+	if slot.endpoint != "" {
+		host = slot.endpoint
+	}
+	slot.mu.Unlock()
+	overhead := pathPingOverhead(host)
 	best, successes := mtuprobe.Search(lo, hi, func(mtu int) bool {
-		return s.pingDF(host, mtu-28)
+		return s.pingDF(host, mtu-overhead)
 	})
 	// R-18: best инициализирован минимумом, поэтому при полном провале пингов
 	// возвращался «path_mtu = min» с ok=true. Нет успешных пингов — нет измерения.
@@ -262,6 +294,12 @@ func (s *Server) probeClientMTU(w http.ResponseWriter, r *http.Request) {
 // reapplyNodeTunnel — переприменить текущий xray-транспорт ноды с актуальным MTU
 // (оба конца атомарно, без смены транспорта/ключей). AWG-каскад — отдельный механизм.
 func (s *Server) reapplyNodeTunnel(nodeID string) error {
+	// Startup MTU reconciliation does not pass through the HTTP job guard.
+	unlock, err := s.nodesAPI().LockNodeChange(nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var host, tr, tunnelCfg string
 	var port int
 	if err := s.store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, nodeID).Scan(&host, &port, &tr, &tunnelCfg); err != nil {
@@ -288,7 +326,7 @@ func (s *Server) reapplyNodeTunnel(nodeID string) error {
 		return nil
 	}
 	if err := verifyConfigMTU([]byte(out), "inbounds", "vless-tunnel", tp.MTU); err != nil {
-		return fmt.Errorf("проверка node inbound: %w", err)
+		return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
 	}
 	return nil
 }
@@ -298,22 +336,13 @@ func (s *Server) paramsFromCfg(tr, host string, port int, tunnelCfg string) tunn
 	var tc map[string]any
 	unmarshalJSONLogged([]byte(tunnelCfg), &tc)
 	str := func(k string) string { v, _ := tc[k].(string); return v }
-	// нормализуем legacy-алиасы транспорта (в БД может быть "reality"/"xhttp"/"ws"/"grpc")
-	switch tr {
-	case "reality", "tcp":
-		tr = "tcp-reality"
-	case "xhttp":
-		tr = "xhttp-reality"
-	case "ws":
-		tr = "ws-tls"
-	case "grpc":
-		tr = "grpc-tls"
-	case "hy2":
-		tr = "hysteria2"
-	}
-	tp := tunnel.Params{Transport: tunnel.Transport(tr), Host: host, Port: port,
+	tp := tunnel.Params{Transport: canonicalTransport(tr), Host: host, Port: port,
 		UUID: str("uuid"), SNI: str("sni"), PublicKey: str("publicKey"), ShortID: str("shortId"),
 		Hy2Pass: str("hy2Pass"), Hy2Obfs: str("hy2Obfs"), Path: str("path"), ServiceName: str("serviceName")}
+	if site := str("siteName"); site != "" && strings.EqualFold(site, host) {
+		tp.SiteName = site
+		tp.LegacySNI, _ = tc["legacySNI"].(bool)
+	}
 	if tp.SNI == "" {
 		tp.SNI = host
 	}

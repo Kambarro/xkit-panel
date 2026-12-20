@@ -6,11 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
+
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
 )
 
 func TestReplaceCamoDirectoryRollsBackOnPostSwapFailure(t *testing.T) {
 	parent := t.TempDir()
+	db := filepath.Join(parent, "panel.db")
+	t.Setenv("XKIT_DB", db)
 	active := filepath.Join(parent, "camo-custom")
 	staging := filepath.Join(parent, "camo-upload-staging")
 	if err := os.MkdirAll(active, 0755); err != nil {
@@ -26,18 +32,57 @@ func TestReplaceCamoDirectoryRollsBackOnPostSwapFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := replaceCamoDirectory(staging, active, func() error { return errors.New("nginx reload failed") })
-	if err == nil {
-		t.Fatal("expected post-swap error")
+	release, err := panelupdate.AcquireJob(db)
+	if err != nil {
+		t.Fatal(err)
 	}
+	failed := errors.New("nginx reload failed")
+	synctest.Test(t, func(t *testing.T) {
+		done := make(chan error, 1)
+		go func() {
+			done <- replaceCamoDirectory(staging, active, func() error {
+				if unlock, e := panelupdate.AcquireJob(db); !errors.Is(e, syscall.EWOULDBLOCK) {
+					if e == nil {
+						unlock()
+					}
+					return errors.New("validation outside Recovery lock")
+				}
+				if data, e := os.ReadFile(filepath.Join(active, "index.html")); e != nil || string(data) != "new" {
+					return errors.New("staging not installed")
+				}
+				return failed
+			})
+		}()
+		synctest.Wait()
+		if len(done) != 0 {
+			release()
+			t.Fatalf("swap ran during Recovery: %v", <-done)
+		}
+		if data, e := os.ReadFile(filepath.Join(active, "index.html")); e != nil || string(data) != "old" {
+			t.Error("active site changed during Recovery")
+		}
+		if err := os.WriteFile(filepath.Join(active, "index.html"), []byte("recovered"), 0644); err != nil {
+			t.Error(err)
+		}
+		release()
+		if err := <-done; !errors.Is(err, failed) {
+			t.Fatalf("expected post-swap error: %v", err)
+		}
+	})
+	unlock, err := panelupdate.AcquireJob(db)
+	if err != nil {
+		t.Fatal("lock leaked after rollback", err)
+	}
+	defer unlock()
 	got, readErr := os.ReadFile(filepath.Join(active, "index.html"))
-	if readErr != nil || string(got) != "old" {
+	if readErr != nil || string(got) != "recovered" {
 		t.Fatalf("old site not restored: content=%q err=%v", got, readErr)
 	}
 }
 
 func TestReplaceCamoDirectoryCommitsOnSuccess(t *testing.T) {
 	parent := t.TempDir()
+	t.Setenv("XKIT_DB", filepath.Join(parent, "panel.db"))
 	active := filepath.Join(parent, "camo-custom")
 	staging := filepath.Join(parent, "camo-upload-staging")
 	if err := os.MkdirAll(active, 0755); err != nil {

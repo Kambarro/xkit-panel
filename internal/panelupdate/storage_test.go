@@ -321,7 +321,20 @@ func TestStoragePreviewAndRetention(t *testing.T) {
 	if err == nil {
 		t.Fatal("ignored lock")
 	}
-	n, err := p.Clean(ctx, 2, 24, now, report.Token)
+	var previous int64
+	steps := 0
+	n, err := p.CleanWithProgress(ctx, 2, 24, now, report.Token, func(freed int64) {
+		if freed < previous || freed > report.Reclaimable {
+			t.Fatalf("unexpected progress: %d → %d", previous, freed)
+		}
+		if freed > previous {
+			steps++
+		}
+		previous = freed
+	})
+	if steps < 2 || previous != n {
+		t.Fatal("missing incremental progress", steps, previous, n)
+	}
 	if err != nil || n != report.Reclaimable {
 		t.Fatalf("clean %d vs %d: %v", n, report.Reclaimable, err)
 	}

@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestSharedActionTiles(t *testing.T) {
+	html := expertHTML(t)
+	for _, expected := range []string{`button.action-tile::before`, `button.action-tile.action-trash`, `actionTile('trash','deleteProtocol`, `actionTile('trash','deleteAWGPeer`, `actionTile('trash','deleteSquad`, `actionTile('settings','openNodeHub`, `actionTile('settings','openEditProtocol`} {
+		if !strings.Contains(html, expected) {
+			t.Errorf("missing shared action: %s", expected)
+		}
+	}
+	for _, old := range []string{`#clients .client-tools .client-trash`, `#protocols-list button[onclick^="openEditProtocol"]`} {
+		if strings.Contains(html, old) {
+			t.Errorf("local override %s", old)
+		}
+	}
+	for _, line := range strings.Split(html, "\n") {
+		if strings.Contains(line, "onclick=\"delete") && strings.Contains(line, "✕") {
+			t.Fatal("legacy delete cross")
+		}
+	}
+}
+
 func TestCompactClientActions(t *testing.T) {
 	html := expertHTML(t)
 	for _, fn := range []string{"clientCountryButton", "clientActions"} {

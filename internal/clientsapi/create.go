@@ -19,7 +19,7 @@ import (
 // failover — перенос клиентов ноды (базовое per-user правило балансировщика).
 func (a *API) failover(ctx context.Context, nodeID string) (int, error) {
 	if a.FailoverFn == nil {
-		return 0, fmt.Errorf("failover недоступен")
+		return 0, fmt.Errorf("перенос клиентов недоступен")
 	}
 	return a.FailoverFn(ctx, nodeID, map[string]balancer.NodeLoad{})
 }
@@ -195,7 +195,7 @@ func (a *API) AssignClient(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.ctrlC() == nil {
-		http.Error(w, "controller not available (xray offline)", http.StatusServiceUnavailable)
+		http.Error(w, "не удалось назначить ноду: контроллер или Xray недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	asg, err := a.ctrlC().PushAssignment(r.Context(), body.Email, body.Country)
@@ -215,7 +215,7 @@ func (a *API) FailoverNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.ctrlC() == nil || !a.XrayAvailable() {
-		http.Error(w, "controller not available", http.StatusServiceUnavailable)
+		http.Error(w, "перенос клиентов недоступен: нет связи с контроллером или Xray", http.StatusServiceUnavailable)
 		return
 	}
 	// УРОК (QA BUG-10): несуществующая нода → 404, без мусорного события node_down.
@@ -225,15 +225,15 @@ func (a *API) FailoverNode(w http.ResponseWriter, r *http.Request) {
 	}
 	// пометить ноду down
 	a.Store.SetNodeHealth(body.NodeID, "down", 3)
-	a.Store.AddEvent("node_down", "error", fmt.Sprintf("нода %s принудительно down (failover)", body.NodeID), "{}")
+	a.Store.AddEvent("node_down", "error", fmt.Sprintf("нода %s вручную помечена как недоступная", body.NodeID), "{}")
 	// failover клиентов (базовое per-user правило, без cs-слоя)
 	moved, err := a.failover(r.Context(), body.NodeID)
 	// УРОК XKIT (никаких молчаливых ошибок): фиксируем результат failover в events,
 	// ошибку не глотаем — возвращаем в ответе и пишем событие.
 	if err != nil {
-		a.Store.AddEvent("failover_error", "error", fmt.Sprintf("failover %s: %v", body.NodeID, err), "{}")
+		a.Store.AddEvent("failover_error", "error", fmt.Sprintf("не удалось перенести клиентов с ноды %s: %v", body.NodeID, err), "{}")
 	} else {
-		a.Store.AddEvent("failover", "ok", fmt.Sprintf("нода %s down, перенесено клиентов: %d", body.NodeID, moved), "{}")
+		a.Store.AddEvent("failover", "ok", fmt.Sprintf("нода %s недоступна, перенесено клиентов: %d", body.NodeID, moved), "{}")
 	}
 	// sync rules через controller
 	a.ctrlC().SyncRulesNow(r.Context())

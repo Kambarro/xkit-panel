@@ -75,7 +75,7 @@ func (w *Webhook) Emit(kind, severity, message, meta string) {
 	case w.queue <- payload{Event: kind, Severity: severity, Message: message, Meta: meta, Timestamp: time.Now().Unix()}:
 	default:
 		// очередь полна — не блокируем, логируем потерю
-		w.store.AddEvent("webhook", "warn", "очередь webhook полна, событие пропущено: "+kind, "{}")
+		w.store.AddEvent("webhook", "warn", "очередь уведомлений по HTTP заполнена, пропущено событие: "+kind, "{}")
 	}
 }
 
@@ -121,14 +121,14 @@ func (w *Webhook) send(p payload) {
 		}
 		lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	w.store.AddEvent("webhook", "error", fmt.Sprintf("webhook не доставлен после 3 попыток: %v", lastErr), "{}")
+	w.store.AddEvent("webhook", "error", fmt.Sprintf("не удалось доставить уведомление по HTTP за 3 попытки: %v", lastErr), "{}")
 }
 
 // Test отправляет тестовое событие (из UI «Проверить webhook»).
 func (w *Webhook) Test() error {
 	url := w.store.GetSetting("webhook_url", "")
 	if url == "" {
-		return fmt.Errorf("webhook_url не задан")
+		return fmt.Errorf("не указан адрес для уведомлений по HTTP")
 	}
 	w.Emit("webhook_test", "ok", "Тестовое событие XKIT Panel", "{}")
 	return nil

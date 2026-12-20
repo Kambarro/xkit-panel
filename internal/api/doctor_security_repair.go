@@ -1,0 +1,63 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/kambarro/xkit-panel/internal/securityapi"
+)
+
+func (s *Server) repairMasterSSHProtection(w http.ResponseWriter, r *http.Request) {
+	id := s.confirmNodeMigration(w, r, "исправление Fail2ban")
+	if id == "" {
+		return
+	}
+	if id != "f2b" {
+		http.Error(w, "Неверная проверка мастера", 400)
+		return
+	}
+	s.confirmedMaintenance(w, id, "master_f2b", "Fail2ban мастера", func() error { return securityapi.RepairMasterFail2ban(s.store) })
+}
+
+func (s *Server) repairNodeUFW(w http.ResponseWriter, r *http.Request) {
+	id := s.confirmNodeMigration(w, r, "ограничение доступа к UDP")
+	if id == "" {
+		return
+	}
+	n := s.getNode(id)
+	if n == nil {
+		http.Error(w, "Нода не найдена", 404)
+		return
+	}
+	if !n.Enabled || n.Health == "provisioning" || s.awgCascadeNodeSet()[id] || surveyRunning(id) {
+		http.Error(w, "Нужна свободная активная нода", 409)
+		return
+	}
+	s.confirmedMaintenance(w, id, "node_ufw", "UFW ноды "+id, func() error { return s.nodesAPI().RepairNodeUFW(id) })
+}
+
+// Захват до 202, освобождение после проверки результата или отката, даже при потере HTTP-сессии.
+func (s *Server) confirmedMaintenance(w http.ResponseWriter, id, kind, label string, run func() error) {
+	release, err := panelUpdateAcquireLock()
+	if err != nil {
+		http.Error(w, "Не удалось получить блокировку обслуживания панели", 409)
+		return
+	}
+	job, started := s.startApplyJob(id, kind, func() error {
+		defer release()
+		err := run()
+		if err != nil {
+			s.store.AddEvent(kind, "error", label+": "+err.Error(), "{}")
+		} else {
+			s.store.AddEvent(kind, "ok", label+": операция завершена", "{}")
+		}
+		return err
+	})
+	if !started {
+		release()
+		http.Error(w, "Операция уже выполняется", 409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, map[string]string{"id": id, "job_id": job, "status": "pending"})
+}

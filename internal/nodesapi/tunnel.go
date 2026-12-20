@@ -115,6 +115,12 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id обязателен", 400)
 		return
 	}
+	unlock, err := a.LockNodeChange(body.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	defer unlock()
 	var host, tr, tunnelCfg string
 	var port int
 	if err := a.Store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, body.ID).Scan(&host, &port, &tr, &tunnelCfg); err != nil {
@@ -125,8 +131,8 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода не на xray-каскаде (AWG — отдельный механизм)", 400)
 		return
 	}
-	if a.surveyRunning(body.ID) {
-		http.Error(w, "идёт survey транспортов ноды — дождитесь завершения", http.StatusConflict)
+	if err := a.CheckTransportChange(body.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	tp := a.paramsFromCfg(tr, host, port, tunnelCfg)
@@ -170,6 +176,10 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		}
 		tp.PrivateKey, tp.PublicKey, tp.ShortID = priv, pub, util.RandomHex(4)
 	}
+	if err := a.protectWebPorts(body.ID, host, port, tp.Port, tp.Transport); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	tp.MTU = a.Store.NodeMTU(body.ID)
 	if tp.Transport == tunnel.WSTLS || tp.Transport == tunnel.GRPCTLS || tp.Transport == tunnel.Hysteria2 {
 		tp.TLSCert = "/etc/letsencrypt/live/" + tp.SNI + "/fullchain.pem"
@@ -180,6 +190,10 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := a.EnsureTunnelAccess(body.ID, host, tp.Port, tp.Transport); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	// атомарно на оба конца + откат
 	if err := a.applyBothEnds(body.ID, host, tp); err != nil {
 		http.Error(w, err.Error(), 500)
@@ -188,6 +202,13 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 	// сохраним обновлённый tunnel_cfg + порт в БД
 	newTC := map[string]any{"publicKey": tp.PublicKey, "privateKey": tp.PrivateKey, "shortId": tp.ShortID,
 		"sni": tp.SNI, "uuid": tp.UUID, "transport": string(tp.Transport), "path": tp.Path, "serviceName": tp.ServiceName}
+	recordSite(newTC, tp)
+	if tp.SiteName == "" {
+		var prev struct{ SiteManaged bool }
+		if json.Unmarshal([]byte(tunnelCfg), &prev) == nil && prev.SiteManaged {
+			newTC["siteManaged"] = true
+		}
+	}
 	if tp.Transport == tunnel.Hysteria2 {
 		newTC["hy2Pass"] = tp.Hy2Pass
 		newTC["hy2Obfs"] = tp.Hy2Obfs
@@ -199,12 +220,7 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "save tunnel_cfg: "+err.Error(), 500)
 		return
 	}
-	// firewall ноды: порт мог измениться
-	nodeProto := "tcp"
-	if tp.Transport == tunnel.Hysteria2 {
-		nodeProto = "udp"
-	}
-	a.SSH(host, fmt.Sprintf("ufw allow %d/%s comment 'XKIT:node-tunnel' >/dev/null 2>&1; echo OK", tp.Port, nodeProto))
+
 	a.syncFirewall()
 	a.Store.AddEvent("node_tunnel", "ok", fmt.Sprintf("нода %s: туннель отредактирован (порт %d)", body.ID, tp.Port), fmt.Sprintf(`{"node":%q}`, body.ID))
 	httpx.WriteJSON(w, map[string]any{"ok": true, "id": body.ID, "port": tp.Port})

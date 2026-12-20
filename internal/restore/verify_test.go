@@ -69,4 +69,7 @@ func TestVerifyAfterRestore(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unhealthy after restart") || st.Last().State != "error" || sessionCount(t, dep.DBPath) != 1 || clientCount(t, dep.DBPath) != 0 {
 		t.Fatal("expected rollback on failed runtime verification", err, st.Last())
 	}
+	if !strings.Contains(st.Last().Message, "не удалось проверить службы") {
+		t.Errorf("сообщение о проверке после восстановления: %s", st.Last().Message)
+	}
 }

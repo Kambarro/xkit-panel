@@ -115,7 +115,7 @@ func reachPanelUpdateReady(t *testing.T, srv *Server) {
 // вызывается ровно 1 раз; дубль install → 409; старые in-process seams не вызваны.
 func TestPanelUpdateAsyncStages(t *testing.T) {
 	seedPanelUpdateRelease(t)
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 
 	// download: пишет fake ELF (x86_64), синхронизация start/release.
 	started := make(chan struct{})
@@ -229,7 +229,7 @@ func TestPanelUpdateAsyncStages(t *testing.T) {
 // verified inspect → ready (metadata/hash проверены, не небезопасная установка).
 func TestPanelUpdateDownloadErrorAndRetry(t *testing.T) {
 	seedPanelUpdateRelease(t)
-	srv := NewServer(testStoreAPI(t), nil, "1.0.0", "test.local")
+	srv := NewServer(testStoreAPI(t), nil, "7.0.0", "test.local")
 	stubPanelUpdateInspect(t)
 
 	oldDownload := panelUpdateDownload

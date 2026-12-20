@@ -1,11 +1,80 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
+
+func TestSSHApplyStatusRequiresExactCompletedJob(t *testing.T) {
+	s := &Server{store: testStoreAPI(t)}
+	const id = "ssh-status"
+	forget := func() {
+		applyJobsMu.Lock()
+		delete(applyJobs, id)
+		applyJobsMu.Unlock()
+	}
+	t.Cleanup(forget)
+	setPort := func(port int) {
+		t.Helper()
+		if err := s.store.UpsertNode(store.Node{ID: id, Host: "node.example", SSHPort: port}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(job, status string, done bool, port int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.nodeApplyStatus(rec, httptest.NewRequest("GET", "/api/nodes/apply-status?id="+id+"&job_id="+job, nil))
+		var got struct {
+			ID, Kind, Status string
+			Job              string `json:"job_id"`
+			Done             bool
+			Port             int `json:"ssh_port"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.ID != id || got.Status != status || got.Done != done || got.Port != port ||
+			(status != "unknown" && (got.Job != job || got.Kind != "node_ssh")) {
+			t.Errorf("job=%q want %s done=%v port=%d, got %s", job, status, done, port, rec.Body)
+		}
+	}
+	setPort(22)
+	release := make(chan struct{})
+	first, ok := s.startApplyJob(id, "node_ssh", func() error { <-release; return errors.New("commit not confirmed") })
+	if !ok || first == "" || first == id {
+		t.Error("expected unique SSH job ID")
+	}
+	setPort(38888) // DB write precedes final SSH probe and commit.
+	check(first, "pending", false, 0)
+	check("wrong", "unknown", false, 0)
+	close(release)
+	pollApplyDone(t, id)
+	check(first, "error", true, 0)
+	second, ok := s.startApplyJob(id, "node_ssh", func() error { return nil })
+	if !ok || first == second {
+		t.Error("job ID reused")
+	}
+	pollApplyDone(t, id)
+	setPort(39999)
+	check(first, "unknown", false, 0)
+	check(second, "applied", true, 38888)
+	forget() // Panel restart: DB is still populated.
+	check(second, "unknown", false, 0)
+	check("", "unknown", false, 0)
+	setPort(22)
+	third, _ := s.startApplyJob(id, "node_ssh", func() error { return nil })
+	pollApplyDone(t, id)
+	check(third, "error", true, 0)
+	other, _ := s.startApplyJob(id, "transport", func() error { return nil })
+	pollApplyDone(t, id)
+	if other != id {
+		t.Error("non-SSH job ID changed")
+	}
+	check(other, "unknown", false, 0)
+}
 
 // TestSetNodeMTUReturnsAcceptedAsync — POST /api/nodes/mtu отдаёт 202 + status=pending,
 // применение идёт в горутине (задача 1.2.4 #1). Внутренний путь (reapplyNodeTunnel)

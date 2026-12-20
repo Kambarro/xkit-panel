@@ -68,9 +68,9 @@ func (a *API) DeleteClient(w http.ResponseWriter, r *http.Request) {
 	// иначе API сообщает «удалён», а креды остаются живыми. Повторный вызов безопасен.
 	if err := a.revoke(r.Context(), body.Email); err != nil {
 		a.Store.AddEvent("client_deleted", "error",
-			fmt.Sprintf("клиент %s: отзыв доступа провален — удаление отменено, live-доступ мог остаться: %v", body.Email, err),
+			fmt.Sprintf("клиент %s: удаление отменено, доступ мог сохраниться. Ошибка отзыва доступа: %v", body.Email, err),
 			fmt.Sprintf(`{"email":%q}`, body.Email))
-		http.Error(w, "revoke failed: "+err.Error(), 500)
+		http.Error(w, "не удалось отозвать доступ: "+err.Error(), 500)
 		return
 	}
 	cl, _ := a.Store.GetClient(body.Email)
@@ -157,9 +157,9 @@ func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if !body.Enabled && len(revokeErrs) > 0 {
 			a.Store.AddEvent("client_toggle", "error",
-				fmt.Sprintf("клиент %s: revoke live-доступа провален, enabled не изменён: %s", body.Email, strings.Join(revokeErrs, "; ")),
+				fmt.Sprintf("клиент %s: не удалось отозвать доступ, клиент не отключён: %s", body.Email, strings.Join(revokeErrs, "; ")),
 				fmt.Sprintf(`{"email":%q}`, body.Email))
-			http.Error(w, "revoke failed: "+strings.Join(revokeErrs, "; "), 500)
+			http.Error(w, "не удалось отозвать доступ: "+strings.Join(revokeErrs, "; "), 500)
 			return
 		}
 	}

@@ -14,15 +14,16 @@ import (
 )
 
 type JobPlan struct {
-	ID         string  `json:"id"`
-	Tag        string  `json:"tag"`
-	Channel    string  `json:"channel"`
-	Candidate  string  `json:"candidate"`
-	Download   string  `json:"download,omitempty"` // original verified panel download, not the staged copy
-	SHA256     string  `json:"sha256"`
-	StatusPath string  `json:"status_path"`
-	Timeout    int     `json:"timeout"`
-	NotBefore  float64 `json:"not_before"`
+	ID          string  `json:"id"`
+	RouteTarget string  `json:"route_target,omitempty"` // final tag approved before a mandatory restart
+	Tag         string  `json:"tag"`
+	Channel     string  `json:"channel"`
+	Candidate   string  `json:"candidate"`
+	Download    string  `json:"download,omitempty"` // original verified panel download, not the staged copy
+	SHA256      string  `json:"sha256"`
+	StatusPath  string  `json:"status_path"`
+	Timeout     int     `json:"timeout"`
+	NotBefore   float64 `json:"not_before"`
 }
 
 // LaunchWorker is the only service-launch seam. Production launches a transient

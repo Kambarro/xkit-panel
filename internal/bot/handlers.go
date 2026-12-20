@@ -35,16 +35,26 @@ func (b *Bot) serverInfoText() string {
 	if sshPort == "" {
 		sshPort = systemapi.SSHPortFromFile()
 	}
+	en := b.store.GetSetting("locale", "ru") == "en"
+	label := func(ru, english string) string {
+		if en {
+			return english
+		}
+		return ru
+	}
 	sshLabel := sshPort
 	if sshPort == "" {
-		sshLabel = "22 (по умолчанию)"
+		sshLabel = label("22 (по умолчанию)", "22 (default)")
 	}
-	ip := b.store.GetSetting("public_ip", "")
-	if ip == "" {
-		ip = systemapi.FetchPublicIP()
-	}
-	if ip == "" {
-		ip = "—"
+	ips := systemapi.FetchPublicIPs().WithOverride(b.store.GetSetting("public_ip", ""))
+	address := func(a systemapi.PublicAddress) string {
+		if a.IP != "" {
+			return esc(a.IP)
+		}
+		if a.Status == "absent" {
+			return label("нет", "not configured")
+		}
+		return label("ошибка проверки", "lookup failed")
 	}
 	os := systemapi.OSRelease()
 	if os == "" {
@@ -62,15 +72,10 @@ func (b *Bot) serverInfoText() string {
 	if version == "" {
 		version = "—"
 	}
-	return fmt.Sprintf("🖥 <b>О сервере</b>\n\n"+
-		"SSH: <code>ssh -p %s root@%s</code>\n"+
-		"Домен: %s\n"+
-		"IP: %s\n"+
-		"Версия панели: %s\n"+
-		"ОС: %s\n"+
-		"Ядро: %s\n"+
-		"Установлена: %s",
-		esc(sshLabel), esc(b.domain), esc(b.domain), esc(ip), esc(version), esc(os), esc(kernel), esc(install))
+	return fmt.Sprintf("🖥 <b>%s</b>\n\nSSH: <code>ssh -p %s root@%s</code>\n"+
+		"%s: %s\nIPv4: %s\nIPv6: %s\n%s: %s\n%s: %s\n%s: %s\n%s: %s",
+		label("О сервере", "Server info"), esc(sshLabel), esc(b.domain), label("Домен", "Domain"), esc(b.domain), address(ips.V4), address(ips.V6),
+		label("Версия панели", "Panel version"), esc(version), label("ОС", "OS"), esc(os), label("Ядро", "Kernel"), esc(kernel), label("Установлена", "Installed"), esc(install))
 }
 
 func (b *Bot) status(ctx context.Context, chat int64) {
@@ -693,7 +698,7 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country, note 
 		if err := b.provisionCreate(context.Background(), email); err != nil {
 			// Откат не должен удалять строку, созданную после этого запроса.
 			if _, cleanupErr := b.store.DeleteClientIfCredentials(email, cl.UUID, cl.SubID); cleanupErr != nil {
-				return fmt.Errorf("доступ не выдан: %w; cleanup failed: %v", err, cleanupErr)
+				return fmt.Errorf("доступ не выдан: %w; не удалось удалить созданную запись: %v", err, cleanupErr)
 			}
 			return fmt.Errorf("доступ не выдан: %w", err)
 		}
@@ -725,7 +730,7 @@ func (b *Bot) doDelete(ctx context.Context, chat int64, email string) {
 	if b.provisionDelete != nil {
 		if err := b.provisionDelete(ctx, email); err != nil {
 			b.store.AddEvent("client_deleted", "error",
-				"клиент "+email+" (бот): отзыв доступа провален — удаление отменено, live-доступ мог остаться: "+err.Error(), "{}")
+				"клиент "+email+" (бот): удаление отменено, доступ мог сохраниться. Ошибка отзыва доступа: "+err.Error(), "{}")
 			b.sendMessage(ctx, chat, "⚠️ Не удалось отозвать доступ: "+esc(err.Error())+
 				"\nПользователь <b>не удалён</b>. Повторите удаление.", mainMenu())
 			return

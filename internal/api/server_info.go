@@ -12,12 +12,12 @@ import (
 )
 
 // publicIP — внешний IP мастера (кешированный в systemapi, TTL 10 мин).
-// Используется и /api/server/info, и restrict authorized_keys ноды (nodesAPI).
+// Используется для restrict authorized_keys ноды (nodesAPI).
 func (s *Server) publicIP() string {
 	return systemapi.FetchPublicIP()
 }
 
-// serverInfo — GET /api/server/info → {ssh_port, domain, public_ip,
+// serverInfo — GET /api/server/info → {ssh_port, domain, public_ip, public_ipv4/6 и статусы,
 // panel_version, os, kernel, install_date}.
 func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	sshPort := s.store.GetSetting("ssh_port", "")
@@ -27,13 +27,18 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	if sshPort == "" {
 		sshPort = "22"
 	}
+	ips := systemapi.FetchPublicIPs()
 	httpx.WriteJSON(w, map[string]any{
-		"ssh_port":      sshPort,
-		"domain":        s.domain,
-		"public_ip":     s.publicIP(),
-		"panel_version": s.version,
-		"os":            systemapi.OSRelease(),
-		"kernel":        systemapi.KernelVersion(),
-		"install_date":  systemapi.InstallDate(),
+		"ssh_port":           sshPort,
+		"domain":             s.domain,
+		"public_ip":          ips.Preferred(),
+		"public_ipv4":        ips.V4.IP,
+		"public_ipv6":        ips.V6.IP,
+		"public_ipv4_status": ips.V4.Status,
+		"public_ipv6_status": ips.V6.Status,
+		"panel_version":      s.version,
+		"os":                 systemapi.OSRelease(),
+		"kernel":             systemapi.KernelVersion(),
+		"install_date":       systemapi.InstallDate(),
 	})
 }

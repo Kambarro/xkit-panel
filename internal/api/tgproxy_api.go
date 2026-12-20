@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nginxlock"
 	"github.com/kambarro/xkit-panel/internal/tgproxy"
 	"github.com/kambarro/xkit-panel/internal/util"
 )
@@ -532,7 +533,7 @@ func (s *Server) updateAndRestartTelemt(tag string) (string, error) {
 			if rbErr := os.Rename(backupPath, binDest); rbErr != nil {
 				return "", errors.Join(
 					fmt.Errorf("install: %w", err),
-					fmt.Errorf("rollback FAILED: %v — manual recovery needed", rbErr),
+					fmt.Errorf("откат не удался: %v — требуется восстановление вручную", rbErr),
 				)
 			}
 			socksAddr := ""
@@ -556,16 +557,16 @@ func (s *Server) updateAndRestartTelemt(tag string) (string, error) {
 			os.Remove(binDest)
 			var rbErr error
 			if err2 := os.Rename(backupPath, binDest); err2 != nil {
-				rbErr = fmt.Errorf("rollback FAILED: %v — manual recovery needed", err2)
+				rbErr = fmt.Errorf("откат не удался: %v — требуется восстановление вручную", err2)
 			}
 			rbRestart := restartTelemtAfterInstall(s, socksAddr)
 			return "", errors.Join(
-				fmt.Errorf("telemt restart failed after update (binary rolled back): %w", err),
+				fmt.Errorf("не удалось перезапустить telemt после обновления (попытка вернуть прежнюю версию): %w", err),
 				rbErr,
 				rbRestart,
 			)
 		}
-		return "", fmt.Errorf("telemt restart failed after update: %w", err)
+		return "", fmt.Errorf("не удалось перезапустить telemt после обновления: %w", err)
 	}
 
 	// 7. success — only now clean up backup
@@ -769,6 +770,11 @@ func (s *Server) syncTGWebNginx(slug string) error {
 	if slug == "" {
 		return nil
 	}
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 	orig, err := os.ReadFile(nginxConfPath)
 	if err != nil {
 		return fmt.Errorf("read nginx conf: %w", err)
@@ -784,6 +790,11 @@ func (s *Server) syncTGWebNginx(slug string) error {
 // removeTGWebNginx — removes the WEB location block and decoy server.
 // Transactional: backup → write → nginx -t → reload; rollback on any failure.
 func (s *Server) removeTGWebNginx() error {
+	release, err := nginxlock.Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 	orig, err := os.ReadFile(nginxConfPath)
 	if err != nil {
 		return nil // no config = nothing to remove

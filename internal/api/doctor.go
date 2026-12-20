@@ -11,11 +11,13 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/doctorapi"
+	"github.com/kambarro/xkit-panel/internal/securityapi"
 )
 
 // DoctorCheck — тип проверки; алиас, чтобы код нод/диагностики не переписывать.
@@ -24,22 +26,42 @@ type DoctorCheck = doctorapi.Check
 // doctorAPI собирает домен диагностики: все внешние действия — из своих
 // доменов (firewall, reality, hysteria2, бэкапы, SSH нод, BBR).
 func (s *Server) doctorAPI() *doctorapi.API {
+	nodes := s.nodesAPI()
 	return doctorapi.New(doctorapi.Deps{
-		Store:        s.store,
-		Version:      s.version,
-		Domain:       func() string { return s.domain },
-		AgentPort:    agentPort,
-		NeededPorts:  s.neededPorts,
-		SyncFirewall: s.syncFirewall,
-		FixReality:   s.fixReality,
-		FixHysteria2: s.fixHysteria2,
-		Hy2Smoke:     s.doctorHy2Smoke,
-		BackupMgr:    func() *backup.Manager { return s.backupMgr },
-		AgentToken:   s.agentToken,
-		SSH:          s.sshToNode,
-		Congestion:   currentCongestionControl,
-		ApplyBBR:     applyBBR,
+		CheckMasterCamo:   nodes.CheckMasterCamo,
+		CheckNodeSecurity: s.securityAPI().CheckNodeSecurity,
+		CheckNodeCamo:     nodes.CheckNodeCamo,
+		RepairNodeCamo:    nodes.RepairNodeCamo,
+		CanRepairNodeCamo: s.canPublishNodeSite,
+		Store:             s.store,
+		Version:           s.version,
+		Domain:            func() string { return s.domain },
+		AgentPort:         agentPort,
+		UFWChecks:         s.firewallAPI().Checks,
+		SyncFirewall:      s.firewallSync,
+		FixFail2ban:       s.fixFail2ban,
+		FixReality:        s.fixReality,
+		FixHysteria2:      s.fixHysteria2,
+		Hy2Smoke:          s.doctorHy2Smoke,
+		BackupMgr:         func() *backup.Manager { return s.backupMgr },
+		AgentToken:        s.agentToken,
+		SSH:               s.sshToNode,
+		NodePaths: func(id, host string) (string, string) {
+			return s.nodesAPI().CurrentPaths(context.Background(), id, host).DoctorSummary()
+		},
+		Congestion: currentCongestionControl,
+		ApplyBBR:   applyBBR,
 	})
+}
+
+func (s *Server) fixFail2ban(r *http.Request) error {
+	if s.auth == nil || r.Context().Value(apiKeyCtxKey{}) != nil {
+		return os.ErrPermission
+	}
+	if user := s.auth.User(r); user == "" || user != s.auth.AdminUsername() {
+		return os.ErrPermission
+	}
+	return securityapi.SetupMasterFail2ban(securityapi.MasterSSHPort(s.store), true)
 }
 
 func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {

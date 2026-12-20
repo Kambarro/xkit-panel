@@ -553,13 +553,13 @@ func observeUnit(status map[string]any, unit, path string, w http.ResponseWriter
 	case "active", "activating", "reloading":
 		return false // действительно running
 	case "failed":
-		writeTerminalError(path, unit, "restore job failed (unit: "+unit+")")
-		httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "restore job failed (unit: " + unit + ")"})
+		writeTerminalError(path, unit, "восстановление завершилось с ошибкой (служба: "+unit+")")
+		httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "восстановление завершилось с ошибкой (служба: " + unit + ")"})
 		return true
 	case "inactive", "deactivating", "":
 		if pastGrace(status) {
-			writeTerminalError(path, unit, "restore job завершился без отчёта (unit: "+unit+")")
-			httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "restore job завершился без отчёта (unit: " + unit + ")"})
+			writeTerminalError(path, unit, "восстановление завершилось без отчёта (служба: "+unit+")")
+			httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "восстановление завершилось без отчёта (служба: " + unit + ")"})
 			return true
 		}
 		return false // в пределах grace — launch ещё в процессе, не ошибка

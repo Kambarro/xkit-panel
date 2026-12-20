@@ -1,0 +1,2 @@
+-- Expiry is not part of the identity: two rows must never redeem the same token.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_client_claim_prefix ON clients(substr(tg_claim_token,1,66)) WHERE tg_claim_token<>'';
