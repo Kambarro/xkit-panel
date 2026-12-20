@@ -4,8 +4,10 @@ import ctypes
 import fcntl
 import gzip
 import hashlib
+from html.parser import HTMLParser
 import http.client
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -69,26 +71,135 @@ def static_path(rel, directory, mode):
         raise CamoError("разрешены только статические файлы без права исполнения")
 
 
-def validate_site(root):
+def fingerprint(st):
+    return st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+class LegacyPage(HTMLParser):
+    def __init__(self, data):
+        super().__init__()
+        self.tags = {tag: [] for tag in ('body', 'a', 'form', 'script', 'meta', 'link')}
+        self.head = []
+        self.feed(data.decode('utf-8'))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if not self.tags['body']:
+            self.head.append(tag)
+        if tag in self.tags:
+            if len(dict(attrs)) != len(attrs):
+                raise ValueError('duplicate attribute')
+            self.tags[tag].append(dict(attrs))
+
+    def handle_endtag(self, tag):
+        if not self.tags['body']:
+            self.head.append('/' + tag)
+
+    def matches(self, url, kind, brand, body):
+        tags = self.tags
+        meta = tags['meta']
+        if self.head != ('html head meta meta meta title /title meta link link link '
+                         'meta meta meta meta meta meta /head body').split():
+            return False
+        if meta != [{'charset': 'utf-8'}, {'name': 'referrer', 'content': 'no-referrer'},
+                    {'name': 'viewport', 'content': 'width=device-width, initial-scale=1'},
+                    {'name': 'description', 'content': meta[3]['content']},
+                    {'property': 'og:type', 'content': 'website'},
+                    {'property': 'og:site_name', 'content': brand},
+                    {'property': 'og:title', 'content': meta[6]['content']},
+                    {'property': 'og:description', 'content': meta[3]['content']},
+                    {'property': 'og:url', 'content': url},
+                    {'name': 'twitter:card', 'content': 'summary_large_image'}]:
+            return False
+        forms = [(f.get('id'), f.get('data-kind')) for f in tags['form']]
+        return (tags['link'] == [{'rel': 'canonical', 'href': url},
+                                 {'rel': 'icon', 'type': 'image/svg+xml', 'href': '/favicon.svg'},
+                                 {'rel': 'stylesheet', 'href': '/assets/style.css'}]
+                and tags['body'] == [{'class': body}]
+                and tags['script'] == [{'src': '/assets/app.js', 'defer': None}]
+                and {'/', '/pricing/', '/faq/', '/about/', '/login/', '/signup/', '/status/', '/terms/', '/privacy/'}
+                <= {a.get('href') for a in tags['a']}
+                and forms == ([('auth-form', kind)] if kind in ('login', 'signup') else []))
+
+
+def generated_site(files, domain):
+    # tools/camo_sitegen.py: one CSS namespace and brand across all sitegen pages.
+    pages = {name + '/index.html': name for name in 'pricing faq about login signup status terms privacy'.split()}
+    pages.update({'index.html': '', '404.html': '404'})
+    required = set(pages) | {'assets/style.css', 'assets/app.js', 'favicon.svg', 'robots.txt',
+                             'sitemap.xml', '.well-known/security.txt'}
+    gallery = set(files) - required - {'meta.json'}
+    if (not required <= files.keys() or not all(files.values()) or not 4 <= len(gallery) <= 6
+            or gallery != {f'assets/gallery-{i}.svg' for i in range(len(gallery))}):
+        return False
+    try:
+        # The master strips meta.json when sending an archive.
+        if 'meta.json' in files:
+            meta = json.loads(files['meta.json'])
+            if (not isinstance(meta, dict) or meta.get('generator') != 'sitegen 1.0.0'
+                    or meta.get('domain') != domain or meta.get('files') != sorted(required | gallery)):
+                return False
+        js = files['assets/app.js']
+        if (b"document.getElementById('auth-form')" not in js or b"document.getElementById('form-alert')" not in js
+                or b'Demo mode: credentials are not checked on this preview build.' not in js):
+            return False
+        home = LegacyPage(files['index.html'])
+        body = home.tags['body'][0]['class']
+        brand = home.tags['meta'][5]['content']
+        if (not brand or not re.fullmatch('[a-z][_-][a-z][a-z0-9]{2,3}', body)
+                or f'.{body}{{font-family:'.encode() not in files['assets/style.css']):
+            return False
+        for path, kind in pages.items():
+            page = LegacyPage(files[path]) if kind else home
+            url = f'https://{domain}/' + (kind + '/' if kind else '')
+            if not page.matches(url, kind, brand, body):
+                return False
+        return True
+    except (ValueError, KeyError, IndexError, TypeError, AssertionError):
+        return False
+
+
+def validate_site(root, legacy_domain=None):
     total = 0
+    snapshot = {}
+    files = {}
+    if legacy_domain:
+        if not trusted(root, True):
+            raise CamoError('изменились файлы сайта')
+        snapshot[root] = fingerprint(root.lstat())
     for n, file in enumerate(root.rglob("*")):
         st = file.lstat()
         directory = stat.S_ISDIR(st.st_mode)
         if st.st_uid != os.geteuid() or st.st_mode & 0o022:
             raise CamoError("небезопасные владелец или права сайта")
         static_path(file.relative_to(root), directory, st.st_mode)
+        if legacy_domain:
+            snapshot[file] = fingerprint(st)
         if not directory:
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                 raise CamoError("ссылки и специальные файлы запрещены")
-            with file.open("rb") as f:
-                if f.read(4).startswith((b"#!", b"\x7fELF", b"MZ")):
-                    raise CamoError("исполняемый файл запрещён")
             total += st.st_size
-        if total > MAX_SITE or n >= 4096:
+            if total > MAX_SITE:
+                raise CamoError("слишком большой сайт")
+            with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+                if legacy_domain:
+                    data = f.read(st.st_size + 1)
+                    if len(data) != st.st_size or fingerprint(os.fstat(f.fileno())) != snapshot[file]:
+                        raise CamoError('изменились файлы сайта')
+                    snapshot[file] += (hashlib.sha256(data).digest(),)
+                    files[str(file.relative_to(root))] = data
+                else:
+                    data = f.read(4)
+                if data.startswith((b"#!", b"\x7fELF", b"MZ")):
+                    raise CamoError("исполняемый файл запрещён")
+        if n >= 4096:
             raise CamoError("слишком большой сайт")
+    if legacy_domain and not generated_site(files, legacy_domain):
+        raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
     index = root / "index.html"
     if not index.is_file() or not index.stat().st_size:
         raise CamoError("нужен непустой index.html в корне сайта")
+    return snapshot
 
 
 def unpack(stream, stage):
@@ -503,7 +614,7 @@ def xray_sockets():
     raise CamoError('конфликт: TCP 443 занят другой службой')
 
 
-def nginx_owner(managed):
+def nginx_owner(managed, require_xray=False):
     pid = "0"
     nginx = shutil.which('nginx')
     if nginx:
@@ -543,11 +654,13 @@ def nginx_owner(managed):
                 ports.add(port)
             elif inode in sockets and (TLS_PORT == 8443 or port == 8443):
                 raise CamoError('конфликт: нестандартные порты nginx')
+    if require_xray and xray is None:
+        raise CamoError('не подтверждён штатный запуск Xray ноды')
     return active, ports
 
 
-def exclusive():
-    if ((trusted(ENABLED, True) and any(ENABLED.iterdir())) or
+def exclusive(stock=None):
+    if ((trusted(ENABLED, True) and any(f != stock for f in ENABLED.iterdir())) or
             (trusted(CONF.parent, True) and any(f != CONF for f in CONF.parent.glob("*.conf")))):
         raise CamoError("конфликт: найдены другие сайты или конфиги nginx")
 
@@ -608,13 +721,54 @@ def install():
     exclusive()
 
 
-def atomic(file, data, mode=0o644):
+def move_nginx(src, dst):
+    if ctypes.CDLL(None).renameat2(-100, os.fsencode(src), -100, os.fsencode(dst), 1):
+        raise CamoError('изменилось состояние nginx: ' + str(src))
+
+
+def remove_checked(path, expected, content):
+    # Pin the inode, but decide ownership on the object actually moved, not the public name.
+    with ExitStack() as cleanup:
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        cleanup.callback(os.close, fd)
+        if fingerprint(os.fstat(fd)) != expected:
+            raise CamoError('изменилось состояние nginx')
+        private = Path(tempfile.mkdtemp(prefix='.xkit-camo-', dir=path.parent))
+        saved = private / path.name
+        try:
+            move_nginx(path, saved)
+            try:
+                st = saved.lstat()
+                # rename changes ctime; retain every other field and verify the bytes or link text.
+                if (st.st_nlink != 1 or fingerprint(st)[:-1] != expected[:-1] or
+                        (os.readlink(saved) if stat.S_ISLNK(st.st_mode) else saved.read_bytes()) != content):
+                    raise CamoError('изменилось состояние nginx')
+                saved.unlink()
+            except BaseException:
+                move_nginx(saved, path)  # On collision leave both writers' files intact.
+                raise
+        finally:
+            if not os.path.lexists(saved):
+                private.rmdir()
+
+
+def atomic(file, data, mode=0o644, undo=None):
     with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as tmp:
         try:
             tmp.write(data.encode())
             tmp.flush()
             os.fchmod(tmp.fileno(), mode)
-            os.replace(tmp.name, file)
+            if undo is None:
+                os.replace(tmp.name, file)
+                return
+            # Adoption creates only absent files and never compensates another writer.
+            move_nginx(tmp.name, file)
+            created = fingerprint(os.fstat(tmp.fileno()))
+            def remove_ours():
+                if trusted(file) and fingerprint(file.lstat()) == created:
+                    remove_checked(file, created, data.encode())
+            undo.callback(remove_ours)
+            return created
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 
@@ -627,11 +781,12 @@ def audit(data, source=CONF):
         raise CamoError("конфликт: nginx не подключает только наш сайт")
 
 
-def activate(data, active):
-    atomic(CONF, data)
+def activate(data, active, undo=None):
+    created = atomic(CONF, data, undo=undo)
     run("nginx", "-t")
     audit(data)
     run("systemctl", "reload" if active else "start", "nginx")
+    return created
 
 
 def wait_webroot(domain):
@@ -759,10 +914,48 @@ def await_commit(digest):
             signal.signal(sig, cancel)
 
 
-def publish(domain, stage, old, stock, repair, confirm):
+def legacy_inputs(domain):
+    # Validation alone would accept a different, equally valid lineage or stock file.
+    links = [LE / 'live' / domain / (name + '.pem') for name in PEMS]
+    files = [LE / 'renewal' / (domain + '.conf'), Path('/etc/nginx/sites-available/default'),
+             Path('/etc/nginx/nginx.conf'), *links]
+    root = Path('/var/www/html')
+    if trusted(root, True):
+        files.append(root)
+        if trusted(root / 'index.nginx-debian.html'):
+            files.append(root / 'index.nginx-debian.html')
+    return [fingerprint(p.lstat()) for p in files] + [fingerprint(p.stat()) for p in links]
+
+
+def publish(domain, stage, old, stock, repair, confirm, legacy=None):
     global deadline
-    active, ports = nginx_owner(bool(old) or bool(stock))
+    reuse = legacy is not None
+    if stock:
+        default_id = fingerprint(stock.lstat())
+        original = os.readlink(stock)
+    if reuse:
+        exclusive(stock)
+        if not trusted(Path('/etc/nginx/nginx.conf')):
+            raise CamoError('изменилось состояние nginx')
+        active, ports = nginx_owner(True, require_xray=True)
+    else:
+        active, ports = nginx_owner(bool(old) or bool(stock))
     state = lineage(domain)
+    if reuse:
+        if not active or state != 'nginx':
+            raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
+        inputs = legacy_inputs(domain)
+        managed = {}
+        if trusted(HOOK):
+            managed[HOOK] = fingerprint(HOOK.lstat())
+            if HOOK.read_text() != deploy_hook(domain) or not os.access(HOOK, os.X_OK):
+                raise CamoError('конфликт: чужой deploy-hook')
+
+        def unchanged():
+            if any(not trusted(p) or fingerprint(p.lstat()) != saved for p, saved in managed.items()):
+                raise CamoError('изменилось состояние nginx')
+            if legacy_inputs(domain) != inputs or validate_site(SITE, domain) != legacy:
+                raise CamoError('изменились файлы сайта')
     if state == 'nginx':
         plugins = run('certbot', 'plugins', '--authenticators', '--init', '--non-interactive')
         if not re.search(r'(?m)^\s*\*\s+nginx\s*$', plugins):
@@ -803,8 +996,12 @@ def publish(domain, stage, old, stock, repair, confirm):
         undo.callback(restore_unit, 'nginx.service', nginx)
         undo.callback(restore_unit, 'certbot.timer', timer)
         if stock:
-            original = os.readlink(stock)
-            stock.unlink()
+            if reuse:
+                exclusive(stock)
+                if stock_site() != stock or os.path.lexists(CONF):
+                    raise CamoError('изменилось состояние nginx')
+                unchanged()
+            remove_checked(stock, default_id, original)
             def put_back():
                 stock.symlink_to(original)
                 if active:
@@ -812,21 +1009,25 @@ def publish(domain, stage, old, stock, repair, confirm):
                     run('systemctl', 'reload', 'nginx', cleanup=True)
             undo.callback(put_back)
         exclusive()
-        install()
-        CONF.parent.mkdir(parents=True, exist_ok=True)
-        ACME.mkdir(exist_ok=True)
-        HOOK.parent.mkdir(parents=True, exist_ok=True)
-        if stock or not active or 80 not in ports:
-            undo.callback(restore, old, active and not stock)
-            activate(config(domain, False), active)
-        wait_webroot(domain)
-        commit_renewal = issue(domain, recovering, state)
-        if 80 in ports and not stock:
-            undo.callback(restore, old, active)
-        if stage:
-            swap(stage, SITE)
-            undo.callback(swap, SITE, stage)
-        activate(config(domain, True), True)
+        commit_renewal = None
+        if reuse:
+            # A verified nginx lineage needs neither webroot issuance nor an HTTP-only reload.
+            managed[CONF] = activate(config(domain, True), True, undo)
+        else:
+            install()
+            CONF.parent.mkdir(parents=True, exist_ok=True)
+            ACME.mkdir(exist_ok=True)
+            if stock or not active or 80 not in ports:
+                undo.callback(restore, old, active and not stock)
+                activate(config(domain, False), active)
+            wait_webroot(domain)
+            commit_renewal = issue(domain, recovering, state)
+            if 80 in ports and not stock:
+                undo.callback(restore, old, active)
+            if stage:
+                swap(stage, SITE)
+                undo.callback(swap, SITE, stage)
+            activate(config(domain, True), True)
         for attempt in range(12):
             remaining()
             try:
@@ -836,7 +1037,10 @@ def publish(domain, stage, old, stock, repair, confirm):
                 if attempt == 11:
                     raise
                 time.sleep(0.2)
-        if not HOOK.exists():
+        HOOK.parent.mkdir(parents=True, exist_ok=True)
+        if reuse and HOOK not in managed:
+            managed[HOOK] = atomic(HOOK, deploy_hook(domain), 0o755, undo)
+        elif not reuse and not HOOK.exists():
             atomic(HOOK, deploy_hook(domain), 0o755)
             undo.callback(HOOK.unlink)
         run("systemctl", "enable", "nginx")
@@ -847,6 +1051,8 @@ def publish(domain, stage, old, stock, repair, confirm):
             try:
                 if migrating:
                     deadline = time.monotonic() + 120
+                    if reuse:
+                        unchanged()
                     commit_reality = migration_prepare(domain, undo)
                     remaining()
                 await_commit(digest)
@@ -854,6 +1060,9 @@ def publish(domain, stage, old, stock, repair, confirm):
                 if TLS_PORT == 8443:
                     deadline = time.monotonic() + 60
             # The tunnel and the listening sockets can change during the vote.
+            if reuse:
+                unchanged()
+                audit(config(domain, True))
             if TLS_PORT == 8443 and check(domain) != digest:
                 raise CamoError('HTTPS: содержимое не совпадает с index.html')
         if state == 'nginx' and lineage(domain) != state:
@@ -861,6 +1070,9 @@ def publish(domain, stage, old, stock, repair, confirm):
         if commit_renewal:
             commit_renewal(undo)
         if migrating:
+            if reuse:
+                nginx_owner(True, require_xray=True)
+                unchanged()
             commit_reality()
         undo.pop_all()
         return digest
@@ -905,19 +1117,25 @@ def main(domain, action, mode=None):
         trusted(SITE, True)
         existing = trusted(SITE / "index.html") and (SITE / "index.html").stat().st_size
         old = CONF.read_text() if trusted(CONF) else None
-        if TLS_PORT == 8443 and old is None and SITE.exists() and any(SITE.iterdir()):
-            raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
+        legacy = None
+        if TLS_PORT == 8443 and old is None and (existing or (SITE.exists() and any(SITE.iterdir()))):
+            if not (repair and confirm and callable(migration_prepare) and existing):
+                raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
+            legacy = validate_site(SITE, domain)
         stock = stock_site() if old is None else None
+        if legacy is not None and not stock:
+            raise CamoError('конфликт: найдены другие сайты или конфиги nginx')
         if not stock:
             exclusive()
         if old is not None and old not in (config(domain, True), config(domain, False)):
             raise CamoError("конфликт: чужая конфигурация nginx или другой домен")
-        if trusted(HOOK) and (HOOK.read_text() != deploy_hook(domain) or not os.access(HOOK, os.X_OK)):
+        if legacy is None and trusted(HOOK) and (HOOK.read_text() != deploy_hook(domain) or not os.access(HOOK, os.X_OK)):
             raise CamoError("конфликт: чужой deploy-hook")
         trusted(ACME / ".well-known/acme-challenge", True)
         if repair and existing:
-            validate_site(SITE)
-            return publish(domain, None, old, stock, repair, confirm)
+            if legacy is None:
+                validate_site(SITE)
+            return publish(domain, None, old, stock, repair, confirm, legacy)
         stage = Path(tempfile.mkdtemp(prefix=".xkit-camo-", dir=SITE.parent))
         original_stage = stage.stat().st_ino
         try:

@@ -181,6 +181,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
 	r.Post("/api/doctor/fix", s.doctorFix)
+	r.Post("/api/doctor/repair-ssh", s.repairMasterSSHProtection)
 	r.Get("/api/doctor/report", s.doctorReport)
 	r.Get("/api/settings", s.getSettings)
 	r.Post("/api/settings", s.setSettings)
@@ -333,6 +334,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/nodes/test-tunnel", s.testTunnel)
 	r.Post("/api/nodes/retunnel", s.guardNodePath(s.nodeRetunnel))
 	r.Post("/api/nodes/migrate-ssh", s.guardNodePath(s.nodeMigrateSSH))
+	r.Post("/api/nodes/repair-ufw", s.guardNodePath(s.repairNodeUFW))
 	r.Post("/api/nodes/migrate-site", s.guardPathChange(s.nodeMigrateSite, true))
 	// BUG-01: /api/countries занят availableCountries (схема {country,code} для UI).
 	// Справочник стран перенесён на /api/countries/reference (chi молча перезатирал дубль).

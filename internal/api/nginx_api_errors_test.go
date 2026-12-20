@@ -38,10 +38,20 @@ func nginxInstall(t *testing.T) string {
 	return strings.NewReplacer(`\$`, "$", "$DOMAIN", nginxTestDomain, "$CERT_DIR", "/etc/letsencrypt/live/"+nginxTestDomain, "$CAMO_DIR", "/var/www/camo", "/$SECRET", nginxTestPrefix).Replace(conf)
 }
 
+const nginxWebroot = `    # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files
+    location /.well-known/acme-challenge/ { root /var/www/xkit-acme; default_type text/plain; }
+`
+
+func nginxPreWebroot(s string) string {
+	s = strings.ReplaceAll(s, "        client_max_body_size 129m;\n", "")
+	return strings.Replace(s, nginxWebroot, "", 1)
+}
+
 func TestNginxAPIInstallerParity(t *testing.T) {
 	for _, variant := range []func(string) string{
 		func(s string) string { return s },
 		func(s string) string { return strings.ReplaceAll(s, "        client_max_body_size 129m;\n", "") },
+		nginxPreWebroot,
 		func(s string) string {
 			return insertTGWebBlock(strings.ReplaceAll(strings.ReplaceAll(s, "/var/www/camo;", "/var/www/camo-custom;"), "/etc/letsencrypt/live/"+nginxTestDomain, "/etc/xkit-panel/tls"), "tg_123")
 		},
@@ -61,6 +71,9 @@ func TestNginxAPIRejectCustom(t *testing.T) {
 	old := nginxLegacy()
 	for name, conf := range map[string]string{
 		"custom": old + "# custom\n", "duplicate": old + old,
+		"old custom":      nginxPreWebroot(old) + "# custom\n",
+		"no ACME only":    strings.Replace(old, nginxWebroot, "", 1),
+		"one limit":       strings.Replace(nginxPreWebroot(old), "        proxy_pass", "        client_max_body_size 129m;\n        proxy_pass", 1),
 		"other port":      strings.Replace(old, "8081;", "8090;", 1),
 		"wrong secret":    strings.ReplaceAll(old, nginxTestPrefix, "/0000000000000000"),
 		"no secret":       strings.Replace(old, nginxTestPrefix, "/$SECRET", 1),

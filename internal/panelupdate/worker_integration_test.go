@@ -45,7 +45,7 @@ func main(){var e error;switch os.Args[1]{case "--build-info":e=json.NewEncoder(
 			return
 		}
 		nativeBins = map[string]string{}
-		for _, item := range []struct{ name, version, channel, commit string }{{"old", "1.0.0", "main", "aaaaaaaa"}, {"dev", "2.0.0-dev.1", "dev", "bbbbbbbb"}, {"dev2", "2.0.0-dev.2", "dev", "dddddddd"}, {"main", "1.1.0", "main", "cccccccc"}} {
+		for _, item := range []struct{ name, version, channel, commit string }{{"old", "1.0.0", "main", "aaaaaaaa"}, {"dev", "2.0.0-dev.1", "dev", "bbbbbbbb"}, {"dev2", "2.0.0-dev.2", "dev", "dddddddd"}, {"main", "1.1.0", "main", "cccccccc"}, {"site", "2.1.0", "main", "eeeeeeee"}} {
 			p := filepath.Join(nativeDir, item.name)
 			flags := fmt.Sprintf("-X main.version=%s -X main.channel=%s -X main.commit=%s", item.version, item.channel, item.commit)
 			out, err := exec.Command("go", "build", "-ldflags", flags, "-o", p, src).CombinedOutput()

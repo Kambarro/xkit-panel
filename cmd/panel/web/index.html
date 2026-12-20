@@ -1931,7 +1931,7 @@ function renderDoctorDetails(){
     const ic=c.status==='ok'?'<span style="color:var(--ok)">✓</span>':c.status==='warn'?'<span style="color:var(--warn)">⚠</span>':'<span style="color:var(--bad)">✗</span>';
     const camo=c.id.startsWith('node-camo:');
     const busy=doctorRepairs.has(c.id);
-    const label=camo?tr('Восстановить сайт','Restore site'):c.fix_label||'Исправить';
+    const label=c.repairable?(c.id==='f2b'?tr('Исправить защиту SSH','Repair SSH protection'):tr('Ограничить UDP','Restrict UDP')):camo?tr('Восстановить сайт','Restore site'):c.fix_label||'Исправить';
     const fix=c.fixable&&(!camo||c.status==='error')?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix(this.dataset.id,this)" data-id="${escHtml(c.id)}" ${busy?'disabled':''} class="text-[11px] px-2 py-0.5 rounded cell border bd">${busy?'…':escHtml(label)}</button>`:'';
     return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(checkText(c.name||c.id))}<span class="muted text-[11px] ml-2">${escHtml(checkText(c.detail))}</span></span>${fix}</div>`;
   }).join('')+'<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
@@ -3104,36 +3104,46 @@ async function migrateNode(id,button,site){
       return;
     }
     if(r.status!==202)throw Error('HTTP '+r.status);
-    const accepted=await r.json(),job=accepted.job_id;
-    if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
-    const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
-    const deadline=Date.now()+(site?370000:270000); // Legacy SSH can take 250 s, unlike MTU/transport.
-    while(Date.now()<deadline){
-      await new Promise(resolve=>setTimeout(resolve,2000));
-      const left=deadline-Date.now();if(left<=0)break;
-      const status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});
-      if(!status.ok)throw Error('HTTP '+status.status);
-      const d=await status.json();
-      if(Date.now()>=deadline||d.id!==id||d.kind!==(site?'node_site':'node_ssh')||d.job_id!==job)throw Error(unknown);
-      if(d.status==='pending'&&d.done===false)continue;
-      if(site){
-        if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
-        active.delete(id);button.textContent='HTTPS ✓';toast(en?'Site and tunnel verified':'Сайт и туннель проверены');return;
-      }
-      const port=d.ssh_port;
-      if(d.status!=='applied'||d.done!==true||d.error||!Number.isInteger(port)||port<10000||port>65535)throw Error(d.error||unknown);
-      active.delete(id);
-      button.textContent='SSH: '+port;
-      toast((en?'Verified SSH port: ':'Подтверждён SSH-порт: ')+port);
-      return;
+    const d=await confirmedApplyResult(r,id,site?'node_site':'node_ssh',site?370000:270000,unknown);
+    if(site){
+      active.delete(id);button.textContent='HTTPS ✓';toast(en?'Site and tunnel verified':'Сайт и туннель проверены');return;
     }
-    throw Error(unknown);
+    const port=d.ssh_port;
+    if(!Number.isInteger(port)||port<10000||port>65535)throw Error(unknown);
+    active.delete(id);
+    button.textContent='SSH: '+port;
+    toast((en?'Verified SSH port: ':'Подтверждён SSH-порт: ')+port);
   }catch(e){
     button.textContent=unknown;
     toast((site?(en?'Check Doctor and events: ':'Проверьте Доктор и события: '):(en?'Check SSH and events: ':'Проверьте SSH и события: '))+e.message,false);
   }
 }
 const sshMigrations=new Set(),siteMigrations=new Set();
+async function confirmedApplyResult(r,id,kind,timeout,unknown){
+  // SyntaxError from Response.json() can include part of a proxy's HTML page.
+  const receipt=async response=>{
+    if(/text\/html/i.test(response.headers.get('content-type')||''))throw Error(unknown);
+    const data=await response.json().catch(()=>null);
+    if(!data||typeof data!=='object')throw Error(unknown);
+    return data;
+  };
+  const accepted=await receipt(r),job=accepted.job_id;
+  if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
+  const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
+  const deadline=Date.now()+timeout;
+  while(Date.now()<deadline){
+    await new Promise(resolve=>setTimeout(resolve,2000));
+    const left=deadline-Date.now();if(left<=0)break;
+    const status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});
+    if(!status.ok)throw Error('HTTP '+status.status);
+    const d=await receipt(status);
+    if(Date.now()>=deadline||d.id!==id||d.kind!==kind||d.job_id!==job)throw Error(unknown);
+    if(d.status==='pending'&&d.done===false)continue;
+    if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
+    return d;
+  }
+  throw Error(unknown);
+}
 async function openNodeHub(id,name){
   const en=locale==='en';
   const nd=await(await fetch(BASE+'/api/nodes')).json();
@@ -4418,6 +4428,22 @@ async function runDoctor(){
   finally{if(btn){btn.disabled=false;btn.textContent='Проверить';}}
 }
 async function doctorFix(id,btn){
+  const check=lastDoctor?.checks.find(c=>c.id===id);
+  if(id.startsWith('node-ufw:')||(id==='f2b'&&check?.repairable)){
+    if(!expertMode||!check?.fixable||!check.repairable||check.status!=='warn'||btn.disabled||doctorRepairs.has(id))return;
+    const master=id==='f2b',target=master?id:id.slice('node-ufw:'.length);
+    const question=master?tr('Применить Fail2ban к фактическому порту SSH? Сам порт не изменится.','Apply Fail2ban to the current SSH port? The port will not change.'):tr('Убрать общее разрешение XKIT для 443/UDP? Останется доступ от мастера. HTTPS и SSH не меняются.','Remove the public XKIT rule for UDP 443? The master retains access. HTTPS and SSH are unchanged.');
+    if(!target||!await askPanel(check.name+'\n'+question)||doctorRepairs.has(id)||lastDoctor?.checks.find(c=>c.id===id)!==check)return;
+    doctorRepairs.add(id);btn.disabled=true;btn.textContent='…';
+    try{
+      const r=await fetchWithTimeout(BASE+(master?'/api/doctor/repair-ssh':'/api/nodes/repair-ufw'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:target,confirm:true})},15000);
+      if(r.status!==202)throw Error((await mutationReceipt(r)).error||'HTTP '+r.status);
+      await confirmedApplyResult(r,target,master?'master_f2b':'node_ufw',270000,tr('Нет подтверждения операции','Operation not confirmed'));
+      btn.textContent='✓';toast(master?tr('Порты Fail2ban обновлены. Проверьте результат в Докторе.','Fail2ban ports updated. Check Doctor for details.'):tr('Доступ UDP ограничен. Туннель и сайт проверены.','UDP restricted. Tunnel and site verified.'));
+    }catch(e){btn.textContent='✗';toast(tr('Проверьте Доктор и события: ','Check Doctor and events: ')+(e.message||e),false);}
+    finally{doctorRepairs.delete(id);runDoctor();}
+    return;
+  }
   if(id.startsWith('node-camo:')){
     const c=lastDoctor?.checks.find(c=>c.id===id);
     if(!c?.fixable||c.status!=='error'||doctorRepairs.has(id))return;

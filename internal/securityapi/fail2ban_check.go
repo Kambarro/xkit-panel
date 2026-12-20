@@ -81,6 +81,7 @@ type Fail2banAction struct {
 }
 
 type Fail2banState struct {
+	Repairable      bool             `json:"repairable,omitempty"`
 	Jail            string           `json:"jail"`
 	Running         bool             `json:"running"`
 	ServiceActive   bool             `json:"service_active"`
@@ -176,8 +177,11 @@ func (s Fail2banSnapshot) Check(port int) Fail2banState {
 	return f
 }
 
+var masterPortFile = systemapi.SSHPortFromFile
+var masterFail2banDir = "/etc/fail2ban"
+
 func MasterSSHPort(st *store.Store) string {
-	file := systemapi.SSHPortFromFile()
+	file := masterPortFile()
 	if st == nil {
 		return file
 	}
@@ -192,29 +196,64 @@ func MasterSSHPort(st *store.Store) string {
 }
 
 func MasterFail2ban(ctx context.Context, st *store.Store) Fail2banState {
-	return masterProtection(ctx, MasterSSHPort(st))
+	return inspectMaster(ctx, st, "").Fail2banState
+}
+
+func inspectMaster(ctx context.Context, st *store.Store, candidate string) masterInspection {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	file := masterPortFile()
+	var saved, dir string
+	if st != nil {
+		_ = st.DB().QueryRowContext(ctx, "SELECT value FROM settings WHERE key='ssh_port'").Scan(&saved)
+	}
+	switch {
+	case saved == "":
+		saved = file
+	case file == "":
+	case saved != file:
+		saved = ""
+	default:
+		dir = masterFail2banDir
+	}
+	return inspectMasterAt(ctx, saved, dir, candidate)
 }
 
 func masterProtection(ctx context.Context, saved string) Fail2banState {
+	// При bootstrap достаточно проверенного действия: до первого бана таблицы ещё нет.
+	s := inspectMasterAt(ctx, saved, "", "")
+	if s.report.NFT == "pending" && s.CurrentlyBanned == 0 && len(s.Banned) == 0 {
+		return s.report.Check(s.SSHPort)
+	}
+	return s.Fail2banState
+}
+
+func inspectMasterAt(ctx context.Context, saved, dir, candidate string) masterInspection {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	n, _ := strconv.ParseUint(saved, 10, 16)
 	if strconv.FormatUint(n, 10) != saved {
 		n = 0
 	}
+	if n == 0 {
+		dir = ""
+	}
+	fail := masterInspection{Fail2banState: Fail2banState{Jail: "sshd", SSHPort: int(n)}}
 	select {
 	case securitySlots <- struct{}{}:
 		defer func() { <-securitySlots }()
 	case <-ctx.Done():
-		return Fail2banState{Jail: "sshd", SSHPort: int(n), Detail: "Время проверки Fail2ban истекло"}
+		fail.Detail = "Время проверки Fail2ban истекло"
+		return fail
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+"print(json.dumps(data))")
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+masterNFTPython+inspectMasterPython, strconv.Itoa(int(n)), dir, candidate)
 	cmd.WaitDelay = 250 * time.Millisecond
-	var snapshot Fail2banSnapshot
+	var snapshot masterReport
 	if raw, err := cmd.Output(); err != nil || json.Unmarshal(raw, &snapshot) != nil || ctx.Err() != nil {
-		return Fail2banState{Jail: "sshd", SSHPort: int(n), Detail: "Не удалось проверить Fail2ban"}
+		fail.Detail = "Не удалось проверить Fail2ban"
+		return fail
 	}
-	return snapshot.Check(int(n))
+	return masterInspection{snapshot.state(int(n), dir != ""), snapshot}
 }
 
 // SSH_CONNECTION проверяется до чтения состояния, в той же сессии.
@@ -234,9 +273,10 @@ type NodeSecurity struct {
 }
 
 type NodeFirewall struct {
-	Active bool   `json:"active"`
-	OK     bool   `json:"ok"`
-	Detail string `json:"detail"`
+	Repairable bool   `json:"repairable,omitempty"`
+	Active     bool   `json:"active"`
+	OK         bool   `json:"ok"`
+	Detail     string `json:"detail"`
 }
 
 var securitySlots = make(chan struct{}, 4)

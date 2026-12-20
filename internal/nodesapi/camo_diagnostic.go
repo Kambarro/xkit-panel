@@ -105,6 +105,7 @@ func camoRefusal(ctx context.Context, failure error, stderr []byte) error {
 		code = "https"
 	case "нужен непустой index.html в корне сайта",
 		"пустой index.html",
+		"изменились файлы сайта",
 		"небезопасные владелец или права сайта",
 		"ссылки и специальные файлы запрещены",
 		"слишком большой сайт",

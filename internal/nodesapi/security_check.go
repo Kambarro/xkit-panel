@@ -52,6 +52,10 @@ func (a *API) CheckNodeSecurity(ctx context.Context, n store.Node) (securityapi.
 	result.Fail2banState = snapshot.Check(n.SSHPort)
 	raw := snapshot.Connection + "\n" + snapshot.Inventory
 	result.UFW = nodeFirewall(snapshot.UFW, n, raw, src, dst, routeSource)
+	if result.UFW.Repairable {
+		current, _, e := a.ufwIdentity(ctx, n.ID)
+		result.UFW.Repairable = e == nil && current.host == n.Host && current.ssh == n.SSHPort && current.port == n.Port && current.transport == n.Tunnel
+	}
 	return result, nil
 }
 
@@ -92,6 +96,10 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		fw.OK = false
 		details = append(details, "неизвестен порт или протокол транспорта")
 	}
+	var after []string
+	if fw.OK && ufwTarget(n) {
+		after = ufwCandidate(lines, v4, v6)
+	}
 	for _, ip := range []netip.Addr{v4, v6} {
 		if !ip.IsValid() {
 			continue
@@ -106,6 +114,9 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 			state := nodeRule(lines, ip, from, port, protocol, from != "" && !public)
 			if state != "ALLOW" && !(state == "ALLOW (общий)" && public) {
 				fw.OK = false
+				if name != "транспорт" || state != "ALLOW (общий)" {
+					after = nil
+				}
 			}
 			details = append(details, fmt.Sprintf("%s %s %d/%s: %s", family, name, port, protocol, state))
 		}
@@ -117,6 +128,7 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		} else {
 			path := makePath(ip, known, true, source)
 			if path.State != "ready" {
+				after = nil
 				fw.OK = false
 				details = append(details, family+" транспорт: не подтверждён адрес мастера")
 				continue
@@ -125,8 +137,12 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		}
 		if proto != "" && n.Port >= 1 && n.Port <= 65535 {
 			check("транспорт", n.Port, proto, from)
+			if after != nil && (!exactUFWAllow(after, ip, from) || nodeRule(after, ip, from, n.Port, proto, true) != "ALLOW") {
+				after = nil
+			}
 		}
 	}
+	fw.Repairable = !fw.OK && after != nil
 	fw.Detail = strings.Join(details, "; ")
 	return fw
 }

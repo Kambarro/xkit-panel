@@ -121,12 +121,13 @@ func (a *API) applyBBR(on bool) (string, error) {
 }
 
 type Check struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Status   string `json:"status"` // ok, warn, error, checking
-	Detail   string `json:"detail"`
-	Fixable  bool   `json:"fixable"`
-	FixLabel string `json:"fix_label,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"` // ok, warn, error, checking
+	Detail     string `json:"detail"`
+	Fixable    bool   `json:"fixable"`
+	Repairable bool   `json:"repairable,omitempty"` // отдельное подтверждение, не установка через /fix
+	FixLabel   string `json:"fix_label,omitempty"`
 }
 
 func (a *API) Run(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +145,8 @@ func fail2banCheck(stores ...*store.Store) Check {
 		c.Status = "ok"
 	} else if !state.ServiceActive {
 		c.Fixable, c.FixLabel = true, "Установить/запустить"
+	} else if state.Repairable {
+		c.Fixable, c.Repairable, c.FixLabel = true, true, "Исправить защиту SSH"
 	}
 	return c
 }
@@ -399,6 +402,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 				}
 				if state.UFW.OK {
 					u.Status = "ok"
+				} else if state.UFW.Repairable {
+					u.Fixable, u.Repairable, u.FixLabel = true, true, "Ограничить UDP"
 				}
 			}
 		})

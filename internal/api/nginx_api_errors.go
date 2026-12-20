@@ -81,7 +81,8 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 		prefix, "/$SECRET",
 	).Replace(conf)
 	switch fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) {
-	case "1a64fed7aee73938003052e522d9262b665283ecfc97cbf8755b2a0bfef489c3", // 1.9.5 (no explicit upload limit)
+	case "1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
+		"1a64fed7aee73938003052e522d9262b665283ecfc97cbf8755b2a0bfef489c3", // 1.9.5 (no explicit upload limit)
 		"489a0feb269a95fa2610bbd0ae850eeaabe5c3171d347fd74f3250df86562527": // DEV.8
 		return true
 	}

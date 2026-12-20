@@ -19,9 +19,13 @@ func (s *Server) completedSSHPort(id string) (int, error) {
 	return n.SSHPort, nil
 }
 
+func confirmedApply(kind string) bool {
+	return kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
+}
+
 func migrationJobStatus(id, jobID string) map[string]any {
 	j := lookupApplyJob(id)
-	if j == nil || (j.kind != "node_ssh" && j.kind != "node_site") || jobID == "" || j.jobID != jobID {
+	if j == nil || !confirmedApply(j.kind) || jobID == "" || j.jobID != jobID {
 		return map[string]any{"id": id, "status": "unknown", "done": false}
 	}
 	j.mu.Lock()
@@ -30,7 +34,7 @@ func migrationJobStatus(id, jobID string) map[string]any {
 	switch {
 	case j.failed:
 		resp["status"], resp["error"] = "error", j.err
-	case j.done && j.kind == "node_site":
+	case j.done && j.kind != "node_ssh":
 		resp["status"] = "applied"
 	case j.done && j.sshPort != 0:
 		resp["status"], resp["ssh_port"] = "applied", j.sshPort

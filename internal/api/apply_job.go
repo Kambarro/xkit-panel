@@ -79,7 +79,7 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 		}
 	}
 	j := &applyJob{nodeID: nodeID, jobID: nodeID, kind: kind, running: true}
-	if kind == "node_ssh" || kind == "node_site" {
+	if confirmedApply(kind) {
 		j.jobID = newUUID()
 	}
 	applyJobs[nodeID] = j

@@ -12,6 +12,7 @@ func TestCamoRepairDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ name, stderr, exit, want string }{
 		{"renewal", "CAMO_ERROR конфликт: другие настройки продления сертификата", "1", "другие настройки продления"},
 		{"cli", "CAMO_ERROR конфликт: нестандартные настройки certbot", "1", "настройки certbot"},
+		{"site-race", "CAMO_ERROR изменились файлы сайта", "1", "изменились файлы сайта"},
 		{"foreign", "CAMO_ERROR конфликт: TCP 443 занят другой службой", "1", "TCP 443"},
 		{"local-tls", "CAMO_ERROR nginx не слушает TCP 8443", "1", "TCP 8443"},
 		{"real-conflict", "CAMO_ERROR конфликт: нестандартная конфигурация REALITY ноды", "1", "конфигурация REALITY"},

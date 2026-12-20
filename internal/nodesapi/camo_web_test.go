@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -130,7 +131,7 @@ with tempfile.TemporaryDirectory() as d:
 
 // Actual nginx, sockets and TLS. No access to host services, configs, network or PID space.
 func TestCamoWebNamespace(t *testing.T) {
-	for _, auth := range []string{"nginx", "webroot", "local-tls"} {
+	for _, auth := range []string{"nginx", "webroot", "local-tls", "migration"} {
 		t.Run(auth, func(t *testing.T) { camoWebNamespace(t, auth) })
 	}
 }
@@ -147,7 +148,11 @@ func camoWebNamespace(t *testing.T, auth string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", camoWebLab, "lab", camoWebTestScript, auth)...)
+	tools, err := filepath.Abs("../../tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", camoWebLab, "lab", camoWebTestScript, auth, tools)...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/run", "OPENSSL_CONF=/dev/null", "SSL_CERT_FILE=/run/ca.crt"}
 	cmd.Dir = t.TempDir()
 	if out, e := cmd.CombinedOutput(); e != nil {
@@ -253,6 +258,14 @@ if test -f "$renew"; then
  exit 0
 fi
 echo "$domain" >> /run/issued
+exec /bin/sh /run/fixture "$domain" "$web"
+EOF
+cat >fixture <<'EOF'
+set -e
+domain=$1; web=$2
+live=/etc/letsencrypt/live/$domain
+arc=/etc/letsencrypt/archive/$domain
+renew=/etc/letsencrypt/renewal/$domain.conf
 /bin/mkdir -p "$live" "$arc" /etc/letsencrypt/renewal
 /bin/cp /run/server.crt "$arc/cert1.pem"
 /bin/cp /run/ca.crt "$arc/chain1.pem"
@@ -268,7 +281,7 @@ printf '[renewalparams]\naccount = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ninstaller =
 EOF
 chmod +x bin/* issue
 ln -s /usr/bin/openssl bin/openssl
-if test "$2" = local-tls; then cp /usr/bin/python3 bin/xray; fi
+case "$2" in local-tls|migration) cp /usr/bin/python3 bin/xray;; esac
 printf '[req]\ndistinguished_name=dn\n[dn]\n' > req.conf
 openssl req -config req.conf -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=test -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -addext subjectKeyIdentifier=hash -keyout ca.key -out ca.crt
 openssl req -config req.conf -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=web.example.org -keyout server.key -out server.csr
@@ -277,6 +290,12 @@ openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -days 1 -extfile san -out another.crt
 printf 'subjectAltName=DNS:web.example.org,DNS:other.example.org\n' > san
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -days 1 -extfile san -out multi.crt
+if test "$2" = migration; then
+    ln -s /usr/sbin/nginx bin/nginx
+    mv issue bin/certbot
+    /bin/sh fixture web.example.org /var/www/xkit-node-acme
+    /usr/bin/python3 -IB "$3/camo_sitegen.py" --out /var/www/camo --seed fixture --domain web.example.org --node fixture -q
+fi
 PATH=/run/bin /usr/bin/python3 - "$1" "$2" <<'PY'
 import sys, tarfile, io, subprocess, hashlib, os, time, socket
 from pathlib import Path
@@ -288,7 +307,7 @@ def archive(page):
         with tarfile.open(fileobj=buf,mode='w:gz') as tar:
             h=tarfile.TarInfo('index.html');h.size=len(page);tar.addfile(h,io.BytesIO(page))
     return buf.getvalue()
-mode=['local-tls'] if sys.argv[2]=='local-tls' else []
+mode=['local-tls'] if sys.argv[2] in ('local-tls','migration') else []
 # Only tmpfs paths have a mapped root owner in the user namespace.
 if mode: sys.argv[1]=sys.argv[1].replace('/usr/local/bin/xray','/run/bin/xray')
 def run(action, page=None, failure=False, domain='web.example.org', trust='ca.crt', raw=None, args=mode):
@@ -332,6 +351,209 @@ sys.stdin.read()
 '''],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     assert xray.stdout.readline()==b'ready\n'
     pid=Path('xray.pid')
+    if sys.argv[2]=='migration':
+        import http.client, ssl
+        pid.write_text(str(xray.pid)+'\n')
+        default=Path('/etc/nginx/sites-enabled/default')
+        stock=Path('/etc/nginx/sites-available/default')
+        stock.write_text('server { listen 80 default_server; location / { return 200 stock; } }\n')
+        default.symlink_to(stock)
+        dpkg=Path('bin/dpkg-query')
+        dpkg.write_text('#!/bin/sh\necho " '+str(stock)+' '+hashlib.md5(stock.read_bytes()).hexdigest()+'"\n');dpkg.chmod(0o755)
+        subprocess.run(['systemctl','start','nginx'],check=True)
+        le=Path('/etc/letsencrypt')
+        hook=le/'renewal-hooks/deploy/xkit-node-camo'
+        renewal=le/'renewal/web.example.org.conf'
+        webroot=renewal.read_bytes()
+        settings=webroot.split(b'authenticator =')[0].replace(b'installer = None',b'installer = nginx')+b'authenticator = nginx\n'
+        renewal.write_bytes(settings)
+        marker='if __name__ == "__main__":'
+        worker=sys.argv[1].replace(marker,"""
+def lock_migration(locks):
+    lock_directory(locks, Path('/run'))
+def migration_prepare(domain, undo):
+    assert check(domain)==hashlib.sha256((SITE/'index.html').read_bytes()).hexdigest()
+    Path('prepared').touch()
+    undo.callback(Path('prepared').unlink)
+    return lambda: Path('committed').touch()
+"""+marker)
+        def snapshot():
+            paths=[site,*site.rglob('*'),stock,renewal,*le.glob('archive/*/*.pem'),*le.glob('live/*/*.pem')]
+            return {p:(p.lstat().st_ino,p.lstat().st_ctime_ns,p.read_bytes() if p.is_file() else None) for p in paths}
+        def rolled_back():
+            assert default.is_symlink() and default.resolve()==stock and not conf.exists() and not hook.exists()
+            assert not Path('prepared').exists() and not Path('committed').exists()
+            assert not Path('nginx.enabled').exists() and not Path('certbot.timer.pid').exists()
+            for i in range(100):
+                c=http.client.HTTPConnection('127.0.0.1',80,timeout=1)
+                c.request('GET','/',headers={'Host':'web.example.org'})
+                body=c.getresponse().read();c.close()
+                if body==b'stock':
+                    with socket.socket() as s:
+                        if s.connect_ex(('127.0.0.1',8443))!=0: return
+                time.sleep(.02)
+            raise AssertionError('stock nginx not restored')
+        digest=hashlib.sha256(index.read_bytes()).hexdigest().encode()+b'\n'
+        def preview(fallback=b'ignored fallback'):
+            p=begin('repair',fallback,worker)
+            line=p.stdout.readline()
+            assert line==b'CAMO_VERIFY '+digest,(line,p.stderr.read())
+            assert Path('prepared').exists() and not Path('committed').exists()
+            return p
+        def refuse_legacy(action='repair',script=worker):
+            before=log.read_text()
+            p=begin(action,b'ignored fallback',script)
+            out,err=p.communicate(b'no\n',timeout=6)
+            assert p.returncode and not out and err.startswith(b'CAMO_ERROR '),(out,err)
+            ops=log.read_text()[len(before):].splitlines()
+            assert all(op.startswith(('show ','plugins ')) for op in ops),ops
+            assert not conf.exists() and not hook.exists() and not Path('prepared').exists()
+        refuse_legacy(script=sys.argv[1])
+        # The user namespace maps only one UID; emulate a different file owner.
+        refuse_legacy(script=worker.replace(marker, 'os.geteuid = lambda: 1234\n'+marker))
+        refuse_legacy(action='publish')
+        default.unlink();refuse_legacy();default.symlink_to(stock)
+        original_stock=stock.read_bytes()
+        stock.write_bytes(original_stock+b'# edited\n');refuse_legacy();stock.write_bytes(original_stock)
+        for f in (conf.with_name('other.conf'),default.with_name('other'),Path('/var/www/html/index.html')):
+            f.parent.mkdir(exist_ok=True)
+            f.write_bytes(b'# other');refuse_legacy();assert f.read_bytes()==b'# other';f.unlink()
+        le.rename('/etc/saved');refuse_legacy();Path('/etc/saved').rename(le)
+        renewal.write_bytes(webroot);refuse_legacy();renewal.write_bytes(settings)
+        Path('inactive').touch();refuse_legacy();Path('inactive').unlink()
+        page=site/'about/index.html'
+        page.rename('/var/www/saved');page.symlink_to('/var/www/saved');refuse_legacy()
+        page.unlink();Path('/var/www/saved').rename(page)
+        page.chmod(0o666);refuse_legacy();page.chmod(0o644)
+        extra=site/'assets/test.js'
+        extra.write_bytes(b'#!/bin/sh');refuse_legacy();extra.unlink()
+        original_index=index.read_bytes()
+        canonical=b'<link rel="canonical" href="https://web.example.org/">'
+        referrer=b'<meta name="referrer" content="no-referrer">'
+        for data in (b'',b'owner site',original_index.replace(b'web.example.org',b'other.example.org'),
+                     b'<html><head>'+canonical+referrer+b'</head><body>Owner site</body></html>',
+                     b'<!-- '+canonical+referrer+b' -->Owner site',
+                     original_index.replace(canonical,b'<!-- '+canonical+b' -->'),
+                     original_index.replace(referrer,b'<!-- '+referrer+b' -->'),
+                     original_index.replace(canonical,canonical+canonical),
+                     original_index.replace(b'name="viewport"',b'name="referrer"'),
+                     original_index.replace(b'href="/login/"',b'href="/elsewhere/"')):
+            assert data!=original_index
+            index.write_bytes(data);refuse_legacy();assert index.read_bytes()==data
+        index.write_bytes(original_index)
+        for f in (page,site/'assets/app.js',site/'signup/index.html'):
+            f.rename('/var/www/saved');refuse_legacy();Path('/var/www/saved').rename(f)
+        for f,old,new in [(page,b'web.example.org/about/',b'web.example.org/pricing/'),
+                          (site/'login/index.html',b'data-kind="login"',b'data-kind="signup"'),
+                          (site/'assets/app.js',b'auth-form',b'other-form')]:
+            previous=f.read_bytes();assert old in previous
+            f.write_bytes(previous.replace(old,new));refuse_legacy();f.write_bytes(previous)
+        # Archives generated on the master omit the private generator metadata.
+        (site/'meta.json').rename('/var/www/meta.json')
+        p=preview();p.communicate(b'no\n',timeout=5);assert p.returncode
+        rolled_back();Path('/var/www/meta.json').rename(site/'meta.json')
+        css=site/'assets/style.css'
+        site.rename('/var/www/original');site.symlink_to('/var/www/original');refuse_legacy()
+        site.unlink();Path('/var/www/original').rename(site)
+        os.link(index,site/'copy.html');refuse_legacy();(site/'copy.html').unlink()
+        # Bind the original snapshot before any slow package/config check.
+        original_query=dpkg.read_text()
+        dpkg.write_text(original_query+'if ! test -f /run/once; then printf x >> /var/www/camo/assets/style.css; : >/run/once; fi\n')
+        previous=css.read_bytes()
+        refuse_legacy()
+        assert css.read_bytes()==previous+b'x'
+        css.write_bytes(previous);dpkg.write_text(original_query)
+        for path in (css,page,renewal):
+            previous=path.read_bytes()
+            p=preview()
+            if path==css:
+                path.write_bytes(previous[:-1]+b'!')
+            elif path==page:
+                path.rename('/var/www/previous');path.write_bytes(previous)
+            else:
+                path.write_bytes(previous+b'# concurrent renewal edit\n')
+            changed=snapshot()
+            out,err=p.communicate(b'commit\n',timeout=5)
+            assert p.returncode and not out and snapshot()==changed,(path,out,err)
+            rolled_back()
+            if path==page: Path('/var/www/previous').replace(page)
+            else: path.write_bytes(previous)
+        for path in (hook,conf,Path('/var/www/html/index.html')):
+            p=preview()
+            path.write_bytes(b'# concurrent writer\n')
+            out,err=p.communicate(b'commit\n',timeout=5)
+            assert p.returncode and not out and path.read_bytes()==b'# concurrent writer\n',(path,out,err)
+            path.unlink()
+            rolled_back()
+        # Replace the public name at the syscall, after the last preflight check.
+        race='''
+target=Path(TARGET)
+rename=ctypes.CDLL(None).renameat2
+unlink=os.unlink
+def interfere():
+    before=target.lstat()
+    replacement=target.with_name('replacement')
+    if target.is_symlink():
+        replacement.symlink_to(os.readlink(target))
+    elif EDIT:
+        replacement=target
+        replacement.write_bytes(b'#'+b' '*(before.st_size-1))
+    else:
+        replacement.write_bytes(target.read_bytes())
+        replacement.chmod(before.st_mode)
+    os.utime(replacement,ns=(before.st_atime_ns,before.st_mtime_ns),follow_symlinks=False)
+    replacement.replace(target)
+    Path('raced').write_text(str(target.lstat().st_ino))
+class Race:
+    def renameat2(self,srcfd,src,dstfd,dst,flags):
+        if src!=os.fsencode(target): return rename(srcfd,src,dstfd,dst,flags)
+        saved=Path(os.fsdecode(dst))
+        assert flags==1 and not list(saved.parent.iterdir()) and saved.parent.stat().st_mode & 0o777==0o700
+        interfere()
+        result=rename(srcfd,src,dstfd,dst,flags)
+        if COLLIDE:
+            target.write_bytes(b'# another writer')
+            Path('displaced').write_text(str(saved))
+        return result
+ctypes.CDLL=lambda *args,**kwargs:Race()
+def race_unlink(path,*args,**kwargs):
+    if Path(path)==target: interfere()
+    return unlink(path,*args,**kwargs)
+os.unlink=race_unlink
+'''
+        for path,edit,collide in [(conf,True,False),(hook,False,False),(default,False,False),(hook,False,True)]:
+            inject=race.replace('TARGET',repr(str(path))).replace('EDIT',str(edit)).replace('COLLIDE',str(collide))
+            p=begin('repair',b'',worker.replace(marker,inject+marker))
+            if path!=default: assert p.stdout.readline()==b'CAMO_VERIFY '+digest
+            out,err=p.communicate(b'no\n',timeout=5)
+            assert p.returncode and not out and err.startswith(b'CAMO_ERROR '),(path,out,err)
+            inode=int(Path('raced').read_text());Path('raced').unlink()
+            if collide:
+                saved=Path(Path('displaced').read_text())
+                assert path.read_bytes()==b'# another writer' and saved.lstat().st_ino==inode
+                saved.unlink();saved.parent.rmdir()
+            else:
+                assert os.path.lexists(path) and path.lstat().st_ino==inode,path
+            if path!=default: path.unlink()
+            rolled_back()
+        original=snapshot()
+        p=preview()
+        out,err=p.communicate(b'no\n',timeout=5)
+        assert p.returncode and not out and snapshot()==original,(out,err)
+        rolled_back()
+        p=preview(b'')
+        out,err=p.communicate(b'commit\n',timeout=5)
+        assert not p.returncode and out==b'CAMO_READY '+digest and Path('committed').exists(),(out,err)
+        assert not default.is_symlink() and snapshot()==original and xray.poll() is None
+        run('check')
+        for path,status,body in [('/about/',200,(site/'about/index.html').read_bytes()),('/meta.json',404,None)]:
+            c=http.client.HTTPSConnection('web.example.org',8443,timeout=2)
+            c.sock=ssl.create_default_context().wrap_socket(socket.create_connection(('127.0.0.1',8443)),server_hostname=c.host)
+            c.request('GET',path);response=c.getresponse()
+            assert response.status==status and (body is None or response.read()==body)
+            c.close()
+        assert 'certonly' not in log.read_text() and 'renew ' not in log.read_text() and not Path('issued').exists()
+        sys.exit(0)
     def refuse(args=mode,page=None):
         before=log.read_text()
         p=begin('publish' if page else 'repair',page,args=args)
