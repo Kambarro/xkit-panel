@@ -102,9 +102,6 @@ func (n camoTarget) eligible() error {
 		return nil
 	}
 	if n.port == 443 && realityNetwork(n.transport) != "" {
-		if !SiteMigrationEnabled {
-			return errors.New("TCP 443 занят REALITY. " + SiteMigrationDeferred)
-		}
 		return errors.New("TCP 443 занят REALITY. В настройках ноды можно отдельно подключить сайт без переноса туннеля")
 	}
 	if (n.port == 80 || n.port == 443) && !usesUDP(n.transport) {

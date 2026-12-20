@@ -13,10 +13,6 @@ func (s *Server) nodeMigrateSite(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		return
 	}
-	if !nodesapi.SiteMigrationEnabled {
-		http.Error(w, nodesapi.SiteMigrationDeferred, http.StatusConflict)
-		return
-	}
 	n := s.getNode(id)
 	if n == nil {
 		http.Error(w, "Нода не найдена", 404)

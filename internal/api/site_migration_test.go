@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,18 +43,72 @@ func TestSiteMigrationPermissions(t *testing.T) {
 	}
 }
 
-func TestPhaseOneMigrationEndpoint(t *testing.T) {
+func TestSiteMigrationRequiresBaseline(t *testing.T) {
+	isolateRestoreLock(t)
 	s, admin := newAPITestServer(t)
-	if err := s.store.UpsertNode(store.Node{ID: "ssh-test", Name: "fixture", Host: "site.example.org", Port: 443, SSHPort: 22002, Tunnel: "xhttp-reality", Enabled: true, TunnelCfg: `{}`}); err != nil {
+	n := store.Node{ID: "ssh-test", Name: "fixture", Host: "site.example.org", Port: 443, SSHPort: 22002, Tunnel: "xhttp-reality", Enabled: true, TunnelCfg: `{"publicKey":"fixture","shortId":"abc123","uuid":"demo"}`}
+	if err := s.store.UpsertNode(n); err != nil {
 		t.Fatal(err)
 	}
-	r := migrationRequest(migrationBody)
-	r.URL.Path = "/api/nodes/migrate-site"
-	admin(r)
-	w := httptest.NewRecorder()
-	s.Router().ServeHTTP(w, r)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "этап") {
-		t.Fatalf("unexpected dispatch: %d %s", w.Code, w.Body)
+	list := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/nodes", nil)
+	admin(req)
+	s.Router().ServeHTTP(list, req)
+	var nodes []struct {
+		ID        string `json:"id"`
+		Available bool   `json:"site_migration"`
+	}
+	if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &nodes) != nil || len(nodes) != 1 || nodes[0].ID != n.ID || !nodes[0].Available {
+		t.Errorf("missing migration action: %d %#v", list.Code, nodes)
+	}
+	bin := t.TempDir()
+	trace := filepath.Join(bin, "trace")
+	t.Setenv("PATH", bin)
+	t.Setenv("TRACE", trace)
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho invoked >> \"$TRACE\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dispatch := func() *httptest.ResponseRecorder {
+		r := migrationRequest(migrationBody)
+		r.URL.Path = "/api/nodes/migrate-site"
+		admin(r)
+		w := httptest.NewRecorder()
+		s.Router().ServeHTTP(w, r)
+		return w
+	}
+	release, err := panelUpdateAcquireLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := dispatch()
+	release()
+	if busy.Code != 409 || !strings.Contains(busy.Body.String(), "блокиров") {
+		t.Errorf("busy: %d %s", busy.Code, busy.Body)
+	}
+	t.Cleanup(func() { applyJobsMu.Lock(); delete(applyJobs, n.ID); applyJobsMu.Unlock() })
+	for _, want := range []string{"MAIN 2.1.0", "Recovery"} {
+		if want == "Recovery" {
+			if err := s.store.SetSetting("panel_update_checkpoint:2.1.0", "2.1.0"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := dispatch()
+		var receipt map[string]string
+		if w.Code != 202 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt["job_id"] == "" || receipt["status"] != "pending" {
+			t.Fatalf("dispatch: %d %s", w.Code, w.Body)
+		}
+		pollApplyDone(t, n.ID)
+		result := migrationJobStatus(n.ID, receipt["job_id"])
+		message, _ := result["error"].(string)
+		if result["done"] != true || result["kind"] != "node_site" || result["status"] != "error" || !strings.Contains(message, want) {
+			t.Fatal(result)
+		}
+		if current := s.getNode(n.ID); current == nil || current.SSHPort != n.SSHPort || current.TunnelCfg != n.TunnelCfg || current.Port != n.Port || current.Tunnel != n.Tunnel {
+			t.Fatal("node changed before preflight")
+		}
+		if _, err := os.Stat(trace); !os.IsNotExist(err) {
+			t.Fatal("SSH before preflight")
+		}
 	}
 }
 
