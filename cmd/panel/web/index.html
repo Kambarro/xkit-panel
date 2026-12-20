@@ -1933,7 +1933,10 @@ function renderDoctorDetails(){
     const busy=doctorRepairs.has(c.id);
     const label=c.repairable?(c.id==='f2b'?tr('Исправить защиту SSH','Repair SSH protection'):tr('Ограничить UDP','Restrict UDP')):camo?tr('Восстановить сайт','Restore site'):c.fix_label||'Исправить';
     const fix=c.fixable&&(!camo||c.status==='error')?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix(this.dataset.id,this)" data-id="${escHtml(c.id)}" ${busy?'disabled':''} class="text-[11px] px-2 py-0.5 rounded cell border bd">${busy?'…':escHtml(label)}</button>`:'';
-    return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1">${escHtml(checkText(c.name||c.id))}<span class="muted text-[11px] ml-2">${escHtml(checkText(c.detail))}</span></span>${fix}</div>`;
+    const reason=!fix&&c.status!=='ok'&&c.repair_hint?tr(c.repair_hint.ru,c.repair_hint.en):'';
+    const hint=reason?`<span class="block text-[11px] mt-1">${tr('Автоисправление недоступно. ','Automatic repair unavailable. ')}${escHtml(reason)}</span>`:
+      fix&&c.repairable?`<span data-noexpert class="block muted text-[11px]">${tr('Для исправления включите экспертный режим.','Enable expert mode to repair.')}</span>`:'';
+    return `<div class="flex items-center gap-2 py-1" style="border-bottom:1px solid var(--border)">${ic}<span class="flex-1" style="min-width:0;overflow-wrap:anywhere">${escHtml(checkText(c.name||c.id))}<span class="muted text-[11px] ml-2">${escHtml(checkText(c.detail))}</span>${hint}</span>${fix}</div>`;
   }).join('')+'<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
   applyExpert();
 }
@@ -3280,6 +3283,7 @@ async function deleteNodeUI(id,name){
 }
 const checkLabels={
   en:{
+    'TCP 443 занят REALITY. Подключение CAMO отложено до следующего этапа после MAIN 2.1.0. Туннель не изменён.':'REALITY uses TCP 443. CAMO is deferred to the next stage after MAIN 2.1.0. The tunnel is unchanged.',
     'SSH доступ':'SSH access','Xray сервис':'Xray service','Конфиг Xray валиден':'Xray configuration','nginx camo':'nginx cover site',
     'UFW активен':'UFW active','Агент ноды':'Node agent','TLS сертификат':'TLS certificate','Диск < 90%':'Disk < 90%',
     'NTP синхронизирован':'NTP synchronized','Туннель отвечает (проба)':'Tunnel probe','Для AmneziaWG пока нет изолированной проверки':'Isolated testing is not yet available for AmneziaWG',

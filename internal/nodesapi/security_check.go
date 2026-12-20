@@ -28,7 +28,7 @@ func (b *securityOutput) Write(p []byte) (int, error) {
 }
 
 func (a *API) CheckNodeSecurity(ctx context.Context, n store.Node) (securityapi.NodeSecurity, error) {
-	result := securityapi.NodeSecurity{Node: n.ID}
+	result := securityapi.NodeSecurity{Node: n.ID, UFW: securityapi.NodeFirewall{RepairBlock: "ufw_ssh"}}
 	ip, err := netip.ParseAddr(n.Host)
 	if n.ID == "" || n.SSHPort < 1 || n.SSHPort > 65535 || (err != nil || ip.Zone() != "") && !camoDomainOK(n.Host) {
 		return result, errors.New("не подтверждены параметры SSH ноды")
@@ -55,6 +55,9 @@ func (a *API) CheckNodeSecurity(ctx context.Context, n store.Node) (securityapi.
 	if result.UFW.Repairable {
 		current, _, e := a.ufwIdentity(ctx, n.ID)
 		result.UFW.Repairable = e == nil && current.host == n.Host && current.ssh == n.SSHPort && current.port == n.Port && current.transport == n.Tunnel
+		if !result.UFW.Repairable {
+			result.UFW.RepairBlock = "ufw_tunnel"
+		}
 	}
 	return result, nil
 }
@@ -62,12 +65,17 @@ func (a *API) CheckNodeSecurity(ctx context.Context, n store.Node) (securityapi.
 func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr, source func(netip.Addr) (netip.Addr, error)) securityapi.NodeFirewall {
 	first, body, _ := strings.Cut(status, "\n")
 	if first == "Status: inactive" {
-		return securityapi.NodeFirewall{Detail: "UFW выключен"}
+		return securityapi.NodeFirewall{RepairBlock: "ufw_unavailable", Detail: "UFW выключен"}
 	}
 	if first != "Status: active" {
-		return securityapi.NodeFirewall{Detail: "UFW недоступен: проверьте установку и права"}
+		return securityapi.NodeFirewall{RepairBlock: "ufw_unavailable", Detail: "UFW недоступен: проверьте установку и права"}
 	}
 	v4, v6, known := nodeIPs(raw)
+	target := ufwTarget(n)
+	var only4 bool
+	if target && known {
+		known, only4 = ufwInventory(raw, dst)
+	}
 	if dst.Is4() {
 		v4 = dst
 	} else {
@@ -75,14 +83,19 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 	}
 	fw := securityapi.NodeFirewall{Active: true, OK: known}
 	var details []string
-	lines := strings.Split(body, "\n")
-	if !slices.ContainsFunc(lines, func(line string) bool {
-		return strings.HasPrefix(line, "Default: deny (incoming), allow (outgoing)") || strings.HasPrefix(line, "Default: reject (incoming), allow (outgoing)")
-	}) {
+	block := func(reason string) {
 		fw.OK = false
+		if fw.RepairBlock == "" {
+			fw.RepairBlock = reason
+		}
+	}
+	lines := strings.Split(body, "\n")
+	if !slices.ContainsFunc(lines, ufwPolicy.MatchString) {
+		block("ufw_policy")
 		details = append(details, "политика по умолчанию не подтверждена")
 	}
 	if !known {
+		block("ufw_inventory")
 		details = append(details, "инвентарь IP недоступен")
 	}
 	proto := tunnel.Transport(n.Tunnel).PortProtocol()
@@ -93,12 +106,26 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		proto = "tcp"
 	}
 	if proto == "" || n.Port < 1 || n.Port > 65535 {
-		fw.OK = false
+		block("ufw_unsupported")
 		details = append(details, "неизвестен порт или протокол транспорта")
 	}
 	var after []string
-	if fw.OK && ufwTarget(n) {
-		after = ufwCandidate(lines, v4, v6)
+	if fw.OK && target {
+		var reason string
+		after, reason = ufwCandidate(lines, v4, v6, only4)
+		if reason != "" {
+			block(reason)
+			switch reason {
+			case "ufw_inventory":
+				details = append(details, "Не подтверждён единственный IPv4-адрес ноды")
+			case "ufw_ipv6":
+				details = append(details, "IPv6: проверьте правила UDP 443")
+			case "ufw_scope":
+				details = append(details, "Не подтверждён доступ к UDP 443 только от мастера")
+			default:
+				details = append(details, "Не подтверждены политика или правила UFW")
+			}
+		}
 	}
 	for _, ip := range []netip.Addr{v4, v6} {
 		if !ip.IsValid() {
@@ -114,8 +141,15 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 			state := nodeRule(lines, ip, from, port, protocol, from != "" && !public)
 			if state != "ALLOW" && !(state == "ALLOW (общий)" && public) {
 				fw.OK = false
-				if name != "транспорт" || state != "ALLOW (общий)" {
-					after = nil
+				switch name {
+				case "SSH":
+					block("ufw_ssh")
+				case "HTTP", "HTTPS":
+					block("ufw_web")
+				case "транспорт":
+					if target && state != "ALLOW (общий)" {
+						block("ufw_tunnel")
+					}
 				}
 			}
 			details = append(details, fmt.Sprintf("%s %s %d/%s: %s", family, name, port, protocol, state))
@@ -128,8 +162,7 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		} else {
 			path := makePath(ip, known, true, source)
 			if path.State != "ready" {
-				after = nil
-				fw.OK = false
+				block("ufw_route")
 				details = append(details, family+" транспорт: не подтверждён адрес мастера")
 				continue
 			}
@@ -137,12 +170,21 @@ func nodeFirewall(status string, n store.Node, raw, peer string, dst netip.Addr,
 		}
 		if proto != "" && n.Port >= 1 && n.Port <= 65535 {
 			check("транспорт", n.Port, proto, from)
-			if after != nil && (!exactUFWAllow(after, ip, from) || nodeRule(after, ip, from, n.Port, proto, true) != "ALLOW") {
-				after = nil
+			if target && !exactUFWAllow(lines, ip, from) || after != nil && nodeRule(after, ip, from, n.Port, proto, true) != "ALLOW" {
+				block("ufw_scope")
 			}
 		}
 	}
-	fw.Repairable = !fw.OK && after != nil
+	if !fw.OK && fw.RepairBlock == "" {
+		switch {
+		case !target:
+			fw.RepairBlock = "ufw_unsupported"
+		case after == nil:
+			fw.RepairBlock = "ufw_rules"
+		default:
+			fw.Repairable = true
+		}
+	}
 	fw.Detail = strings.Join(details, "; ")
 	return fw
 }
@@ -160,13 +202,7 @@ func nodeRule(lines []string, dst netip.Addr, src string, port int, proto string
 		}
 		text, _, _ := strings.Cut(lines[index], "#")
 		fields := strings.Fields(text)
-		v6 := slices.Contains(fields, "(v6)")
-		for _, f := range fields {
-			ip, _, _ := strings.Cut(f, "/")
-			addr, _ := netip.ParseAddr(ip)
-			v6 = v6 || addr.Is6()
-		}
-		if v6 != dst.Is6() {
+		if ufwIPv6(fields) != dst.Is6() {
 			continue
 		}
 		fields = slices.DeleteFunc(fields, func(s string) bool { return s == "(v6)" })

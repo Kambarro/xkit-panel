@@ -58,7 +58,7 @@ func (n camoTarget) sharedSite() bool {
 // and blocks changes during an unresolved vote. It never initiates migration.
 // A later release must verify its saved MAIN baseline before allowing a move.
 const SiteMigrationEnabled = false
-const SiteMigrationDeferred = "Совместное использование TCP 443 доступно на втором этапе обновления. Туннель не изменён."
+const SiteMigrationDeferred = "Подключение CAMO отложено до следующего этапа после MAIN 2.1.0. Туннель не изменён."
 
 // SiteMigrationAvailable is only a UI hint; recheck the complete tuple under lock.
 func SiteMigrationAvailable(n store.Node) bool {

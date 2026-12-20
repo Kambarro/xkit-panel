@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -176,6 +177,7 @@ func withdrawMasterDropIn(path, backup string, same func(string) bool) error {
 
 func (before masterInspection) sameJail(after masterInspection, ports string) bool {
 	if !after.Running || !after.Enabled || !after.report.Listener || before.SSHPort != after.SSHPort ||
+		!slices.Equal(before.report.SocketIDs, after.report.SocketIDs) ||
 		before.report.Fallback != after.report.Fallback || !maps.Equal(before.report.Policy, after.report.Policy) ||
 		len(after.Actions) != 1 || after.Actions[0] != (Fail2banAction{before.Actions[0].Name, ports, true}) {
 		return false

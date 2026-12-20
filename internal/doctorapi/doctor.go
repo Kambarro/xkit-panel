@@ -121,13 +121,14 @@ func (a *API) applyBBR(on bool) (string, error) {
 }
 
 type Check struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"` // ok, warn, error, checking
-	Detail     string `json:"detail"`
-	Fixable    bool   `json:"fixable"`
-	Repairable bool   `json:"repairable,omitempty"` // отдельное подтверждение, не установка через /fix
-	FixLabel   string `json:"fix_label,omitempty"`
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Status     string      `json:"status"` // ok, warn, error, checking
+	Detail     string      `json:"detail"`
+	Fixable    bool        `json:"fixable"`
+	Repairable bool        `json:"repairable,omitempty"` // отдельное подтверждение, не установка через /fix
+	FixLabel   string      `json:"fix_label,omitempty"`
+	RepairHint *RepairHint `json:"repair_hint,omitempty"`
 }
 
 func (a *API) Run(w http.ResponseWriter, r *http.Request) {
@@ -139,14 +140,19 @@ func fail2banCheck(stores ...*store.Store) Check {
 	if len(stores) > 0 {
 		st = stores[0]
 	}
-	state := securityapi.MasterFail2ban(context.Background(), st)
+	return masterSecurityCheck(securityapi.MasterFail2ban(context.Background(), st))
+}
+
+func masterSecurityCheck(state securityapi.Fail2banState) Check {
 	c := Check{ID: "f2b", Name: "Fail2ban", Status: "warn", Detail: state.Detail}
 	if state.Protected {
 		c.Status = "ok"
-	} else if !state.ServiceActive {
+	} else if !state.ServiceActive && state.RepairBlock == "" {
 		c.Fixable, c.FixLabel = true, "Установить/запустить"
-	} else if state.Repairable {
+	} else if state.ServiceActive && state.Repairable {
 		c.Fixable, c.Repairable, c.FixLabel = true, true, "Исправить защиту SSH"
+	} else {
+		c.RepairHint = repairHint(masterHints, state.RepairBlock)
 	}
 	return c
 }
@@ -379,6 +385,7 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 			for i := range jobs {
 				f, u := &checks[i], &checks[i+1]
 				f.Detail, u.Detail = "Время проверки истекло", "Время проверки истекло"
+				u.RepairHint = repairHint(nodeHints, "ufw_check")
 				probe, stop := context.WithTimeout(ctx, 8*time.Second)
 				deadline, _ := probe.Deadline()
 				if probe.Err() != nil || time.Until(deadline) <= 0 {
@@ -394,9 +401,11 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 				}
 				if err != nil || state.Node != id {
 					f.Detail, u.Detail = "Не подтверждены SSH и права доступа", "Не подтверждены SSH и права доступа"
+					u.RepairHint = repairHint(nodeHints, "ufw_ssh")
 					continue
 				}
 				f.Detail, u.Detail = state.Detail, state.UFW.Detail
+				u.RepairHint = nil
 				if state.Protected {
 					f.Status = "ok"
 				}
@@ -404,6 +413,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 					u.Status = "ok"
 				} else if state.UFW.Repairable {
 					u.Fixable, u.Repairable, u.FixLabel = true, true, "Ограничить UDP"
+				} else {
+					u.RepairHint = repairHint(nodeHints, state.UFW.RepairBlock)
 				}
 			}
 		})

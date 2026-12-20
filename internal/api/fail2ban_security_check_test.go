@@ -51,7 +51,7 @@ case "${0##*/} $*" in
  'fail2ban-client get sshd action nftables-multiport port') if [ "$MODE" = stale ];then echo 22;else echo 32123;fi;;
  'fail2ban-client get sshd action nftables-multiport protocol')
    case "$MODE" in udp) echo udp;; unknown) echo tcp; exit 1;; *) echo tcp;; esac;;
- 'ip -j addr show up scope global') echo '[]';;
+ 'ip -j addr show up') echo '[{"addr_info":[{"family":"inet","local":"127.0.0.1","scope":"host"},{"family":"inet6","local":"::1","scope":"host"}]},{"addr_info":[{"family":"inet","local":"10.1.1.1","scope":"global"},{"family":"inet6","local":"fe80::a","scope":"link"}]}]';;
  'ufw status verbose') echo 'Status: active
 Default: deny (incoming), allow (outgoing), disabled (routed)
 80/tcp ALLOW IN Anywhere

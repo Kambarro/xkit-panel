@@ -140,12 +140,16 @@ func (a *API) repairNodeUFW(id string, checks ufwChecks) (err error) {
 	}()
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, 1<<20)
-	var page string
+	var page, inventory string
 	for _, decision := range []string{"apply", "commit"} {
 		var state struct{ Connection, Inventory, UFW string }
 		if !lines.Scan() || json.Unmarshal(lines.Bytes(), &state) != nil || !sameSSH(state.Connection) {
 			return errors.New("не подтверждены SSH и состояние UFW ноды")
 		}
+		if applied && state.Inventory != inventory {
+			return errors.New("адреса ноды изменились до подтверждения UFW")
+		}
+		inventory = state.Inventory
 		fw := nodeFirewall(state.UFW, n.ufwNode(), state.Connection+"\n"+state.Inventory, peer, dst, routeSource)
 		if !applied && !fw.Repairable || applied && !fw.OK {
 			return errors.New("правила UFW не соответствуют безопасному плану очистки")

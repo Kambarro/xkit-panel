@@ -13,6 +13,14 @@ import (
 
 // Только явно запрошенный e2e; нет fallback на системные пути при отказе unshare/mount.
 func TestMasterFail2banNamespace(t *testing.T) {
+	runMasterFail2banNamespace(t, false)
+}
+
+func TestMasterFail2banSocketNamespace(t *testing.T) {
+	runMasterFail2banNamespace(t, true)
+}
+
+func runMasterFail2banNamespace(t *testing.T, activation bool) {
 	if os.Getenv("XKIT_F2B_NAMESPACE_TEST") != "1" {
 		t.Skip("requires unshare, nft, fail2ban and sshd")
 	}
@@ -56,6 +64,52 @@ PY
 chmod 0700 /tmp/bin/*
 export PATH=/tmp/bin:$PATH
 ssh-keygen -q -t ed25519 -N '' -f /run/test_host
+if [ "${ACTIVATION:-}" = 1 ]; then
+ # Только в приватном mount namespace: PID 1 передаёт настоящие FD пакетному sshd.
+ mount --bind /usr/bin/python3 /usr/lib/systemd/systemd
+ exec /usr/lib/systemd/systemd -I - <<'PY'
+import os, socket, subprocess, time
+sockets = []
+for addr in [('0.0.0.0',32123),('::',32123),('127.0.0.1',22)]:
+    s = socket.socket(socket.AF_INET6 if addr[0]=='::' else socket.AF_INET)
+    if s.family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    s.bind(addr)
+    s.listen()
+    sockets.append(s)
+pid = os.fork()
+if pid == 0:
+    for i, s in enumerate(sockets, 3):
+        os.dup2(s.fileno(), i)
+    os.environ.update(LISTEN_PID=str(os.getpid()), LISTEN_FDS=str(len(sockets)))
+    os.execv('/usr/sbin/sshd', ['/usr/sbin/sshd','-D','-e','-f','/etc/ssh/sshd_config'])
+with open('/tmp/bin/systemctl','w') as f:
+    f.write(f'''#!/bin/sh
+case "$*" in
+ 'is-active --quiet fail2ban') fail2ban-client ping >/dev/null;;
+ 'is-enabled fail2ban') echo enabled;;
+ show*ssh.socket*) printf '%s\n' 'Listen=0.0.0.0:32123 (Stream)' 'Listen=[::]:32123 (Stream)' 'Listen=127.0.0.1:22 (Stream)' 'Id=ssh.socket' 'Triggers=ssh.service' 'LoadState=loaded' 'ActiveState=active';;
+ show*ssh.service*) printf '%s\n' 'MainPID={pid}' 'Id=ssh.service' 'LoadState=loaded' 'ActiveState=active';;
+ *) exit 99;;
+esac
+''')
+for _ in range(50):
+    ss = subprocess.check_output(['ss','-H','-ltnpe','-O'],text=True)
+    if ss.count('"sshd",pid=') == ss.count('"systemd",pid=1,') == 3:
+        break
+    time.sleep(.04)
+else:
+    raise SystemExit('sshd did not inherit sockets: '+ss)
+print(ss,flush=True)
+subprocess.run(['fail2ban-client','-x','start'],check=True)
+subprocess.run(['fail2ban-client','set','sshd','banip','192.0.2.3'],check=True)
+open('/run/fail-first-change','w').close()
+for mode in ('rollback','success'):
+    os.environ.update(XKIT_F2B_CHILD='1',XKIT_CHECK=mode)
+    subprocess.run(['/proc/self/fd/3','-test.run','^TestMasterFail2banChild$','-test.v'],pass_fds=(3,),check=True)
+    assert os.path.exists('/run/applied')
+PY
+fi
 /usr/sbin/sshd -f /etc/ssh/sshd_config -E /var/log/sshd.log
 ss -H -ltnp
 fail2ban-client -t
@@ -75,6 +129,9 @@ ss -H -ltnp
 `)
 	cmd.ExtraFiles = []*os.File{exe}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"}
+	if activation {
+		cmd.Env = append(cmd.Env, "ACTIVATION=1")
+	}
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
@@ -105,15 +162,15 @@ func TestMasterFail2banChild(t *testing.T) {
 	if err := st.SetSetting("ssh_port", "32123"); err != nil {
 		t.Fatal(err)
 	}
-	before := MasterFail2ban(t.Context(), st)
+	before := inspectMaster(t.Context(), st, "")
 	if os.Getenv("XKIT_CHECK") == "pending" {
-		if !before.Repairable || before.Protected || len(before.Banned) != 0 || !strings.Contains(before.Detail, "первого бана") {
+		if !before.Repairable || before.RepairBlock != "" || before.Protected || len(before.Banned) != 0 || !strings.Contains(before.Detail, "первого бана") {
 			t.Fatal(before)
 		}
 		return
 	}
-	if !before.Repairable || before.Protected || len(before.Banned) != 1 {
-		t.Fatalf("before: %+v", before)
+	if !before.Repairable || before.RepairBlock != "" || before.Protected || len(before.Banned) != 1 || !before.report.Fallback {
+		t.Fatalf("listener=%t nft=%s members=%d before: %+v", before.report.Listener, before.report.NFT, len(before.report.Members), before.Fail2banState)
 	}
 	err = RepairMasterFail2ban(st)
 	if os.Getenv("XKIT_CHECK") == "rollback" {
@@ -127,7 +184,7 @@ func TestMasterFail2banChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := MasterFail2ban(t.Context(), st)
-	if !after.Protected || after.Repairable || len(after.Banned) != 1 || after.Banned[0] != "192.0.2.3" {
+	if !after.Protected || after.Repairable || after.RepairBlock != "" || len(after.Banned) != 1 || after.Banned[0] != "192.0.2.3" {
 		t.Fatalf("after: %+v", after)
 	}
 }

@@ -57,24 +57,58 @@ def snapshot():
     return state, text, numbered
 
 
+# The isolated UFW frontend must take the same snapshot under its own lock.
+INVENTORY = r'''
+import json, subprocess
+
+
+def unique(items):
+    obj = dict(items)
+    if len(obj) != len(items):
+        raise ValueError('duplicate inventory key')
+    return obj
+
+
 def addresses():
-    links = json.loads(run('ip', '-j', 'addr', 'show', 'up', 'scope', 'global'))
-    require(isinstance(links, list))
+    # A scope filter can leave empty records in iproute2 JSON. Keep the same
+    # complete snapshot as Doctor, including loopback and link-local entries.
+    p = subprocess.run(['ip', '-j', 'addr', 'show', 'up'],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=4, check=True)
+    links = json.loads(p.stdout, object_pairs_hook=unique)
+    if p.stderr.strip() or not isinstance(links, list):
+        raise ValueError('invalid IP inventory')
     # Lifetimes count down even on an unchanged interface.
     for link in links:
         for addr in link['addr_info']:
             addr.pop('valid_life_time', None)
             addr.pop('preferred_life_time', None)
     return links
+'''
+helpers = {}
+exec(INVENTORY, helpers)
+addresses = helpers['addresses']
+
+
+class InventoryChanged(RuntimeError):
+    pass
+
+
+def check_inventory(inventory):
+    try:
+        if addresses() == inventory:
+            return
+    except Exception as e:
+        raise InventoryChanged() from e
+    raise InventoryChanged()
 
 
 def vote(text, decision, inventory):
-    require(addresses() == inventory)
+    check_inventory(inventory)
     print(json.dumps(dict(connection=os.environ['SSH_CONNECTION'], inventory=json.dumps(inventory),
                           ufw=text)), flush=True)
     require(select.select([sys.stdin], [], [], VOTE_TIMEOUT)[0])
     require(os.read(0, 64) == decision + b'\n')
-    require(addresses() == inventory)
+    check_inventory(inventory)
 
 
 def rule_files():
@@ -89,7 +123,7 @@ def rule_files():
     return identity
 
 
-def remove(index, state, after, log):
+def remove(index, state, after, log, inventory):
     files = rule_files()
     require(snapshot()[0] == state)
     with subprocess.Popen(['ufw', 'delete', str(index+1)], stdin=subprocess.PIPE,
@@ -107,6 +141,8 @@ def remove(index, state, after, log):
                 buf += chunk
             require(' '.join(buf.decode().split()) ==
                     "Deleting: allow 443/udp comment 'XKIT:node-tunnel' Proceed with operation (y|n)?")
+            if inventory is not None:
+                check_inventory(inventory)
             require(rule_files() == files)
             # Never undo an external deletion made while waiting for the prompt.
             # Once we answer, even a nonzero command may have changed the rule.
@@ -132,14 +168,14 @@ def v6(rule):
 
 # A CLI child would deadlock on our lock. Load the frontend only after locking:
 # its backend caches rules at construction. Bound lock waits in a separate process.
-NATIVE_UFW = r'''
+NATIVE_UFW = INVENTORY + r'''
 import gettext, json, os, sys
 from ufw.frontend import UFWFrontend, parse_command
 from ufw.util import create_lock, release_lock
 
 sys.argv[0] = '/usr/sbin/ufw'
 gettext.install('ufw')
-files, verbose, numbered, commands, write = json.load(sys.stdin)
+files, verbose, numbered, commands, write, inventory = json.load(sys.stdin)
 lock = create_lock(lockfile='/run/ufw.lock', dryrun=False)
 if lock is None:
     raise RuntimeError('missing UFW lock')
@@ -155,12 +191,16 @@ try:
     for action, expected in [('status-verbose', verbose), ('status-numbered', numbered)]:
         if ui.do_action(action, '', '', False) + '\n' != expected:
             raise RuntimeError('UFW status changed')
+    if write and inventory is not None and addresses() != inventory:
+        raise RuntimeError('IP inventory changed')
     for path, identity in files.items():
         st = os.lstat(path)
         if any(getattr(st, k) != v for k, v in identity.items()):
             raise RuntimeError('UFW rules changed')
     if write:
         action, = actions
+        # A concurrent writer may already have restored the very same row.
+        print('writing', flush=True)
         ui.do_action(*action)
 finally:
     release_lock(lock)
@@ -168,11 +208,20 @@ print('ok')
 '''
 
 
-def native_ufw(files, verbose, numbered, commands, write=False):
-    p = subprocess.run(['/usr/bin/python3', '-I', '-c', NATIVE_UFW],
-                       input=json.dumps([files, verbose, numbered, commands, write]),
-                       capture_output=True, text=True, timeout=6, check=True)
-    require(p.stdout == 'ok\n')
+class WriteNotStarted(RuntimeError):
+    pass
+
+
+def native_ufw(files, verbose, numbered, commands, write=False, inventory=None):
+    try:
+        p = subprocess.run(['/usr/bin/python3', '-I', '-c', NATIVE_UFW],
+                           input=json.dumps([files, verbose, numbered, commands, write, inventory]).encode(),
+                           capture_output=True, timeout=6, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        if write and not (getattr(error, 'stdout', None) or b'').startswith(b'writing\n'):
+            raise WriteNotStarted() from error
+        raise
+    require(p.stdout == (b'writing\nok\n' if write else b'ok\n'))
 
 
 def undo_command(rows, index):
@@ -186,15 +235,45 @@ def undo_command(rows, index):
                      'port', '443', 'comment', OWNER]
 
 
-def restore(log):
-    for before, after, index in reversed(log):
-        files = rule_files()
-        current, text, numbered = snapshot()
-        if current == before:  # refusal or a failed command with no effect
-            continue
-        require(current == after)
-        native_ufw(files, text, numbered, [undo_command(before[1], index)], write=True)
-        require(snapshot()[0] == before)
+def restore(log, initial, inventory, guard):
+    attempted6 = None
+    try:
+        for before, after, index in reversed(log):
+            if guard is not None:
+                check_inventory(inventory)
+            files = rule_files()
+            current, text, numbered = snapshot()
+            if current == before:  # refusal or a failed command with no effect
+                continue
+            require(current == after)
+            if v6(before[1][index]):
+                attempted6 = index, before, after
+            native_ufw(files, text, numbered, [undo_command(before[1], index)],
+                       write=True, inventory=guard)
+            require(snapshot()[0] == before)
+            if guard is not None:
+                check_inventory(inventory)
+        require(snapshot()[0] == initial)
+        check_inventory(inventory)
+    except BaseException as error:
+        # A failed write or status read does not prove the ALLOW is absent.
+        if attempted6 is not None and not isinstance(error, WriteNotStarted):
+            index, before, after = attempted6
+            unsafe = isinstance(error, InventoryChanged)
+            try:
+                check_inventory(inventory)
+            except InventoryChanged:
+                unsafe = True
+            if snapshot()[0] != before:
+                raise
+            try:
+                check_inventory(inventory)
+            except InventoryChanged:
+                unsafe = True
+            if unsafe:
+                remove(index, before, after, [], None)
+                require(snapshot()[0] == after)
+        raise
 
 
 def interrupted(*_):
@@ -210,21 +289,25 @@ def repair():
     native_ufw(files, text, numbered, [undo_command(state[1], i) for i in todo])
     initial, inventory = state, addresses()
     vote(text, b'apply', inventory)
+    guard = inventory if any(v6(state[1][i]) for i in todo) else None
     log = []
     try:
         for i in reversed(todo):
             meta, rows = state
             after = meta, rows[:i] + rows[i+1:]
-            remove(i, state, after, log)
+            remove(i, state, after, log, inventory)
+            check_inventory(inventory)
             state, text, _ = snapshot()
             require(state == after)
         vote(text, b'commit', inventory)
         require(snapshot()[0] == state)
-    except BaseException:
+        check_inventory(inventory)
+    except BaseException as error:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, signal.SIG_IGN)
-        restore(log)
-        require(snapshot()[0] == initial)
+        if guard is not None and isinstance(error, InventoryChanged):
+            raise
+        restore(log, initial, inventory, guard)
         print('rolled-back', file=sys.stderr, flush=True)
         raise
     print('committed', flush=True)

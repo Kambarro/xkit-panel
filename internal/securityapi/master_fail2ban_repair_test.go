@@ -82,7 +82,7 @@ case "$cmd" in
  'fail2ban-client get sshd actions') if [ "$MODE" = multiple ] || [ "$MODE" = mixed-drift ];then echo 'actions: nftables-multiport, mail';exit;fi; echo 'actions: nftables-multiport';;
  'fail2ban-client get sshd action nftables-multiport port') echo "$port";;
  'fail2ban-client get sshd action nftables-multiport protocol') if [ "$MODE" = udp ] && [ -f "$D/new" ];then echo udp;else echo tcp;fi;;
- 'ss -H -ltnp')
+ 'ss -H -ltnpe -O')
    case $MODE in no-ss) exit 1;; foreign) echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd-fake",pid=7,fd=3))';; esac
    echo 'LISTEN 0 128 [::]:32123 [::]:* users:(("sshd",pid=7,fd=4))'
    if [ "$SSH22" = 1 ]; then echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=7,fd=3))'; fi;;

@@ -17,12 +17,14 @@ var masterNFTPython string
 
 type masterReport struct {
 	Fail2banSnapshot
-	Target   json.RawMessage   `json:"target"`
-	Policy   map[string]string `json:"policy"`
-	Listener bool              `json:"listener"`
-	Fallback bool              `json:"fallback"`
-	NFT      string            `json:"nft"`
-	Members  []string          `json:"members"`
+	Target           json.RawMessage   `json:"target"`
+	Policy           map[string]string `json:"policy"`
+	Listener         bool              `json:"listener"`
+	SocketUnverified bool              `json:"socket_unverified"`
+	SocketIDs        []string          `json:"socket_ids"`
+	Fallback         bool              `json:"fallback"`
+	NFT              string            `json:"nft"`
+	Members          []string          `json:"members"`
 }
 
 type masterInspection struct {
@@ -31,6 +33,35 @@ type masterInspection struct {
 }
 
 func (r masterReport) state(port int, strict bool) Fail2banState {
+	s := r.protection(port, strict)
+	if !s.ServiceActive || s.Protected || s.Repairable {
+		s.RepairBlock = ""
+		return s
+	}
+	switch {
+	case !s.Enabled || !s.JailActive || len(s.Actions) == 0:
+		s.RepairBlock = "f2b_jail"
+	case port == 0 || !strict:
+		s.RepairBlock = "ssh_port"
+	case r.NFT == "":
+		s.RepairBlock = "f2b_policy"
+	case r.NFT != "verified" && r.NFT != "pending":
+		s.RepairBlock = "f2b_nft"
+	case r.SocketUnverified:
+		s.RepairBlock = "ssh_socket"
+	case !r.Listener:
+		s.RepairBlock = "ssh_listener"
+	case s.RepairBlock == "f2b_bans":
+		return s
+	case r.NFT == "pending" && s.PortMatch:
+		s.RepairBlock = "f2b_pending"
+	default:
+		s.RepairBlock = "f2b_policy"
+	}
+	return s
+}
+
+func (r masterReport) protection(port int, strict bool) Fail2banState {
 	s := r.Check(port)
 	if r.NFT == "" {
 		return s
@@ -57,6 +88,7 @@ func (r masterReport) state(port int, strict bool) Fail2banState {
 		if s.CurrentlyBanned == len(s.Banned) && r.NFT == "verified" {
 			return s
 		}
+		s.RepairBlock = "f2b_bans"
 	}
 	if !strict && r.NFT == "unavailable" && s.CurrentlyBanned == 0 && len(s.Banned) == 0 {
 		s.Detail += "; nft недоступен, проверено только действие"

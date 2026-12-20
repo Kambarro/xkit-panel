@@ -1,5 +1,5 @@
 
-import hashlib, ipaddress, re, shutil, sys
+import hashlib, ipaddress, os, re, shutil, sys
 from pathlib import Path
 
 port, directory, candidate = sys.argv[1:]
@@ -80,21 +80,92 @@ elif native:
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
         data['nft'] = 'unknown'
 
+def unit_state(unit, properties):
+    result = f2b_run('systemctl', 'show', '-p', 'Id,LoadState,ActiveState,'+properties, unit)
+    if result.returncode:
+        return {}
+    state = {}
+    for line in result.stdout.splitlines():
+        key, sep, value = line.partition('=')
+        if not sep or (key in state and key != 'Listen'):
+            return {}
+        # systemctl печатает отдельное Listen= для каждого адреса.
+        state[key] = (state.get(key, '') + ' ' + value).strip()
+    if state.get('LoadState') != 'loaded' or state.get('ActiveState') != 'active':
+        return {}
+    return state
+
+
+def activated(shared):
+    sockets = ('ssh.socket', 'sshd.socket')
+    services = ('ssh.service', 'sshd.service')
+    if not any(os.path.exists(path) and os.path.samefile('/proc/1/exe', path)
+               for path in ('/usr/lib/systemd/systemd', '/lib/systemd/systemd')):
+        return False
+    for name in sockets:
+        unit = unit_state(name, 'Listen,Triggers')
+        if unit:
+            break
+    service = unit.get('Triggers')
+    if unit.get('Id') not in sockets or service not in services:
+        return False
+    daemon = unit_state(service, 'MainPID')
+    pid = daemon.get('MainPID', '')
+    if (daemon.get('Id') not in services or not re.fullmatch('[1-9][0-9]*', pid) or pid == '1' or
+            not os.path.samefile('/proc/'+pid+'/exe', '/usr/sbin/sshd')):
+        return False
+    streams = re.findall(r'(?:^|\s)(\S+)\s+\(Stream\)(?=\s|$)', unit.get('Listen', ''))
+    expected = sorted(a for a in streams if a.rsplit(':', 1)[-1] in (port, '22'))
+    if expected != sorted(addr for addr, _, _ in shared):
+        return False
+    for _, owners, inode in shared:
+        if owners['sshd'][0] != pid or owners['systemd'][0] != '1':
+            return False
+        for process, fd in owners.values():
+            if os.readlink('/proc/'+process+'/fd/'+fd) != 'socket:['+inode+']':
+                return False
+    return True
+
+
 def listener():
-    result = f2b_run('ss', '-H', '-ltnp')
+    result = f2b_run('ss', '-H', '-ltnpe', '-O')
     if result.returncode:
         return False
-    ports = set()
+    ports, shared = set(), []
     for line in result.stdout.splitlines():
         fields = line.split(None, 5)
         if len(fields) < 5 or fields[0] != 'LISTEN':
             return False
-        p = fields[3].rsplit(':', 1)[-1]
+        addr = fields[3]
+        p = addr.rsplit(':', 1)[-1]
         if p not in (port, '22'):
             continue
-        if len(fields) != 6 or set(re.findall(r'\("([^"]+)",pid=', fields[5])) != {'sshd'}:
+        if len(fields) != 6:
             return False
+        owner = fields[5].split()[0]
+        pattern = r'\("(sshd|systemd)",pid=([1-9][0-9]*),fd=([0-9]+)\)'
+        if not re.fullmatch('users:\\('+pattern+'(?:,'+pattern+r')*\)', owner):
+            return False
+        processes = re.findall(pattern, owner)
+        owners = {name: (pid, fd) for name, pid, fd in processes}
+        if 'systemd' in owners:
+            inode = re.search(r'\bino:([1-9][0-9]*)\b', fields[5])
+            if len(processes) != 2 or 'sshd' not in owners or not inode:
+                data['socket_unverified'] = True
+                return False
+            if addr == '*:'+p and 'v6only:0' in fields[5].split():
+                addr = '[::]:'+p
+            shared.append((addr, owners, inode[1]))
         ports.add(p)
+    if shared:
+        data['socket_unverified'] = True
+        try:
+            if not activated(shared):
+                return False
+        except OSError:
+            return False
+        data['socket_unverified'] = False
+        data['socket_ids'] = sorted(addr+' '+owners['sshd'][0]+' '+inode for addr, owners, inode in shared)
     data['fallback'] = '22' in ports and port != '22'
     return port in ports
 

@@ -56,6 +56,8 @@ def f2b_run(*args, check=True):
             p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=min(2, left))
             if not p.returncode and len(p.stdout) <= 262144:
                 return p
+            if p.returncode:
+                return subprocess.CompletedProcess(args, p.returncode, '')
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
         pass
     return subprocess.CompletedProcess(args, 1, '')
@@ -81,6 +83,7 @@ type Fail2banAction struct {
 }
 
 type Fail2banState struct {
+	RepairBlock     string           `json:"repair_block,omitempty"`
 	Repairable      bool             `json:"repairable,omitempty"`
 	Jail            string           `json:"jail"`
 	Running         bool             `json:"running"`
@@ -238,7 +241,7 @@ func inspectMasterAt(ctx context.Context, saved, dir, candidate string) masterIn
 	if n == 0 {
 		dir = ""
 	}
-	fail := masterInspection{Fail2banState: Fail2banState{Jail: "sshd", SSHPort: int(n)}}
+	fail := masterInspection{Fail2banState: Fail2banState{Jail: "sshd", SSHPort: int(n), RepairBlock: "f2b_check"}}
 	select {
 	case securitySlots <- struct{}{}:
 		defer func() { <-securitySlots }()
@@ -246,21 +249,33 @@ func inspectMasterAt(ctx context.Context, saved, dir, candidate string) masterIn
 		fail.Detail = "Время проверки Fail2ban истекло"
 		return fail
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+masterNFTPython+inspectMasterPython, strconv.Itoa(int(n)), dir, candidate)
+	// Не предлагать установку вместо ремонта при таймауте или ошибке D-Bus.
+	const serviceCheck = `
+import shutil
+data['service_unknown'] = active.returncode not in (0, 3, 4) and bool(shutil.which(client) or shutil.which('systemctl'))
+`
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+serviceCheck+masterNFTPython+inspectMasterPython, strconv.Itoa(int(n)), dir, candidate)
 	cmd.WaitDelay = 250 * time.Millisecond
-	var snapshot masterReport
+	var snapshot struct {
+		masterReport
+		ServiceUnknown bool `json:"service_unknown"`
+	}
 	if raw, err := cmd.Output(); err != nil || json.Unmarshal(raw, &snapshot) != nil || ctx.Err() != nil {
 		fail.Detail = "Не удалось проверить Fail2ban"
 		return fail
 	}
-	return masterInspection{snapshot.state(int(n), dir != ""), snapshot}
+	if snapshot.ServiceUnknown {
+		fail.Detail = "Не удалось определить состояние службы Fail2ban"
+		return fail
+	}
+	return masterInspection{snapshot.state(int(n), dir != ""), snapshot.masterReport}
 }
 
 // SSH_CONNECTION проверяется до чтения состояния, в той же сессии.
 func NodeSecurityScript(ssh int) string {
 	return "python3 -I - " + strconv.Itoa(ssh) + " <<'PY'\nimport ipaddress, os, re, sys\n" + nodeSessionPython + inspectPython + `
 data.update(connection=os.environ['SSH_CONNECTION'],
-            inventory=f2b_run('ip', '-j', 'addr', 'show', 'up', 'scope', 'global').stdout,
+            inventory=f2b_run('ip', '-j', 'addr', 'show', 'up').stdout,
             ufw=f2b_run('ufw', 'status', 'verbose').stdout)
 print(json.dumps(data))
 PY`
@@ -273,10 +288,11 @@ type NodeSecurity struct {
 }
 
 type NodeFirewall struct {
-	Repairable bool   `json:"repairable,omitempty"`
-	Active     bool   `json:"active"`
-	OK         bool   `json:"ok"`
-	Detail     string `json:"detail"`
+	RepairBlock string `json:"repair_block,omitempty"`
+	Repairable  bool   `json:"repairable,omitempty"`
+	Active      bool   `json:"active"`
+	OK          bool   `json:"ok"`
+	Detail      string `json:"detail"`
 }
 
 var securitySlots = make(chan struct{}, 4)

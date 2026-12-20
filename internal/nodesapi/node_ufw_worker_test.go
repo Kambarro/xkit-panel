@@ -34,6 +34,13 @@ p=Path('rules')
 head,policy,*rows=p.read_text().splitlines()
 def save():p.write_text('\n'.join([head,policy]+rows)+'\n')
 if a[0]=='status':
+ if Path('fail-status').exists():
+  Path('fail-status').unlink()
+  sys.exit(1)
+ if mode=='ops-undo-exit-status' and a[1]=='numbered' and Path('restored').exists():Path('v6').touch()
+ if mode=='ops-undo-late' and a[1]=='numbered' and Path('restored').exists():
+  if Path('read').exists():Path('v6').touch()
+  Path('read').touch()
  print(head)
  if a[1]=='verbose':print(policy)
  print('To     Action    From\n--     ------    ----')
@@ -51,9 +58,11 @@ if a[0]=='delete':
  assert rows[i].endswith(' # XKIT:node-tunnel')
  if mode=='external-delete':rows.pop(i);save();sys.exit(1)
  if mode=='prompt-drift':rows[0]+=' # changed';save()
+ if mode=='ops-prompt':Path('v6').touch()
  print("Deleting:\n allow 443/udp comment '%s'"%('admin' if mode=='replaced' else 'XKIT:node-tunnel'))
  assert input('Proceed with operation (y|n)? ')=='y'
  if mode!='noop':rows.pop(i)
+ if mode=='ops-mid':Path('v6').touch()
  if mode=='drift':rows[0]+=' # user'
  save()
  sys.exit(1 if mode=='partial' and i==3 else 0)
@@ -77,6 +86,10 @@ def parse_command(argv):
  network=args[4]
  assert args==['allow','proto','udp','from',network,'to',network,'port','443','comment','XKIT:node-tunnel'],a
  family={'::/0':'v6','0.0.0.0/0':'v4'}[network]
+ if family=='v6' and os.environ['MODE']=='ops-undo-race' and Path('trace').exists():
+  # Another writer restored even the same tagged row before the locked check.
+  Path('rules').write_text(Path('prior').read_text())
+  Path('v6').touch()
  if os.environ['MODE']=='unsupported' and family=='v4':raise ValueError('unsupported API')
  return SimpleNamespace(action='allow',dryrun=False,force=False,data=dict(rule=a,iptype=family))
 class UFWFrontend:
@@ -88,15 +101,28 @@ class UFWFrontend:
   head,policy,*rows=p.read_text().splitlines()
   if action.startswith('status-'):
    numbered=action=='status-numbered'
+   if numbered and os.environ['MODE']=='ops-undo-locked' and not any('443/udp (v6)' in r for r in rows) and any('443/udp ALLOW IN Anywhere' in r for r in rows):Path('v6').touch()
    if os.environ['MODE']=='rollback-policy' and not any('XKIT:' in r for r in rows):policy='Default: allow (incoming)'
    return '\n'.join([head]+([] if numbered else [policy])+['To     Action    From','--     ------    ----']+
                     [('[%2d] '%i if numbered else '')+r for i,r in enumerate(rows,1)])
   assert action=='allow'
   with open('trace','a') as log:print(*a,file=log)
   v6=family=='v6'
+  mode=os.environ['MODE']
+  if v6 and mode=='ops-undo-write':Path('v6').touch()
+  if v6 and mode=='ops-undo-late':Path('restored').touch()
   idx=int(a[1])-1 if a[0]=='insert' else len(rows) if v6 else next((i for i,r in enumerate(rows) if '(v6)' in r),len(rows))
   rows.insert(idx,('443/udp (v6) ALLOW IN Anywhere (v6)' if v6 else '443/udp ALLOW IN Anywhere')+' # XKIT:node-tunnel')
   p.write_text('\n'.join([head,policy]+rows)+'\n')
+  if not v6:return
+  if mode=='ops-undo-exit-status':Path('restored').touch();raise SystemExit(1)
+  if mode in ('ops-undo-exit','ops-undo-snapshot','ops-undo-foreign'):Path('v6').touch()
+  if mode=='ops-undo-snapshot':Path('fail-status').touch()
+  if mode=='ops-undo-ip-error':Path('fail-ip').touch()
+  if mode=='ops-undo-foreign':
+   rows[idx]=rows[idx].replace('XKIT:node-tunnel','admin')
+   p.write_text('\n'.join([head,policy]+rows)+'\n')
+  if mode in ('ops-undo-exit','ops-undo-ip-error','ops-undo-foreign','ops-undo-stable'):raise SystemExit(1)
 `)
 	return dir, func() string {
 		b, e := os.ReadFile(filepath.Join(dir, "rules"))
