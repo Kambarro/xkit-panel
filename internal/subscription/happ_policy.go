@@ -24,14 +24,15 @@ func IncyPolicy(name string, base routing.BaseRules, owner routing.AlwaysRules, 
 	}
 	return groupedLink(name, base, owner, ads, dns, af, true)
 }
-func (af *AntifilterRules) linkGroups(owner routing.AlwaysRules, ads int, domains []string) (proxy, blocks []string) {
+func (af *AntifilterRules) linkGroups(owner routing.AlwaysRules, ads int, domains []string) (proxy, blocks, blockIP []string) {
 	// GlobalProxy=false requires blocked domains after owner proxy rules.
 	proxy = domains
 	if len(af.ProxySites) > 0 {
 		proxy = slices.Concat(af.ProxySites, domains)
 	}
-	blocks = append(routing.DomainTokens(owner.BlockDomains), routing.GroupedAds(ads, af.DirectSites, af.ProxySites)...)
-	return proxy, blocks
+	blocks, blockIP = owner.BlockTokens()
+	blocks = append(blocks, routing.GroupedAds(ads, af.DirectSites, af.ProxySites)...)
+	return proxy, blocks, blockIP
 }
 
 func groupedLink(name string, base routing.BaseRules, owner routing.AlwaysRules, ads int, dns routing.DNSConfig, af *AntifilterRules, incy bool) string {
@@ -41,8 +42,8 @@ func groupedLink(name string, base routing.BaseRules, owner routing.AlwaysRules,
 		if incy {
 			encode = routing.AntifilterIncyDeeplink
 		}
-		proxy, blocks := af.linkGroups(owner, ads, routing.DomainTokens(af.BlockedDomains))
-		return encode(name, af.DirectSites, proxy, blocks, af.DirectIP, af.ProxyIP, owner.BlockIPs, dns)
+		proxy, blocks, blockIP := af.linkGroups(owner, ads, routing.DomainTokens(af.BlockedDomains))
+		return encode(name, af.DirectSites, proxy, blocks, af.DirectIP, af.ProxyIP, blockIP, dns)
 	}
 	if incy {
 		encode = routing.IncyDeeplink

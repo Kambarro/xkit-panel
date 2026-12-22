@@ -52,7 +52,10 @@ func ScriptWithOptions(version string, o Options) (string, error) {
 	if !serviceRE.MatchString(o.ServiceName) {
 		return "", fmt.Errorf("invalid service name")
 	}
-	body := strings.NewReplacer("@VERSION@", quote(version), "@BINARY@", quote(o.BinPath), "@CONFIG@", quote(o.ConfigPath), "@LOCK@", quote(o.LockPath), "@SERVICE@", quote(o.ServiceName)).Replace(transaction)
+	body := strings.NewReplacer(
+		"@VERSION@", quote(version), "@BINARY@", quote(o.BinPath), "@CONFIG@", quote(o.ConfigPath),
+		"@LOCK@", quote(o.LockPath), "@SERVICE@", quote(o.ServiceName), "@FLATTEN@", flattenScript,
+	).Replace(transaction)
 	// A transient SERVICE, not --scope or nohup, survives panel/SSH termination.
 	// Failure to create the independent service occurs before any binary change.
 	return "set -euo pipefail\ncommand -v systemd-run >/dev/null || { echo 'independent update service unavailable' >&2; exit 1; }\nexec systemd-run --quiet --wait --pipe --collect --property=Type=exec --unit=\"xkit-xray-update-$(date +%s%N)-$$\" /bin/bash -c " + quote(body) + "\n", nil

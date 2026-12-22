@@ -188,6 +188,34 @@ func (c *Client) InboundExists(ctx context.Context, tag string) bool {
 	return err == nil
 }
 
+// HasInboundAccount checks the running core. A missing or redacted account
+// cannot confirm access, even if the email matches.
+func (c *Client) HasInboundAccount(ctx context.Context, tag, email, uuid, protoName string) bool {
+	h := c.hd()
+	if h == nil || email == "" || uuid == "" {
+		return false
+	}
+	users, err := h.GetInboundUsers(ctx, &proxycmd.GetInboundUserRequest{Tag: tag, Email: email})
+	if err != nil || len(users.GetUsers()) != 1 {
+		return false
+	}
+	u := users.GetUsers()[0]
+	if u.GetEmail() != email || u.GetAccount() == nil {
+		return false
+	}
+	account, err := u.GetAccount().GetInstance()
+	if err != nil {
+		return false
+	}
+	switch a := account.(type) {
+	case *vless.Account:
+		return protoName == "vless" && a.GetId() == uuid
+	case *hyaccount.Account:
+		return protoName == "hysteria2" && a.GetAuth() == uuid
+	}
+	return false
+}
+
 // HasInboundTag works also for inbounds without a dynamic user manager.
 func (c *Client) HasInboundTag(ctx context.Context, tag string) (bool, error) {
 	h := c.hd()
@@ -358,6 +386,26 @@ func (c *Client) TestRoute(ctx context.Context, inboundTag, email string) (*rout
 		TargetPort: 443,
 		Network:    xnet.Network_TCP,
 	})
+}
+
+// TraceOutbound resolves only active paths. A switch must not change the
+// binding between the live probe and the lookup.
+func (c *Client) TraceOutbound(ctx context.Context, rc *routercmd.RoutingContext) (string, error) {
+	if !c.rulesMu.TryLock() {
+		return "", fmt.Errorf("routing update in progress")
+	}
+	defer c.UnlockRules()
+	live, err := c.TestRoutingContext(ctx, rc)
+	if err != nil {
+		return "", err
+	}
+	tag := live.GetOutboundTag()
+	for node, path := range c.paths {
+		if path.tag == tag {
+			return node, nil
+		}
+	}
+	return tag, nil
 }
 
 // TestRoutingContext checks a specific route without opening a connection.

@@ -54,12 +54,13 @@ func excludeNetworks(tokens, exclude []string) []string {
 // can express. Never remove a parent when only a subdomain is overridden.
 func GroupedPolicy(base BaseRules, owner AlwaysRules, level int) BaseRules {
 	d, p, b, di, pi, bi := MergedRulesBase("default", CustomRules{}, base)
+	ob, obi := owner.BlockTokens()
 	od, odi := owner.DirectTokens()
 	op, opi := owner.ProxyTokens()
 	return BaseRules{
 		DirectSites: appendUniq(withoutCovered(d, op), od), DirectIP: appendUniq(excludeNetworks(di, opi), odi),
 		ProxySites: withoutCovered(appendUniq(p, op), od), ProxyIP: excludeNetworks(appendUniq(pi, opi), odi),
-		BlockSites: appendUniq(DomainTokens(owner.BlockDomains), appendUniq(GroupedAds(level, od, op), b)), BlockIP: appendUniq(excludeNetworks(bi, append(odi, opi...)), owner.BlockIPs),
+		BlockSites: appendUniq(ob, appendUniq(GroupedAds(level, od, op), b)), BlockIP: appendUniq(excludeNetworks(bi, append(odi, opi...)), obi),
 	}
 }
 

@@ -20,7 +20,7 @@ import (
 
 func TestPathCheckConfig(t *testing.T) {
 	for _, kind := range []tunnel.Transport{tunnel.TCPReality, tunnel.XHTTPReality, tunnel.WSTLS, tunnel.Hysteria2} {
-		ob, err := (tunnel.Params{Host: "2001:db8::1", Port: 443, Transport: kind, SNI: "probe.invalid"}).MasterOutbound("node")
+		ob, err := (tunnel.Params{Host: "2001:db8::1", Port: 443, Transport: kind, SNI: "probe.invalid", UUID: "user"}).MasterOutbound("node")
 		if err != nil || !validPathOutbound(ob) {
 			t.Fatalf("rejected %v", kind)
 		}
@@ -33,22 +33,88 @@ func TestPathCheckConfig(t *testing.T) {
 }
 
 func TestPathCheckRejectsAmbiguousEndpoint(t *testing.T) {
-	ob, _ := (tunnel.Params{Host: "192.0.2.1", Port: 443, Transport: tunnel.WSTLS, SNI: "probe.invalid"}).MasterOutbound("node")
+	ob, _ := (tunnel.Params{Host: "192.0.2.1", Port: 443, Transport: tunnel.WSTLS, SNI: "probe.invalid", UUID: "user"}).MasterOutbound("node")
 	ob["protocoL"] = "freedom"
 	if validPathOutbound(ob) {
 		t.Fatal("case-insensitive protocol override")
 	}
 	delete(ob, "protocoL")
-	settings := ob["settings"].(map[string]any)
-	next := settings["vnext"].([]any)
-	settings["vnext"] = append(next, next[0])
-	if validPathOutbound(ob) {
-		t.Fatal("multiple endpoints")
-	}
-	settings["vnext"] = next
-	next[0].(map[string]any)["address"] = "probe.invalid"
+	ep := ob["settings"].(map[string]any)
+	ep["address"] = "probe.invalid"
 	if validPathOutbound(ob) {
 		t.Fatal("not a literal IP")
+	}
+	user := map[string]any{"id": "user", "encryption": "none", "flow": ""}
+	server := map[string]any{"address": "192.0.2.1", "port": 443, "users": []any{user}}
+	legacy := map[string]any{"vnext": []any{server}}
+	ob["settings"] = legacy
+	if !validPathOutbound(ob) {
+		t.Fatal("rejected legacy outbound")
+	}
+	for _, bad := range []any{nil, []any{}, []any{nil}, []any{server, server}, []any{"bad"}} {
+		legacy["vnext"] = bad
+		if validPathOutbound(ob) {
+			t.Errorf("invalid endpoint: %v", bad)
+		}
+	}
+	legacy["vnext"] = []any{server}
+	for _, bad := range []any{nil, []any{}, []any{nil}, []any{user, user}, []any{"bad"}} {
+		server["users"] = bad
+		if validPathOutbound(ob) {
+			t.Errorf("invalid user: %v", bad)
+		}
+	}
+	server["users"] = []any{user}
+	for _, obj := range []map[string]any{legacy, server, user} {
+		obj["extra"] = false
+		if validPathOutbound(ob) {
+			t.Error("unknown field ignored")
+		}
+		delete(obj, "extra")
+	}
+}
+
+func TestPathCheckGRPCDiagnosticOnly(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // The probe checks context immediately after validating the outbound.
+	ob, err := (tunnel.Params{Host: "2001:db8::1", Port: 443, Transport: tunnel.GRPCTLS, SNI: "probe.invalid", UUID: "user"}).MasterOutbound("node")
+	if err != nil || validPathOutbound(ob) {
+		t.Fatal("gRPC must not become a path candidate", err)
+	}
+	if _, err := CheckGRPCOutbound(ctx, ob, 443); !errors.Is(err, context.Canceled) {
+		t.Fatal("valid gRPC did not reach the probe", err)
+	}
+	reject := func(port int) {
+		t.Helper()
+		if _, err := CheckGRPCOutbound(ctx, ob, port); err == nil || errors.Is(err, context.Canceled) {
+			t.Fatal("invalid gRPC reached the probe")
+		}
+	}
+	reject(8443)
+	st := ob["streamSettings"].(map[string]any)
+	tlsCfg := st["tlsSettings"].(map[string]any)
+	ep := ob["settings"].(map[string]any)
+	for _, change := range []struct {
+		obj   map[string]any
+		key   string
+		value any
+	}{
+		{ob, "protocol", "freedom"}, {ob, "proxySettings", map[string]any{}},
+		{st, "Network", "ws"}, {st, "network", "ws"}, {st, "security", "none"},
+		{st, "sockopt", map[string]any{"DialerProxy": "other"}},
+		{st, "grpcSettings", nil}, {st, "tlsSettings", nil},
+		{tlsCfg, "allowInsecure", true}, {tlsCfg, "serverName", ""},
+		{ep, "vnext", []any{}}, {ep, "users", []any{}}, {ep, "port", 443.5},
+		{ep, "address", "probe.invalid"}, {ep, "Address", "192.0.2.1"},
+	} {
+		old := change.obj[change.key]
+		change.obj[change.key] = change.value
+		reject(443)
+		if old == nil {
+			delete(change.obj, change.key)
+		} else {
+			change.obj[change.key] = old
+		}
 	}
 }
 
@@ -137,6 +203,19 @@ func TestPathCheckIsolated(t *testing.T) {
 				if elapsed, e := CheckPathOutbound(context.Background(), ob); e != nil || elapsed <= 0 {
 					t.Fatal(elapsed, e)
 				}
+				if kind != tunnel.Hysteria2 {
+					flat := ob["settings"]
+					ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": host, "port": port,
+						"users": []any{map[string]any{"id": tp.UUID, "encryption": "none", "flow": ""}}}}}
+					legacy, _ := json.Marshal(ob)
+					if elapsed, e := CheckPathOutbound(context.Background(), ob); e != nil || elapsed <= 0 {
+						t.Fatal("legacy probe", elapsed, e)
+					}
+					if got, _ := json.Marshal(ob); !bytes.Equal(legacy, got) {
+						t.Fatal("legacy outbound changed")
+					}
+					ob["settings"] = flat
+				}
 				after, _ := json.Marshal(ob)
 				if !bytes.Equal(before, after) {
 					t.Fatal("outbound changed")
@@ -144,7 +223,7 @@ func TestPathCheckIsolated(t *testing.T) {
 				if kind == tunnel.WSTLS {
 					ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 					defer cancel()
-					endpoint := ob["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)
+					endpoint := ob["settings"].(map[string]any)
 					stalled, e := net.Listen("tcp", "127.0.0.1:0")
 					if e != nil {
 						t.Fatal(e)

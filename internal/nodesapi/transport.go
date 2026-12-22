@@ -26,11 +26,11 @@ func (a *API) masterSnapshot() ([]byte, error) {
 	return a.MasterSnapshot()
 }
 
-func (a *API) verifyMTU(cfg []byte, section, tag string, mtu int) error {
+func (a *API) verifyMTU(cfg []byte, section, tag string, tp tunnel.Params) error {
 	if a.VerifyMTU == nil {
 		return nil
 	}
-	return a.VerifyMTU(cfg, section, tag, mtu)
+	return a.VerifyMTU(cfg, section, tag, tp)
 }
 
 func (a *API) ipv4OnlyDNS() map[string]any {
@@ -180,7 +180,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if uuid == "" {
 		uuid = util.RandomHex(8) + "-" + util.RandomHex(4) + "-4" + util.RandomHex(3) + "-8" + util.RandomHex(3) + "-" + util.RandomHex(12)
 	}
-	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: uuid, SNI: sni, MTU: a.Store.NodeMTU(nodeID)}
+	tp := tunnel.Params{Transport: tr, Host: host, ExplicitFamily: true, Port: port, UUID: uuid, SNI: sni, MTU: a.Store.NodeMTU(nodeID)}
 	managedSite := inheritSite(&tp, tunnelCfg)
 	if err := a.checkTransportSite(nodeID, managedSite); err != nil {
 		return err
@@ -261,7 +261,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	// к нему неприменима (как в reapplyNodeTunnel). Транспорт применён корректно.
 	if !tp.MTUSupported() {
 		// skip MTU verify
-	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp.MTU); err != nil {
+	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp); err != nil {
 		return restoreNode(fmt.Errorf("проверка входящего подключения на ноде: %w", err))
 	}
 	// 2) обновим tunnel_cfg в БД
@@ -317,6 +317,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 // ReplaceMasterOutbound берёт актуальный MTU для отдельной замены outbound.
 func (a *API) ReplaceMasterOutbound(nodeID string, tp tunnel.Params) error {
 	tp.MTU = a.Store.NodeMTU(nodeID)
+	tp.ExplicitFamily = true
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
 		return fmt.Errorf("outbound config: %w", err)
@@ -336,7 +337,7 @@ func (a *API) applyMasterOutbound(nodeID string, tp tunnel.Params, mob map[strin
 	// A-01: Hysteria2 (UDP) — MTU через конфиг не применяется, верификация
 	// tcpMaxSeg неприменима (как на node-inbound).
 	if tp.MTUSupported() {
-		if err := a.verifyMTU(written, "outbounds", nodeID, tp.MTU); err != nil {
+		if err := a.verifyMTU(written, "outbounds", nodeID, tp); err != nil {
 			return fmt.Errorf("проверка исходящего подключения на основном сервере: %w", err)
 		}
 	}

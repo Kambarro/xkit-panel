@@ -20,9 +20,18 @@ func fixtureBinary(t *testing.T, dir, version string) []byte {
 	t.Helper()
 	src := filepath.Join(dir, "main.go")
 	code := `package main
-import("fmt";"os")
+import("crypto/sha256";"fmt";"os")
 var version string
-func main(){if len(os.Args)>1&&os.Args[1]=="version"{fmt.Println("Xray "+version);return};if os.Getenv("XRAY_FAIL_CONFIG")=="1"{fmt.Fprintln(os.Stderr,"synthetic invalid config");os.Exit(2)}}`
+func main(){
+ if len(os.Args)>1&&os.Args[1]=="version"{fmt.Println("Xray "+version);return}
+ if len(os.Args)!=5 || os.Args[1]!="run" || os.Args[2]!="-test" || os.Args[3]!="-config" { os.Exit(3) }
+ cfg,err:=os.ReadFile(os.Args[4]);if err!=nil{os.Exit(4)}
+ log,err:=os.OpenFile(os.Getenv("XRAY_CALLS"),os.O_APPEND|os.O_WRONLY,0600);if err!=nil{os.Exit(5)}
+ fmt.Fprintf(log,"tested %s %x\n",version,sha256.Sum256(cfg));log.Close()
+ if os.Getenv("XRAY_RACE")=="preflight" {os.WriteFile(os.Getenv("XRAY_CONFIG"),[]byte("other"),0600)}
+ if os.Getenv("XRAY_REJECT")=="latest" && os.Args[4]==os.Getenv("XRAY_CONFIG") {os.Exit(2)}
+ if os.Getenv("XRAY_FAIL_CONFIG")=="1" || os.Getenv("XRAY_REJECT")==version{fmt.Fprintln(os.Stderr,"secret-from-xray");os.Exit(2)}
+}`
 	if err := os.WriteFile(src, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +55,10 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessVersion(t, "2.0.0")
+}
+func newHarnessVersion(t *testing.T, version string) *harness {
+	t.Helper()
 	root := t.TempDir()
 	h := &harness{root: root, bin: filepath.Join(root, "bin", "xray"), config: filepath.Join(root, "config.json"), log: filepath.Join(root, "calls"), state: filepath.Join(root, "state"), tools: filepath.Join(root, "tools"), downloads: filepath.Join(root, "downloads")}
 	for _, p := range []string{filepath.Dir(h.bin), h.tools, h.downloads} {
@@ -54,7 +67,7 @@ func newHarness(t *testing.T) *harness {
 		}
 	}
 	h.old = fixtureBinary(t, root, "1.0.0")
-	h.new = fixtureBinary(t, root, "2.0.0")
+	h.new = fixtureBinary(t, root, version)
 	for p, data := range map[string][]byte{h.bin: h.old, h.config: []byte("{}\n"), h.state: []byte("active")} {
 		if err := os.WriteFile(p, data, 0755); err != nil {
 			t.Fatal(err)
@@ -85,10 +98,22 @@ if name=='systemctl':
  if op=='is-active':
   if os.environ.get('XRAY_FAIL_PROBE')=='1':sys.exit(1)
   val=state.read_text();print(val);sys.exit(0 if val=='active' else 3)
- if op=='stop':state.write_text('inactive');sys.exit(0)
+ config=pathlib.Path(os.environ['XRAY_CONFIG'])
+ race=os.environ.get('XRAY_RACE')
+ if op=='stop':
+  if race=='stop' and state.read_text()=='active':config.write_text('other')
+  state.write_text('inactive');sys.exit(0)
  if op=='start':
   version=subprocess.check_output([os.environ['XRAY_BIN'],'version'],text=True)
-  if os.environ.get('XRAY_FAIL_ALLSTART')=='1' or (os.environ.get('XRAY_FAIL_NEWSTART')=='1' and '2.0.0' in version):sys.exit(23)
+  if race=='recovery' and '1.0.0' in version:config.write_text('other')
+  if race=='lost-backup' and '1.0.0' not in version:
+   next(pathlib.Path(os.environ['XRAY_BIN']).parent.glob('.xkit-xray-update-*/previous')).unlink()
+   sys.exit(23)
+  if '1.0.0' not in version and race=='start':config.write_text('other')
+  if '1.0.0' not in version and race=='same':
+   copy=config.with_name('other');shutil.copy2(config,copy);copy.replace(config)
+   os.link(config,copy);sys.exit(23)
+  if os.environ.get('XRAY_FAIL_ALLSTART')=='1' or (os.environ.get('XRAY_FAIL_NEWSTART')=='1' and '1.0.0' not in version):sys.exit(23)
   state.write_text('active');sys.exit(0)
  sys.exit(71)
 sys.exit(72)
@@ -102,7 +127,7 @@ sys.exit(72)
 	if runtime.GOARCH == "arm64" {
 		machine = "aarch64"
 	}
-	for k, v := range map[string]string{"PATH": h.tools + ":" + os.Getenv("PATH"), "XRAY_CALLS": h.log, "XRAY_STATE": h.state, "XRAY_BIN": h.bin, "XRAY_DOWNLOADS": h.downloads, "XRAY_MACHINE": machine} {
+	for k, v := range map[string]string{"PATH": h.tools + ":" + os.Getenv("PATH"), "XRAY_CALLS": h.log, "XRAY_STATE": h.state, "XRAY_BIN": h.bin, "XRAY_CONFIG": h.config, "XRAY_DOWNLOADS": h.downloads, "XRAY_MACHINE": machine} {
 		t.Setenv(k, v)
 	}
 	h.opts = Options{BinPath: h.bin, ConfigPath: h.config, LockPath: filepath.Join(root, "job.lock"), ServiceName: "synthetic-xray"}
@@ -141,7 +166,11 @@ func (h *harness) archive(t *testing.T, data []byte, badDigest bool) {
 }
 func (h *harness) run(t *testing.T) (string, error) {
 	t.Helper()
-	s, e := ScriptWithOptions("2.0.0", h.opts)
+	return h.runVersion(t, "2.0.0")
+}
+func (h *harness) runVersion(t *testing.T, version string) (string, error) {
+	t.Helper()
+	s, e := ScriptWithOptions(version, h.opts)
 	if e != nil {
 		t.Fatal(e)
 	}

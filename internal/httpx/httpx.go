@@ -5,10 +5,12 @@
 package httpx
 
 import (
+	"encoding/base64"
 	"encoding/json"
-	qrcode "github.com/skip2/go-qrcode"
 	"log"
 	"net/http"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 // WriteJSON пишет v как JSON с Content-Type: application/json.
@@ -47,6 +49,15 @@ func MarshalIndentLogged(v any) []byte {
 	return data
 }
 
+// QRDataURL keeps the subscription credential out of request URLs and access logs.
+func QRDataURL(data string) (string, error) {
+	png, err := qrcode.Encode(data, qrcode.Medium, 256)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
+}
+
 // QRCode — PNG QR-код переданной строки (клиентские приложения сканируют ссылку).
 // Ошибка кодирования — 500: молча отдавать пустой ответ нельзя.
 func QRCode(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +72,6 @@ func QRCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-store")
 	_, _ = w.Write(png)
 }

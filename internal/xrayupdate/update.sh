@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 version=@VERSION@
 bin=@BINARY@
 config=@CONFIG@
@@ -15,11 +16,15 @@ work=$(mktemp -d "$(dirname "$bin")/.xkit-xray-update-XXXXXX")
 chmod 700 "$work"
 mutating=0
 was_active=0
+stage=
+original=
+prepared=
+replacing_bin=0
 
 # Remote nodes cannot import Go util.WriteFileAtomic: this is the one streaming
 # atomic-copy implementation for the shared master/node shell transaction.
 atomic_copy() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import os,shutil,sys,tempfile
 src,dst=sys.argv[1:]
 st=os.stat(src)
@@ -38,6 +43,71 @@ finally:
     if os.path.exists(tmp):os.unlink(tmp)
 PY
 }
+# Keep the exchange slot on the config filesystem, separate from the durable
+# backup. A digest alone cannot distinguish another writer's identical file.
+config_step() {
+  python3 -I - "$1" "$config" "$stage/config.json" "$work/config.json" "$original" "$prepared" <<'PY'
+import ctypes, hashlib, os, stat, sys
+op, live, slot, backup, old, new = sys.argv[1:]
+
+def check(ok):
+    if not ok:
+        raise SystemExit('Xray config changed during update')
+
+def snapshot(path):
+    with open(path, 'rb', opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        st = os.fstat(f.fileno())
+        check(stat.S_ISREG(st.st_mode))
+        h = hashlib.sha256()
+        for block in iter(lambda: f.read(1024*1024), b''):
+            h.update(block)
+        digest = h.hexdigest()
+        now = os.lstat(path)
+        check(os.path.samestat(st, now) and st.st_ctime_ns == now.st_ctime_ns)
+        return f'{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_mode}:{st.st_uid}:{st.st_gid}:{digest}'
+
+def exchange():
+    if ctypes.CDLL(None).renameat2(-100, os.fsencode(slot), -100, os.fsencode(live), 2):
+        raise SystemExit('cannot exchange Xray config')
+
+if op == 'snapshot':
+    print(snapshot(live))
+elif op == 'prepare':
+    check(snapshot(live) == old and snapshot(backup).split(':')[-1] == old.split(':')[-1])
+    if snapshot(slot).split(':')[-1] != old.split(':')[-1]:
+        if not hasattr(ctypes.CDLL(None), 'renameat2'):
+            raise SystemExit('atomic Xray config exchange unavailable')
+        st = os.stat(backup)
+        with open(slot, 'rb') as f:
+            os.fchown(f.fileno(), st.st_uid, st.st_gid)
+            os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+            os.fsync(f.fileno())
+        print(snapshot(slot))
+elif op == 'check':
+    check(snapshot(live) == old and (not new or snapshot(slot) == new))
+elif op == 'current':
+    check(snapshot(live) == (new or old) and (not new or snapshot(slot) == old))
+elif op in ('apply', 'rollback'):
+    before, after = (old, new) if op == 'apply' else (new, old)
+    if op == 'rollback' and snapshot(live) == old:
+        sys.exit(0)
+    check(snapshot(slot) == after and snapshot(live) == before)
+    exchange()
+    # A writer can win between the last check and renameat2. Return its file
+    # rather than discarding it, but only while our inode is still installed.
+    try:
+        check(snapshot(slot) == before)
+    except (OSError, SystemExit):
+        if snapshot(live) == after:
+            exchange()
+        raise
+    check(snapshot(live) == after)
+    for path in (live, slot):
+        fd = os.open(os.path.dirname(path), os.O_DIRECTORY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+PY
+}
 ready() {
   for i in {1..30}; do
     if systemctl is-active --quiet -- "$service" >/dev/null 2>&1; then return 0; fi
@@ -52,16 +122,34 @@ finish() {
   # Recovery commands below check their own status; keep the original failure.
   set +e
   trap '' PIPE
+  recovery=0
   if (( rc != 0 && mutating )); then
     echo "Xray update failed (exit $rc); restoring previous binary; backup: $work" >&2
-    recovery=0
     if ! systemctl stop -- "$service"; then echo 'rollback: cannot quiesce replacement service' >&2; recovery=1; fi
-    if ! atomic_copy "$work/previous" "$bin"; then echo 'rollback: previous binary restoration failed' >&2; recovery=1; fi
+    # The migrated config passed both cores; the original may break the new one.
+    if (( replacing_bin )) && ! atomic_copy "$work/previous" "$bin"; then
+      echo 'rollback: previous binary restoration failed; leaving config in place' >&2
+      recovery=1
+    elif [[ -n "$prepared" ]] && ! config_step rollback; then
+      echo "rollback: Xray config changed or restoration failed; inspect $stage" >&2
+      recovery=1
+    elif [[ -n "$original" && -z "$prepared" ]] && ! config_step check; then
+      echo 'rollback: previous Xray config no longer current' >&2
+      recovery=1
+    fi
     if (( was_active && recovery == 0 )); then
       if ! systemctl start -- "$service"; then echo 'rollback: previous service start failed' >&2; recovery=1;
       elif ! ready; then echo 'rollback: previous service readiness failed' >&2; recovery=1; fi
     fi
+    if [[ -n "$original" ]] && (( ! recovery )) && ! config_step check; then
+      echo 'rollback: previous Xray config no longer current' >&2
+      recovery=1
+    fi
     if (( recovery )); then rc=73; else echo 'rollback: previous binary/service state restored' >&2; fi
+  fi
+  if [[ -n "$stage" ]] && (( ! recovery )); then
+    rm -f -- "$stage/config.json"
+    rmdir -- "$stage"
   fi
   # Keep the working binary+config snapshot for manual recovery. Only remove
   # transaction-owned downloads; never remove an existing backup or user file.
@@ -108,17 +196,43 @@ with open(p,'xb') as f:f.write(data);os.fchmod(f.fileno(),0o755);f.flush();os.fs
 PY
 candidate_version=$("$work/candidate" version | awk 'NR==1 {print $2}')
 [[ "$candidate_version" == "$version" ]] || { echo 'candidate version does not match selected release' >&2; exit 1; }
-"$work/candidate" run -test -config "$config" >"$work/config-test.log" 2>&1 || { echo 'candidate rejects current Xray config' >&2; exit 1; }
 atomic_copy "$bin" "$work/previous"
+migrate=$(python3 -I -c 'import sys; print(int(tuple(map(int, sys.argv[1].split("."))) >= (26,12,22)))' "$version")
+if (( migrate )); then
+  exec 8<"$(dirname "$config")"
+  flock -n 8 || { echo 'another migration holds the Xray config lock' >&2; exit 75; }
+  original=$(config_step snapshot)
+fi
 atomic_copy "$config" "$work/config.json"
+test_config="$config"
+if (( migrate )); then
+  stage=$(mktemp -d "$(dirname "$config")/.xkit-xray-config-XXXXXX")
+  if ! python3 -I - "$work/config.json" "$stage/config.json" >/dev/null 2>&1 <<'XKIT_FLATTEN_PY'
+@FLATTEN@
+XKIT_FLATTEN_PY
+  then
+    echo 'cannot migrate Xray config; check outbound settings' >&2
+    exit 1
+  fi
+  prepared=$(config_step prepare)
+  if [[ -n "$prepared" ]]; then
+    test_config="$stage/config.json"
+    "$bin" run -test -config "$test_config" >/dev/null 2>&1 || { echo 'previous Xray rejects migrated config' >&2; exit 1; }
+  fi
+fi
+"$work/candidate" run -test -config "$test_config" >/dev/null 2>&1 || { echo 'candidate rejects current Xray config' >&2; exit 1; }
+if (( migrate )); then config_step check; fi
 mutating=1
 if (( was_active )); then systemctl stop -- "$service"; fi
-# Re-test immediately before replacement: a concurrent controller may have
-# legitimately updated config during the download. Never overwrite its config.
-"$work/candidate" run -test -config "$config" >"$work/config-test.log" 2>&1 || { echo 'candidate rejects latest Xray config' >&2; exit 1; }
+if [[ -n "$prepared" ]]; then config_step apply; fi
+"$work/candidate" run -test -config "$config" >/dev/null 2>&1 || { echo 'candidate rejects latest Xray config' >&2; exit 1; }
+if (( migrate )); then config_step current; fi
+replacing_bin=1
 atomic_copy "$work/candidate" "$bin"
 if (( was_active )); then
+  if (( migrate )); then config_step current; fi
   systemctl start -- "$service"
   ready || { echo 'updated Xray service not ready' >&2; exit 1; }
 fi
+if (( migrate )); then config_step current; fi
 printf '%s\n' "$version"

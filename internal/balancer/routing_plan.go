@@ -1,11 +1,15 @@
 package balancer
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common/geodata"
 )
@@ -28,6 +32,7 @@ type routingInputs struct {
 	hasNodes       bool
 	datFile        string
 	managedAWG     bool
+	recovering     bool
 	unobserved     map[string]bool
 }
 
@@ -112,6 +117,70 @@ func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
 	return in, nil
 }
 
+// Exhaustion is not solo mode. A mixed pool of failed and over-budget nodes
+// must not silently send node-only traffic through the master's default route.
+func (in *routingInputs) budgetBlocked() bool {
+	if in.mode == "solo" || !in.hasNodes {
+		return false
+	}
+	limited := false
+	for _, n := range in.nodes {
+		if !n.Enabled {
+			continue
+		}
+		if n.Billing.Limited() {
+			limited = true
+			continue
+		}
+		if n.Health != "down" {
+			return false
+		}
+	}
+	return limited
+}
+
+func (in *routingInputs) target(a *store.Assignment) *store.Node {
+	if a == nil {
+		return nil
+	}
+	n := in.nodeByID[a.NodeID]
+	if n == nil || !n.Enabled || n.Health == "down" || n.Billing.Limited() {
+		return nil
+	}
+	return n
+}
+
+// A sync or point assignment can precede the recovery tick. Keep the live
+// fallback behind valid routes until the last stranded client has a target.
+func (b *Balancer) routingInputs(ctx context.Context) (*routingInputs, error) {
+	in, err := loadRoutingInputs(b.store)
+	if err != nil || b.xray == nil || in.mode == "solo" {
+		return in, err
+	}
+	if in.budgetBlocked() {
+		b.checkGuard = true
+		return in, nil
+	}
+	// An existing assignment can become valid again without a placement change.
+	if !b.checkGuard && !slices.ContainsFunc(in.clients, func(cl store.Client) bool {
+		return cl.Enabled && in.target(in.base[cl.Email]) == nil
+	}) {
+		return in, nil
+	}
+	live, err := b.xray.ListRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range live {
+		if strings.HasPrefix(rule.GetRuleTag(), "budget-deny-") {
+			in.recovering = true
+			break
+		}
+	}
+	b.checkGuard = in.recovering
+	return in, nil
+}
+
 // userRules selects the client's canonical assignment, not every historical country row.
 // A proposed assignment is evaluated without first changing the database.
 func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.RoutingRule, []any, error) {
@@ -137,7 +206,7 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 		blockedDom = []string{"ext:geosite-ru-only.dat:ru-blocked"}
 		blockedIP = []string{"ext:" + in.datFile + ":xkit-blocked"}
 	}
-	pd, pi := in.always.ProxyTokens()
+	pd, pi := routing.XrayTokens(in.always.ProxyTokens())
 	add := func(tag, email, nodeID string, domains, ips []string) error {
 		r := &router.RoutingRule{RuleTag: tag, UserEmail: []string{email}, TargetTag: &router.RoutingRule_Tag{Tag: nodeID}}
 		var err error
@@ -155,17 +224,19 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 		jsonRules = append(jsonRules, ruleToJSON(tag, email, nodeID, domains, ips))
 		return nil
 	}
+	pending := false
 	for _, cl := range in.clients {
 		email := cl.Email
 		base := overrides[email]
 		if base == nil {
 			base = in.base[email]
 		}
-		if !cl.Enabled || base == nil {
+		if !cl.Enabled {
 			continue
 		}
-		node, ok := in.nodeByID[base.NodeID]
-		if !ok || !node.Enabled || node.Health == "down" || node.Billing.Limited() {
+		node := in.target(base)
+		if node == nil {
+			pending = true
 			continue
 		}
 		if in.managedAWG {
@@ -195,6 +266,35 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 			}
 			continue
 		}
+	}
+	// Keep the guard during placement, not during an ordinary all-down outage.
+	if in.budgetBlocked() || in.recovering && pending && pick(in.nodes, "", nil, in.policy, false) != nil {
+		// Cover unassigned and newly connected clients too. Keep explicit proxy
+		// rules ahead of RU, but never override the owner's blocks or direct rules.
+		var guard []any
+		deny := func(tag, field string, values []string) {
+			if len(values) > 0 {
+				guard = append(guard, map[string]any{"type": "field", "ruleTag": "budget-deny-" + tag, "outboundTag": "blackhole", field: values})
+			}
+		}
+		deny("proxy-domain", "domain", pd)
+		deny("proxy-ip", "ip", pi)
+		if in.mode == "antifilter" {
+			deny("af-domain", "domain", blockedDom)
+			deny("af-ip", "ip", blockedIP)
+		} else {
+			guard = append(guard, map[string]any{"type": "field", "ruleTag": "budget-deny-rest", "outboundTag": "blackhole", "port": "0-65535"})
+		}
+		data, err := json.Marshal(map[string]any{"rules": guard})
+		if err != nil {
+			return nil, nil, err
+		}
+		parsed, err := xray.ParseRoutingConfig(string(data))
+		if err != nil {
+			return nil, nil, err
+		}
+		pb = append(pb, parsed.Rule...)
+		jsonRules = append(jsonRules, guard...)
 	}
 	if in.managedAWG {
 		return in.withManagedAWGPolicy(pb, jsonRules, awgAssigned)

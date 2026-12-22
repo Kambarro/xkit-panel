@@ -26,8 +26,8 @@ func (s *Store) ClientHWIDLimit(email string) int {
 
 // SetClientHWIDLimit — установить лимит устройств.
 func (s *Store) SetClientHWIDLimit(email string, limit int) error {
-	_, err := s.db.Exec(`UPDATE clients SET hwid_limit=?, updated_at=strftime('%s','now') WHERE email=?`, limit, email)
-	return err
+	var saved int
+	return s.db.QueryRow(`UPDATE clients SET hwid_limit=?, updated_at=strftime('%s','now') WHERE email=? RETURNING hwid_limit`, limit, email).Scan(&saved)
 }
 
 // Devices — устройства клиента.

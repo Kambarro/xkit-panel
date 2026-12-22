@@ -7,8 +7,12 @@ package tunnel
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
+	"strings"
 )
 
 // Transport — тип каскадного туннеля.
@@ -32,7 +36,7 @@ const (
 type Params struct {
 	Transport      Transport
 	Host           string // адрес ноды (IP или домен)
-	ExplicitFamily bool   `json:"-"` // Только для явно выбранного пути, не для прежних конфигураций.
+	ExplicitFamily bool   `json:"-"` // Учитывать семейство IP-адреса Host только при расчёте MSS.
 	Port           int
 	UUID           string // tunnel uuid (общий для каскада)
 	PublicKey      string // REALITY pub (для *-reality)
@@ -56,12 +60,16 @@ type Params struct {
 
 // Внешнее семейство туннеля не определяет DNS или адрес выхода клиентов.
 // Для доменных имён сохраняем прежний расчёт, пока адрес не выбран явно.
+func (p Params) TCPHeaderSize() int {
+	if ip, err := netip.ParseAddr(p.Host); p.ExplicitFamily && err == nil && ip.Unmap().Is6() {
+		return 60
+	}
+	return 40
+}
+
 func (p Params) TCPMSS() int { return p.tcpMSS() }
 func (p Params) tcpMSS() int {
-	headers := 40
-	if ip, err := netip.ParseAddr(p.Host); p.ExplicitFamily && err == nil && ip.Unmap().Is6() {
-		headers = 60
-	}
+	headers := p.TCPHeaderSize()
 	if p.MTU <= headers {
 		return 0
 	}
@@ -199,9 +207,6 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]any{"path": p.path(), "mode": "auto"}
 		}
-		ob["protocol"] = "vless"
-		ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": p.Host, "port": p.Port,
-			"users": []any{map[string]any{"id": p.UUID, "encryption": "none", "flow": ""}}}}}
 		ob["streamSettings"] = stream
 	case WSTLS, GRPCTLS:
 		network := "ws"
@@ -215,9 +220,6 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 		} else {
 			stream["grpcSettings"] = map[string]any{"serviceName": p.svc()}
 		}
-		ob["protocol"] = "vless"
-		ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": p.Host, "port": p.Port,
-			"users": []any{map[string]any{"id": p.UUID, "encryption": "none", "flow": ""}}}}}
 		ob["streamSettings"] = stream
 	case Hysteria2:
 		// УРОК (live-исследование): auth НЕ в settings.auth (игнорируется → 404!) —
@@ -235,7 +237,11 @@ func (p Params) MasterOutbound(tag string) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("неизвестный транспорт: %s", p.Transport)
 	}
-	// A-01: TCP-транспорты → tcpMaxSeg (= MTU-40). Hysteria2 (UDP) сюда не доходит.
+	if p.Transport != Hysteria2 {
+		ob["protocol"] = "vless"
+		ob["settings"] = map[string]any{"address": p.Host, "port": p.Port, "id": p.UUID, "encryption": "none", "flow": ""}
+	}
+	// A-01: TCP-транспорты → tcpMaxSeg. Hysteria2 (UDP) сюда не доходит.
 	if p.MTUSupported() {
 		if mss := p.tcpMSS(); mss > 0 {
 			ob["streamSettings"].(map[string]any)["sockopt"] = map[string]any{"tcpMaxSeg": mss}
@@ -252,4 +258,154 @@ func (p Params) NodeInboundJSON() (string, error) {
 	}
 	b, err := json.MarshalIndent(ib, "", "  ")
 	return string(b), err
+}
+
+// ReadMasterOutbound returns a private, flat copy, or (nil, nil) if the tag is absent.
+// JSON v2 rejects duplicate object keys before they can hide a second endpoint.
+func ReadMasterOutbound(raw []byte, tag string) (map[string]any, error) {
+	invalid := fmt.Errorf("неоднозначный или неизвестный исходящий туннель %q", tag)
+	var cfg map[string]any
+	if tag == "" || jsonv2.Unmarshal(raw, &cfg) != nil || !exactFields(cfg, "outbounds") {
+		return nil, invalid
+	}
+	items, ok := cfg["outbounds"].([]any)
+	if !ok {
+		return nil, invalid
+	}
+	var found map[string]any
+	for _, item := range items {
+		ob, _ := item.(map[string]any)
+		if ob == nil || !exactFields(ob, "tag") {
+			return nil, invalid
+		}
+		if ob["tag"] != tag {
+			continue
+		}
+		if found != nil {
+			return nil, invalid
+		}
+		found = FlatOutbound(ob)
+		if found == nil {
+			return nil, invalid
+		}
+	}
+	return found, nil
+}
+
+// Xray matches JSON keys case-insensitively. Never let a second spelling
+// override the checked protocol, transport or proxy after serialization.
+func exactFields(m map[string]any, names ...string) bool {
+	for key := range m {
+		for _, name := range names {
+			if key != name && strings.EqualFold(key, name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func onlyFields(m map[string]any, names ...string) bool {
+	for key := range m {
+		if !slices.Contains(names, key) {
+			return false
+		}
+	}
+	return true
+}
+
+func validUint16(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n > 0 && n <= 65535
+	case float64:
+		return n > 0 && n <= 65535 && float64(int(n)) == n
+	}
+	return false
+}
+
+func singleObject(value any) map[string]any {
+	items, _ := value.([]any)
+	if len(items) != 1 {
+		return nil
+	}
+	m, _ := items[0].(map[string]any)
+	return m
+}
+
+// FlatOutbound accepts only the single-hop settings used by XKIT. It never
+// edits the input; streamSettings and other unchanged fields are shared.
+func FlatOutbound(ob map[string]any) map[string]any {
+	st, _ := ob["streamSettings"].(map[string]any)
+	sock, _ := st["sockopt"].(map[string]any)
+	grpc, _ := st["grpcSettings"].(map[string]any)
+	tls, _ := st["tlsSettings"].(map[string]any)
+	if !onlyFields(ob, "tag", "protocol", "settings", "streamSettings") ||
+		!exactFields(grpc, "serviceName") || !exactFields(tls, "serverName", "allowInsecure") ||
+		!exactFields(st, "network", "security", "sockopt", "realitySettings", "xhttpSettings", "tlsSettings", "grpcSettings", "wsSettings", "hysteriaSettings") ||
+		!exactFields(sock, "dialerProxy", "tcpMaxSeg") || sock["dialerProxy"] != nil || st["sockopt"] != nil && sock == nil {
+		return nil
+	}
+	if mss, exists := sock["tcpMaxSeg"]; exists && !validUint16(mss) {
+		return nil
+	}
+	ep, _ := ob["settings"].(map[string]any)
+	switch ob["protocol"] {
+	case "vless":
+		switch st["network"] {
+		case "tcp", "xhttp":
+			if st["security"] != "reality" {
+				return nil
+			}
+		case "ws", "grpc":
+			if st["security"] != "tls" {
+				return nil
+			}
+		default:
+			return nil
+		}
+		if next, legacy := ep["vnext"]; legacy {
+			server := singleObject(next)
+			user := singleObject(server["users"])
+			if len(ep) != 1 || len(server) != 3 || user == nil || !onlyFields(user, "id", "encryption", "flow") {
+				return nil
+			}
+			ep = maps.Clone(user)
+			ep["address"], ep["port"] = server["address"], server["port"]
+		} else if !onlyFields(ep, "address", "port", "id", "encryption", "flow") {
+			return nil
+		}
+		id, _ := ep["id"].(string)
+		if id == "" || ep["encryption"] != "none" {
+			return nil
+		}
+		if flow, exists := ep["flow"]; exists {
+			if _, ok := flow.(string); !ok {
+				return nil
+			}
+		}
+	case "socks":
+		if servers, legacy := ep["servers"]; legacy {
+			if len(ep) != 1 {
+				return nil
+			}
+			ep = singleObject(servers)
+		}
+		if len(ep) != 2 || ep["address"] != "127.0.0.1" || ob["streamSettings"] != nil {
+			return nil
+		}
+	case "hysteria":
+		if st["network"] != "hysteria" || st["security"] != "tls" || len(ep) != 3 || ep["version"] != 2 && ep["version"] != float64(2) {
+			return nil
+		}
+	default:
+		return nil
+	}
+	host, _ := ep["address"].(string)
+	if host == "" || strings.TrimSpace(host) != host || !validUint16(ep["port"]) {
+		return nil
+	}
+	flat := maps.Clone(ob)
+	flat["settings"] = ep
+	return flat
 }

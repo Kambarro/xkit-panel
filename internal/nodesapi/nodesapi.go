@@ -5,9 +5,14 @@ package nodesapi
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
@@ -47,9 +52,10 @@ type API struct {
 	ValidTunnelField func(string) bool
 	SyncFirewall     func()
 
+	CheckRoute            func(context.Context, store.Node, string) (time.Duration, bool)
 	MasterSnapshot        func() ([]byte, error)
 	RestoreMasterOutbound func(string, []byte, map[string]any) error
-	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
+	VerifyMTU             func(cfg []byte, section, tag string, tp tunnel.Params) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
 	StopAWGPersist        func(nodeID string)
@@ -96,9 +102,10 @@ type Deps struct {
 	ValidTunnelField func(string) bool
 	SyncFirewall     func()
 
+	CheckRoute            func(context.Context, store.Node, string) (time.Duration, bool)
 	MasterSnapshot        func() ([]byte, error)
 	RestoreMasterOutbound func(string, []byte, map[string]any) error
-	VerifyMTU             func(cfg []byte, section, tag string, mtu int) error
+	VerifyMTU             func(cfg []byte, section, tag string, tp tunnel.Params) error
 	IPv4OnlyDNS           func() map[string]any
 	FreedomIPv4           func(tag string) map[string]any
 	StopAWGPersist        func(nodeID string)
@@ -128,7 +135,7 @@ func NewDeps(d Deps) *API {
 		XrayPinned: d.XrayPinned, ValidVersion: d.ValidVersion, Releases: d.Releases,
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,
 		GenKeys: d.GenKeys, ValidTunnelField: d.ValidTunnelField, SyncFirewall: d.SyncFirewall,
-		MasterSnapshot: d.MasterSnapshot, RestoreMasterOutbound: d.RestoreMasterOutbound, VerifyMTU: d.VerifyMTU,
+		CheckRoute: d.CheckRoute, MasterSnapshot: d.MasterSnapshot, RestoreMasterOutbound: d.RestoreMasterOutbound, VerifyMTU: d.VerifyMTU,
 		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4,
 		StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
 		SetJobTransport: d.SetJobTransport, DeliverNodeConfig: d.DeliverNodeConfig,
@@ -193,12 +200,48 @@ func (a *API) Billing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", 400)
 		return
 	}
-	b := a.Store.GetNodeBilling(id)
+	b, err := a.Store.ReadNodeBilling(r.Context(), id)
+	if err != nil {
+		billingReadError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, map[string]any{
-		"limit_gb": b.LimitGB, "used_bytes": b.UsedBytes, "reset_day": b.ResetDay,
+		"id": id, "warning_pct": b.WarningPct, "default_warning_pct": b.DefaultWarningPct,
+		"warning_reached": b.WarningReached(),
+		"limit_gb":        b.LimitGB, "used_bytes": b.UsedBytes, "reset_day": b.ResetDay,
 		"period_start": b.PeriodStart, "multiplier": b.Multiplier,
 		"pct": b.Pct(), "alert_sent": b.AlertSent, "threshold": b.Threshold, "limited": b.Limited(),
 	})
+}
+
+func billingReadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Нода не найдена", 404)
+		return
+	}
+	http.Error(w, "Бюджет ноды недоступен", 500)
+}
+
+// Use a distinct write path: older servers interpret a missing limit_gb as
+// unlimited. A stale page after rollback must never clear the traffic budget.
+func (a *API) SetBillingWarning(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID  string `json:"id"`
+		Pct *int   `json:"warning_pct"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	d.DisallowUnknownFields()
+	if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF || body.ID == "" || body.Pct == nil || *body.Pct < 0 || *body.Pct > 100 {
+		http.Error(w, "invalid warning_pct", 400)
+		return
+	}
+	saved, err := a.Store.SetNodeWarning(r.Context(), body.ID, *body.Pct)
+	if err != nil {
+		billingReadError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, map[string]any{"ok": true, "id": body.ID, "warning_pct": saved})
 }
 
 // setNodeBilling — POST /api/nodes/billing {id, limit_gb, reset_day, multiplier}.
@@ -210,8 +253,18 @@ func (a *API) SetBilling(w http.ResponseWriter, r *http.Request) {
 		ResetDay   int     `json:"reset_day"`
 		Multiplier float64 `json:"multiplier"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
-		http.Error(w, "id required", 400)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &body) != nil || body.ID == "" {
+		http.Error(w, "invalid node budget", 400)
+		return
+	}
+	if _, mixed := fields["warning_pct"]; mixed {
+		http.Error(w, "unexpected warning_pct", 400)
+		return
+	}
+	if _, ok := fields["limit_gb"]; !ok || string(fields["limit_gb"]) == "null" {
+		http.Error(w, "limit_gb required", 400)
 		return
 	}
 	var threshold []int
@@ -222,12 +275,74 @@ func (a *API) SetBilling(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid limit or threshold", 400)
 		return
 	}
-	if err := a.Store.SetNodeBilling(body.ID, body.LimitGB, body.ResetDay, body.Multiplier, threshold...); err != nil {
-		http.Error(w, err.Error(), 500)
+	pending, err := a.writeBilling(body.ID, func() error {
+		return a.Store.SetNodeBilling(body.ID, body.LimitGB, body.ResetDay, body.Multiplier, threshold...)
+	})
+	if err != nil {
+		billingReadError(w, err)
 		return
 	}
 	a.Store.AddEvent("node_billing", "ok", "бюджет ноды "+body.ID+" обновлён", "{}")
+	if !a.confirmBudgetRoute(w, r, body.ID, pending) {
+		return
+	}
 	httpx.WriteJSON(w, map[string]any{"ok": true, "id": body.ID})
+}
+
+const budgetPendingPrefix = "node_budget_pending:"
+
+// Serialize the snapshot and write across request-local API instances, not Xray calls.
+var billingWriteMu sync.Mutex
+
+func (a *API) writeBilling(id string, save func() error) (string, error) {
+	billingWriteMu.Lock()
+	defer billingWriteMu.Unlock()
+	before, err := a.Store.ReadNodeBilling(context.Background(), id)
+	if err != nil {
+		return "", err
+	}
+	key := budgetPendingPrefix + id
+	var pending string
+	if before.Limited() {
+		// Remember the release before the write removes the evidence of the limit.
+		pending = rand.Text()
+		err = a.Store.SetSetting(key, pending)
+	} else {
+		err = a.Store.DB().QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key=?),'')`, key).Scan(&pending)
+	}
+	if err != nil {
+		return "", err
+	}
+	return pending, save()
+}
+
+// Finish a threshold transition even when the browser disappears after the write.
+func (a *API) confirmBudgetRoute(w http.ResponseWriter, r *http.Request, id, pending string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	defer cancel()
+	current, err := a.Store.ReadNodeBilling(ctx, id)
+	if err != nil {
+		billingReadError(w, err)
+		return false
+	}
+	if pending == "" && !current.Limited() {
+		return true
+	}
+	c := a.ctrlC()
+	if c == nil || c.ReconcileBilling(ctx) != nil {
+		const msg = "Бюджет сохранён, но применение маршрута не подтверждено. Проверьте состояние Xray."
+		_ = a.Store.AddEvent("node_billing", "error", msg, "{}")
+		http.Error(w, msg, http.StatusServiceUnavailable)
+		return false
+	}
+	if pending != "" {
+		// An older confirmation must never clear a newer transition.
+		if _, err := a.Store.DB().ExecContext(ctx, `DELETE FROM settings WHERE key=? AND value=?`, budgetPendingPrefix+id, pending); err != nil {
+			billingReadError(w, err)
+			return false
+		}
+	}
+	return true
 }
 
 // resetNodeBilling — POST /api/nodes/billing/reset {id}: ручной сброс периода.
@@ -239,11 +354,17 @@ func (a *API) ResetBilling(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", 400)
 		return
 	}
-	if err := a.Store.ResetNodeBillingPeriod(body.ID, util.NowUnix()); err != nil {
-		http.Error(w, err.Error(), 500)
+	pending, err := a.writeBilling(body.ID, func() error {
+		return a.Store.ResetNodeBillingPeriod(body.ID, util.NowUnix())
+	})
+	if err != nil {
+		billingReadError(w, err)
 		return
 	}
 	a.Store.AddEvent("node_billing", "ok", "трафик ноды "+body.ID+" сброшен вручную", "{}")
+	if !a.confirmBudgetRoute(w, r, body.ID, pending) {
+		return
+	}
 	httpx.WriteJSON(w, map[string]any{"ok": true})
 }
 

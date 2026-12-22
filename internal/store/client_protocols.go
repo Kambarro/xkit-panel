@@ -141,21 +141,6 @@ func (s *Store) InboundAutoAdd(tag string) bool {
 	return n == 1
 }
 
-func (s *Store) SetInboundAutoAdd(tag string, v bool) {
-	n := 0
-	if v {
-		n = 1
-	}
-	s.execLogged(`UPDATE inbounds SET auto_add=? WHERE tag=?`, n, tag)
-}
-
-// SquadAutoAdd — флаг auto_add группы (новые auto_add-протоколы добавляются в набор).
-func (s *Store) SquadAutoAdd(id string) bool {
-	var n int
-	s.db.QueryRow(`SELECT auto_add FROM squads WHERE id=?`, id).Scan(&n)
-	return n == 1
-}
-
 // AddProtocolToAutoAddSquads — добавить новый auto_add-протокол во все группы с auto_add=1.
 func (s *Store) AddProtocolToAutoAddSquads(tag string) {
 	rows, err := s.db.Query(`SELECT id,inbounds FROM squads WHERE auto_add=1`)

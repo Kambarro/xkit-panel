@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
@@ -26,6 +27,34 @@ type pathHandler struct {
 }
 
 const maxDrainingPaths = 32
+
+// Xray keeps counters after handler eviction. Group by node independently of
+// the current routing snapshot, including draining and unconfirmed paths.
+func pathTagPrefix(node string) string {
+	return fmt.Sprintf("xkit-path-%x-", sha256.Sum256([]byte(node)))
+}
+
+func (c *Client) NodeTrafficDelta(ctx context.Context, node string) (up, down int64) {
+	for _, prefix := range []string{"outbound>>>" + node + ">>>traffic>>>", "outbound>>>" + pathTagPrefix(node)} {
+		stats, err := c.QueryStats(ctx, prefix, true)
+		if err != nil {
+			continue
+		}
+		for _, st := range stats {
+			name := st.GetName()
+			if !strings.HasPrefix(name, prefix) {
+				continue
+			}
+			switch {
+			case strings.HasSuffix(name, ">>>traffic>>>uplink"):
+				up += st.GetValue()
+			case strings.HasSuffix(name, ">>>traffic>>>downlink"):
+				down += st.GetValue()
+			}
+		}
+	}
+	return up, down
+}
 
 func (c *Client) HasPath(node string) bool {
 	_, ok := c.paths[node]
@@ -124,7 +153,7 @@ func (c *Client) preparePath(ctx context.Context, node string, outbound map[stri
 	if json.Unmarshal(data, &ob) != nil {
 		return zero, false, errors.New("invalid path outbound")
 	}
-	ob.Tag = "xkit-path-" + rand.Text()
+	ob.Tag = pathTagPrefix(node) + rand.Text()
 	cfg, err := ob.Build()
 	if err != nil {
 		return zero, false, errors.New("cannot build path outbound")

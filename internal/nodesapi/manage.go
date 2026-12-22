@@ -5,16 +5,20 @@ package nodesapi
 // Парная версия xray и валидатор версии приходят из api (единый инвариант).
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/tunnel"
 	"github.com/kambarro/xkit-panel/internal/xrayupdate"
 )
 
@@ -173,114 +177,244 @@ nginx -v 2>&1 | sed 's|.*/||'`
 	}
 }
 
+// Check shares the server snapshot with the legacy POST /nodes/test-tunnel.
 func (a *API) Check(w http.ResponseWriter, r *http.Request) {
+	a.checkNode(w, r, net.DefaultResolver.LookupNetIP)
+}
+
+func (a *API) checkNode(w http.ResponseWriter, r *http.Request, resolve camoResolver) {
+	tunnelOnly := r.Method == http.MethodPost
 	id := r.URL.Query().Get("id")
-	if id == "" {
+	if tunnelOnly {
+		var req struct {
+			ID string `json:"id"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.ID == "" {
+			http.Error(w, "id required", 400)
+			return
+		}
+		id = req.ID
+	} else if id == "" {
 		http.Error(w, "id обязателен", 400)
 		return
 	}
-	var host string
-	var port int
-	var tunnelCfg string
-	if err := a.Store.DB().QueryRow(`SELECT host,port,tunnel_cfg FROM nodes WHERE id=?`, id).Scan(&host, &port, &tunnelCfg); err != nil {
+	n := camoTarget{id: id}
+	var awgPort *int
+	if err := a.Store.DB().QueryRowContext(r.Context(), `SELECT host,port,ssh_port,tunnel,tunnel_cfg,
+ (SELECT port FROM awg_cascades WHERE node_id=nodes.id AND enabled=1) FROM nodes WHERE id=?`, id).Scan(&n.host, &n.port, &n.ssh, &n.transport, &n.config, &awgPort); err != nil {
 		http.Error(w, "нода не найдена", 404)
 		return
 	}
-	type check struct {
-		Name   string `json:"name"`
-		OK     bool   `json:"ok"`
-		Detail string `json:"detail"`
+	full := !tunnelOnly && r.URL.Query().Get("full") == "1"
+	tr, port := n.transport, n.port
+	if awgPort != nil {
+		tr, port = "awg", *awgPort
 	}
-	var checks []check
-	add := func(name string, ok bool, detail string) { checks = append(checks, check{name, ok, detail}) }
-
-	// 1. SSH доступ
-	_, sshErr := a.SSH(host, "echo OK")
-	add("SSH доступ", sshErr == nil, host)
-
-	if sshErr == nil {
-		// 2. xray сервис
-		out, _ := a.SSH(host, "systemctl is-active xray")
-		add("Xray сервис", strings.TrimSpace(out) == "active", strings.TrimSpace(out))
-		// 3. xray слушает порт туннеля
-		out, _ = a.SSH(host, fmt.Sprintf("ss -tlnp 2>/dev/null | grep -q ':%d ' && echo yes || (ss -ulnp 2>/dev/null | grep -q ':%d ' && echo yes || echo no)", port, port))
-		add(fmt.Sprintf("Порт туннеля %d", port), strings.TrimSpace(out) == "yes", strings.TrimSpace(out))
-		// 4. конфиг валиден
-		out, _ = a.SSH(host, "/usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json 2>&1 | tail -1")
-		cfgOK := strings.Contains(out, "Configuration OK") || strings.Contains(strings.ToLower(out), "ok")
-		add("Конфиг Xray валиден", cfgOK, strings.TrimSpace(out))
-		// 5. nginx camo
-		out, _ = a.SSH(host, "systemctl is-active nginx")
-		add("nginx camo", strings.TrimSpace(out) == "active", strings.TrimSpace(out))
-		// 6. UFW активен + deny incoming
-		out, _ = a.SSH(host, "ufw status | head -1")
-		add("UFW активен", strings.Contains(out, "active"), strings.TrimSpace(out))
-		// 7. агент
-		out, _ = a.SSH(host, "systemctl is-active xkit-agent 2>/dev/null")
-		add("Агент ноды", strings.TrimSpace(out) == "active", strings.TrimSpace(out))
-		// 8. TLS серт (для tls транспортов) — сверяем с ТЕКУЩИМ sni ноды, а не «есть хоть какой-то»
-		if strings.Contains(tunnelCfg, "tls") || strings.Contains(tunnelCfg, "hysteria") {
-			var tc struct {
-				SNI string `json:"sni"`
-			}
-			httpx.UnmarshalLogged([]byte(tunnelCfg), &tc)
-			wantSNI := strings.TrimSpace(tc.SNI)
-			if wantSNI == "" {
-				wantSNI = host
-			}
-			out, _ = a.SSH(host, fmt.Sprintf(
-				`if [ -f /etc/letsencrypt/live/%s/fullchain.pem ]; then echo OK; else ls /etc/letsencrypt/live/ 2>/dev/null | tr '\n' ' '; fi`, wantSNI))
-			got := strings.TrimSpace(out)
-			switch {
-			case strings.HasPrefix(got, "OK"):
-				add("TLS сертификат", true, wantSNI+" ✓")
-			case got == "":
-				add("TLS сертификат", false, "серта для "+wantSNI+" нет — выпустите/перевыпустите")
-			default:
-				add("TLS сертификат", false, "серт НЕ для текущего домена "+wantSNI+" (есть: "+got+") — перевыпустите")
-			}
-		}
-		// 9. диск не заполнен
-		out, _ = a.SSH(host, "df / | tail -1 | awk '{print $5}' | tr -d '%'")
-		diskPct := 0
-		fmt.Sscanf(strings.TrimSpace(out), "%d", &diskPct)
-		add("Диск < 90%", diskPct < 90, fmt.Sprintf("%d%%", diskPct))
-		// 10. время синхронизировано (важно для REALITY/TLS)
-		out, _ = a.SSH(host, "timedatectl show -p NTPSynchronized --value 2>/dev/null")
-		add("NTP синхронизирован", strings.TrimSpace(out) == "yes", strings.TrimSpace(out))
+	if tunnelOnly && port == 0 && !usesUDP(tr) {
+		port = 443
 	}
-	// 11. health проба (TCP/TLS) с мастера
-	ok, lat := ProbeNodePub(host, port, 5)
-	add("Туннель отвечает (проба)", ok, fmt.Sprintf("%.0f мс", lat))
-
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	ip, report := n.diagnosticSSH(ctx, tr, port, tunnelOnly, full, resolve)
+	has := func(key string) bool { return strings.Contains(report, "\n"+key+"\n") }
+	site := !tunnelOnly && camoDomainOK(n.host) && (has("site") || inheritSite(&tunnel.Params{Host: n.host}, n.config))
+	var checks []map[string]any
 	passed := 0
-	for _, c := range checks {
-		if c.OK {
+	add := func(name, legacy string, ok bool, detail string) {
+		if ok {
 			passed++
 		}
+		if detail == "" {
+			detail = "не подтверждено"
+			if ok {
+				detail = "OK"
+			}
+		}
+		if tunnelOnly {
+			checks = append(checks, map[string]any{"name": legacy, "ok": ok, "msg": detail})
+		} else {
+			checks = append(checks, map[string]any{"name": name, "ok": ok, "detail": detail})
+		}
 	}
-	httpx.WriteJSON(w, map[string]any{
-		"id": id, "checks": checks, "passed": passed, "total": len(checks),
-		"healthy": passed == len(checks),
-	})
+	add("SSH доступ", "ssh", report != "", "")
+	if report != "" {
+		add("Xray сервис", "xray", has("xray"), "")
+		proto := "TCP"
+		if usesUDP(tr) {
+			proto = "UDP"
+		}
+		add(fmt.Sprintf("Порт туннеля %d/%s", port, proto), "port", has("port"), "")
+	}
+	if report != "" && !tunnelOnly {
+		add("Конфиг Xray валиден", "", has("config"), "")
+		if site {
+			add("nginx camo", "", has("nginx"), "")
+		}
+		ufw := ""
+		if has("ufw=Status: inactive") {
+			ufw = "Status: inactive"
+		} else if has("ufw=Status: active") {
+			ufw = "Status: active"
+		}
+		add("UFW активен", "", ufw == "Status: active", ufw)
+		add("Агент ноды", "", has("agent"), "")
+		if needsNodeCert(tr) {
+			detail := "файл для SNI не найден"
+			if has("cert") {
+				detail = "файл для SNI найден"
+			}
+			add("TLS сертификат", "", has("cert"), detail)
+		}
+		_, line, _ := strings.Cut(report, "\ndisk=")
+		pct, _, _ := strings.Cut(line, "\n")
+		disk, err := strconv.ParseUint(pct, 10, 8)
+		detail := ""
+		if err == nil {
+			detail = fmt.Sprintf("%d%%", disk)
+		}
+		add("Диск < 90%", "", err == nil && disk < 90, detail)
+		add("NTP синхронизирован", "", has("ntp"), "")
+	}
+	if full && site {
+		_, line, _ := strings.Cut(report, "\nCAMO_READY ")
+		digest, _, _ := strings.Cut(line, "\n")
+		ok := false
+		detail := "не проверено: локальный сайт ноды не подтверждён"
+		if ip.IsValid() && len(digest) == 64 {
+			probe, stop := context.WithTimeout(ctx, 5*time.Second)
+			err := verifyCamoHTTPS(probe, strings.ToLower(n.host), net.JoinHostPort(ip.String(), "443"), digest, nil)
+			stop()
+			ok = err == nil
+			detail = "сертификат и содержимое CAMO проверены"
+			if err != nil {
+				detail = err.Error()
+			}
+		}
+		add("HTTPS CAMO", "", ok, detail)
+	}
+	if !full && !usesUDP(tr) {
+		ok, lat := ProbeNodePub(n.host, port, 5)
+		detail := "тест TLS не прошёл"
+		if ok {
+			detail = fmt.Sprintf("TLS: %.0f мс", lat)
+		}
+		add("Туннель отвечает (проба)", "tunnel", ok, detail)
+	} else {
+		detail := "не проверен: передача данных через ноду не подтверждена"
+		ok := false
+		if a.CheckRoute != nil && port > 0 && port <= 65535 {
+			target := n.ufwNode()
+			target.Tunnel, target.Port = tr, port
+			var elapsed time.Duration
+			address := ""
+			if ip.IsValid() {
+				address = ip.String()
+			}
+			elapsed, ok = a.CheckRoute(ctx, target, address)
+			if ok {
+				detail = fmt.Sprintf("HTTPS через туннель: %d мс", elapsed.Milliseconds())
+			}
+		}
+		add("Туннель", "tunnel", ok, detail)
+	}
+	healthy := passed == len(checks)
+	if tunnelOnly {
+		level := "warn"
+		if healthy {
+			level = "ok"
+		}
+		a.Store.AddEvent("tunnel_test", level, fmt.Sprintf("тест туннеля %s: %v", id, healthy), "{}")
+		httpx.WriteJSON(w, map[string]any{"ok": healthy, "node": id, "checks": checks})
+		return
+	}
+	result := map[string]any{"id": id, "checks": checks, "passed": passed, "total": len(checks), "healthy": healthy}
+	if full {
+		result["full"] = true
+	}
+	httpx.WriteJSON(w, result)
 }
 
-// probeNodePub — проба туннеля ноды с мастера (TCP+TLS handshake, как health-проба).
+func needsNodeCert(tr string) bool {
+	switch tr {
+	case "ws", "ws-tls", "grpc", "grpc-tls", "hy2", "hysteria2":
+		return true
+	}
+	return false
+}
+
+// One strict SSH session. Return markers, never command output or configuration.
+func (n camoTarget) diagnosticSSH(parent context.Context, tr string, port int, tunnelOnly, full bool, resolve camoResolver) (netip.Addr, string) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	if n.ssh < 1 || n.ssh > 65535 || (!camoDomainOK(n.host) && net.ParseIP(n.host) == nil) {
+		return netip.Addr{}, ""
+	}
+	flag := "-t"
+	if usesUDP(tr) {
+		flag = "-u"
+	}
+	remote := fmt.Sprintf(`export LC_ALL=C
+systemctl is-active --quiet xray && echo xray
+ss -Hln %s 'sport = :%d' | grep -q . && echo port
+`, flag, port)
+	if !tunnelOnly {
+		remote += `/usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json >/dev/null 2>&1 && echo config
+status=$(ufw status) && printf 'ufw=%s\n' "$(printf '%s\n' "$status" | head -1)"
+systemctl is-active --quiet xkit-agent && echo agent
+df -P / | awk 'NR==2 {sub(/%$/, "", $5); print "disk=" $5}'
+[ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && echo ntp
+`
+		if needsNodeCert(tr) {
+			var cfg struct{ SNI string }
+			_ = json.Unmarshal([]byte(n.config), &cfg)
+			if cfg.SNI == "" {
+				cfg.SNI = n.host
+			}
+			if camoDomainOK(cfg.SNI) || net.ParseIP(cfg.SNI) != nil {
+				remote += "test -s " + ShellQuote("/etc/letsencrypt/live/"+cfg.SNI+"/fullchain.pem") + " && echo cert\n"
+			}
+		}
+	}
+	if !tunnelOnly && camoDomainOK(n.host) {
+		// Older published sites may predate the siteManaged flag.
+		remote += `systemctl is-active --quiet nginx && echo nginx
+if [ -e /etc/nginx/conf.d/xkit-node-camo.conf ]; then
+ echo site
+`
+		if full && n.eligible() == nil {
+			remote += "python3 -I -c " + ShellQuote(camoWebProgram) + " " + ShellQuote(strings.ToLower(n.host)) + " check"
+			if n.sharedSite() {
+				remote += " local-tls"
+			}
+			remote += "\n"
+		}
+		remote += "fi\n"
+	}
+	ips, _ := resolve(ctx, "ip", n.host)
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !ip.IsGlobalUnicast() && !ip.IsLoopback() {
+			continue
+		}
+		cmd := n.command(ctx, ip, remote+"exit 0")
+		var out securityOutput
+		cmd.Stdout = &out
+		if cmd.Run() == nil {
+			return ip, "\n" + out.data.String() + "\n"
+		}
+	}
+	return netip.Addr{}, ""
+}
+
+// ProbeNodePub checks only a TLS handshake, not authenticated tunnel traffic.
 func ProbeNodePub(host string, port, timeoutSec int) (bool, float64) {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	dialer := &net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
 	start := time.Now()
 	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: host, MinVersion: tls.VersionTLS12})
-	lat := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
-		// TCP fallback (REALITY может не ответить TLS без правильного SNI)
-		tcpConn, terr := net.DialTimeout("tcp", addr, time.Duration(timeoutSec)*time.Second)
-		if terr != nil {
-			return false, 0
-		}
-		tcpConn.Close()
-		return true, lat
+		return false, 0
 	}
 	conn.Close()
-	return true, lat
+	return true, float64(time.Since(start).Microseconds()) / 1000
 }

@@ -30,7 +30,7 @@ import (
 // ломается между схемами (живой баг: панель v1.260327.0 + ядро 26.11.9 →
 // ReplaceRules «invalid wire-format», balancer/survey/failover мертвы).
 // Поднял go.mod — подними здесь и XRAY_PIN в install.sh, и наоборот.
-const xrayPinnedVersion = "26.11.9"
+const xrayPinnedVersion = "26.12.22"
 
 // xrayVersions — GET /api/system/xray-versions: текущая + стабильные + бета (для мастера).
 func (s *Server) xrayVersions(w http.ResponseWriter, r *http.Request) {
@@ -554,9 +554,6 @@ func (s *Server) panelUpdateReleases(w http.ResponseWriter, r *http.Request) {
 		"channel":   channel,
 	})
 }
-
-// devBackupFn — injectable: prepareDevBackup для тестов (production = prepareDevBackup).
-var devBackupFn = prepareDevBackup
 
 // panelUpdateAcquireLock — exclusive non-blocking flock на restoreDBPath()+".restore.lock".
 // Тот же файл что restore.Apply и xrayupdate ScriptWithOptions — единый gate против

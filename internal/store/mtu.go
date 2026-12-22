@@ -70,6 +70,12 @@ func (s *Store) SetNodeMTU(id string, n int) {
 	s.execLogged(`UPDATE nodes SET mtu=? WHERE id=?`, n, id)
 }
 
+// CompareAndSetNodeMTU prevents a failed job from rolling back someone else's edit.
+func (s *Store) CompareAndSetNodeMTU(id string, previous, next int) error {
+	var written int
+	return s.db.QueryRow(`UPDATE nodes SET mtu=? WHERE id=? AND mtu=? RETURNING mtu`, next, id, previous).Scan(&written)
+}
+
 // ClientMTU — effective MTU туннеля КЛИЕНТ→МАСТЕР (свой или клиентский дефолт).
 func (s *Store) ClientMTU(email string) int {
 	var n int

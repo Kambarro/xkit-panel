@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -31,6 +30,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -39,13 +39,12 @@ import (
 	"github.com/kambarro/xkit-panel/internal/subscription"
 	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"github.com/kambarro/xkit-panel/internal/xray"
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.1-dev.1"
+var Version = "2.1.2-dev.1"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -362,7 +361,6 @@ func main() {
 	// без рестарта панели. УРОК: замыкание захватывало старое значение → рестарт был нужен.
 	curLocale := func() string { return st.GetSetting("locale", "ru") }
 	curTheme := func() string { return st.GetSetting("theme", "dark") }
-	xrayVer := "26.11.9"
 	loginPath := prefix + "/login"
 
 	renderLogin := func(w http.ResponseWriter, r *http.Request, errMsg bool) {
@@ -426,6 +424,11 @@ func main() {
 		if p == "" || p == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
+			// The core is upgraded independently and can still be on the previous release.
+			xrayVer := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
+			if xrayVer == "" {
+				xrayVer = "—"
+			}
 			tmpl.Execute(w, map[string]string{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "XrayVersion": xrayVer, "Domain": *domain, "Base": prefix})
 			return
 		}
@@ -630,10 +633,7 @@ func main() {
 
 		if wantsPage {
 			// браузерная страница: QR (go-qrcode в процесс) + трафик/срок + приложения
-			qrDataURL := ""
-			if png, err := qrcode.Encode(subURL, qrcode.Medium, 256); err == nil {
-				qrDataURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-			}
+			qrDataURL, _ := httpx.QRDataURL(subURL) // The public page also provides the text link.
 			locale := st.GetSetting("locale", "ru")
 			// Happ получает правила владельца независимо от старых настроек клиента.
 			rDeeplink := subscription.HappPolicy("XKIT "+name, base, policy.Always, adsLevel, dnsCfg, afRules)

@@ -15,6 +15,10 @@ func (s *Server) setNodeBilling(w http.ResponseWriter, r *http.Request) {
 	s.nodesAPI().SetBilling(w, r)
 }
 
+func (s *Server) setNodeBillingWarning(w http.ResponseWriter, r *http.Request) {
+	s.nodesAPI().SetBillingWarning(w, r)
+}
+
 func (s *Server) resetNodeBilling(w http.ResponseWriter, r *http.Request) {
 	s.nodesAPI().ResetBilling(w, r)
 }

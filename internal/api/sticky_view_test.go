@@ -8,6 +8,55 @@ import (
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
+func TestBalancerViewProviderLimit(t *testing.T) {
+	st := testStoreAPI(t)
+	if err := st.UpsertNode(store.Node{ID: "nl", Country: "NL", Enabled: true, Health: "alive"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeBilling("nl", 2, 1, 1, 50); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", "test.local")
+	for _, tc := range []struct{ delta, alive int }{{1<<30 - 1, 1}, {1, 0}} {
+		if err := st.AddNodeTraffic("nl", int64(tc.delta)); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		srv.balancerView(w, httptest.NewRequest("GET", "/api/balancer", nil))
+		var v struct{ Countries []struct{ Alive, Total int } }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Countries) != 1 {
+			t.Fatal(w.Body)
+		}
+		if c := v.Countries[0]; c.Total != 1 || c.Alive != tc.alive {
+			t.Fatalf("available: %d/%d, want %d/1", c.Alive, c.Total, tc.alive)
+		}
+	}
+}
+
+func TestBalancerViewAssignmentEnabled(t *testing.T) {
+	st := countFixtureAPI(t)
+	const disabled = "u1@count.test"
+	if _, err := st.DB().Exec(`UPDATE clients SET enabled=0 WHERE email=?`, disabled); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	NewServer(st, nil, "test", "count.test").balancerView(w, httptest.NewRequest("GET", "/api/balancer", nil))
+	var v struct {
+		Assignments []struct {
+			Email   string
+			Enabled *bool
+		}
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Assignments) != 13 {
+		t.Fatal(w.Body)
+	}
+	for _, a := range v.Assignments {
+		if a.Enabled == nil || *a.Enabled != (a.Email != disabled) {
+			t.Fatalf("incorrect client state for %s", a.Email)
+		}
+	}
+}
+
 // TestBalancerViewCurrentAssignments — sticky-карта API отдаёт ТОЛЬКО актуальное
 // закрепление (QA-наследие client: ''/any/US → node-us-539 при country=NL скрыто),
 // с человекочитаемым именем ноды и страной НОДЫ, не сырым ruleTag.

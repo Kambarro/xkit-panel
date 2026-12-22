@@ -38,6 +38,7 @@ func (s *Server) nodesAPI() *nodesapi.API {
 		XrayPinned:      xrayPinnedVersion,
 		ValidVersion:    validVersion,
 		Releases:        releasesForNodes,
+		CheckRoute:      s.checkNodeRoute,
 		MasterSnapshot: func() ([]byte, error) {
 			balancer.LockMasterConfig()
 			defer balancer.UnlockMasterConfig()

@@ -19,7 +19,7 @@ import (
 	"github.com/apernet/quic-go"
 	"github.com/apernet/quic-go/http3"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport/internet/finalmask"
+	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/finalmask/salamander"
 
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -36,27 +36,18 @@ func hy2AuthProbe(ctx context.Context, host string, port int, sni, auth, obfsPas
 	if err != nil {
 		return 0, fmt.Errorf("resolve: %w", err)
 	}
-	raw, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
-	if err != nil {
-		return 0, fmt.Errorf("udp listen: %w", err)
-	}
-	defer raw.Close()
-	var pktConn net.PacketConn = raw
+	var masks []internet.UDPMask
 	if obfsPass != "" {
-		// salamander как в xray finalmask.udp[]: новый Config — HeaderConn-маска,
-		// сырой WrapPacketConnClient даёт буферный контракт (salt-offset), quic-go
-		// его не понимает. Штатный путь ядра — FinalMask.DialUDP (headerManagerConn).
-		dest := xnet.Destination{Address: xnet.IPAddress(udpAddr.IP), Port: xnet.Port(port), Network: xnet.Network_UDP}
-		fm := finalmask.NewFinalMask(nil, []finalmask.UDPMask{&salamander.Config{Password: obfsPass}},
-			nil, nil,
-			func(context.Context, xnet.Destination) (net.PacketConn, net.Addr, error) { return raw, udpAddr, nil },
-			nil)
-		conn, derr := fm.DialUDP(ctx, dest)
-		if derr != nil {
-			return 0, fmt.Errorf("salamander: %w", derr)
-		}
-		pktConn = conn.(*xnet.PacketConnWrapper).PacketConn
+		masks = []internet.UDPMask{&salamander.Config{Password: obfsPass}}
 	}
+	// Как в клиенте Xray: DialUDP открывает сокет и адаптирует буферы Salamander для QUIC.
+	fm := internet.NewFinalMask(nil, masks, nil)
+	conn, err := fm.DialUDP(ctx, xnet.DestinationFromAddr(udpAddr))
+	if err != nil {
+		return 0, fmt.Errorf("udp dial: %w", err)
+	}
+	defer conn.Close()
+	pktConn, remote := internet.PacketConnFromConn(conn)
 	tlsCfg := &tls.Config{
 		ServerName:         sni,
 		InsecureSkipVerify: true, // смоук: проверяем AUTH, не валидность серта (LE может быть не выпущен)
@@ -64,9 +55,9 @@ func hy2AuthProbe(ctx context.Context, host string, port int, sni, auth, obfsPas
 		MinVersion:         tls.VersionTLS13,
 	}
 	quicCfg := &quic.Config{
-		EnableDatagrams:       true,
-		MaxIdleTimeout:        10 * time.Second,
-		HandshakeIdleTimeout:  8 * time.Second,
+		EnableDatagrams:         true,
+		MaxIdleTimeout:          10 * time.Second,
+		HandshakeIdleTimeout:    8 * time.Second,
 		DisablePathMTUDiscovery: true,
 	}
 	rt := &http3.Transport{
@@ -74,7 +65,7 @@ func hy2AuthProbe(ctx context.Context, host string, port int, sni, auth, obfsPas
 		QUICConfig:      quicCfg,
 		EnableDatagrams: true,
 		Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
-			return quic.DialEarly(ctx, pktConn, udpAddr, tc, qc)
+			return quic.DialEarly(ctx, pktConn, remote, tc, qc)
 		},
 	}
 	defer rt.Close()

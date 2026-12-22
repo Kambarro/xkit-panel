@@ -12,12 +12,11 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// AlwaysRules — правила владельца поверх дефолта: «Всегда через ноду» / «Всегда напрямую».
-// Категории — мультиселект готовых geosite/geoip из .dat мастера; домены — свободный список.
-// ПРИОРИТЕТ (решение владельца): always-direct ВЫШЕ always-proxy. Пересечения не запрещают
-// сохранение — AlwaysConflicts показывает их в UI, а порядок правил отдаёт победу direct.
+// AlwaysRules — правила владельца поверх дефолта: запрет → напрямую → через ноду.
+// Пересечения не запрещают сохранение — AlwaysConflicts показывает их в UI.
 type AlwaysRules struct {
 	BlockTorrent     bool     `json:"block_torrent,omitempty"`
+	BlockCategories  []string `json:"block_categories,omitempty"`
 	BlockDomains     []string `json:"block_domains,omitempty"`
 	BlockIPs         []string `json:"block_ips,omitempty"`
 	DirectIPs        []string `json:"direct_ips,omitempty"`
@@ -96,6 +95,9 @@ func ValidateAlwaysRules(ar AlwaysRules) (AlwaysRules, error) {
 	var out AlwaysRules
 	var err error
 	out.BlockTorrent = ar.BlockTorrent
+	if out.BlockCategories, err = normCategories(ar.BlockCategories); err != nil {
+		return out, fmt.Errorf("block categories: %w", err)
+	}
 	if out.BlockDomains, err = normDomains(ar.BlockDomains); err != nil {
 		return out, fmt.Errorf("block: %w", err)
 	}
@@ -206,8 +208,7 @@ func normDomains(in []string) ([]string, error) {
 	return out, nil
 }
 
-// AlwaysConflictReport — пересечения always-direct ∩ always-proxy для UI.
-// Побеждает direct (порядок правил), но владелец должен видеть конфликт явно.
+// AlwaysConflictReport — пересечения direct и proxy; Blocks — их пересечения с запретами.
 type AlwaysConflictReport struct {
 	Blocks     []string `json:"blocks,omitempty"`
 	IPs        []string `json:"ips,omitempty"`
@@ -217,11 +218,14 @@ type AlwaysConflictReport struct {
 
 func AlwaysConflicts(ar AlwaysRules) AlwaysConflictReport {
 	var rep AlwaysConflictReport
-	if len(ar.BlockDomains)+len(ar.BlockIPs) > 0 {
+	if len(ar.BlockCategories)+len(ar.BlockDomains)+len(ar.BlockIPs) > 0 {
 		for _, pair := range []AlwaysRules{
-			{DirectDomains: ar.DirectDomains, DirectIPs: ar.DirectIPs, ProxyDomains: ar.BlockDomains, ProxyIPs: ar.BlockIPs},
-			{DirectDomains: ar.ProxyDomains, DirectIPs: ar.ProxyIPs, ProxyDomains: ar.BlockDomains, ProxyIPs: ar.BlockIPs}} {
+			{DirectCategories: ar.DirectCategories, DirectDomains: ar.DirectDomains, DirectIPs: ar.DirectIPs},
+			{DirectCategories: ar.ProxyCategories, DirectDomains: ar.ProxyDomains, DirectIPs: ar.ProxyIPs},
+		} {
+			pair.ProxyCategories, pair.ProxyDomains, pair.ProxyIPs = ar.BlockCategories, ar.BlockDomains, ar.BlockIPs
 			conflicts := AlwaysConflicts(pair)
+			rep.Blocks = appendUniq(rep.Blocks, conflicts.Categories)
 			rep.Blocks = appendUniq(rep.Blocks, conflicts.Domains)
 			rep.Blocks = appendUniq(rep.Blocks, conflicts.IPs)
 		}
@@ -263,8 +267,7 @@ func AlwaysConflicts(ar AlwaysRules) AlwaysConflictReport {
 	return rep
 }
 
-// Tokens — списки для ОДНОГО routing-правила: несколько категорий одной природы
-// сливаются в один токен (geosite:telegram,google — синтаксис Xray ext-правила).
+// В группах INCY/Happ категории одного вида идут первым составным токеном.
 func splitCategoryTokens(cats []string, kind string) []string {
 	var codes []string
 	prefix := "geosite:"
@@ -282,6 +285,22 @@ func splitCategoryTokens(cats []string, kind string) []string {
 	return []string{prefix + strings.Join(codes, ",")}
 }
 
+// XrayTokens разворачивает первый составной токен AlwaysRules: Xray 26.11.9
+// ищет «telegram,google» как один код в .dat, а не как две категории.
+func XrayTokens(domains, ips []string) ([]string, []string) {
+	expand := func(tokens []string, prefix string) []string {
+		if len(tokens) == 0 || !strings.HasPrefix(tokens[0], prefix) || !strings.Contains(tokens[0], ",") {
+			return tokens
+		}
+		codes := strings.Split(strings.TrimPrefix(tokens[0], prefix), ",")
+		for i, code := range codes {
+			codes[i] = prefix + code
+		}
+		return append(codes, tokens[1:]...)
+	}
+	return expand(domains, "geosite:"), expand(ips, "geoip:")
+}
+
 func domainTokens(domains []string) []string {
 	out := make([]string, 0, len(domains))
 	for _, d := range domains {
@@ -295,6 +314,13 @@ func domainTokens(domains []string) []string {
 // blocked-домены передаются в ProxySites deeplink'а как domain-токены, иначе
 // при GlobalProxy=false они уходят под catch-all DIRECT.
 func DomainTokens(domains []string) []string { return domainTokens(domains) }
+
+// BlockTokens — адресные запреты владельца для мастера и подписок.
+func (ar AlwaysRules) BlockTokens() (domains, ips []string) {
+	domains = append(splitCategoryTokens(ar.BlockCategories, "site"), domainTokens(ar.BlockDomains)...)
+	ips = append(splitCategoryTokens(ar.BlockCategories, "ip"), ar.BlockIPs...)
+	return
+}
 
 // ProxyTokens — domain/ip списки правила always-proxy.
 func (ar AlwaysRules) ProxyTokens() (domains, ips []string) {

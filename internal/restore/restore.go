@@ -34,6 +34,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
+	"github.com/kambarro/xkit-panel/internal/xrayupdate"
 )
 
 // Deps — внешние зависимости restore. Все пути указывают на ФС назначения.
@@ -41,6 +42,7 @@ type Deps struct {
 	DBPath         string        // целевой panel.db
 	DataDir        string        // каталог данных (tunnel.env, node_key…)
 	XrayConfigPath string        // /usr/local/etc/xray/config.json
+	XrayBinary     string        // installed local core, never taken from the archive
 	CamoDir        string        // /var/www/camo-custom
 	Services       ServiceRunner // stop/start/IsActive
 	Status         StatusWriter  // running/done/error маркер
@@ -157,6 +159,10 @@ func Apply(archivePath string, deps Deps) error {
 	verifier, fullServer := deps.Services.(serverVerifier)
 	if fullServer {
 		if err := ValidateServerFiles(staging, lay); err != nil {
+			write("error", err.Error())
+			return err
+		}
+		if err := xrayupdate.PrepareRestore(filepath.Join(staging, lay.Xray), deps.XrayBinary); err != nil {
 			write("error", err.Error())
 			return err
 		}
@@ -587,6 +593,13 @@ func restoreAuth(dbPath, safety string, identity map[string]string) error {
 		if err := st.SetSetting(k, identity[k]); err != nil {
 			return err
 		}
+	}
+	// Даже пустой архив — не чистая установка. Не возобновляем чужой черновик.
+	if err := st.SetSetting("wizard_progress", ""); err != nil {
+		return err
+	}
+	if err := st.SetSetting("wizard_done", "1"); err != nil {
+		return err
 	}
 	// sessions: очистить полностью (никаких архивных/текущих cookie после restore).
 	if _, err := st.DB().Exec(`DELETE FROM sessions`); err != nil {

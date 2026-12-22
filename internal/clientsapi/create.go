@@ -46,8 +46,6 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	// УРОК (владелец): соло-сервер — страна не спрашивается (нет нод = выход с мастера).
-	// Страна обязательна только если есть ноды (каскад/country-select).
 	// L-6 (аудит): поле в JSON — email, но фактически это техническое имя клиента
 	// (см. ниже). Сообщение объясняет, что именно не введено и что делать.
 	if body.Email == "" {
@@ -96,24 +94,22 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 		quota = int64(body.QuotaGB) * 1024 * 1024 * 1024
 	}
 
-	// country_code из нод. УРОК (владелец): соло (нет нод) — страна не нужна,
-	// клиент выходит с мастера (catch-all direct). Каскад — страна обязательна.
+	// Keep Any even on a solo installation. Later provisioning must not
+	// pin this user's first node country when the pool becomes available.
 	var code uint32
 	var nodeCount int
-	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount)
-	if nodeCount > 0 {
-		// "any"/пусто = без привязки: балансировщик выберет лучшую ноду из всех стран.
-		if body.Country == "" || strings.EqualFold(body.Country, "any") {
-			body.Country = "any"
-		} else {
-			// канон country_codes (QA BUG-1/7: nodes.country_code рассинхронизирован)
-			code, _ = a.Store.LookupCountryCode(body.Country)
-			var nc int
-			a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE country=? AND enabled=1`, body.Country).Scan(&nc)
-			if code == 0 || nc == 0 {
-				http.Error(w, "unknown country (нет нод в стране "+body.Country+")", 400)
-				return
-			}
+	if err := a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount); err != nil {
+		http.Error(w, "Не удалось проверить ноды", 500)
+		return
+	}
+	if store.AnyCountry(body.Country) {
+		body.Country = "any"
+	} else if nodeCount > 0 {
+		code, _ = a.Store.LookupCountryCode(body.Country)
+		var nc int
+		if err := a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE country=? AND enabled=1`, body.Country).Scan(&nc); err != nil || code == 0 || nc == 0 {
+			http.Error(w, "unknown country (нет нод в стране "+body.Country+")", 400)
+			return
 		}
 	}
 
@@ -121,7 +117,7 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	// Отдельный GetClient → UpsertClient допускал гонку двух create-запросов,
 	// а UpsertClient перезаписывает UUID/subID при конфликте.
 	cl := store.Client{Email: body.Email, UUID: uuid, SubID: subID, Name: body.Name, Country: body.Country, CountryCode: code, Expiry: expiry, QuotaBytes: quota, Enabled: true}
-	created, err := a.Store.InsertClientIfAbsent(cl)
+	created, err := a.Store.InsertClientWithSettings(cl, body.HWIDLimit, body.Note)
 	if err != nil {
 		http.Error(w, "save client: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -129,15 +125,6 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	if !created {
 		http.Error(w, "client already exists", http.StatusConflict)
 		return
-	}
-	if body.HWIDLimit > 0 {
-		a.Store.SetClientHWIDLimit(body.Email, body.HWIDLimit)
-	}
-	if body.Note != "" {
-		if _, err := a.Store.DB().Exec(`UPDATE clients SET note=? WHERE email=?`, body.Note, body.Email); err != nil {
-			http.Error(w, "note: "+err.Error(), 500)
-			return
-		}
 	}
 	// A-03: единый application-service provisioning'а (тот же путь, что у бота).
 	// AddUser во все inbound + AWG peer + PushAssignment (каскад).

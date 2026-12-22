@@ -65,7 +65,7 @@ func (p *placement) plan(failed map[string]bool, frozen map[string]bool, promote
 			if cur != nil && a == *cur {
 				continue
 			}
-			if !emergency {
+			if !emergency && !(n == nil && p.in.recovering) {
 				// Missing node identity / failed observation is not a confirmed outage.
 				if cur != nil && n == nil {
 					continue

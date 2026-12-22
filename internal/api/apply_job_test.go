@@ -97,9 +97,13 @@ func TestSetNodeMTUReturnsAcceptedAsync(t *testing.T) {
 	if !strings.Contains(body, `"status":"pending"`) {
 		t.Fatalf("ответ не содержит status=pending: %s", body)
 	}
-	if !strings.Contains(body, `"job_id":"node-mtu"`) {
-		t.Fatalf("ответ не содержит job_id: %s", body)
+	var receipt struct {
+		Job string `json:"job_id"`
 	}
+	if json.Unmarshal(rec.Body.Bytes(), &receipt) != nil || receipt.Job == "" || receipt.Job == "node-mtu" {
+		t.Fatalf("ответ не содержит уникального job_id: %s", body)
+	}
+	defer pollApplyDone(t, "node-mtu")
 
 	// polling-эндпоинт: сразу после старта — pending (горутина могла не успеть)
 	stRec := httptest.NewRecorder()

@@ -27,9 +27,10 @@ type AntifilterRules struct {
 
 // AntifilterFromAlways — конвертация always-правил владельца в токены подписки.
 func AntifilterFromAlways(ar routing.AlwaysRules) AntifilterRules {
+	bd, bi := ar.BlockTokens()
 	pd, pi := ar.ProxyTokens()
 	dd, di := ar.DirectTokens()
-	return AntifilterRules{BlockSites: routing.DomainTokens(ar.BlockDomains), BlockIP: ar.BlockIPs, BlockTorrent: ar.BlockTorrent, ProxySites: pd, ProxyIP: pi, DirectSites: dd, DirectIP: di}
+	return AntifilterRules{BlockSites: bd, BlockIP: bi, BlockTorrent: ar.BlockTorrent, ProxySites: pd, ProxyIP: pi, DirectSites: dd, DirectIP: di}
 }
 
 // clashAntifilterToken — токен master-правила → clash-строка (multi-категории
@@ -267,8 +268,12 @@ func singboxGeoSets(ar AntifilterRules) []any {
 			}
 		}
 	}
-	add("geosite:", "geosite", append(append([]string{}, ar.ProxySites...), ar.DirectSites...))
-	add("geoip:", "geoip", append(append([]string{}, ar.ProxyIP...), ar.DirectIP...))
+	add("geosite:", "geosite", ar.BlockSites)
+	add("geosite:", "geosite", ar.ProxySites)
+	add("geosite:", "geosite", ar.DirectSites)
+	add("geoip:", "geoip", ar.BlockIP)
+	add("geoip:", "geoip", ar.ProxyIP)
+	add("geoip:", "geoip", ar.DirectIP)
 	return out
 }
 
@@ -376,8 +381,9 @@ func xrayJSONAntifilterBuild(links []string, extraRules []map[string]any, ar Ant
 	return jsonMarshalIndent(cfg)
 }
 
-// xrayAlwaysRules — always-токены → xray routing rules (multi-категории нативно).
+// xrayAlwaysRules — always-токены → xray routing rules.
 func xrayAlwaysRules(sites, ips []string, out string) []any {
+	sites, ips = routing.XrayTokens(sites, ips)
 	var rules []any
 	if len(sites) > 0 {
 		rules = append(rules, map[string]any{"type": "field", "domain": sites, "outboundTag": out})

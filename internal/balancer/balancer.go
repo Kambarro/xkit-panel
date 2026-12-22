@@ -29,6 +29,7 @@ var ErrNoAliveNode = errors.New("no alive node")
 type Balancer struct {
 	store           *store.Store
 	xray            *xray.Client
+	checkGuard      bool // under LockRules; recheck until Xray no longer reports budget-deny
 	settingsMu      sync.RWMutex
 	defaultCapacity int
 	// настраиваемые параметры (из store settings, админ вкладка Балансировщик)
@@ -40,15 +41,6 @@ type Balancer struct {
 func New(s *store.Store, x *xray.Client) *Balancer {
 	bs := s.BalancerSettings()
 	return &Balancer{store: s, xray: x, LoadThreshold: bs.LoadThreshold, FailsToDown: bs.FailsToDown, SelectByQuality: bs.SelectByQuality, defaultCapacity: bs.DefaultCapacity}
-}
-
-// ReloadSettings — перечитать настройки балансировщика (после изменения админом).
-func (b *Balancer) ReloadSettings() {
-	bs, err := b.store.BalancerSettingsChecked()
-	if err != nil {
-		return
-	}
-	b.ApplySettings(bs)
 }
 
 // ApplySettings publishes the same validated snapshot as the controller.
@@ -169,7 +161,7 @@ func (b *Balancer) Assign(ctx context.Context, email, country string, loads map[
 	return b.assignLocked(ctx, email, country, loads, online)
 }
 func (b *Balancer) assignLocked(ctx context.Context, email, country string, loads map[string]NodeLoad, online map[string]bool) (*store.Assignment, error) {
-	in, err := loadRoutingInputs(b.store)
+	in, err := b.routingInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +227,7 @@ func (b *Balancer) failoverNodes(ctx context.Context, failed map[string]bool, lo
 	}
 	b.xray.LockRules()
 	defer b.xray.UnlockRules()
-	in, err := loadRoutingInputs(b.store)
+	in, err := b.routingInputs(ctx)
 	if err != nil {
 		return 0, err
 	}

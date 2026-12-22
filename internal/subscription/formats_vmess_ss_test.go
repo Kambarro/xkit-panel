@@ -143,13 +143,8 @@ func TestXrayJSONSSServerClean(t *testing.T) {
 		om, _ := o.(map[string]any)
 		if om["protocol"] == "shadowsocks" {
 			st, _ := om["settings"].(map[string]any)
-			servers, _ := st["servers"].([]any)
-			if len(servers) == 0 {
-				t.Fatal("Xray SS: нет servers")
-			}
-			s, _ := servers[0].(map[string]any)
-			if s["address"] != "clean.example.com" {
-				t.Fatalf("Xray SS address=%v want clean.example.com (A-06)", s["address"])
+			if st["address"] != "clean.example.com" {
+				t.Fatalf("Xray SS address=%v want clean.example.com (A-06)", st["address"])
 			}
 			return
 		}

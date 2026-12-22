@@ -35,6 +35,13 @@ func (s *Store) GetAutoRenew(email string) AutoRenew {
 
 // SetAutoRenew — установить параметры автопродления.
 func (s *Store) SetAutoRenew(email, mode string, days int, resetTraffic bool) error {
+	_, err := s.SetAutoRenewWithReceipt(email, mode, days, resetTraffic)
+	return err
+}
+
+// SetAutoRenewWithReceipt returns the values written by this request, not a
+// separate read that could already reflect another update to the group.
+func (s *Store) SetAutoRenewWithReceipt(email, mode string, days int, resetTraffic bool) (AutoRenew, error) {
 	reset := 0
 	if resetTraffic {
 		reset = 1
@@ -42,9 +49,11 @@ func (s *Store) SetAutoRenew(email, mode string, days int, resetTraffic bool) er
 	if days <= 0 {
 		days = 30
 	}
-	_, err := s.db.Exec(`UPDATE clients SET autorenew_mode=?, autorenew_days=?, autorenew_reset_traffic=?, updated_at=strftime('%s','now') WHERE email=?`,
-		mode, days, reset, email)
-	return err
+	var saved AutoRenew
+	err := s.db.QueryRow(`UPDATE clients SET autorenew_mode=?, autorenew_days=?, autorenew_reset_traffic=?, updated_at=strftime('%s','now')
+		WHERE email=? RETURNING autorenew_mode,autorenew_days,autorenew_reset_traffic,last_renew_at`, mode, days, reset, email).
+		Scan(&saved.Mode, &saved.Days, &saved.ResetTraffic, &saved.LastRenewAt)
+	return saved, err
 }
 
 // NextRenewTime — вычисляет следующее продление от last_renew_at (или expiry базы).

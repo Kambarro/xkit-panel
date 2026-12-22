@@ -15,7 +15,7 @@ done
 cd /run
 export HOME=/run TMPDIR=/run OPENSSL_CONF=/dev/null
 version=$(xray version)
-[[ $version == 'Xray 26.11.9 '* ]] || { printf 'Expected Xray 26.11.9, got %s\n' "$version" >&2; exit 1; }
+[[ $version == 'Xray 26.12.22 '* ]] || { printf 'Expected Xray 26.12.22, got %s\n' "$version" >&2; exit 1; }
 
 cert=(openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1)
 "${cert[@]}" -keyout ca.key -out ca.pem -subj /CN=site-lab -addext basicConstraints=critical,CA:TRUE

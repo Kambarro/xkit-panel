@@ -21,6 +21,8 @@ func (s *Store) DeleteNodeRows(ctx context.Context, id string) error {
 		{`DELETE FROM node_samples WHERE node_id=?`, id},
 		{`DELETE FROM node_notifications WHERE node_key=?`, "node:" + id},
 		{`DELETE FROM awg_cascades WHERE node_id=?`, id},
+		{`DELETE FROM settings WHERE key=?`, "node_warning_pct:" + id},
+		{`DELETE FROM settings WHERE key=?`, "node_budget_pending:" + id},
 	} {
 		if _, err := tx.ExecContext(ctx, cleanup.query, cleanup.arg); err != nil {
 			return fmt.Errorf("cleanup node: %w", err)

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/clientsapi"
+	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/subscription"
 )
 
@@ -90,6 +92,7 @@ func (s *Server) liveRules(w http.ResponseWriter, r *http.Request) {
 
 // clientSubscription — админ-превью той же подписки, которую получает клиент.
 func (s *Server) clientSubscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	email := r.URL.Query().Get("email")
 	cl, err := s.store.GetClient(email)
 	if err != nil || cl == nil {
@@ -97,14 +100,80 @@ func (s *Server) clientSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	links := s.SubscriptionLinks(cl.UUID, cl.Email, cl.Name, cl.SubID)
-	sub := subscription.Subscription(links)
-	// подписочный URL (base64 отдаётся по /sub/<subId> — later отдельный endpoint)
-	writeJSON(w, map[string]any{
+	result := map[string]any{
 		"email": cl.Email, "uuid": cl.UUID, "sub_id": cl.SubID,
-		"links": links, "subscription_base64": sub,
-		"subscription_url": fmt.Sprintf("https://%s/%s/%s", s.domain, s.store.SubPrefix(), cl.SubID),
-		"master":           s.master.Address,
+		"links": links, "subscription_base64": subscription.Subscription(links),
+		"master": s.master.Address,
+	}
+	withQR := r.URL.Query().Get("qr") == "1"
+	if withQR {
+		// Don't send profile credentials in URLs. Long profiles still support copy.
+		images := make([]string, len(links))
+		for i, link := range links {
+			images[i], _ = httpx.QRDataURL(link)
+		}
+		result["link_qrs"] = images
+	}
+	s.writeSubscription(w, cl.SubID, withQR, result)
+}
+
+func (s *Server) wizardSubscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !s.canPublishNodeSite(r) || s.auth.MustChange(s.auth.User(r)) {
+		http.Error(w, "Требуется сессия администратора", 403)
+		return
+	}
+	raw, ok := strings.CutPrefix(r.URL.RawQuery, "revision=")
+	rev, err := strconv.Atoi(raw)
+	if !ok || err != nil || rev < 1 {
+		http.Error(w, "Требуется ревизия настройки", 400)
+		return
+	}
+	if !s.wizardMu.TryLock() {
+		http.Error(w, "Настройка уже выполняется", 409)
+		return
+	}
+	defer s.wizardMu.Unlock()
+	state, err := s.setupProgress()
+	if err != nil || state.Step != 3 || state.Revision != rev {
+		http.Error(w, "Состояние изменилось. Обновите страницу", 409)
+		return
+	}
+	check := s.wizardCheck(r, state)
+	if !check.OK {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(409)
+		writeJSON(w, check)
+		return
+	}
+	// Client edits outside the wizard do not take wizardMu.
+	cl, err := s.store.GetClient(firstEmail)
+	if err != nil || cl == nil || !cl.Enabled || cl.SubID == "" || clientStamp(cl) != state.Owner {
+		http.Error(w, "Личная подписка изменилась", 409)
+		return
+	}
+	links := s.SubscriptionLinks(cl.UUID, cl.Email, cl.Name, cl.SubID)
+	if len(links) == 0 {
+		http.Error(w, "Нет доступных подключений", 409)
+		return
+	}
+	s.writeSubscription(w, cl.SubID, true, map[string]any{
+		"step": check.Step, "revision": check.Revision, "all_ok": true, "links": links,
 	})
+}
+
+func (s *Server) writeSubscription(w http.ResponseWriter, subID string, withQR bool, result map[string]any) {
+	url := fmt.Sprintf("https://%s/%s/%s", s.domain, s.store.SubPrefix(), subID)
+	result["subscription_url"] = url
+	if withQR {
+		qr, err := httpx.QRDataURL(url)
+		if err != nil {
+			http.Error(w, "Не удалось подготовить QR-код", 500)
+			return
+		}
+		result["subscription_qr"] = qr
+	}
+	writeJSON(w, result)
 }
 
 // masterInfo — параметры мастера (для отладки/подписок).
@@ -112,30 +181,46 @@ func (s *Server) masterInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.master)
 }
 
-// setupStatus — статус first-run wizard (что настроено).
-// УРОК (владелец): мастер = пароль(блокирующий, отдельная страница) → протоколы(≥1) →
-// первый клиент(имя) → доп.возможности → чеклист. Ноды/балансир в мастер НЕ входят.
+// Do not splice a draft read during apply together with a later idle flag.
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
-	var nodeCount, clientCount, inboundCount int
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.wizardMu.TryLock() {
+		writeJSON(w, map[string]bool{"wizard_busy": true})
+		return
+	}
+	defer s.wizardMu.Unlock()
+	var nodeCount, clientCount int
 	s.store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount)
 	s.store.DB().QueryRow(`SELECT COUNT(*) FROM clients WHERE enabled=1`).Scan(&clientCount)
-	// клиентские inbounds (не служебные api) — признак что панель уже используется
-	s.store.DB().QueryRow(`SELECT COUNT(*) FROM inbounds WHERE enabled=1 AND tag NOT IN ('api-in','api')`).Scan(&inboundCount)
 	passChanged := s.store.GetSetting("pass_changed", "0") == "1"
 	protocolsSelected := s.store.GetSetting("setup_protocols", "") != ""
-	wizardDone := s.store.GetSetting("wizard_done", "0") == "1"
-	// УРОК (владелец): мастер показываем ТОЛЬКО на реально пустой установке.
-	// Есть клиенты ИЛИ клиентские протоколы = панель уже используется → мастер не нужен
-	// (старые установки развёрнутые до мастера не должны в него попадать).
-	established := clientCount > 0 || inboundCount > 1 // >1: установочный REALITY всегда есть
+	outcome := s.store.GetSetting("wizard_done", "0")
+	wizardDone := outcome == "1"
+	// Даже отключённые клиенты принадлежат существующей установке.
+	established, err := s.setupEstablished()
+	if err != nil {
+		http.Error(w, "Не удалось проверить состояние установки", 500)
+		return
+	}
+	progress, err := s.setupProgress()
+	if err != nil {
+		http.Error(w, "Не удалось проверить шаг настройки", 500)
+		return
+	}
 	writeJSON(w, map[string]any{
 		"has_nodes": nodeCount > 0, "node_count": nodeCount,
 		"has_clients": clientCount > 0, "client_count": clientCount,
 		"pass_changed":       passChanged,
-		"protocols_selected": protocolsSelected,
+		"protocols_selected": protocolsSelected && (progress.Step == 0 || progress.Step == 3),
 		"wizard_done":        wizardDone,
 		"established":        established,
-		"complete":           passChanged && protocolsSelected && clientCount > 0,
+		"complete":           wizardDone && passChanged && protocolsSelected && clientCount > 0,
+		"wizard_skipped":     outcome == "skipped",
+		"wizard_step":        progress.Step,
+		"wizard_selection":   progress.Selected,
+		"wizard_revision":    progress.Revision,
+		"wizard_busy":        false,
+		"restore_unit":       wizardRestoreUnit(),
 	})
 }
 
@@ -159,22 +244,35 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 	// УРОК (владелец): при выборе протокола предупреждаем о нагрузке —
 	// «если не нужно не включайте», целимся в минимальный набор ресурсов.
 	protos := []proto{
-		{"reality", "VLESS REALITY", "Универсальный: маскируется под обычный сайт, работает везде. Рекомендуется.", "Universal: looks like a regular website, works everywhere. Recommended.", true, true, 0, "низкая", true, "Внутри Xray — почти не добавляет нагрузки.", "Inside Xray — adds almost no load.", false},
-		{"xhttp", "VLESS XHTTP", "Лучший анти-DPI (HTTP/2/3 multiplex). Внутри Xray.", "Best anti-DPI (HTTP/2/3 multiplex). Inside Xray.", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
-		{"hysteria2", "Hysteria2", "Быстрый на мобильных сетях и при потерях пакетов (UDP). Отдельный демон.", "Fast on mobile networks and packet loss (UDP). Separate daemon.", false, true, 30, "средняя", false, "Отдельный демон ~30 МБ RAM, QUIC грузит CPU. Включайте если нужен.", "Separate daemon ~30 MB RAM, QUIC uses CPU. Enable only if needed.", false},
+		{"reality", "VLESS REALITY", "Начните с него для домашнего интернета и мобильной сети.", "Start here for home Wi-Fi and mobile networks.", true, true, 0, "низкая", true, "Внутри Xray — почти не добавляет нагрузки.", "Inside Xray — adds almost no load.", false},
+		{"xhttp", "VLESS XHTTP", "Попробуйте при фильтрации трафика или если обычный REALITY работает нестабильно.", "Try this on filtered networks or if standard REALITY is unreliable.", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
+		{"hysteria2", "Hysteria2", "Работает внутри Xray. Может помочь при потерях пакетов в мобильных сетях.", "Runs inside Xray. May help with packet loss on mobile networks.", false, true, 0, "средняя", false, "Нужен доступ по UDP. При высокой скорости может возрасти нагрузка на процессор.", "Requires UDP. High speeds may increase CPU usage.", false},
 		{"ws-tls", "WebSocket + TLS", "Для строгих сетей где блокируют нестандартный трафик (через HTTPS).", "For strict networks that block non-standard traffic (over HTTPS).", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
 		{"trojan-tls", "Trojan + TLS", "Классический Trojan под обычный HTTPS. Совместим со старыми клиентами.", "Classic Trojan over regular HTTPS. Compatible with older clients.", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
 		{"vmess-ws", "VMess + WebSocket", "VMess через WebSocket+TLS. Для совместимости со старыми клиентами.", "VMess over WebSocket+TLS. For legacy client compatibility.", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
 		{"ss2022", "Shadowsocks 2022", "Лёгкий SS-2022 (шифрование без TLS). Минимум накладных.", "Lightweight SS-2022 (encryption without TLS). Minimal overhead.", false, true, 0, "низкая", true, "Внутри Xray — минимальная нагрузка.", "Inside Xray — minimal load.", false},
-		{"amnezia", "AmneziaWG", "Обфусцированный WireGuard, устойчив к DPI. Внутри панели (Go).", "Obfuscated WireGuard, DPI-resistant. Inside panel (Go).", false, true, 15, "низкая", true, "Внутри панели ~15 МБ — лёгкий.", "Inside panel ~15 MB — light.", false},
+		{"amnezia", "AmneziaWG", "Для стабильной сети, игр и звонков, когда важна задержка. Нужны UDP и совместимое приложение.", "Try on stable networks for gaming and calls. Requires UDP and a compatible app.", false, true, 15, "низкая", true, "Внутри панели ~15 МБ — лёгкий.", "Inside panel ~15 MB — light.", false},
 	}
 	if r.Method == http.MethodPost {
 		var body struct {
+			Setup       string   `json:"setup"`
+			Revision    int      `json:"revision"`
 			Selected    []string `json:"selected"`
 			RealityDest string   `json:"reality_dest"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), 400)
+			return
+		}
+		if body.Setup != "" {
+			if !s.requireOwnerJSON(w, r) {
+				return
+			}
+			if body.Setup != "draft" && body.Setup != "prepare" && body.Setup != "apply" {
+				http.Error(w, "Неизвестный шаг", 400)
+				return
+			}
+			s.advanceSetup(w, r, body.Setup, body.Selected, body.Revision)
 			return
 		}
 		if len(body.Selected) == 0 {
@@ -189,7 +287,6 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.store.SetSetting("setup_protocols", strings.Join(body.Selected, ","))
 		// Создаём inbounds из пресетов (переиспользуется и при ручном добавлении галочками).
 		created, errs := s.applyProtocolPresets(r, body.Selected, body.RealityDest)
 		// УРОК (bug 2, отчёт 2026-12-05): errs не должен теряться. Частичный сбой
@@ -199,6 +296,10 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 			s.store.AddEvent("wizard", "error", "сбои пресетов: "+strings.Join(errs, "; "), "{}")
 			w.WriteHeader(http.StatusInternalServerError)
 			writeJSON(w, map[string]any{"ok": false, "selected": body.Selected, "created": created, "errors": errs})
+			return
+		}
+		if err := s.store.SetSetting("setup_protocols", strings.Join(body.Selected, ",")); err != nil {
+			http.Error(w, "Не удалось сохранить выбор", 500)
 			return
 		}
 		s.store.AddEvent("wizard", "ok", "протоколы выбраны: "+strings.Join(body.Selected, ","), "{}")
@@ -245,6 +346,14 @@ func (s *Server) wizardProtocols(w http.ResponseWriter, r *http.Request) {
 // wizardChecklist — GET /api/wizard/checklist: автодиагностика мастера (финальный шаг).
 // УРОК XKIT: проверять ЭФФЕКТ живым замером (DNS/TLS/Xray/порт/camo), не статус-строки.
 func (s *Server) wizardChecklist(w http.ResponseWriter, r *http.Request) {
+	if state, err := s.setupProgress(); err != nil {
+		http.Error(w, "Не удалось проверить состояние", 500)
+		return
+	} else if state.Step != 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, s.wizardCheck(r, state))
+		return
+	}
 	type check struct {
 		ID    string `json:"id"`
 		OK    bool   `json:"ok"`
@@ -282,9 +391,22 @@ func (s *Server) wizardChecklist(w http.ResponseWriter, r *http.Request) {
 
 // wizardDone — POST /api/wizard/done: завершить мастер.
 func (s *Server) wizardDone(w http.ResponseWriter, r *http.Request) {
-	s.store.SetSetting("wizard_done", "1")
-	s.store.AddEvent("wizard", "ok", "мастер первого запуска завершён", "{}")
-	writeJSON(w, map[string]any{"ok": true})
+	if !s.requireOwnerJSON(w, r) {
+		return
+	}
+	var body struct {
+		Skip     bool `json:"skip"`
+		Revision int  `json:"revision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "Ожидается подтверждение", 400)
+		return
+	}
+	if body.Skip {
+		s.advanceSetup(w, r, "skip", nil, body.Revision)
+		return
+	}
+	s.advanceSetup(w, r, "finish", nil, body.Revision)
 }
 
 func newUUID() string {

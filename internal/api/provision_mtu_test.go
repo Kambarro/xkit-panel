@@ -78,7 +78,8 @@ func TestProvisionAddMasterOutboundCarriesMTU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyConfigMTU(data, "outbounds", "node-prov", 1340); err != nil {
+	tp.MTU = 1340
+	if err := verifyConfigMTU(data, "outbounds", "node-prov", tp); err != nil {
 		t.Fatalf("provision: MTU не попал в master config: %v", err)
 	}
 	// событие node_provision ok — только после успешной записи+verify.
@@ -104,7 +105,7 @@ func TestProvisionNodeInboundCarriesMTU(t *testing.T) {
 			t.Fatalf("%s: %v", tr, err)
 		}
 		if err := verifyConfigMTU(marshalJSONIndentLogged(map[string]any{"inbounds": []any{ib}}),
-			"inbounds", "vless-tunnel", 1340); err != nil {
+			"inbounds", "vless-tunnel", tp); err != nil {
 			t.Fatalf("%s: node inbound MTU не прошёл verify: %v", tr, err)
 		}
 	}

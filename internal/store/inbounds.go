@@ -113,3 +113,13 @@ func (s *Store) SetInboundInSub(tag string, inSub bool) error {
 	_, err := s.db.Exec(`UPDATE inbounds SET in_sub=?, updated_at=strftime('%s','now') WHERE tag=?`, b2i(inSub), tag)
 	return err
 }
+
+func (s *Store) CompareAndSetInboundInSub(tag string, expected, inSub bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE inbounds SET in_sub=?, updated_at=strftime('%s','now')
+		WHERE tag=? AND enabled=1 AND in_sub=?`, b2i(inSub), tag, b2i(expected))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}

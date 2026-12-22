@@ -13,7 +13,7 @@ import (
 )
 
 // processNodeExpiryNotifications — вызывается в enforce (раз в минуту).
-// Окна: 7д (168ч), 3д (72ч), 1д (24ч) — шлём раз на окно; истёк → раз.
+// Окна: 7д (168ч), 3д (72ч), 1д (24ч) — шлём раз на окно; истечение аренды не отключает ноду.
 func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int64) {
 	if c.NotifyAdmin == nil {
 		return // бот не настроен
@@ -32,7 +32,7 @@ func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int
 		if name == "" {
 			name = n.ID
 		}
-		date := time.Unix(n.Expiry, 0).Format("02.01.2006")
+		date := time.Unix(n.Expiry, 0).UTC().Format("02.01.2006")
 		for _, win := range []struct {
 			h     int
 			label string
@@ -41,7 +41,7 @@ func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int
 			if hoursLeft <= float64(win.h) && hoursLeft > float64(win.h)-1 {
 				ref := fmt.Sprintf("rent_%d_%d", win.h, n.Expiry)
 				if !c.store.NodeNotificationSent(key, "node_rent", ref) {
-					msg := fmt.Sprintf("⏰ <b>Аренда ноды %s (%s)</b> истекает через %s (%s).\nПродлите у хостера, иначе нода отключится и клиенты переедут на другие.", name, n.Country, win.label, date)
+					msg := fmt.Sprintf("⏰ <b>Аренда ноды %s (%s)</b> истекает через %s (%s).\nПосле оплаты у хостера обновите дату аренды в панели или боте.", name, n.Country, win.label, date)
 					if c.NotifyAdmin(ctx, msg) == nil {
 						c.store.MarkNodeNotification(key, "node_rent", ref)
 					}
@@ -56,7 +56,7 @@ func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int
 		fmt.Sscanf(raw, "%d", &exp)
 		if exp > 0 {
 			hoursLeft := float64(exp-now) / secPerHour
-			date := time.Unix(exp, 0).Format("02.01.2006")
+			date := time.Unix(exp, 0).UTC().Format("02.01.2006")
 			for _, win := range []struct {
 				h     int
 				label string

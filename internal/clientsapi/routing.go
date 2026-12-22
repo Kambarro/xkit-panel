@@ -110,8 +110,8 @@ func (a *API) SetClientAdsBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// общий с публичным путём хвост: sync + аудит (recordAdsBlockChange).
-	a.recordAdsBlockChange(r.Context(), body.Email, *body.Level, "admin")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "level": *body.Level})
+	applied := a.recordAdsBlockChange(r.Context(), body.Email, *body.Level, "admin")
+	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "level": *body.Level, "applied": applied})
 }
 
 // PublicClientAdsBlock — публичный API блокировки рекламы по subId (как country):
@@ -162,7 +162,7 @@ func (a *API) PublicClientAdsBlock(w http.ResponseWriter, r *http.Request, subID
 		}
 		// no-op на том же уровне — без пересборки, без события, без cooldown.
 		if lv == cur {
-			json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": cur})
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": cur, "applied": false})
 			return
 		}
 		// per-client cooldown (ads_changed_at, миграция 045) — анти-дёрганье
@@ -175,19 +175,19 @@ func (a *API) PublicClientAdsBlock(w http.ResponseWriter, r *http.Request, subID
 		// Атомарный CAS: email+sub_id+enabled+ads_block=cur AND cooldown. Между
 		// SELECT и UPDATE строку могли отключить/переработать/изменить уровень —
 		// predicate не даст мутировать чужому аккаунту; ads_block=cur+cooldown
-		// ловят конкурирующую смену и race. applied=false при победе cooldown
+		// ловят конкурирующую смену и race. saved=false при победе cooldown
 		// или stale → 409 (клиент перечитает GET).
-		applied, err := a.Store.SetAdsBlockCAS(email, subID, cur, lv, adsMinInterval)
+		saved, err := a.Store.SetAdsBlockCAS(email, subID, cur, lv, adsMinInterval)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		if !applied {
+		if !saved {
 			http.Error(w, "stale", http.StatusConflict)
 			return
 		}
-		a.recordAdsBlockChange(r.Context(), email, lv, "subscription")
-		json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": lv})
+		applied := a.recordAdsBlockChange(r.Context(), email, lv, "subscription")
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "level": lv, "applied": applied})
 		return
 	}
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -198,21 +198,4 @@ func (a *API) routingBase() routing.BaseRules {
 	dr := a.Store.DefaultRouting()
 	return routing.BaseRules{DirectSites: dr.DirectSites, ProxySites: dr.ProxySites, BlockSites: dr.BlockSites,
 		DirectIP: dr.DirectIP, ProxyIP: dr.ProxyIP, BlockIP: dr.BlockIP}
-}
-
-func toRoutingRules(r store.CustomRules) routing.CustomRules {
-	return routing.CustomRules{DirectSites: r.DirectSites, ProxySites: r.ProxySites, BlockSites: r.BlockSites,
-		DirectIP: r.DirectIP, ProxyIP: r.ProxyIP, BlockIP: r.BlockIP}
-}
-
-func toStoreRules(r routing.CustomRules) store.CustomRules {
-	return store.CustomRules{DirectSites: r.DirectSites, ProxySites: r.ProxySites, BlockSites: r.BlockSites,
-		DirectIP: r.DirectIP, ProxyIP: r.ProxyIP, BlockIP: r.BlockIP}
-}
-
-func boolStr(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }

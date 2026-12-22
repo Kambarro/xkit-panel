@@ -39,17 +39,20 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
-	pathProbe func(context.Context, store.Node) (bool, bool, float64) // protected by mu
-	probing   atomic.Bool                                             // skip overlapping full rounds, including failover
-	mu        sync.Mutex
-	loads     map[string]NodeLoad
-	samples   map[string]uint64             // successful quality measurements (under mu)
-	ranking   map[[2]string]rankObservation // observation from previous tick (under LockRules)
-	noTargets bool                          // rules omitted because no eligible node existed on last tick
-	lastFull  map[string]bool               // capacity crossings between reevaluations (under LockRules)
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
-	cancel    context.CancelFunc
+	pathProbe   func(context.Context, store.Node) (bool, bool, float64) // protected by mu
+	probing     atomic.Bool                                             // skip overlapping full rounds, including failover
+	mu          sync.Mutex
+	loads       map[string]NodeLoad
+	samples     map[string]uint64             // successful quality measurements (under mu)
+	ranking     map[[2]string]rankObservation // observation from previous tick (under LockRules)
+	noTargets   bool                          // rules omitted because no eligible node existed on last tick
+	budgetGuard bool                          // last published outage policy, protected by LockRules
+	budgetEpoch uint64
+	budgetSent  bool
+	lastFull    map[string]bool // capacity crossings between reevaluations (under LockRules)
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
+	cancel      context.CancelFunc
 
 	timers          [3]*time.Ticker // protected by mu; a running loop owns its ticker
 	ProbeInterval   time.Duration   // health-пробы (default 15s)
@@ -64,12 +67,13 @@ type Controller struct {
 	// NotifyClient — отправка уведомления клиенту в TG (P0 #3). Задаётся из main.go
 	// (botMgr.SendText). nil = уведомления выключены (бот не настроен).
 	NotifyClient func(ctx context.Context, chatID int64, text string) error
-	// NotifyAdmin — уведомление админу (биллинг-алерты нод P1 #5). Задаётся из main.go.
+	// NotifyAdmin — уведомление админу о нодах. Задаётся из main.go.
 	NotifyAdmin func(ctx context.Context, text string) error
 
 	// дедуп уведомлений (IP-лимит P1 #11 и пр.)
-	notifyMu   sync.Mutex
-	lastNotify map[string]time.Time
+	notifyMu     sync.Mutex
+	lastNotify   map[string]time.Time
+	overCapacity map[string]*capacityEpisode // under LockRules
 }
 
 func NewController(s *store.Store, x *xray.Client) *Controller {
@@ -230,13 +234,7 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 	}
 }
 
-// probeNodeTransport — выбор пробы по транспорту ноды. hysteria2/QUIC слушает UDP,
-// поэтому TCP/TLS-проба всегда падает и даёт ЛОЖНЫЙ health=down (реальный баг:
-// нода жива, xray слушает UDP:443, но балансир считал её мёртвой и уводил клиентов).
-func probeNodeTransport(n store.Node, timeoutSec int) (bool, float64) {
-	return probeNodeTransportContext(context.Background(), n, timeoutSec)
-}
-
+// Hysteria2 слушает UDP: TCP-проба ошибочно пометила бы живую ноду как недоступную.
 func probeNodeTransportContext(ctx context.Context, n store.Node, timeoutSec int) (bool, float64) {
 	if strings.EqualFold(n.Tunnel, "hysteria2") || strings.EqualFold(n.Tunnel, "hysteria") {
 		return probeNodeUDP(ctx, n.Host, n.Port, timeoutSec)
@@ -318,15 +316,28 @@ func probeNode(ctx context.Context, host string, port int, timeoutSec int) (bool
 
 // Reevaluate from one checked snapshot; a second fresh online sample can veto a move.
 func (c *Controller) reevaluate(ctx context.Context) {
-	if c.xray == nil {
-		return
-	}
-	c.xray.LockRules()
-	defer c.xray.UnlockRules()
-	if err := c.reevaluateLocked(ctx); err != nil {
+	if err := c.ReconcileBilling(ctx); err != nil {
 		logf("reevaluate: %v", err)
 		_ = c.store.AddEvent("routing", "error", err.Error(), "{}")
 	}
+}
+
+// ReconcileBilling also runs on a provider threshold transition, without
+// waiting for the next periodic reevaluation. Never notify under LockRules.
+func (c *Controller) ReconcileBilling(ctx context.Context) error {
+	if c.xray == nil {
+		return fmt.Errorf("routing: Xray недоступен")
+	}
+	c.xray.LockRules()
+	alerts, err := c.reevaluateLocked(ctx)
+	c.xray.UnlockRules()
+	if err == nil {
+		c.notifyBudgetGuard(ctx)
+	}
+	for _, a := range alerts {
+		c.notifyCapacity(ctx, a)
+	}
+	return err
 }
 
 type rankObservation struct {
@@ -336,10 +347,15 @@ type rankObservation struct {
 	policy [3]int
 }
 
-func (c *Controller) reevaluateLocked(ctx context.Context) error {
-	in, err := loadRoutingInputs(c.store)
+func (c *Controller) reevaluateLocked(ctx context.Context) ([]capacityNotice, error) {
+	in, err := c.bal.routingInputs(ctx)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if in.budgetBlocked() {
+		// Point assignments can supersede the last tick, and a failed sync
+		// can leave only the file updated. Require Xray to acknowledge the deny.
+		return nil, c.publishRoutingInputs(ctx, in)
 	}
 	bs := in.policy
 	online, _ := ReadOnline(ctx, c.xray)
@@ -373,6 +389,7 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 	}
 	// Eligibility can change routing even when the sticky row itself stays unchanged.
 	noTargets := len(in.assignments) > 0 && pick(in.nodes, "", nil, bs, false) == nil
+	blocked := in.budgetBlocked()
 	frozen := make(map[string]bool)
 	_, err = c.bal.applyFresh(ctx, in, online, func(fresh map[string]bool) []store.Assignment {
 		online = fresh
@@ -387,9 +404,10 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 			maps.Copy(frozen, online)
 		}
 		return p.plan(nil, frozen, promote)
-	}, noTargets != c.noTargets)
+	}, in.recovering || noTargets != c.noTargets || blocked != c.budgetGuard)
 	if err == nil {
 		c.noTargets = noTargets
+		c.setBudgetGuard(blocked)
 	}
 	if online != nil {
 		c.mu.Lock()
@@ -404,7 +422,10 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 		c.lastFull = nil
 	}
 	c.ranking = next
-	return err
+	if online == nil {
+		return nil, err
+	}
+	return c.capacityAlertsLocked(in, measured), err
 }
 
 // A failed online or SQL read must never publish an empty/free pool.
@@ -724,19 +745,45 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 
 // SyncRulesChecked confirms both disk and runtime routing before a managed inbound is admitted.
 func (c *Controller) SyncRulesChecked(ctx context.Context) error {
-	if c == nil || c.xray == nil {
-		return fmt.Errorf("routing: Xray недоступен")
-	}
-	c.xray.LockRules()
-	defer c.xray.UnlockRules()
-	return c.syncAllRulesInner(ctx)
+	_, err := c.syncRulesChecked(ctx)
+	return err
 }
 
-func (c *Controller) syncAllRulesInner(ctx context.Context) error {
-	in, err := loadRoutingInputs(c.store)
+// SyncAdsBlockChecked confirms the requested preset against the published inputs, not a later DB read.
+func (c *Controller) SyncAdsBlockChecked(ctx context.Context, email string, level int) (bool, error) {
+	in, err := c.syncRulesChecked(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if published, ok := in.levels[email]; !ok || published != level {
+		return false, nil
+	}
+	for _, cl := range in.clients {
+		if cl.Email == email {
+			return cl.Enabled, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *Controller) syncRulesChecked(ctx context.Context) (*routingInputs, error) {
+	if c == nil || c.xray == nil {
+		return nil, fmt.Errorf("routing: Xray недоступен")
+	}
+	c.xray.LockRules()
+	in, err := c.bal.routingInputs(ctx)
+	if err == nil {
+		err = c.publishRoutingInputs(ctx, in)
+	}
+	c.xray.UnlockRules()
+	if err != nil {
+		return nil, err
+	}
+	c.notifyBudgetGuard(ctx)
+	return in, nil
+}
+
+func (c *Controller) publishRoutingInputs(ctx context.Context, in *routingInputs) error {
 	userPB, userJSON, err := in.userRules(nil)
 	if err != nil {
 		return err
@@ -762,6 +809,7 @@ func (c *Controller) syncAllRulesInner(ctx context.Context) error {
 			return err
 		}
 	}
+	c.setBudgetGuard(in.budgetBlocked())
 	logf("syncAllRules: %d правил панели применено", len(userPB))
 	return nil
 }
@@ -953,7 +1001,12 @@ func (c *Controller) PushAssignment(ctx context.Context, email, country string) 
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
 	c.mu.Unlock()
-	return c.bal.assignLocked(ctx, email, country, loads, online)
+	a, err := c.bal.assignLocked(ctx, email, country, loads, online)
+	if err == nil && a != nil {
+		c.noTargets = false
+		c.setBudgetGuard(false)
+	}
+	return a, err
 }
 
 // SyncRulesNow — публичная принудительная синхронизация правил (для API).
@@ -987,7 +1040,7 @@ func copyLoads(m map[string]NodeLoad) map[string]NodeLoad {
 
 // managedRuleTags — префиксы ruleTag, которыми владеет ensure-механика режимов.
 func isManagedRuleTag(tag string) bool {
-	return strings.HasPrefix(tag, "ru-") || strings.HasPrefix(tag, "af-") || strings.HasPrefix(tag, "always-")
+	return strings.HasPrefix(tag, "ru-") || strings.HasPrefix(tag, "af-") || strings.HasPrefix(tag, "always-") || strings.HasPrefix(tag, "budget-deny-")
 }
 
 // applyRoutingRules — единая точка персистентных правил мастера в config.json.

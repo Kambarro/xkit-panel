@@ -131,10 +131,6 @@ type Check struct {
 	RepairHint *RepairHint `json:"repair_hint,omitempty"`
 }
 
-func (a *API) Run(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, a.Checks())
-}
-
 func fail2banCheck(stores ...*store.Store) Check {
 	var st *store.Store
 	if len(stores) > 0 {

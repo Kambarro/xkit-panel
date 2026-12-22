@@ -40,6 +40,12 @@ func TestMasterOutboundAllTransports(t *testing.T) {
 			t.Errorf("%s: MasterOutbound err %v", tr, err)
 			continue
 		}
+		if tr != Hysteria2 {
+			st, _ := ob["settings"].(map[string]any)
+			if ob["protocol"] != "vless" || len(st) != 5 || st["address"] != p.Host || st["port"] != p.Port || st["id"] != p.UUID || st["encryption"] != "none" || st["flow"] != "" {
+				t.Errorf("%s: expected flat VLESS settings, got %v", tr, st)
+			}
+		}
 		if ob["tag"] != "node-1" {
 			t.Errorf("%s: tag wrong", tr)
 		}
@@ -105,7 +111,9 @@ func TestRealityNodeDestUsesPublicFallback(t *testing.T) {
 		p := Params{Transport: tr, Host: "node.example", Port: 443, UUID: "uuid-1",
 			PublicKey: "pub", PrivateKey: "priv", ShortID: "sid", SNI: "node.example"}
 		ib, err := p.NodeInbound()
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		rs := ib["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)
 		if got := rs["dest"]; got != "1.1.1.1:443" {
 			t.Errorf("%s: dest=%v, хотели публичный TLS fallback", tr, got)
@@ -115,7 +123,9 @@ func TestRealityNodeDestUsesPublicFallback(t *testing.T) {
 			t.Errorf("%s: serverNames=%v, не совпадает с fallback", tr, names)
 		}
 		ob, err := p.MasterOutbound("node-1")
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		ors := ob["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)
 		if got := ors["serverName"]; got != names[0] {
 			t.Errorf("%s: master serverName=%v, node=%v", tr, got, names[0])
@@ -130,5 +140,27 @@ func TestUnknownTransport(t *testing.T) {
 	}
 	if _, err := p.MasterOutbound("x"); err == nil {
 		t.Error("unknown transport outbound should error")
+	}
+}
+
+func TestReadMasterOutboundSOCKS(t *testing.T) {
+	const dst = `{"address":"127.0.0.1","port":1080}`
+	const start = `{"outbounds":[{"tag":"n","protocol":"socks","settings":`
+	for _, settings := range []string{dst, `{"servers":[` + dst + `]}`} {
+		out, err := ReadMasterOutbound([]byte(start+settings+`}]}`), "n")
+		ep, _ := out["settings"].(map[string]any)
+		if err != nil || len(ep) != 2 || ep["address"] != "127.0.0.1" || ep["port"] != float64(1080) {
+			t.Errorf("unexpected SOCKS result: %v %v", out, err)
+		}
+	}
+	for _, settings := range []string{
+		`{"servers":[` + dst + `,` + dst + `]}`, `{"servers":[null]}`, `{"servers":[` + dst + `],"port":1080}`,
+		`{"address":"127.0.0.1","port":1080,"users":[]}`, `{"address":"192.0.2.1","port":1080}`,
+		`{"address":"127.0.0.1","port":1080,"port":1080}`, `{"address":"127.0.0.1","port":65536}`,
+		dst + `},{"tag":"n","protocol":"socks","settings":` + dst,
+	} {
+		if _, err := ReadMasterOutbound([]byte(start+settings+`}]}`), "n"); err == nil {
+			t.Error("accepted ambiguous or foreign SOCKS:", settings)
+		}
 	}
 }

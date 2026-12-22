@@ -91,6 +91,11 @@ func snapshotMember(src, name string) (SnapshotMember, error) {
 // CreateSnapshot publishes a complete sealed directory only after all members,
 // including a consistent SQLite snapshot, have been written and verified.
 func CreateSnapshot(s SnapshotSpec) error {
+	return createSnapshot(s, nil)
+}
+
+// A site migration must validate offline recovery before rotating an older MAIN.
+func createSnapshot(s SnapshotSpec, beforePublish func(string, SnapshotManifest) error) error {
 	for _, p := range []string{s.BinPath, s.DBPath, s.Dir} {
 		if !filepath.IsAbs(p) || filepath.Clean(p) == "/" {
 			return fmt.Errorf("invalid snapshot path")
@@ -172,6 +177,11 @@ func CreateSnapshot(s SnapshotSpec) error {
 	}
 	if _, e = VerifySnapshot(stage); e != nil {
 		return e
+	}
+	if beforePublish != nil {
+		if err := beforePublish(stage, m); err != nil {
+			return err
+		}
 	}
 	previous := s.Dir + fmt.Sprintf(".previous-%d", time.Now().UnixNano())
 	moved := false

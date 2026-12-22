@@ -134,3 +134,34 @@ func TestAntifilterHappRoutingJSON(t *testing.T) {
 		t.Errorf("deeplink GlobalProxy: %v", m["GlobalProxy"])
 	}
 }
+
+func TestBlockCategoriesJSON(t *testing.T) {
+	var ar AlwaysRules
+	if err := json.Unmarshal([]byte(`{"block_domains":["deny.example"],"block_ips":["192.0.2.1"],"block_torrent":true}`), &ar); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := json.Marshal(ar); err != nil || strings.Contains(string(raw), "block_categories") {
+		t.Fatal("unexpected category field in old policy")
+	}
+	if err := json.Unmarshal([]byte(`{"block_categories":[" GEOSITE:TELEGRAM ","geoip:ru","geosite:telegram","geosite:google",""],"direct_categories":["geosite:telegram"],"proxy_categories":["geoip:ru","geosite:telegram"]}`), &ar); err != nil {
+		t.Fatal(err)
+	}
+	ar, err := ValidateAlwaysRules(ar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(ar)
+	if err != nil || !strings.Contains(string(raw), `"block_categories":["geosite:telegram","geoip:ru","geosite:google"]`) || !ar.BlockTorrent || len(ar.BlockDomains) != 1 || len(ar.BlockIPs) != 1 {
+		t.Error("category normalization or legacy block lost")
+	}
+	conflicts := AlwaysConflicts(ar)
+	if strings.Join(conflicts.Blocks, ",") != "geosite:telegram,geoip:ru" || strings.Join(conflicts.Categories, ",") != "geosite:telegram" {
+		t.Errorf("unexpected conflicts: %+v", conflicts)
+	}
+	if err := json.Unmarshal([]byte(`{"block_categories":["geosite:not-in-catalog"]}`), &ar); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateAlwaysRules(ar); err == nil {
+		t.Error("unknown block category accepted")
+	}
+}

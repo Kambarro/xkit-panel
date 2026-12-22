@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,12 +10,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
@@ -23,22 +24,24 @@ import (
 // Xray outbound мастера → socks5://127.0.0.1:<port> → AWG-туннель → нода → интернет.
 
 type awgCascade struct {
-	pathMu     sync.Mutex
-	pathTarget awgPathTarget
-	originalIP netip.Addr
-	mu         sync.Mutex
-	client     *amnezia.Client
-	socksLn    net.Listener
-	socksPort  int
-	nodeID     string
-	nodePub    string
-	nodePort   int
-	params     amnezia.AWGParams
-	masterPriv string
-	masterPub  string
-	masterIP   string
-	subnet     string
-	running    bool
+	pathMu      sync.Mutex
+	pathTarget  awgPathTarget
+	originalIP  netip.Addr
+	mu          sync.Mutex
+	client      *amnezia.Client
+	socksLn     net.Listener
+	socksPort   int
+	nodeID      string
+	nodePub     string
+	nodePort    int
+	params      amnezia.AWGParams
+	mtuOverride *int
+	mtuProbe    awgMTUProbe // protected by mu, valid only for this live cascade
+	masterPriv  string
+	masterPub   string
+	masterIP    string
+	subnet      string
+	running     bool
 }
 
 var (
@@ -120,6 +123,23 @@ func (s *Server) awgCascadeStatus(w http.ResponseWriter, r *http.Request) {
 	cascadesMu.Lock()
 	c := cascades[id]
 	cascadesMu.Unlock()
+	// The node card only needs the running state and listener ports. Never
+	// request the client configuration for a read-only status label.
+	if r.URL.Query().Get("summary") == "1" {
+		status := map[string]any{"id": id, "running": false}
+		if c != nil {
+			c.mu.Lock()
+			if c.running {
+				status["running"] = true
+				status["socks_port"] = c.socksPort
+				status["awg_port"] = c.nodePort
+			}
+			c.mu.Unlock()
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, status)
+		return
+	}
 	if c == nil {
 		writeJSON(w, map[string]any{"running": false})
 		return
@@ -179,28 +199,92 @@ func (s *Server) stopAWGCascadeAndRestore(nodeID string) {
 	s.restoreMasterOutboundXray(nodeID)
 }
 
+// Only stored in awg_cascades.params. nil keeps legacy NodeMTU; zero inherits the global default.
+type cascadeParams struct {
+	amnezia.AWGParams
+	MTUOverride *int `json:"mtu_override,omitempty"`
+}
+
+func (p cascadeParams) effectiveMTU(st *store.Store, id string) int {
+	if p.MTUOverride == nil {
+		return st.NodeMTU(id)
+	}
+	if mtu := *p.MTUOverride; mtu >= store.MTUMin && mtu <= store.MTUMax {
+		return mtu
+	}
+	return st.DefaultNodeMTU()
+}
+
+func (s *Server) cascadeMTUs() map[string]cascadeParams {
+	out := make(map[string]cascadeParams)
+	for _, c := range s.store.EnabledAWGCascades() {
+		var p cascadeParams
+		if json.Unmarshal([]byte(c.Params), &p) != nil {
+			p = cascadeParams{}
+		}
+		// Stored MTU is a snapshot, not an override. Only a live client confirms it.
+		out[c.NodeID] = cascadeParams{MTUOverride: p.MTUOverride}
+	}
+	cascadesMu.Lock()
+	defer cascadesMu.Unlock()
+	for id, c := range cascades {
+		out[id] = cascadeParams{c.params, c.mtuOverride}
+	}
+	return out
+}
+
 func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade, error) {
+	params, err := amnezia.GenParams()
+	if err != nil {
+		return nil, fmt.Errorf("params: %w", err)
+	}
+	// Restore only the MTU inputs. Legacy records can have incomplete AWG parameters.
+	var raw string
+	err = s.store.DB().QueryRow(`SELECT params FROM awg_cascades WHERE node_id=? AND enabled=1`, nodeID).Scan(&raw)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	var saved cascadeParams
+	saved.S4 = params.S4
+	if raw != "" && (json.Unmarshal([]byte(raw), &saved) != nil || saved.S4 < 0 || saved.S4 > 255) {
+		return nil, fmt.Errorf("не удалось прочитать параметры AWG")
+	}
+	params.S4 = saved.S4
 	if awgPort == 0 {
 		awgPort = 51821
+	}
+	if awgPort < 1 || awgPort > 65535 {
+		return nil, fmt.Errorf("некорректный порт AWG")
 	}
 	// Do not stop a working cascade when the new UDP path is blocked.
 	target, err := s.nodesAPI().AWGEnsureTunnelAccess(nodeID, host, awgPort)
 	if err != nil {
 		return nil, err
 	}
-	endpoint := net.JoinHostPort(target.IP.String(), strconv.Itoa(awgPort))
+	return s.startCascade(nodeID, target, netip.AddrPortFrom(target.IP, uint16(awgPort)), cascadeParams{params, saved.MTUOverride}, false, nil)
+}
+
+var errMTUPathChanged = fmt.Errorf("адрес или порт AWG изменился")
+
+// Reuse both the authenticated address and the padding for the change and any rollback.
+func (s *Server) restartMTUCascade(c *awgCascade, endpoint netip.AddrPort, target nodesapi.AWGTarget, expected *awgCascade, override *int) (*awgCascade, error) {
+	if endpoint.Addr().Unmap() != target.IP || int(endpoint.Port()) != c.nodePort {
+		return nil, errMTUPathChanged
+	}
+	return s.startCascade(c.nodeID, target, endpoint, cascadeParams{c.params, override}, true, expected)
+}
+
+func (s *Server) startCascade(nodeID string, target nodesapi.AWGTarget, addr netip.AddrPort, saved cascadeParams, changingMTU bool, expected *awgCascade) (*awgCascade, error) {
+	endpoint, awgPort := addr.String(), int(addr.Port())
 	// ключи мастера-клиента
 	mPriv, mPub, err := amnezia.GenKeyPair()
 	if err != nil {
 		return nil, fmt.Errorf("master keygen: %w", err)
 	}
-	params, err := amnezia.GenParams()
-	if err != nil {
-		return nil, fmt.Errorf("params: %w", err)
-	}
 	// MTU каскада ноды (0 → глобальный дефолт). УРОК владельца: регулировка MTU каскада.
 	// params.MTU используется ОБЕМЯ концами (нода-сервер TUN + мастер-клиент netstack).
-	params.MTU = s.store.NodeMTU(nodeID)
+	saved.MTU = saved.effectiveMTU(s.store, nodeID)
+	params := saved.AWGParams
 	subnet := "10.9.0.0/24"
 	masterIP := "10.9.0.2"
 	// 1) нода: поднять AWG-сервер через агента (POST /tunnel start)
@@ -212,7 +296,11 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	body := fmt.Sprintf(`{"action":"start","config":%s}`, cfgBytes)
 	token := s.agentToken(nodeID)
 	remote := fmt.Sprintf("curl -s --max-time 20 -X POST -H 'X-Agent-Token: %s' -H 'Content-Type: application/json' -d '%s' http://127.0.0.1:9101/tunnel", token, body)
-	s.stopAWGUsing(nodeID, target.Run)
+	if !changingMTU {
+		s.stopAWGUsing(nodeID, target.Run)
+	} else if err := s.stopMTUCascade(nodeID, expected, addr, target); err != nil {
+		return nil, err
+	}
 	out, err := target.Run(remote)
 	if err != nil {
 		return nil, fmt.Errorf("нода AWG start: %v: %s", err, out)
@@ -248,20 +336,22 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	}
 	socksPort := ln.Addr().(*net.TCPAddr).Port
 	c := &awgCascade{client: client, socksLn: ln, socksPort: socksPort, nodeID: nodeID,
-		nodePub: nodePub, nodePort: awgPort, params: params, masterPriv: mPriv, masterPub: mPub,
+		nodePub: nodePub, nodePort: awgPort, params: params, mtuOverride: saved.MTUOverride, masterPriv: mPriv, masterPub: mPub,
 		masterIP: masterIP, subnet: subnet, running: true}
 	go c.socksServe()
 	cascadesMu.Lock()
 	cascades[nodeID] = c
 	cascadesMu.Unlock()
 
-	// 5) персист каскада в БД (переживает рестарт панели). УРОК: мастер-клиент in-memory.
-	paramsJSON := marshalJSONLogged(params)
-	s.store.UpsertAWGCascade(store.AWGCascade{NodeID: nodeID, Port: awgPort, MasterPriv: mPriv, MasterPub: mPub,
-		NodePub: nodePub, Params: string(paramsJSON), MasterIP: masterIP, Subnet: subnet, Enabled: true})
-	// 6) привязка к балансировщику: outbound мастера tag=nodeID → SOCKS5 AWG-каскада.
-	// Существующие per-user/country-select правила балансировщика гонят трафик через AWG.
-	s.setMasterOutboundSOCKS(nodeID, socksPort)
+	// Не заменяем сохранённый MTU, пока мастер не подтвердил маршрут через SOCKS.
+	if err := s.setMasterOutboundSOCKS(nodeID, socksPort); err != nil {
+		return c, fmt.Errorf("не удалось подтвердить маршрут каскада AWG")
+	}
+	paramsJSON := marshalJSONLogged(saved)
+	if err := s.store.UpsertAWGCascade(store.AWGCascade{NodeID: nodeID, Port: awgPort, MasterPriv: mPriv, MasterPub: mPub,
+		NodePub: nodePub, Params: string(paramsJSON), MasterIP: masterIP, Subnet: subnet, Enabled: true}); err != nil {
+		return c, fmt.Errorf("не удалось сохранить параметры каскада AWG")
+	}
 	s.store.AddEvent("awg_cascade", "ok", fmt.Sprintf("AWG-каскад %s поднят (нода :%d UDP, мастер socks :%d)", nodeID, awgPort, socksPort), fmt.Sprintf(`{"node":%q}`, nodeID))
 	return c, nil
 }
@@ -285,24 +375,44 @@ func (s *Server) RestoreAWGCascades() {
 // reapplyAWGCascade — переподнять запущенный AWG-каскад с актуальным MTU ноды.
 // Вызывается после смены MTU. Если каскад не запущен — ничего не делает.
 func (s *Server) reapplyAWGCascade(nodeID string) {
-	cascadesMu.Lock()
-	c := cascades[nodeID]
-	cascadesMu.Unlock()
-	if c == nil || !c.running {
+	_, c, err := s.activeNodeMTU(nodeID)
+	if err != nil || c == nil {
 		return
 	}
-	var host string
-	if s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, nodeID).Scan(&host) != nil {
-		return
-	}
-	port := c.nodePort
-	if _, err := s.startAWGCascade(nodeID, host, port); err != nil {
+	if _, err := s.applyCascadeMTU(c, c.mtuOverride, ""); err != nil {
 		s.store.AddEvent("awg_cascade", "error", fmt.Sprintf("MTU reapply %s: %v", nodeID, err), "{}")
 	}
 }
 
 func (s *Server) stopAWGCascade(nodeID string) {
 	s.stopAWGUsing(nodeID, nil)
+}
+
+// Recheck after SSH/UFW, excluding explicit path changes until the peer is stopped.
+func (s *Server) stopMTUCascade(nodeID string, expected *awgCascade, endpoint netip.AddrPort, target nodesapi.AWGTarget) error {
+	cascadesMu.Lock()
+	if cascades[nodeID] != expected {
+		cascadesMu.Unlock()
+		return errMTUPathChanged
+	}
+	if expected == nil {
+		cascadesMu.Unlock()
+		return nil // Rollback after the new agent or client failed to start.
+	}
+	if !expected.pathMu.TryLock() {
+		cascadesMu.Unlock()
+		return errMTUPathChanged
+	}
+	live, err := expected.client.LiveEndpoint()
+	if err != nil || live != endpoint {
+		cascadesMu.Unlock()
+		expected.pathMu.Unlock()
+		return errMTUPathChanged
+	}
+	delete(cascades, nodeID)
+	cascadesMu.Unlock()
+	s.stopLockedAWG(nodeID, expected, target.Run)
+	return nil
 }
 
 func (s *Server) stopAWGUsing(nodeID string, run func(string) (string, error)) {
@@ -314,6 +424,10 @@ func (s *Server) stopAWGUsing(nodeID string, run func(string) (string, error)) {
 		return
 	}
 	c.pathMu.Lock()
+	s.stopLockedAWG(nodeID, c, run)
+}
+
+func (s *Server) stopLockedAWG(nodeID string, c *awgCascade, run func(string) (string, error)) {
 	c.mu.Lock()
 	if c.socksLn != nil {
 		c.socksLn.Close()

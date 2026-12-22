@@ -11,7 +11,7 @@ func TestNodeHubSurveyAndDiagnostics(t *testing.T) {
 	html := nodeControlsHTML(t)
 	hub := fnBody(html, "async function openNodeHub(", "let passportPollTimer")
 	re := regexp.MustCompile(`<button\b[^>]*onclick="openNodeSurvey\([^>]+>`)
-	if len(re.FindAllString(hub, -1)) != 1 || !strings.Contains(hub, `onclick="testTunnel(`) {
+	if len(re.FindAllString(hub, -1)) != 1 || strings.Count(hub, `onclick="nodeCheck(`) != 1 || !strings.Contains(html, `+'&full=1'`) {
 		t.Fatal("node hub must retain both transport survey and tunnel check")
 	}
 	for _, id := range []string{"ns-tunnel", "ns-capacity", "nt-mtu", "nm-body", "ns-name"} {
@@ -190,21 +190,19 @@ async function fetch(url,opts){
 }
 
 func TestNodeRouteOnAdd(t *testing.T) {
-	html := nodeControlsHTML(t)
-	runUIJavaScript(t, `const assert=require('node:assert/strict'),BASE='',tr=(ru,en)=>ru,locale='ru';
-let html,posted;
-const modal=x=>html=x,hint=()=>'',setTimeout=()=>{},normalizeCountry=x=>x,toast=()=>{};
-class FormData{constructor(target){return target}}
-async function fetch(url,opts){assert.equal(url,'/api/nodes/add');assert.equal(opts.method,'POST');posted=JSON.parse(opts.body);return {ok:false,text:async()=>''}}
-`+fnBody(html, "function pathModeOptions(", "function nodePathControl(")+fnBody(html, "function nodeTunnelOptions(", "function genPassword(")+`openAddNode();
+	runUIJavaScript(t, rentFormJS(t)+`
+let posted;
+const expertMode=true,toast=()=>{};
+async function fetch(url,opts){assert.equal(url,BASE+'/api/nodes/add');assert.equal(opts.method,'POST');posted=JSON.parse(opts.body);return {ok:false,text:async()=>''}}
+openAddNode();
 const field=html.match(/<select[^>]*name="path_mode"[^>]*>(.*?)<\/select>/s);
 assert(field&&!field[0].includes('required'));
 assert.deepEqual([...field[1].matchAll(/value="(.*?)"/g)].map(m=>m[1]),['legacy','auto','optimal','ipv4','ipv6']);
 assert.match(field[1],/Оптимальный/);
 (async()=>{
  for(const mode of [null,'legacy','auto','optimal','ipv4','ipv6']){
-  await addNode({preventDefault(){},target:new Map([['country','DE'],['path_mode',mode]])});
-  assert.equal(posted.path_mode||'legacy',mode||'legacy');
+  await addNode({preventDefault(){},target:form().set('path_mode',mode)});
+  assert.equal(posted.path_mode,mode||'legacy');
  }
 })().catch(err=>{console.error(err);process.exitCode=1});`)
 }

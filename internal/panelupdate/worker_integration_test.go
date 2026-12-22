@@ -36,9 +36,17 @@ func nativeFixture(t *testing.T, which string) string {
 			return
 		}
 		source := `package main
-import("encoding/json";"fmt";"os";"github.com/kambarro/xkit-panel/internal/panelupdate")
+import("encoding/json";"fmt";"os";"github.com/kambarro/xkit-panel/internal/panelupdate";"github.com/kambarro/xkit-panel/internal/store")
+func siteCheck() error {
+ var c panelupdate.RecoveryConfig
+ if err:=json.NewDecoder(os.Stdin).Decode(&c);err!=nil{return err}
+ panelupdate.SetCurrentBuild(panelupdate.BuildInfo{Version:version,Channel:channel,Commit:commit})
+ release,err:=panelupdate.AcquireJob(c.DB);if err!=nil{return err};defer release()
+ st,err:=store.Open(c.DB);if err!=nil{return err};defer st.Close()
+ return panelupdate.CheckSiteBaseline(c,st.DB())
+}
 var version,channel,commit string
-func main(){var e error;switch os.Args[1]{case "--build-info":e=json.NewEncoder(os.Stdout).Encode(panelupdate.BuildInfo{Version:version,Channel:channel,Commit:commit,Protocol:1});case "--recovery-file":e=panelupdate.RunFileHelper(os.Args[2],os.Stdin,os.Stdout);case "--check-db":e=panelupdate.CheckDatabase(os.Args[2]);default:e=fmt.Errorf("not a daemon")};if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)}}`
+func main(){var e error;switch os.Args[1]{case "--site-check":e=siteCheck();case "--build-info":e=json.NewEncoder(os.Stdout).Encode(panelupdate.BuildInfo{Version:version,Channel:channel,Commit:commit,Protocol:1});case "--recovery-file":e=panelupdate.RunFileHelper(os.Args[2],os.Stdin,os.Stdout);case "--check-db":e=panelupdate.CheckDatabase(os.Args[2]);default:e=fmt.Errorf("not a daemon")};if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)}}`
 		src := filepath.Join(nativeDir, "main.go")
 		nativeErr = os.WriteFile(src, []byte(source), 0600)
 		if nativeErr != nil {

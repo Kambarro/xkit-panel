@@ -209,10 +209,16 @@ type Client struct {
 }
 
 func (s *Store) InsertClientIfAbsent(c Client) (bool, error) {
-	res, err := s.db.Exec(`INSERT INTO clients(email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled)
-		VALUES(?,?,?,?,?,?,?,?,?,?)
+	return s.InsertClientWithSettings(c, 0, "")
+}
+
+// InsertClientWithSettings keeps the same duplicate protection and never
+// exposes a new user without their requested device limit or comment.
+func (s *Store) InsertClientWithSettings(c Client, hwidLimit int, note string) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO clients(email,uuid,sub_id,name,country,country_code,expiry,quota_bytes,used_bytes,enabled,hwid_limit,note)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(email) DO NOTHING`,
-		c.Email, c.UUID, c.SubID, c.Name, c.Country, c.CountryCode, c.Expiry, c.QuotaBytes, c.UsedBytes, b2i(c.Enabled))
+		c.Email, c.UUID, c.SubID, c.Name, c.Country, c.CountryCode, c.Expiry, c.QuotaBytes, c.UsedBytes, b2i(c.Enabled), hwidLimit, note)
 	if err != nil {
 		return false, err
 	}
@@ -415,16 +421,6 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// AddUsedBytes атомарно добавляет трафик к used_bytes клиента (дельта из StatsService).
-// УРОК XKIT (никаких молчаливых ошибок): ошибка возвращается, не глотается.
-func (s *Store) AddUsedBytes(email string, delta int64) error {
-	if delta <= 0 {
-		return nil
-	}
-	_, err := s.db.Exec(`UPDATE clients SET used_bytes=used_bytes+?, updated_at=strftime('%s','now') WHERE email=?`, delta, email)
-	return err
 }
 
 // SetUsedBytes устанавливает абсолютное значение used_bytes (кумулятивный счётчик Xray).

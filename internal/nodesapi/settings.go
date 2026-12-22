@@ -43,6 +43,9 @@ func (a *API) restart() error {
 	return a.restartFn()
 }
 
+// Node names also appear in generated action labels. Apply the same rule on rename and add.
+const invalidNodeNameChars = "'\"<>&;|`$"
+
 func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID         string   `json:"id"`
@@ -62,6 +65,10 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	n := a.getNode(req.ID)
 	if n == nil {
 		http.Error(w, "нода не найдена", 404)
+		return
+	}
+	if req.Name != n.Name && strings.ContainsAny(req.Name, invalidNodeNameChars) {
+		http.Error(w, "имя ноды содержит недопустимые символы", http.StatusBadRequest)
 		return
 	}
 	if req.ExpiryDate != nil {
@@ -110,6 +117,15 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	// смена страны → пересчитать назначения (клиенты старой страны могли потерять ноду)
 	if country != nil && a.ctrlC() != nil {
 		a.ctrlC().SyncRulesNow(r.Context())
+	}
+	// Inline saves only need editable fields. Keep the legacy reply for existing callers.
+	if r.Header.Get("X-XKIT-Receipt") == "settings" {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, map[string]any{"ok": true, "node": map[string]any{
+			"ID": n.ID, "Name": n.Name, "Country": n.Country, "Note": n.Note,
+			"Priority": n.Priority, "Price": n.Price, "Capacity": n.Capacity,
+		}})
+		return
 	}
 	httpx.WriteJSON(w, map[string]any{"ok": true, "node": n})
 }

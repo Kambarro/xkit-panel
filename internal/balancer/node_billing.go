@@ -22,26 +22,15 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 		}
 	}
 	nodes := c.allNodes()
+	changed := len(due) > 0
 	for _, n := range nodes {
-		var upDelta, downDelta int64
-		for _, dir := range []string{"uplink", "downlink"} {
-			pattern := fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", n.ID, dir)
-			stats, err := c.xray.QueryStats(ctx, pattern, true) // reset=true → дельта
-			if err != nil {
-				continue // счётчик может отсутствовать (нода не использовалась)
-			}
-			for _, st := range stats {
-				if dir == "uplink" {
-					upDelta += st.GetValue()
-				} else {
-					downDelta += st.GetValue()
-				}
-			}
-		}
+		upDelta, downDelta := c.xray.NodeTrafficDelta(ctx, n.ID)
 		delta := upDelta + downDelta
 		if delta > 0 {
-			if err := c.store.AddNodeTraffic(n.ID, delta); err != nil {
+			if crossed, err := c.store.AddNodeTrafficAndCheckLimit(n.ID, delta); err != nil {
 				logf("collectNodeTraffic %s: %v", n.ID, err)
+			} else if crossed {
+				changed = true
 			}
 			// lifetime-накопитель ноды: та же дельта, отдельный учёт за всё время
 			// (биллинг-период сбрасывается, lifetime — нет). Один источник дельты
@@ -50,17 +39,64 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 				logf("collectNodeTraffic lifetime %s: %v", n.ID, err)
 			}
 		}
+	}
+	// Publish once, before notifications, using the whole pool's latest counters.
+	if changed {
+		c.reevaluate(ctx)
+	}
+	for _, n := range nodes {
 		c.billingAlerts(ctx, n.ID, n.Name)
 	}
 }
 
-func (c *Controller) billingAlerts(ctx context.Context, id, name string) {
-	b := c.store.GetNodeBilling(id)
-	if b.Pct() < 80 {
+const budgetWarning = "Достигнут порог трафика хостера. Нет доступных нод. Новые соединения через ноды заблокированы; разрешённые правилами выходы через мастер сохранены. Уже открытые соединения могут расходовать трафик."
+
+// Called only after publishing the routing policy, under the Xray rules lock.
+func (c *Controller) setBudgetGuard(blocked bool) {
+	if blocked == c.budgetGuard {
 		return
 	}
+	c.budgetGuard = blocked
+	c.budgetEpoch++
+	c.budgetSent = false
+	if blocked {
+		_ = c.store.AddEvent("node_billing", "warn", budgetWarning, "{}")
+	}
+}
+
+func (c *Controller) notifyBudgetGuard(ctx context.Context) {
+	if c.NotifyAdmin == nil {
+		return
+	}
+	c.xray.LockRules()
+	if !c.budgetGuard || c.budgetSent {
+		c.xray.UnlockRules()
+		return
+	}
+	epoch := c.budgetEpoch
+	c.budgetSent = true
+	c.xray.UnlockRules()
+	if err := c.NotifyAdmin(ctx, budgetWarning); err != nil {
+		c.xray.LockRules()
+		if c.budgetEpoch == epoch {
+			c.budgetSent = false
+		}
+		c.xray.UnlockRules()
+	}
+}
+
+func (c *Controller) billingAlerts(ctx context.Context, id, name string) {
+	b, err := c.store.ReadNodeBilling(ctx, id)
+	if err != nil {
+		logf("billing warning %s: %v", id, err)
+		return
+	}
+	if !b.WarningReached() {
+		return
+	}
+	// 80 is the legacy first-alert receipt, not the configured trigger.
 	level := 80
-	if b.Pct() >= 100 {
+	if b.UsedBytes >= int64(b.LimitGB)<<30 {
 		level = 100
 	}
 	// Старое значение 1 означает, что предупреждение уже было.

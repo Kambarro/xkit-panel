@@ -46,6 +46,11 @@ func (s *Store) RenewClientQuota(email string, expiry, quota int64, sample Quota
 	return s.resetPeriod(email, sample, `UPDATE clients SET expiry=?, quota_bytes=?, used_bytes=0, enabled=1, updated_at=unixepoch() WHERE email=?`, expiry, quota, email)
 }
 
+// ResetClientUsage begins a fresh accounting period without renewing access.
+func (s *Store) ResetClientUsage(email string, sample QuotaSample) error {
+	return s.resetPeriod(email, sample, `UPDATE clients SET used_bytes=0, updated_at=unixepoch() WHERE email=?`, email)
+}
+
 func (s *Store) resetPeriod(email string, sample QuotaSample, update string, args ...any) error {
 	tx, err := s.db.Begin()
 	if err != nil {

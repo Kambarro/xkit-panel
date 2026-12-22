@@ -44,6 +44,12 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 	}
 	sameDisk := bytes.Equal(bytes.TrimSpace(old), next)
 	changedUsers := len(changes) > 0 && !proto.Equal(&router.Config{Rule: oldPB}, &router.Config{Rule: pb})
+	// A failed sync can leave only the file restored while Xray still denies traffic.
+	if in.recovering && !slices.ContainsFunc(pb, func(r *router.RoutingRule) bool {
+		return strings.HasPrefix(r.GetRuleTag(), "budget-deny-")
+	}) {
+		changedUsers = true
+	}
 	if sameDisk && !changedUsers {
 		if verify != nil {
 			if err := verify(); err != nil {

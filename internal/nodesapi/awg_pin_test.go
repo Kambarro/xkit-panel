@@ -58,4 +58,21 @@ esac
 	if calls != 1 || pin.IP.String() != "192.0.2.2" || strings.TrimSpace(string(b)) != "inventory\nfirewall\nagent\nagent" {
 		t.Fatal(calls, pin.IP, string(b))
 	}
+	// MTU: neither a different family nor another A record is a fallback.
+	if err := os.Remove(trace); err != nil {
+		t.Fatal(err)
+	}
+	calls = 0
+	pool := func(context.Context, string, string) ([]netip.Addr, error) {
+		calls++
+		return []netip.Addr{netip.MustParseAddr("2001:db8::2"), netip.MustParseAddr("192.0.2.3"), pin.IP}, nil
+	}
+	if _, err := New(st).pinAWGAt("pinned", host, 51821, netip.MustParseAddr("192.0.2.4"), pool); err == nil {
+		t.Fatal("accepted an address outside DNS")
+	}
+	selected, err := New(st).pinAWGAt("pinned", host, 51821, pin.IP, pool)
+	b, _ = os.ReadFile(trace)
+	if err != nil || calls != 2 || selected != pin || string(b) != "inventory\nfirewall\n" {
+		t.Fatal(err, calls, selected.IP, string(b))
+	}
 }

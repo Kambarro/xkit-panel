@@ -40,12 +40,8 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string, realit
 				continue
 			}
 			if !cfg.Enabled {
-				req, _ := http.NewRequestWithContext(r.Context(), "POST", "/api/amnezia/enable", stringReader(`{"enabled":true}`))
-				req.Header.Set("Content-Type", "application/json")
-				rec := &captureWriter{header: http.Header{}}
-				s.awgEnable(rec, req)
-				if rec.status >= 400 {
-					errs = append(errs, id+": "+rec.body.String())
+				if err := s.applyAWGPreset(r, true); err != nil {
+					errs = append(errs, id+": "+err.Error())
 					continue
 				}
 			}
@@ -95,6 +91,21 @@ func (s *Server) applyProtocolPresets(r *http.Request, selected []string, realit
 		created = append(created, id)
 	}
 	return
+}
+
+// Reuse the same managed listener and its firewall guards on Back / Retry.
+func (s *Server) applyAWGPreset(r *http.Request, enabled bool) error {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "/api/amnezia/enable", stringReader(fmt.Sprintf(`{"enabled":%t}`, enabled)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := &captureWriter{header: http.Header{}}
+	s.awgEnable(rec, req)
+	if rec.status >= 400 {
+		return fmt.Errorf("%s", rec.body.String())
+	}
+	return nil
 }
 
 // freePort — первый свободный порт начиная с base (по inbounds БД).

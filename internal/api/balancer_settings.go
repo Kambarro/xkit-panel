@@ -20,7 +20,7 @@ func (s *Server) balancerSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for key, v := range fields {
-			if _, ok := limits[key]; (!ok && key != "select_by_quality") || string(v) == "null" {
+			if _, ok := limits[key]; (!ok && key != "select_by_quality" && key != "ip_control") || string(v) == "null" {
 				http.Error(w, "invalid setting", http.StatusBadRequest)
 				return
 			}

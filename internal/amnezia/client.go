@@ -111,6 +111,30 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
+// LiveEndpoint reads the current peer without pinning it or disabling roaming.
+func (c *Client) LiveEndpoint() (netip.AddrPort, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.running || c.peerHex == "" {
+		return netip.AddrPort{}, fmt.Errorf("AWG: no live peer")
+	}
+	// Never return the raw UAPI state or parsing errors containing its values.
+	var state strings.Builder
+	if err := c.dev.IpcGetOperation(&state); err != nil {
+		return netip.AddrPort{}, fmt.Errorf("AWG: cannot read endpoint")
+	}
+	for line := range strings.SplitSeq(state.String(), "\n") {
+		if value, ok := strings.CutPrefix(line, "endpoint="); ok {
+			addr, err := netip.ParseAddrPort(value)
+			if err == nil && addr.Port() != 0 && addr.Addr().Zone() == "" {
+				return addr, nil
+			}
+			break
+		}
+	}
+	return netip.AddrPort{}, fmt.Errorf("AWG: missing peer endpoint")
+}
+
 // PinEndpointIP snapshots the live endpoint on the first explicit path request.
 // Other clients retain normal roaming. Client.mu excludes peer creation and
 // all other UAPI writes; the device locks the endpoint against incoming packets.

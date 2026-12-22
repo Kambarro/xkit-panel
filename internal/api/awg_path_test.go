@@ -16,6 +16,7 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun/netstack"
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 func TestAWGPathLive(t *testing.T) {
@@ -151,6 +152,26 @@ func TestAWGPathLive(t *testing.T) {
 	}
 	check("127.0.0.1")
 
+	t.Run("fullNodeCheck", func(t *testing.T) {
+		st := testStoreAPI(t)
+		if err := st.UpsertNode(store.Node{ID: id, Host: "127.0.0.1", Port: 443, Tunnel: "tcp-reality", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertAWGCascade(store.AWGCascade{NodeID: id, Port: port, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{store: st}
+		stubNodeCheckSSH(t, port)
+		for _, want := range []bool{true, false} {
+			failNext.Store(!want)
+			start := requests.Load()
+			assertFullNodeCheck(t, srv, id, want)
+			if requests.Load() != start+1 {
+				t.Fatal("expected one HTTPS request through AWG")
+			}
+			check("127.0.0.1")
+		}
+	})
 	// The client must stay available while the new path awaits a reply.
 	stall.Store(true)
 	defer close(release)

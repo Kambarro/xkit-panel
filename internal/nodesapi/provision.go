@@ -51,7 +51,7 @@ func (a *API) AddNode(w http.ResponseWriter, r *http.Request) {
 	body.Country = strings.TrimSpace(body.Country)
 	body.Name = strings.TrimSpace(body.Name)
 	// SEC-13: валидация имени (без кавычек/угловых скобок — XSS в onclick)
-	if strings.ContainsAny(body.Name, "'\"<>&;|`$") {
+	if strings.ContainsAny(body.Name, invalidNodeNameChars) {
 		http.Error(w, "имя ноды содержит недопустимые символы", 400)
 		return
 	}
@@ -411,7 +411,7 @@ if command -v ufw >/dev/null || [ -x /usr/sbin/ufw ]; then python3 -I -c 'import
 	}
 
 	step(3, "Туннель и TLS")
-	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: tunnelUUID,
+	tp := tunnel.Params{Transport: tr, Host: host, ExplicitFamily: true, Port: port, UUID: tunnelUUID,
 		PublicKey: pub, PrivateKey: priv, ShortID: sid, SNI: host, MTU: a.Store.NodeMTU(nodeID)}
 	// Phase one publishes HTTPS separately; it never changes REALITY for a new node.
 	// Для TLS-транспортов

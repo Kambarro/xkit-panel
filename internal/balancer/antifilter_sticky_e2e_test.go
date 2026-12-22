@@ -51,6 +51,7 @@ func afStickyMasterConfig(t *testing.T, apiPort, vlessPort int) string {
 	 ],
 	 "outbounds": [
 	  {"tag": "direct", "protocol": "freedom", %s},
+	  {"tag": "blackhole", "protocol": "blackhole"},
 	  {"tag": "api", "protocol": "freedom"},
 	  {"tag": "node-nl-1", "protocol": "freedom", %s},
 	  {"tag": "node-nl-2", "protocol": "freedom", %s},
@@ -145,6 +146,11 @@ func afLocalIP(t *testing.T) string {
 // afOpenSession —raw vless TCP CONNECT к blocked-домену, соединение ОСТАЁТСЯ
 // открытым (живая сессия для online-детекта). Вернуть закрывашку.
 func afOpenSession(t *testing.T, vlessPort, targetPort int) func() {
+	conn := afOpenStream(t, vlessPort, targetPort)
+	return func() { conn.Close() }
+}
+
+func afOpenStream(t *testing.T, vlessPort, targetPort int) net.Conn {
 	t.Helper()
 	srcIP := afLocalIP(t)
 	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(srcIP)}, Timeout: 3 * time.Second}
@@ -176,7 +182,7 @@ func afOpenSession(t *testing.T, vlessPort, targetPort int) func() {
 		conn.Close()
 		t.Fatalf("resp hdr (трафик порезан?): %v", err)
 	}
-	return func() { conn.Close() }
+	return conn
 }
 
 // afWaitOnline — ждём появления/исчезновения email в GetAllOnlineUsers.
