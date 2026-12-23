@@ -59,5 +59,9 @@ func (s *Server) confirmedMaintenance(w http.ResponseWriter, id, kind, label str
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]string{"id": id, "job_id": job, "status": "pending"})
+	receipt := map[string]string{"id": id, "job_id": job, "status": "pending"}
+	if kind == "transport" {
+		receipt["kind"] = kind
+	}
+	writeJSON(w, receipt)
 }

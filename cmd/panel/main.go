@@ -44,7 +44,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.2-dev.3"
+var Version = "2.1.2-dev.4"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -159,6 +159,13 @@ func main() {
 	// АВТО-ОТКАТ (1.3.0): если предыдущее обновление было откачено watchdog-ом,
 	// он оставил маркер — публикуем событие update/error и удаляем маркер.
 	srv.PublishPendingRollback()
+	// Reconcile before starting routing, background editors and HTTP jobs.
+	switchCtx, stopSwitch := context.WithTimeout(context.Background(), 90*time.Second)
+	if err := srv.RecoverTransportSwitches(switchCtx, *dbPath); err != nil {
+		log.Printf("WARN transport: %v", err)
+		st.AddEvent("transport", "error", "Не подтверждена смена транспорта; проверьте ноду, мастер, HTTPS и UFW", "{}")
+	}
+	stopSwitch()
 	// REALITY параметры мастера для подписок (из env)
 	srv.SetMaster(subscription.MasterParams{
 		Address: *domain, Port: 443, SNI: *domain,

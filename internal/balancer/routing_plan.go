@@ -139,6 +139,26 @@ func (in *routingInputs) budgetBlocked() bool {
 	return limited
 }
 
+func (in *routingInputs) allDown() bool {
+	if in.mode == "solo" {
+		return false
+	}
+	down := false
+	for _, n := range in.nodes {
+		if n.Enabled {
+			if n.Health != "down" {
+				return false
+			}
+			down = true
+		}
+	}
+	return down
+}
+
+func isRoutingGuard(tag string) bool {
+	return strings.HasPrefix(tag, "budget-deny-") || strings.HasPrefix(tag, "node-deny-")
+}
+
 func (in *routingInputs) target(a *store.Assignment) *store.Node {
 	if a == nil {
 		return nil
@@ -152,32 +172,16 @@ func (in *routingInputs) target(a *store.Assignment) *store.Node {
 
 // A sync or point assignment can precede the recovery tick. Keep the live
 // fallback behind valid routes until the last stranded client has a target.
-func (b *Balancer) routingInputs(ctx context.Context) (*routingInputs, error) {
+func (b *Balancer) routingInputs(_ context.Context) (*routingInputs, error) {
 	in, err := loadRoutingInputs(b.store)
 	if err != nil || b.xray == nil || in.mode == "solo" {
 		return in, err
 	}
-	if in.budgetBlocked() {
-		b.checkGuard = true
-		return in, nil
-	}
-	// An existing assignment can become valid again without a placement change.
-	if !b.checkGuard && !slices.ContainsFunc(in.clients, func(cl store.Client) bool {
+	// Never require a live RPC before saving a guard for an offline restart.
+	// Retry through recovery even if the original sticky row is usable again.
+	in.recovering = b.checkGuard || in.budgetBlocked() || in.allDown() || slices.ContainsFunc(in.clients, func(cl store.Client) bool {
 		return cl.Enabled && in.target(in.base[cl.Email]) == nil
-	}) {
-		return in, nil
-	}
-	live, err := b.xray.ListRules(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, rule := range live {
-		if strings.HasPrefix(rule.GetRuleTag(), "budget-deny-") {
-			in.recovering = true
-			break
-		}
-	}
-	b.checkGuard = in.recovering
+	})
 	return in, nil
 }
 
@@ -267,14 +271,18 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 			continue
 		}
 	}
-	// Keep the guard during placement, not during an ordinary all-down outage.
-	if in.budgetBlocked() || in.recovering && pending && pick(in.nodes, "", nil, in.policy, false) != nil {
+	budget := in.budgetBlocked()
+	if budget || in.allDown() || pending && in.mode != "solo" && in.hasNodes {
+		prefix := "node-deny-"
+		if budget {
+			prefix = "budget-deny-"
+		}
 		// Cover unassigned and newly connected clients too. Keep explicit proxy
 		// rules ahead of RU, but never override the owner's blocks or direct rules.
 		var guard []any
 		deny := func(tag, field string, values []string) {
 			if len(values) > 0 {
-				guard = append(guard, map[string]any{"type": "field", "ruleTag": "budget-deny-" + tag, "outboundTag": "blackhole", field: values})
+				guard = append(guard, map[string]any{"type": "field", "ruleTag": prefix + tag, "outboundTag": "blackhole", field: values})
 			}
 		}
 		deny("proxy-domain", "domain", pd)
@@ -283,7 +291,7 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 			deny("af-domain", "domain", blockedDom)
 			deny("af-ip", "ip", blockedIP)
 		} else {
-			guard = append(guard, map[string]any{"type": "field", "ruleTag": "budget-deny-rest", "outboundTag": "blackhole", "port": "0-65535"})
+			guard = append(guard, map[string]any{"type": "field", "ruleTag": prefix + "rest", "outboundTag": "blackhole", "port": "0-65535"})
 		}
 		data, err := json.Marshal(map[string]any{"rules": guard})
 		if err != nil {

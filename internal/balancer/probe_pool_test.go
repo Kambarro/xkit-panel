@@ -5,8 +5,25 @@ import (
 	"github.com/kambarro/xkit-panel/internal/store"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestProbeExpiredChild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := new(Controller)
+		for _, success := range []bool{true, false} {
+			c.SetPathProbe(func(ctx context.Context, _ store.Node) (bool, bool, float64) {
+				<-ctx.Done()
+				return true, success, 1
+			})
+			r := c.probeOne(t.Context(), store.Node{}, false, 1)
+			if r.known == success || r.ok || r.latency != 0 {
+				t.Fatalf("success=%t after deadline: known=%t ok=%t latency=%v", success, r.known, r.ok, r.latency)
+			}
+		}
+	})
+}
 
 func TestProbeBoundedAndSingleFlight(t *testing.T) {
 	s := testStore(t)
@@ -34,7 +51,7 @@ func TestProbeBoundedAndSingleFlight(t *testing.T) {
 		return true, 10
 	}
 	go func() { defer close(done); c.probeAllNodes(t.Context()) }()
-	for range 4 {
+	for range 2 {
 		select {
 		case <-entered:
 		case <-time.After(2 * time.Second):
@@ -51,7 +68,7 @@ func TestProbeBoundedAndSingleFlight(t *testing.T) {
 		t.Error("overlapping tick started a duplicate probe")
 	}
 	if len(entered) > 0 {
-		t.Error("exceeded four concurrent probes")
+		t.Error("exceeded two concurrent probes")
 	}
 	close(release)
 	<-done

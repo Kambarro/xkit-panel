@@ -49,7 +49,7 @@ func TestRulesMissing(t *testing.T) {
 		}
 	})
 
-	t.Run("нода выключена → законный ноль", func(t *testing.T) {
+	t.Run("нода выключена, другие включены → нужен запрет до переноса", func(t *testing.T) {
 		s := testStore(t)
 		xc := startXrayAPI(t, routing)
 		c := NewController(s, xc)
@@ -62,8 +62,20 @@ func TestRulesMissing(t *testing.T) {
 		if err := s.SetAssignment(store.Assignment{Email: "c1", Country: "NL", NodeID: "node-nl-1", RuleTag: "c:c1:NL", Status: "sticky"}); err != nil {
 			t.Fatal(err)
 		}
+		if !c.RulesMissing(context.Background()) {
+			t.Fatal("нельзя оставить общий direct вместо назначения")
+		}
+	})
+
+	t.Run("нода выключена → законный ноль", func(t *testing.T) {
+		s := testStore(t)
+		c := NewController(s, startXrayAPI(t, routing))
+		batchClient(t, s, "c1", "NL", "node-nl-1")
+		if _, err := s.DB().Exec(`UPDATE nodes SET enabled=0`); err != nil {
+			t.Fatal(err)
+		}
 		if c.RulesMissing(context.Background()) {
-			t.Fatal("ложное срабатывание: нода выключена")
+			t.Fatal("ложное срабатывание: все ноды выключены")
 		}
 	})
 }

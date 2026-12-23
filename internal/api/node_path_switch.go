@@ -28,7 +28,10 @@ func pathIP(paths nodesapi.NodePaths, key string) string {
 // substitute for a successful data exchange through the production endpoint.
 func (s *Server) selectPath(ctx context.Context, slot *pathSlot, n store.Node, mode string, manual bool) (time.Duration, error) {
 	return s.selectWithAWG(ctx, slot, n, mode, manual, awgPathOps{
-		guarded: s.switchAWGPath, explicit: s.switchAWGPathExplicit,
+		guarded: func(c context.Context, id, ip string) (time.Duration, error) {
+			return s.changeAWGPath(c, id, ip, false, 1-slot.nextTarget)
+		},
+		explicit: s.switchAWGPathExplicit,
 		spare: func(c context.Context, p nodesapi.AddressPath) (time.Duration, error) {
 			return s.nodesAPI().CheckSpareAWG(c, n.ID, n.Host, n.Port, p.Master, p.Node)
 		},
@@ -49,6 +52,23 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		return 0, errors.New("Настройки ноды изменились: выберите маршрут заново")
 	}
 	ops := s.pathOperations()
+	background := !manual && s.cascadeChecks != nil
+	if background && n.Tunnel != "awg" {
+		raw, err := s.cascadeChecks.snapshot()
+		if err != nil {
+			return 0, errHealthUnknown
+		}
+		local := *ops
+		local.test = func(attempt context.Context, n store.Node, ip string) (map[string]any, time.Duration, error) {
+			ob, e := pathOutbound(raw, n.ID, ip, s.store.NodeMTU(n.ID))
+			if e != nil {
+				return nil, 0, errHealthUnknown
+			}
+			d, e := s.cascadeChecks.outbound(attempt, n, ob, 1-slot.nextTarget)
+			return ob, d, e
+		}
+		ops = &local
+	}
 	now := time.Now()
 	awg := n.Tunnel == "awg"
 	before := slot.paths
@@ -87,7 +107,22 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 			history.family(family).History.Record(time.Now(), ok, d, isolated)
 			dirty = true
 		}
-		const probeBudget, installReserve = 10 * time.Second, 3 * time.Second
+		probeBudget, installReserve := 10*time.Second, 3*time.Second
+		if deadline, ok := ctx.Deadline(); ok && background {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return 0, errHealthUnknown
+			}
+			// Reserve time for installing the chosen path. Auto/optimal may require
+			// two attempts on the preferred family plus one on the alternate family.
+			installReserve = remaining / 8
+			probeBudget = remaining - installReserve
+			if mode == "auto" || mode == "optimal" {
+				probeBudget /= 3
+			}
+		}
+		unavailable := false
+		attempted := false
 		verified := false
 		primaryHealthy := false
 		rollbackFailed := false
@@ -112,6 +147,11 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 			} else {
 				candidates[family], samples[family], err = ops.test(attempt, n, ip)
 			}
+			if errors.Is(err, errHealthUnknown) {
+				unavailable = true
+				return false
+			}
+			attempted = true
 			primaryHealthy = errors.Is(err, errAWGPrimaryHealthy)
 			if !primaryHealthy {
 				record(family, err == nil, samples[family], false)
@@ -120,6 +160,10 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 			return err == nil
 		}
 		check := func(family string) bool {
+			// Retrying another endpoint cannot validate a replaced SOCKS outbound.
+			if background && awg && unavailable {
+				return false
+			}
 			ip := pathIP(slot.paths, family)
 			// An inventory outage isn't evidence of data-plane failure.
 			if !manual && ip == "" && family == previous {
@@ -153,7 +197,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 			}
 			monitor.Spare = func(family string) bool {
 				p := familyAddress(slot.paths, family)
-				if pathIP(slot.paths, family) == "" || nodesapi.SurveyRunning(n.ID) || ctx.Err() != nil {
+				if background || pathIP(slot.paths, family) == "" || nodesapi.SurveyRunning(n.ID) || ctx.Err() != nil {
 					return false
 				}
 				probe, stop := context.WithTimeout(ctx, probeBudget)
@@ -185,6 +229,9 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		if selected == "" && primaryHealthy && testEndpoint(previous, slot.endpoint, false) {
 			selected = previous
 		}
+		if selected == "" && background && (unavailable || !attempted) {
+			return 0, errHealthUnknown
+		}
 		if selected == "" {
 			return 0, errors.New("Не подтверждена передача данных через рабочий туннель. Проверьте адрес, порт и доступность ноды")
 		}
@@ -203,6 +250,9 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	// is idempotent. AWG already changed its endpoint in the verified attempt.
 	if !awg || selected == "legacy" {
 		if err := install(ctx, selected, candidates[selected], slot.paths); err != nil {
+			if background {
+				return 0, errHealthUnknown
+			}
 			return 0, errors.New("Не удалось подтвердить переключение маршрута")
 		}
 	}
@@ -239,23 +289,38 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	return d, nil
 }
 
-func (s *Server) probeNodePath(ctx context.Context, n store.Node) (handled, ok bool, rtt float64) {
-	p, e := s.preference(n.ID)
-	if e != nil || p.Mode == "legacy" {
-		return false, false, 0
-	}
+func (s *Server) probeNodePath(ctx context.Context, n store.Node) (handled, ok bool, elapsedMS float64) {
 	slot := s.pathSlot(n.ID)
-	slot.mu.Lock()
+	if !slot.mu.TryLock() {
+		return false, false, 0
+	}
 	defer slot.mu.Unlock()
+	job := lookupApplyJob(n.ID)
+	if status, _, _, _ := applyJobStatus(n.ID); status == "pending" {
+		return false, false, 0
+	}
 	current := s.pathNode(n.ID)
-	if current == nil || !current.Enabled {
+	p, e := s.preference(n.ID)
+	if e != nil || current == nil || !current.Enabled || current.Host != n.Host || current.Port != n.Port || (current.Tunnel != "awg" && current.Tunnel != n.Tunnel) || current.TunnelCfg != n.TunnelCfg || ctx.Err() != nil {
 		return false, false, 0
 	}
-	p, e = s.preference(n.ID)
-	if e != nil || p.Mode == "legacy" {
+	first := slot.nextTarget
+	slot.nextTarget = 1 - first
+	var d time.Duration
+	if p.Mode == "legacy" {
+		d, e = s.probeLegacy(ctx, *current, first)
+	} else {
+		if p.Host != current.Host || p.Transport != current.Tunnel || p.Port != current.Port {
+			return false, false, 0
+		}
+		d, e = s.selectPath(ctx, slot, *current, p.Mode, false)
+		if e == nil && s.cascadeChecks != nil && current.Tunnel != "awg" {
+			e = s.cascadeChecks.running(ctx, n.ID, slot.installed, true)
+		}
+	}
+	if lookupApplyJob(n.ID) != job || errors.Is(e, errHealthUnknown) || errors.Is(ctx.Err(), context.Canceled) {
 		return false, false, 0
 	}
-	d, e := s.selectPath(ctx, slot, *current, p.Mode, false)
 	if e != nil {
 		if slot.lastErr != e.Error() {
 			s.pathEvent(n.ID, "error", e.Error())
@@ -263,5 +328,6 @@ func (s *Server) probeNodePath(ctx context.Context, n store.Node) (handled, ok b
 		slot.lastErr = e.Error()
 		return true, false, 0
 	}
+	slot.lastErr = ""
 	return true, true, float64(d) / float64(time.Millisecond)
 }

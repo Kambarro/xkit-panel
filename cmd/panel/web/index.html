@@ -1916,9 +1916,14 @@ function nodeDashState(n){
   return ['alive','degraded','down'].includes(n.health)?n.health:'unknown';
 }
 function nodeHealthLabel(state){
-  const labels={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Нестабильна','Degraded'),provisioning:tr('Установка','Installing')};
+  const labels={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Проблема со связью · проверяем','Connection issue · confirming'),provisioning:tr('Установка','Installing')};
   return Object.hasOwn(labels,state)?labels[state]:tr('Не проверена','Not checked');
 }
+function latencyLabel(ms){
+  if(!Number.isFinite(ms)||ms<=0)return '—';
+  return (ms<1?'<1':Math.round(ms))+tr(' мс',' ms');
+}
+function nodeLatency(n){return n?.health==='alive'&&n.enabled!==false?latencyLabel(n.latency_ms):'—';}
 function nodeStatusBadge(n){
   const s=n.health==='provisioning'?(window.__provisionWatch?.[n.id]?.done?'unknown':'provisioning'):nodeDashState(n);
   const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'text-muted';
@@ -1942,19 +1947,18 @@ function renderDashNodes(nodes){
   const alive=nodes.filter(n=>nodeDashState(n)==='alive').length;
   const badge=document.getElementById('dash-nodes-alive');
   if(badge){badge.textContent=alive+'/'+nodes.length;badge.className='nav-badge'+(nodes.length&&alive===nodes.length?' ok':'');}
-  const labels={alive:tr('Доступна','Available'),down:tr('Недоступна','Unavailable'),disabled:tr('Отключена','Disabled'),degraded:tr('Нестабильна','Degraded'),unknown:tr('Не проверена','Not checked')};
   el.innerHTML=nodes.length?nodes.map(n=>{
     const state=nodeDashState(n),load=Math.max(0,Math.min(100,Number(n.load)||0));
     const color=load>=80?'var(--bad)':load>=60?'var(--warn)':'var(--ok)';
     const traffic=Number.isFinite(n.traffic_today_bytes)?fmtBytes(n.traffic_today_bytes).join(' '):'—';
     const measured=!n.clients_na&&Number.isFinite(n.online_clients)&&Number.isFinite(n.load)&&n.capacity>0;
     const count=measured?`${n.online_clients} ${tr('из','of')} ${n.capacity} · ${n.load}%`:'—';
-    const latency=n.enabled&&n.health!=='down'&&n.latency_ms>0?Math.round(n.latency_ms)+tr(' мс',' ms'):'—';
+    const latency=escHtml(nodeLatency(n));
     const stale=n.quality_at>0&&Date.now()/1000-n.quality_at>600;
     const quality=n.quality_at?`${Math.round(n.quality_score||0)} / 100 · ${stale?tr('устарело · ','stale · '):''}${agoStr(n.quality_at)}`:tr('Нет замеров','No measurements');
     return `<article class="dash-node" data-dash-node="${escHtml(n.id)}">
       <header class="dash-node-head"><strong class="dash-node-name">${escHtml(n.name||n.id)}</strong>${n.country?`<span class="cc">${escHtml(n.country)}</span>`:''}
-        <span class="dash-node-status ${state}">${labels[state]}</span>${nodeSettingsButton(n,tr('Управление нодой','Manage node'))}</header>
+        <span class="dash-node-status ${state}">${nodeHealthLabel(state)}</span>${nodeSettingsButton(n,tr('Управление нодой','Manage node'))}</header>
       <div class="dash-node-metrics">
         <div><small>${tr('Онлайн','Online')}</small><b>${count}</b>${measured?`<div class="load" role="meter" aria-label="${tr('Загрузка по клиентам','Client capacity used')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${load}" aria-valuetext="${n.load}%"><i style="width:${load}%;background:${color}"></i></div>`:''}</div>
         <div><small>${tr('Задержка','Latency')}</small><b>${latency}</b></div>
@@ -3117,7 +3121,7 @@ function bindRent(target='',id=''){
 // Provisioning accepts 'reality'; switching an existing node uses 'tcp-reality'.
 function nodeTunnelOptions(tcp){
   return [
-    ['xhttp-reality',`XHTTP + REALITY (${locale==='en'?'recommended':'рекомендуется'})`],
+    ['xhttp-reality',tcp==='reality'?`XHTTP + REALITY (${locale==='en'?'recommended':'рекомендуется'})`:'XHTTP + REALITY'],
     [tcp,'TCP + REALITY'],['ws-tls','WebSocket + TLS'],
     ['hysteria2','Hysteria2 (UDP)'],...(tcp==='tcp-reality'?[['awg','AmneziaWG']]:[])
   ].map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
@@ -3860,15 +3864,18 @@ async function confirmedApplyResult(r,id,kind,timeout,unknown){
   const accepted=await receipt(r),job=accepted.job_id;
   if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
   if(kind==='mtu'&&(!job.trim()||accepted.ok!==true||accepted.error||accepted.done))throw Error(unknown);
+  if(kind==='transport'&&(!job.trim()||accepted.kind!==kind||accepted.error||accepted.done||(accepted.ok!==undefined&&accepted.ok!==true)))throw Error(unknown);
   const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
   const deadline=Date.now()+timeout;
   while(Date.now()<deadline){
     await new Promise(resolve=>setTimeout(resolve,2000));
     const left=deadline-Date.now();if(left<=0)break;
-    const status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});
+    let status;
+    try{status=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(left)});}
+    catch(e){if(kind==='transport'&&e instanceof TypeError)continue;throw e;}
     if(!status.ok)throw Error('HTTP '+status.status);
     const d=await receipt(status);
-    if(kind==='mtu'&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
+    if((kind==='mtu'||kind==='transport')&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
     if(Date.now()>=deadline||d.id!==id||d.kind!==kind||d.job_id!==job)throw Error(unknown);
     if(d.status==='pending'&&d.done===false)continue;
     if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
@@ -3925,11 +3932,12 @@ async function openNodeHub(id,name){
     <div>
     <p class="node-hint">${tr('Туннель между мастером и нодой. Смена транспорта может прервать соединения.','Master to node tunnel. Changing transport can interrupt connections.')}</p>
     <div class="flex gap-2">
-      <select id="ns-tunnel" class="panel-field flex-1">
+      <select id="ns-tunnel" class="panel-field flex-1" onchange="editTransport(${idArg},this.value)">
         ${nodeTunnelOptions('tcp-reality')}
       </select>
-      <button id="ns-protocol" disabled onclick="changeTransport(${idArg},document.getElementById('ns-tunnel').value)" class="${btn}" style="color:var(--warn)">${en?'Apply':'Сменить'}</button>
     </div>
+    <div id="nt-plan" class="text-xs mt-2" hidden></div>
+    <button id="ns-protocol" disabled onclick="changeTransport(${idArg},document.getElementById('ns-tunnel').value)" class="${btn} mt-2" style="color:var(--warn)">${en?'Check port':'Проверить порт'}</button>
     <p id="node-awg-state" class="node-hint" role="status"></p>
     <button id="node-awg-stop" ${n.awg_cascade?'':'hidden'} class="${btn} mt-2" onclick="stopNodeAWG(${idArg},this)">${n.xray_tunnel?tr('Отключить AWG и вернуться к','Stop AWG and return to')+' '+escHtml(nodeTunnelLabel({tunnel:n.xray_tunnel})):tr('Отключить AWG','Stop AWG')}</button>
     <div id="nt-mtu-block" hidden>
@@ -3947,7 +3955,7 @@ async function openNodeHub(id,name){
     <div id="nt-msg" class="text-xs mt-1" role="status"></div>
     ${nodePathControl()}
     <div class="node-actions">
-    <button onclick="openNodeSurvey(${idArg},${nameArg},${tunnelArg})" class="${btn}" style="color:var(--acc)">${en?'Compare transports':'Сравнить транспорты'}</button>
+    <button onclick="openNodeSurvey(${idArg},${nameArg},${tunnelArg},${nodeArg(enabled?n.health:'disabled')})" class="${btn}" style="color:var(--acc)">${en?'Compare transports':'Сравнить транспорты'}</button>
   <button data-expert style="display:none" onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
     </div></div>
   </details>
@@ -3985,9 +3993,10 @@ async function openNodeHub(id,name){
   bindNodeSettings(id,n);
   if(expertMode)initNodePath(id);
   const ts=document.getElementById('ns-tunnel');
+  if(ts&&n.tunnel)ts.value=n.tunnel==='reality'?'tcp-reality':n.tunnel;
+  if(n.tunnel==='awg')document.getElementById('ns-protocol').textContent=tr('Включить AWG','Start AWG');
   setTimeout(()=>{
     if(!ts?.isConnected)return;
-    if(n.tunnel)ts.value=n.tunnel==='reality'?'tcp-reality':n.tunnel;
     loadCountries();
     if(expertMode)loadNodeAWG(id,n);
     loadNodeFacts(id);
@@ -4003,7 +4012,7 @@ async function loadNodeFacts(id){
     const data=await r.json(),n=data.nodes?.find(x=>x.id===id);
     if(!n||!online.isConnected||!latency.isConnected)return;
     if(!n.clients_na&&Number.isInteger(n.online_clients))online.textContent=String(n.online_clients);
-    if(n.enabled&&n.health!=='down'&&n.latency_ms>0)latency.textContent=Math.round(n.latency_ms)+tr(' мс',' ms');
+    latency.textContent=nodeLatency(n);
   }catch(_){/* Optional measurements stay unknown; never replace the editor. */}
 }
 
@@ -4207,6 +4216,36 @@ const checkLabels={
     'сертификат и содержимое CAMO проверены':'Certificate and CAMO content verified',
     'файл для SNI не найден':'SNI certificate file missing','файл для SNI найден':'SNI certificate file found',
     'TCP 443 занят REALITY. В настройках ноды можно отдельно подключить сайт без переноса туннеля':'REALITY uses TCP 443. In node settings, connect the site separately without moving the tunnel.',
+    'не подтверждены адрес и SSH-порт включённой ноды':'Could not verify the enabled node’s address and SSH port',
+    'установка ноды не подтверждена':'Node installation has not been confirmed',
+    'неоднозначный адрес управления или неверный порт SSH':'Ambiguous management address or invalid SSH port',
+    'идёт проверка транспортов ноды — дождитесь её завершения':'Wait for the transport comparison to finish',
+    'миграция сайта не подтверждена; проверьте ноду и повторите подключение сайта для сверки':'Site migration not confirmed. Check the node and reconnect the site to verify it.',
+    'сначала отключите каскад AWG':'Disable the AWG cascade first',
+    'не подтверждены настройки туннеля':'Could not verify tunnel settings',
+    'нужен ранее настроенный домен с сертификатом':'A previously configured domain with a certificate is required',
+    'для HTTPS CAMO нужен домен ноды с A/AAAA, одного IP недостаточно':'CAMO HTTPS requires a node domain with an A or AAAA record, not just an IP address',
+    'SSH занимает веб-порт: сначала подтвердите другой вход':'SSH uses a web port. Verify another login method first.',
+    'порт внутреннего HTTPS занят SSH':'SSH uses the internal HTTPS port',
+    'порт 80 закреплён за туннелем. Сначала перенесите туннель отдельной операцией; SSH не меняется':'Move the tunnel off port 80 separately first. SSH will not change.',
+    'порт 443 закреплён за туннелем. Сначала перенесите туннель отдельной операцией; SSH не меняется':'Move the tunnel off port 443 separately first. SSH will not change.',
+    'не подтверждены ключи текущего туннеля':'Could not verify the current tunnel keys',
+    'не подтверждён исходный туннель':'Could not verify the original tunnel',
+    'исходящий туннель мастера не совпадает с нодой':'The master’s outbound tunnel does not match the node',
+    'для смены нужен однозначный адрес ноды':'Switching requires a single unambiguous node address',
+    'не удалось проверить порты, Xray, UFW и сайт ноды':'Could not verify the node’s ports, Xray, UFW and website',
+    'адреса подключения не подтверждены':'Could not verify the connection addresses',
+    'настройки входящего туннеля отличаются от сохранённых':'Inbound tunnel settings differ from the saved settings',
+    'не подтверждены HTTPS, сертификат и содержимое CAMO':'Could not verify HTTPS, the certificate and CAMO content',
+    'нет действующего сертификата выбранного домена':'No valid certificate for the selected domain',
+    'UFW: не подтверждён доступ к HTTPS':'UFW: HTTPS access not confirmed',
+    'не подтверждено размещение сайта ноды':'Could not verify where the node’s website is hosted',
+    'этот туннель обслуживает HTTPS на TCP 443; сначала требуется отдельный переход сайта':'This tunnel serves HTTPS on TCP 443. Migrate the website separately first.',
+    'не подтверждён порт SSH':'Could not verify the SSH port',
+    'порт занят SSH ноды':'The node uses this port for SSH',
+    'этот порт зарезервирован для HTTP/HTTPS ноды':'This port is reserved for HTTP/HTTPS on the node',
+    'порт занят или защищён правилами доступа; выберите свободный порт':'Port in use or protected by access rules. Choose a free port.',
+    'Общий TCP 443 требует подтверждённой MAIN и Recovery. Выберите отдельный порт.':'Sharing TCP 443 requires verified MAIN and Recovery. Choose a separate port.',
     'SSH доступ':'SSH access','Xray сервис':'Xray service','Конфиг Xray валиден':'Xray configuration','nginx camo':'nginx cover site',
     'UFW активен':'UFW active','Агент ноды':'Node agent','TLS сертификат':'TLS certificate','Диск < 90%':'Disk < 90%',
     'NTP синхронизирован':'NTP synchronized','Туннель отвечает (проба)':'Tunnel probe','Для AmneziaWG пока нет изолированной проверки':'Isolated testing is not yet available for AmneziaWG',
@@ -4350,13 +4389,13 @@ async function loadNodeMTU(id,n,running){
   if(validNodeMTU(n.mtu))el.value=n.mtu;
   const probe=document.getElementById('nt-mtu-probe'),apply=document.getElementById('nt-mtu-apply');
   const msg=document.getElementById('nt-mtu-msg'),routeHint=document.getElementById('nt-mtu-route');
-  const path=document.getElementById('node-path'),protocol=document.getElementById('ns-protocol');
+  const path=document.getElementById('node-path');
   const ctx=block.mtu={id,transport,el,edited:false,busy:false,
     show(text,color='muted'){
       if(!block.isConnected)return;
       msg.textContent=text;msg.style.color=`var(--${color})`;
     },
-    canApply:()=>expertMode&&block.isConnected&&path.allowProtocol===true&&!protocol.disabled,
+    canApply:()=>expertMode&&block.isConnected&&path.allowProtocol===true&&!path.applying,
     lock(busy){ctx.busy=probe.disabled=busy;path.syncMTU();}
   };
   path.syncMTU=()=>{
@@ -4428,51 +4467,152 @@ async function saveNodeMTU(id){
   }catch(_){ctx.show(unknown,'bad');}
   finally{el.readOnly=false;ctx.lock(false);}
 }
-// pollNodeApply — поллинг смены транспорта ноды.
-// callback(status, result): status='pending'|'applied'|'error'. doneValue — для UI-отката при ошибке.
-function pollNodeApply(id,cb,doneValue){
-  const en=locale==='en';let tries=0;
-  const tick=async()=>{
-    tries++;
-    try{
-      const d=await(await fetch(BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id))).json();
-      if(d.status==='applied'){cb('applied',d);return;}
-      if(d.status==='error'){cb('error',d);return;}
-    }catch(e){}
-    if(tries>90){cb('error',{error:en?'timeout':'таймаут'});return;} // ~180с
-    setTimeout(tick,2000);
-  };
-  setTimeout(tick,800);
-}
-async function changeTransport(id,transport){
-  const owner=document.getElementById('modal');
-  const card=owner?.firstElementChild;
-  const current=()=>owner===document.getElementById('modal')&&owner?.firstElementChild===card;
-  const awg=transport==='awg';
-  const target=awg?tr('каскад AWG','AWG cascade'):surveyTrLabel(transport);
-  if(!await askPanel(tr(`Применить ${target} к рабочему туннелю? Изменится только протокол, семейство IP останется прежним. Возможен обрыв соединений клиентов.`,`Apply ${target} to the live tunnel? Only the protocol changes. The IP address family stays the same. Client connections may be interrupted.`))||!current())return;
-  const msg=document.getElementById('nt-msg');
-  const controls=owner.querySelectorAll('#sv-start,#sv-family,#ns-protocol,#path-mode,#path-apply,[data-survey-transport]:not(:disabled)');
-  controls.forEach(b=>b.disabled=true);
-  if(msg){msg.style.color='var(--muted)';msg.textContent=tr('Применяю…','Applying…');}
+function transportPort(port){return Number.isInteger(port)&&port>0&&port<=65535;}
+function transportReady(plan){return plan?.applicable&&!plan.conflict&&!(plan.shared_443&&plan.port===443);}
+async function transportPlan(id,transport,port){
+  const url=BASE+'/api/nodes/transport/plan?id='+encodeURIComponent(id)+'&transport='+encodeURIComponent(transport)+(port?'&port='+port:'');
   try{
-    const payload=awg?{id,action:'start'}:{id,transport};
-    const r=await fetch(BASE+(awg?'/api/nodes/awg-cascade':'/api/nodes/transport'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    if(!r.ok)throw new Error(await r.text());
-    if(!awg&&r.status===202){
-      await new Promise((resolve,reject)=>pollNodeApply(id,(st,res)=>{
-        if(st==='applied')resolve();else reject(new Error(res?.error||tr('Не удалось сменить транспорт','Transport change failed')));
-      }));
+    const r=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
+    if(r.status!==200||r.redirected||/text\/html/i.test(r.headers.get('content-type')||''))return null;
+    const d=await r.json();
+    if(d?.id!==id||d.transport!==transport||!transportPort(d.port)||(port&&d.port!==port)||d.error||
+       typeof d.applicable!=='boolean'||typeof d.conflict!=='boolean'||typeof d.shared_443!=='boolean'||
+       (d.ok!==undefined&&d.ok!==true)||(d.shared_443&&!transport.endsWith('-reality')))return null;
+    // A refused inspection can explain the failure, never authorize a choice.
+    if(!d.applicable&&!d.shared_443&&(d.revision===''||d.revision===undefined)&&
+       typeof d.reason==='string'&&Object.hasOwn(checkLabels.en,d.reason))return {reason:checkText(d.reason)};
+    if(!transportPort(d.original_port)||typeof d.revision!=='string'||!d.revision.trim())return null;
+    return d;
+  }catch{return null;}
+}
+function editTransport(id,transport,initial){
+  const box=document.getElementById('nt-plan'),button=document.getElementById('ns-protocol'),path=document.getElementById('node-path');
+  if(!box||!path||path.applying)return;
+  const awg=transport==='awg';
+  box.hidden=awg;
+  box.innerHTML='';
+  box.selection=null;
+  button.blocked=!awg;
+  button.textContent=tr('Применить','Apply');
+  syncPathProtocol(path);
+  if(awg)return;
+  box.innerHTML=`<label for="nt-port">${escHtml(surveyTrLabel(transport))} · ${tr('Порт','Port')}</label>
+    <input id="nt-port" type="number" min="1" max="65535" step="1" class="panel-field w-full" disabled>
+    <div id="nt-info" class="mt-1" role="status"></div>
+    <button id="nt-suggest" class="cell px-2 py-1 rounded mt-2" hidden></button>
+    <div id="nt-shared" class="mt-2" hidden><label><input id="nt-share" type="checkbox"> ${tr('Общий TCP 443 для HTTPS и REALITY','Share TCP 443 between HTTPS and REALITY')}</label></div>`;
+  const input=box.querySelector('#nt-port'),info=box.querySelector('#nt-info'),suggest=box.querySelector('#nt-suggest');
+  const shared=box.querySelector('#nt-shared'),share=box.querySelector('#nt-share');
+  // Keep the user's port per transport, never a previous approval or revision.
+  const drafts=(box.drafts??=new Map()),draft=drafts.get(transport);
+  let request=0;
+  function clear(){
+    request++;
+    box.selection=null;
+    share.onchange=null;
+    share.checked=false;
+    shared.hidden=suggest.hidden=true;
+    button.disabled=button.blocked=true;
+    info.textContent='';
+  }
+  async function check(port,plan,share443=false){
+    clear();
+    if(port!==undefined&&!transportPort(port)){
+      info.textContent=tr('Введите порт от 1 до 65535.','Enter a port from 1 to 65535.');return;
     }
-    if(!current())return;
-    toast(awg?tr('Каскад AWG включён','AWG cascade started'):tr('Транспорт изменён','Transport changed'));
+    const stamp=request;
+    info.textContent=tr('Проверяем порт…','Checking port…');
+    if(port!==undefined)drafts.set(transport,String(port));
+    const d=plan||await transportPlan(id,transport,port);
+    if(!input.isConnected||request!==stamp)return;
+    if(!d?.revision){
+      info.textContent=d?.reason||tr('Не удалось проверить порт.','Could not check the port.');
+      suggest.hidden=false;suggest.textContent=tr('Повторить проверку','Check again');suggest.onclick=()=>check(port);return;
+    }
+    const original=d.original_port,changed=box.original!==undefined&&box.original!==original;
+    box.original=original;
+    input.disabled=false;
+    input.value=d.port;
+    info.textContent=(changed?tr('Исходный порт изменился. Проверьте: ','Original port changed. Review: '):tr('Порт: ','Port: '))+original+' → '+d.port;
+    if(d.conflict){
+      info.textContent+=tr(' · порт занят',' · port in use');
+      if(transportPort(d.suggested_port)&&d.suggested_port!==d.port){
+        suggest.hidden=false;suggest.textContent=tr('Выбрать свободный порт ','Use free port ')+d.suggested_port;
+        suggest.onclick=()=>{input.value=d.suggested_port;check(d.suggested_port);};
+      }
+    }else if(!d.applicable)info.textContent+=tr(' · недоступно',' · unavailable');
+    if((d.conflict||!d.applicable)&&typeof d.reason==='string'&&d.reason)info.textContent+=' · '+checkText(d.reason);
+    shared.hidden=!d.shared_443;
+    share.checked=d.shared_443&&share443&&!changed;
+    share.onchange=()=>{
+      const useShared=d.shared_443&&share.checked;
+      if(useShared&&d.port!==443){input.value=443;return check(443,null,true);}
+      button.blocked=!(useShared||transportReady(d));
+      box.selection=button.blocked?null:{id,transport,original,changed,port:d.port,shared_443:useShared,revision:d.revision};
+      syncPathProtocol(path);
+    };
+    share.onchange();
+  }
+  box.expire=()=>{
+    clear();
+    suggest.hidden=false;suggest.textContent=tr('Проверить порт заново','Check port again');
+    suggest.onclick=()=>check(Number(input.value));
+  };
+  input.oninput=()=>{clear();drafts.set(transport,input.value);};
+  input.onchange=()=>check(Number(input.value));
+  input.onblur=()=>{if(!info.textContent)input.onchange();};
+  input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
+  if(draft!==undefined){
+    input.value=draft;input.disabled=false;
+    return check(Number(draft));
+  }
+  if(initial&&box.original!==undefined&&initial.original_port!==box.original)return check();
+  return check(undefined,initial);
+}
+async function changeTransport(id,transport,button=document.getElementById('ns-protocol')){
+  const box=document.getElementById('nt-plan'),path=document.getElementById('node-path');
+  if(!path?.allowProtocol||path.applying||button.disabled||!expertMode)return;
+  const awg=transport==='awg',choice=awg?null:box.selection;
+  if(!awg&&(!choice||choice.id!==id||choice.transport!==transport))return editTransport(id,transport);
+  const target=awg?tr('каскад AWG','AWG cascade'):surveyTrLabel(transport)+` · ${choice.original} → ${choice.port}`;
+  const shared=choice?.shared_443?tr(' Общий TCP 443 для HTTPS и REALITY.',' Share TCP 443 between HTTPS and REALITY.'):'';
+  const notice=choice?.changed?tr('Исходный порт изменился. ','Original port changed. '):'';
+  const prompt=notice+tr(`Применить ${target}?${shared} Семейство IP останется прежним. Возможен обрыв соединений клиентов.`,`Apply ${target}?${shared} The IP address family stays the same. Client connections may be interrupted.`);
+  const owner=document.getElementById('node-page')||document.getElementById('modal').firstElementChild;
+  const msg=document.getElementById('nt-msg');
+  if(owner.inert||path.confirming)return;
+  path.confirming=true;
+  let success=false;
+  try{
+    if(!await confirmNodeAction(owner,prompt))return;
+    if(!path.allowProtocol||button.disabled||(!awg&&box.selection!==choice)||!expertMode)return;
+    path.applying=true;
+    msg.textContent=tr('Применяю…','Applying…');
+    const payload=awg?{id,action:'start'}:{id,transport,port:choice.port,shared_443:choice.shared_443,revision:choice.revision,confirm:true};
+    const r=await fetch(BASE+(awg?'/api/nodes/awg-cascade':'/api/nodes/transport'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(awg?60000:30000)});
+    if(awg){
+      if(!r.ok||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
+      const d=await r.json();
+      if(d?.ok!==true||d.running!==true||d.node_id!==id)throw Error();
+    }else{
+      if(r.status!==202||r.redirected)throw Error();
+      const d=await confirmedApplyResult(r,id,'transport',270000,'');
+      if(d.transport!==transport||d.port!==choice.port)throw Error();
+    }
+    success=true;
+  }catch{
+    if(!owner.isConnected)return;
+    if(!awg)box.expire();
+    msg.textContent=tr('Смена не подтверждена. Проверьте ноду и события.','Change unconfirmed. Check the node and events.');
+    toast(msg.textContent,false);
+  }finally{
+    owner.inert=path.applying=path.confirming=false;
+    if(path.isConnected)syncPathProtocol(path);
+  }
+  if(success&&owner.isConnected){
+    toast(awg?tr('Каскад AWG включён','AWG cascade started'):tr('Транспорт изменён: ','Transport changed: ')+target);
+    owner.refreshList=false;
     closeModal();loadScreen('nodes');
-  }catch(e){
-    if(!current())return;
-    controls.forEach(b=>b.disabled=false);
-    initNodePath(id);
-    if(msg){msg.style.color='var(--bad)';msg.textContent=e.message;}
-    toast(e.message,false);
   }
 }
 
@@ -4494,7 +4634,7 @@ function pathQuality(q){
   const speed=q?.mbps>0?tr('сравнение: ','comparison: ')+Number(q.mbps.toFixed(1))+tr(' Мбит/с',' Mbps'):'';
   if(!q?.samples)return [tr('нет проб','no probes'),speed].filter(Boolean).join(' · ');
   const parts=[q.samples+'/20',Number(q.success_pct.toFixed(1))+'% '+tr('успешно','success')];
-  if(q.rtt_ms>0)parts.push(Number(q.rtt_ms.toFixed(1))+tr(' мс',' ms'));
+  if(q.success_pct>0&&Number.isFinite(q.rtt_ms)&&q.rtt_ms>0)parts.push((q.rtt_ms<0.1?'<0.1':Number(q.rtt_ms.toFixed(1)))+tr(' мс',' ms'));
   if(speed)parts.push(speed);
   parts.push(q.isolated?tr('последний: изолированный замер','last: isolated test'):tr('последняя: рабочая проба','last: live probe'));
   if(q.updated>0)parts.push(new Date(q.updated*1000).toLocaleString(tr('ru-RU','en-GB'),{dateStyle:'short',timeStyle:'short'}));
@@ -4517,7 +4657,7 @@ function nodePathControl(){
 }
 function syncPathProtocol(root){
   root.syncMTU?.();
-  document.querySelectorAll('#ns-protocol,[data-survey-transport]').forEach(b=>b.disabled=!root.allowProtocol);
+  document.querySelectorAll('#ns-protocol,[data-survey-transport]').forEach(b=>b.disabled=!root.allowProtocol||!!b.blocked||!!root.applying);
 }
 function initNodePath(id){
   const root=document.getElementById('node-path');
@@ -4528,6 +4668,7 @@ function initNodePath(id){
   const ready=p=>!!(p?.master&&p.node&&['ready','verified'].includes(p.state));
   function lock(){
     root.allowProtocol=false;
+    root.refreshSurvey?.();
     syncPathProtocol(root);
     select.disabled=button.disabled=true;
   }
@@ -4554,6 +4695,7 @@ function initNodePath(id){
       }
       if(failure||d.error)status.textContent+='\n'+(failure||d.error);
       root.allowProtocol=d.mode==='legacy';
+      root.refreshSurvey?.();
       syncPathProtocol(root);
       select.disabled=false;
       select.onchange=()=>button.disabled=select.value===d.mode||!available[select.value];
@@ -4581,8 +4723,9 @@ function initNodePath(id){
   lock();
   return refresh();
 }
-async function openNodeSurvey(id,name,cur){
+async function openNodeSurvey(id,name,cur,health){
   if(modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-chart"/></svg> ${tr('Сравнение транспортов','Compare transports')}: ${escHtml(name)}</h2>
+  ${health?`<p class="text-xs mb-2">${tr('Сейчас','Current')}: ${escHtml(surveyTrLabel(cur))} · ${nodeHealthLabel(health)}</p>`:''}
   <p class="muted text-xs mb-2">${tr('Мастер → нода на временных портах, без переключения клиентов. Замеры занимают часть канала. Скорость на рабочем порту может отличаться.','Master → node on temporary ports without switching clients. Tests share bandwidth. Speed on the live port may differ.')}</p>
   <div id="sv-addresses" aria-live="polite" class="text-xs mb-2" style="overflow-wrap:anywhere">${tr('Получаем адреса…','Looking up addresses…')}</div>
   <label for="sv-family" class="text-xs">${tr('Семейство адресов для нового замера','Address family for the next test')}</label>
@@ -4593,6 +4736,9 @@ async function openNodeSurvey(id,name,cur){
   <p class="muted text-xs mt-2 mb-3">${tr('До 16 МиБ на вариант: 5 замеров — до 80 МиБ, 10 — до 160 МиБ. Для AmneziaWG дополнительно передаётся временная утилита. IPv6 необязателен.','Up to 16 MiB per variant: up to 80 MiB for 5 tests or 160 MiB for 10, plus a temporary AmneziaWG helper. IPv6 is optional.')}</p>
   ${nodePathControl()}
   <div id="sv-body" class="overflow-x-auto" aria-live="polite">${tr('Загрузка…','Loading…')}</div>
+  <div id="nt-plan" class="text-xs mt-2" hidden></div>
+  <button id="ns-protocol" class="cell px-3 py-2 mt-2" hidden></button>
+  <div id="nt-msg" class="text-xs mt-1" role="status"></div>
   <div class="flex gap-2 mt-3">
     <button id="sv-start" disabled class="flex-1 bg-acc-dim">${tr('Начать сравнение','Start comparison')}</button>
     <button onclick="closeModal()" class="cell">${tr('Закрыть','Close')}</button>
@@ -4604,7 +4750,16 @@ async function openNodeSurvey(id,name,cur){
   session.start.onclick=()=>startNodeSurvey(session);
   body.onclick=e=>{
     const button=e.target.closest('[data-survey-transport]');
-    if(button&&!button.disabled&&session.current())changeTransport(id,button.dataset.surveyTransport);
+    if(!button||button.disabled||!session.current())return;
+    const transport=button.dataset.surveyTransport;
+    if(transport==='awg')return changeTransport(id,transport,button);
+    const plan=session.plans.get(transport);
+    if(!plan)return;
+    const apply=document.getElementById('ns-protocol');
+    apply.hidden=false;
+    apply.onclick=()=>changeTransport(id,transport);
+    editTransport(id,transport,plan);
+    document.getElementById('nt-port').focus();
   };
   await pollNodeSurvey(session);
 }
@@ -4641,7 +4796,7 @@ async function pollNodeSurvey(session){
     if(!session.current())return;
     if(session.running&&d.done&&!d.running)loadSurveyAddresses(session);
     session.running=!!d.running;
-    renderSurvey(session,d);
+    await showSurvey(session,d);
     if(!d.running)return;
   }catch(e){
     if(!session.current())return;
@@ -4653,7 +4808,7 @@ async function startNodeSurvey(session){
   if(session.start.disabled||!session.current())return;
   session.running=true;
   session.start.disabled=true;
-  renderSurvey(session,{running:true,isolated:true});
+  showSurvey(session,{running:true,isolated:true});
   try{
     const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:session.id,family:session.family.value})});
     if(!r.ok)throw new Error(await r.text());
@@ -4667,7 +4822,28 @@ function surveyMessage(message){
   if(message==='Нет доступной пары адресов мастера и ноды')return tr(message,'No available master–node address pair');
   return checkText(message);
 }
-function renderSurvey({body,start,cur,family},d){
+function surveyMeasured(r){return r.ok===true&&!r.skipped&&!r.error&&Number.isFinite(r.rtt_ms)&&r.rtt_ms>0;}
+function surveyCandidate(r,cur){
+  return surveyMeasured(r)&&(!r.family||r.family==='ipv4')&&r.transport!==cur&&Object.hasOwn(surveyLabels,r.transport);
+}
+async function showSurvey(session,d){
+  const path=document.getElementById('node-path'),box=document.getElementById('nt-plan'),apply=document.getElementById('ns-protocol');
+  box.innerHTML='';box.selection=null;box.hidden=apply.hidden=true;apply.blocked=false;
+  path.refreshSurvey=()=>showSurvey(session,d);
+  const plans=session.plans=new Map();
+  renderSurvey(session,d);
+  if(!path.allowProtocol||d.running||!d.done)return;
+  // Saved results describe temporary ports. Check each selectable transport once, in sequence.
+  for(const r of d.results||[]){
+    if(!surveyCandidate(r,session.cur)||r.transport==='awg'||plans.has(r.transport))continue;
+    const plan=await transportPlan(session.id,r.transport);
+    if(!session.current()||session.plans!==plans||path.applying)return;
+    plans.set(r.transport,plan);
+    renderSurvey(session,d);
+  }
+}
+function renderSurvey({body,start,cur,family,plans},d){
+  const path=document.getElementById('node-path');
   const results=d.results||[];
   const m=(d.progress||'').match(/^(\d+)\/(\d+)/);
   const total=(m&&Number(m[2]))||((d.family||family.value)==='both'?10:5);
@@ -4685,29 +4861,42 @@ function renderSurvey({body,start,cur,family},d){
     html=tr('Сравнение ещё не запускалось.','No comparison yet.');
   }
   if(results.length){
-    if(d.isolated)html+=`<p class="text-xs mb-2 text-warn">${tr('Лучший результат — рекомендация. Замер не меняет маршрут. Кнопки ниже меняют только протокол, не семейство IP. Возможен обрыв соединений.','The best result is a recommendation. Tests do not change the route. Buttons below change only the protocol, not the IP family. Connections may be interrupted.')}</p>`;
+    if(d.isolated)html+=`<p class="text-xs mb-2 text-warn">${tr('Замер не меняет туннель. Выберите транспорт и проверьте порт перед сменой. Семейство IP не изменится.','Tests leave the tunnel unchanged. Choose a transport and check its port before switching. The IP family stays the same.')}</p>`;
     html+=results.map(r=>{
-      const ok=r.ok&&!r.skipped;
+      const ok=surveyMeasured(r);
       const status=r.skipped?tr('Пропущено','Skipped'):ok?'✓':tr('Ошибка','Failed');
       const reason=!ok&&r.error?`<div class="break-words">${escHtml(surveyMessage(r.error))}</div>`:'';
-      const rtt=ok&&Number.isFinite(r.rtt_ms)?r.rtt_ms.toFixed(0)+tr(' мс',' ms'):'—';
+      const rtt=ok?(r.rtt_ms<1?'&lt;1':r.rtt_ms.toFixed(0))+tr(' мс',' ms'):'—';
       const speed=ok&&Number.isFinite(r.download_mbps)?r.download_mbps.toFixed(1)+tr(' Мбит/с',' Mbps'):'—';
       const family=r.family||'';
       const label=family==='ipv4'?'IPv4':family==='ipv6'?'IPv6':family?'?':'';
-      const best=ok&&r.transport===d.best&&family===(d.best_family||'');
       const active=r.transport===cur?tr(' · текущий протокол',' · current protocol'):'';
-      const canApply=(!family||family==='ipv4')&&ok&&d.done&&!d.running&&d.isolated&&Object.hasOwn(surveyLabels,r.transport);
-      const apply=canApply?`<button data-survey-transport="${escHtml(r.transport)}" class="cell px-2 py-1 rounded" style="color:var(--acc)">${tr('Применить протокол','Apply protocol')}</button>`:'';
+      const candidate=path.allowProtocol&&d.done&&!d.running&&surveyCandidate(r,cur);
+      const plan=plans.get(r.transport),awg=r.transport==='awg';
+      const ready=candidate&&d.isolated&&(awg||transportReady(plan));
+      const best=ready&&r.transport===d.best&&family===(d.best_family||'');
+      let detail='';
+      if(candidate&&!awg){
+        if(!plans.has(r.transport))detail=tr('Проверяем порт…','Checking port…');
+        else if(!plan)detail=tr('Порт не проверен','Port not verified');
+        else if(!plan.revision)detail=escHtml(plan.reason);
+        else if(plan.conflict){
+          detail=plan.port+tr(' занят',' in use');
+          if(transportPort(plan.suggested_port))detail+=tr(' · свободен ',' · free ')+plan.suggested_port;
+          if(plan.shared_443)detail+=tr(' · можно разделить TCP 443',' · can share TCP 443');
+        }else detail=plan.applicable?tr('Порт ','Port ')+plan.port:tr('Недоступно','Unavailable');
+      }
+      const canChoose=ready||candidate&&d.isolated&&(plan?.conflict||plan?.shared_443);
+      const apply=canChoose?`<button data-survey-transport="${escHtml(r.transport)}" class="cell px-2 py-1 rounded" style="color:var(--acc)">${awg?tr('Включить AWG','Start AWG'):tr('Выбрать','Choose')}</button>`:'';
       return `<div data-survey-family="${escHtml(family)}" class="flex flex-wrap items-center justify-between gap-2 text-xs border-b bd py-2" style="overflow-wrap:anywhere;${best?'border-left:3px solid var(--acc);padding-left:8px':''}">
         <div style="min-width:0;flex:1 1 190px"><b>${label} ${escHtml(surveyTrLabel(r.transport))}</b>${best?`<strong style="color:var(--acc)">${tr(' · лучший',' · best')}</strong>`:''}<span class="muted">${active}</span>
-        <div class="${r.skipped?'muted':ok?'text-ok':'text-bad'}">${status}${ok?` ${speed} · RTT ${rtt}`:reason}</div></div>${apply}</div>`;
+        <div class="${r.skipped?'muted':ok?'text-ok':'text-bad'}">${status}${ok?` ${speed} · RTT ${rtt}`:reason}</div><div class="muted">${detail}</div></div>${apply}</div>`;
     }).join('');
   }
-  if(d.done&&!results.some(r=>r.ok&&!r.skipped))html+=`<div class="text-xs mt-2">${tr('Нет успешных замеров.','No successful measurements.')}</div>`;
+  if(d.done&&!results.some(surveyMeasured))html+=`<div class="text-xs mt-2">${tr('Нет успешных замеров.','No successful measurements.')}</div>`;
   if(d.error)html+=`<div class="text-xs text-bad mt-2">${escHtml(surveyMessage(d.error))}</div>`;
   body.innerHTML=html;
-  const path=document.getElementById('node-path');
-  if(path)syncPathProtocol(path);
+  syncPathProtocol(path);
 }
 async function openNodeTunnelEdit(id,name){
   const en=locale==='en';
@@ -4812,7 +5001,7 @@ async function loadNodesQuality(){
   el.innerHTML=ns.map((n,i)=>{
     const score=Math.round(n.quality_score||0);
     const col=score>=70?'var(--ok)':score>=40?'var(--warn)':'var(--bad)';
-    const lat=n.latency_ms?Math.round(n.latency_ms)+' мс':'—';
+    const lat=escHtml(nodeLatency(n));
     const up=(n.uptime_pct||0).toFixed(1)+'%';
     return '<div class="flex items-center gap-3 p-2 rounded-lg cell cursor-pointer hover:opacity-80" onclick="openNodeQuality(\''+n.id+'\',\''+n.name+'\')"><span class="text-xs muted w-5">#'+(i+1)+'</span><span class="text-lg">'+flag(n.country)+'</span><div class="flex-1 min-w-0"><div class="font-medium text-sm">'+n.name+'</div><div class="text-[10px] muted">'+lat+' · '+tr('доступность','uptime')+' '+up+' · '+(Number.isFinite(n.online_clients)?n.online_clients+' '+tr('онлайн','online'):'—')+'</div></div><div class="text-right"><div class="font-semibold" style="color:'+col+'">'+score+'</div><div class="text-[10px] muted">'+tr('оценка','score')+'</div></div></div>';
   }).join('');
@@ -4843,12 +5032,14 @@ async function renderNodeQuality(period,id){
   let html=`<div class="grid grid-cols-3 gap-2 mb-3 text-center">
     <div class="p-2 rounded cell"><div class="text-xs muted">${tr('Оценка','Score')}</div><div class="font-semibold" style="color:var(--acc)">${score}</div></div>
     <div class="p-2 rounded cell"><div class="text-xs muted">${tr('Доступность','Uptime')}</div><div class="font-semibold">${(d.uptime_pct||0).toFixed(1)}%</div></div>
-    <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Latency':'Задержка'}</div><div class="font-semibold">${Math.round(d.avg_latency_ms||0)} мс</div></div></div>
-    <div class="text-xs muted mb-2">${en?'Max latency':'Макс. задержка'}: ${Math.round(d.max_latency_ms||0)} мс · ${en?'avg load':'средняя загрузка'}: ${(d.avg_load_pct||0).toFixed(0)}% · ${d.samples} ${en?'probes':'замеров'}</div>`;
+    <div class="p-2 rounded cell"><div class="text-xs muted">${en?'Latency':'Задержка'}</div><div class="font-semibold">${escHtml(latencyLabel(d.avg_latency_ms))}</div></div></div>
+    <div class="text-xs muted mb-2">${en?'Max latency':'Макс. задержка'}: ${escHtml(latencyLabel(d.max_latency_ms))} · ${en?'avg load':'средняя загрузка'}: ${(d.avg_load_pct||0).toFixed(0)}% · ${d.samples} ${en?'probes':'замеров'}</div>`;
   const g=d.graph||[];
   if(g.length>1){
-    const W=320,H=60;const lats=g.map(m=>m.latency_ms||0);const mx=Math.max(...lats,1);
-    const pts=metricPath(lats,W,H,mx);
+    const W=320,H=60;
+    const lats=g.map((m,ts)=>({ts,val:m.ok?m.latency_ms:0})).filter(p=>Number.isFinite(p.val)&&p.val>0);
+    const mx=Math.max(...lats.map(p=>p.val),1);
+    const pts=smoothPath(lats,i=>i*W/(g.length-1),v=>H-3-v/mx*(H-6),1);
     // точки доступности (ok) зелёным/красным
     const dots=g.map((m,i)=>{const x=(i/(g.length-1)*W).toFixed(1);return '<circle cx="'+x+'" cy="'+(H-2)+'" r="1.5" fill="'+(m.ok?'var(--ok)':'var(--bad)')+'"/>';}).join('');
     html+=`<div class="text-[10px] muted mb-1">${en?'Latency (line) + availability (dots)':'Задержка (линия) + доступность (точки)'}</div><svg viewBox="0 0 ${W} ${H}" class="w-full" style="height:104px"><path class="metric-line" d="${pts}" fill="none" stroke="var(--acc)" stroke-width="1.5"/>${dots}</svg>`;
@@ -5953,7 +6144,7 @@ function routeDiagramModel(d,t){
   const [tone,badge,label,detail]={
     direct:['ok',t('С МАСТЕРА','MASTER EXIT'),t('Сайт','Site'),t('Без ноды','No node')],
     block:['bad',t('ЗАПРЕТ','BLOCK'),t('Запрет','Blocked'),t('Без выхода','No exit')],
-    node:['acc',t('ЧЕРЕЗ НОДУ','PROXY'),n?.name||n?.id,[n?.country,n?.latency_ms>0?Math.round(n.latency_ms)+t(' мс',' ms'):''].filter(Boolean).join(' · ')],
+    node:['acc',t('ЧЕРЕЗ НОДУ','PROXY'),n?.name||n?.id,[n?.country,nodeLatency(n)==='—'?'':nodeLatency(n)].filter(Boolean).join(' · ')],
     other:['warn',t('ВЫХОД','OUTBOUND'),t('Выход','Outbound'),tag]
   }[kind];
   return {kind,tone,badge,stops:[{icon:'packet',label:t('Устройство','Device'),detail:`${d.network.toUpperCase()} :${d.port}`},{icon:'master',label:t('Мастер','Master'),detail:'VLESS Reality'},{icon:kind,label,detail}]};
@@ -6019,7 +6210,7 @@ async function openRouteTrace(token=''){
       if(!r.ok){out.textContent=({400:t('Введите домен или IP без ссылки и порта','Enter a domain or IP without scheme or port'),404:t('Клиент недоступен','Client unavailable'),429:t('Проверка уже идёт','Check in progress')})[r.status]||fail;return}
       const d=await r.json();if(!form.isConnected)return;const m=d.master,p=d.pool,steps=m.steps||[];
       out.replaceChildren();const line=(text,color='')=>{const el=document.createElement('p');el.className='mt-2';el.textContent=text;if(color)el.style.color='var(--'+color+')';out.append(el)};
-      const node=n=>`${n.name||n.id} · ${n.country} · ${nodeHealthLabel(n.health)}`+(n.latency_ms>0?` · ${Math.round(n.latency_ms)} ${t('мс','ms')}`:'')+(n.load!=null?` · ${Math.round(n.load*100)}%`:'');
+      const node=n=>`${n.name||n.id} · ${n.country} · ${nodeHealthLabel(n.health)}`+(nodeLatency(n)==='—'?'':' · '+nodeLatency(n))+(n.load!=null?` · ${Math.round(n.load*100)}%`:'');
       drawRouteDiagram(out,d,t);
       line(routeCause(m,t));
       if(!d.client)line(t('Без клиента не учитываются нода и фильтр рекламы.','No client assignment or ad filtering included.'),'warn');

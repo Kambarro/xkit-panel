@@ -119,15 +119,19 @@ func probeOutbound(ctx context.Context, outbound map[string]any) (time.Duration,
 const pathCheckHost = "connectivitycheck.gstatic.com"
 
 func pathHTTPS(ctx context.Context, conn net.Conn) error {
+	return targetHTTPS(ctx, conn, pathCheckHost)
+}
+
+func targetHTTPS(ctx context.Context, conn net.Conn, host string) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	secure := tls.Client(conn, &tls.Config{ServerName: pathCheckHost, MinVersion: tls.VersionTLS12})
+	secure := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	if secure.HandshakeContext(ctx) != nil {
 		return errors.New("path TLS failed")
 	}
 	// No cookies, user agent, redirects, proxy environment or response body.
-	if _, err := io.WriteString(secure, "GET /generate_204 HTTP/1.1\r\nHost: "+pathCheckHost+"\r\nConnection: close\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(secure, "GET /generate_204 HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); err != nil {
 		return errors.New("path request failed")
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(secure, 8192)), nil)

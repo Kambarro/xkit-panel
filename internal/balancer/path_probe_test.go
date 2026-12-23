@@ -12,7 +12,7 @@ func TestPathProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	n := store.Node{ID: "node-path", Host: "127.0.0.1", Port: 1, Health: "down", Enabled: true}
+	n := store.Node{ID: "node-path", Host: "127.0.0.1", Port: 1, Health: "degraded", Enabled: true}
 	if err := st.UpsertNode(n); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestPathProbe(t *testing.T) {
 	c.SetPathProbe(func(context.Context, store.Node) (bool, bool, float64) { return false, false, 0 })
 	c.ProbeAWG = func(context.Context, string) (bool, float64) { return true, 23 }
 	r := <-c.probeResults(context.Background(), []store.Node{n}, map[string]bool{n.ID: true}, 1)
-	if !r.ok || r.latency != 23 {
+	if r.known || r.ok || r.latency != 0 {
 		t.Fatal(r)
 	}
 }

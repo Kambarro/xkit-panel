@@ -150,7 +150,7 @@ func (s *Server) awgCascadeStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // probeAWGCascade проверяет SOCKS-handshake локального data plane, а не UDP-порт AWG.
-// Сквозной CONNECT через ноду остаётся в awgCascadeTest, чтобы фон не ходил в интернет.
+// Это только локальная диагностика. Здоровье подтверждает отдельный HTTPS-обмен.
 func (s *Server) probeAWGCascade(ctx context.Context, nodeID string) (bool, float64) {
 	start := time.Now()
 	cascadesMu.Lock()

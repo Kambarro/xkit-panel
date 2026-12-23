@@ -440,8 +440,8 @@ func (a *API) QualityAll(w http.ResponseWriter, r *http.Request) {
 	var out []nq
 	for _, n := range all {
 		// uptime за период из истории (точнее чем текущий 24h)
-		up, _, _, _, _ := a.Store.NodeQualityStats(n.ID, since)
-		if up == 0 {
+		up, _, _, _, count := a.Store.NodeQualityStats(n.ID, since)
+		if count == 0 {
 			up = n.UptimePct
 		}
 		out = append(out, nq{n.ID, n.Name, n.Country, n.Health, n.LatencyMs, up, n.QualityScore, usage[n.ID]})

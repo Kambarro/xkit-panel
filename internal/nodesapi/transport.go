@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -137,8 +138,23 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "применение для этой ноды уже идёт — дождитесь завершения", http.StatusConflict)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	httpx.WriteJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID, "transport": string(tr)})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID, "kind": "transport", "transport": string(tr)})
+}
+
+// Switching a tunnel is not authorization to install packages, issue or renew certificates.
+func (a *API) existingTunnelCertificate(host, sni string) error {
+	if !camoDomainOK(sni) {
+		return errors.New("TLS требует домен ноды с действующим сертификатом")
+	}
+	cmd := `dir=/etc/letsencrypt/live/` + ShellQuote(sni) + `
+[ -s "$dir/fullchain.pem" ] && [ -s "$dir/privkey.pem" ] && openssl x509 -in "$dir/fullchain.pem" -noout -checkend 0 >/dev/null && echo TLS_CERT_OK`
+	out, e := a.SSH(host, cmd)
+	if e != nil || strings.TrimSpace(out) != "TLS_CERT_OK" {
+		return errors.New("не подтверждён существующий сертификат домена ноды")
+	}
+	return nil
 }
 
 // ApplyTransport меняет рабочую конфигурацию на ОБОИХ концах:
@@ -197,7 +213,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if tr == tunnel.WSTLS || tr == tunnel.GRPCTLS || tr == tunnel.Hysteria2 {
 		tp.TLSCert = "/etc/letsencrypt/live/" + sni + "/fullchain.pem"
 		tp.TLSKey = "/etc/letsencrypt/live/" + sni + "/privkey.pem"
-		if err := EnsureTLSCert(sni, func(remote string) (string, error) { return a.SSH(host, remote) }); err != nil {
+		if err := a.existingTunnelCertificate(host, sni); err != nil {
 			a.Store.AddEvent("node_tls", "error", err.Error(), fmt.Sprintf(`{"node":%q}`, nodeID))
 			return err
 		}

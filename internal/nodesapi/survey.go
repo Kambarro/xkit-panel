@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
 // SurveyRunning — идёт ли survey этой ноды (guard для смены транспорта и повтора).
@@ -123,6 +124,7 @@ func (a *API) SurveyStatus(w http.ResponseWriter, r *http.Request) {
 			var rep SurveyReport
 			if httpx.UnmarshalLogged([]byte(raw), &rep) == nil {
 				rep.Running = false
+				a.recommendSurvey(id, &rep)
 				httpx.WriteJSON(w, rep)
 				return
 			}
@@ -130,7 +132,36 @@ func (a *API) SurveyStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, map[string]any{"running": false, "done": false, "results": []SurveyResult{}})
 		return
 	}
+	a.recommendSurvey(id, snapshot)
 	httpx.WriteJSON(w, snapshot)
+}
+
+// Ranking cannot imply consent to move HTTPS or change the working port.
+// This also filters cached reports without SSH on every poll. The plan checks
+// live listeners, credentials and UFW separately, before any confirmation.
+func (a *API) recommendSurvey(id string, r *SurveyReport) {
+	r.Best, r.BestFamily = "", ""
+	if !r.Isolated || !r.Done || r.Running || r.Error != "" || r.NodeID != id || SiteMigrationPending(a.Store, id) {
+		return
+	}
+	n, err := a.camoNode(context.Background(), id)
+	if err != nil {
+		return
+	}
+	old := n.port
+	if usesUDP(n.transport) {
+		old = 0
+	}
+	var options []SurveyResult
+	for _, m := range r.Results {
+		tr := tunnel.Transport(m.Transport)
+		if tr.PortProtocol() == "" || tr == "awg" || n.port == n.ssh || n.port == 80 || a.protectWebPorts(id, n.host, old, n.port, tr) != nil {
+			continue
+		}
+		options = append(options, m)
+	}
+	best := bestMeasurement(options)
+	r.Best, r.BestFamily = best.Transport, best.Family
 }
 
 func selectedFamilies(family string, paths NodePaths) []string {
@@ -149,25 +180,28 @@ func selectedFamilies(family string, paths NodePaths) []string {
 func (a *API) runSurvey(id, host string, workingPort int, family string, report *SurveyReport) {
 	defer func() {
 		failed := recover() != nil
+		// Do not hold the global job mutex during SQLite reads.
 		surveyMu.Lock()
-		report.FinishedAt = time.Now().Unix()
-		report.Done = true
-		report.Running = false
-		winner := bestMeasurement(report.Results)
-		report.Best, report.BestFamily = winner.Transport, winner.Family
+		final := *report
+		surveyMu.Unlock()
+		final.FinishedAt = time.Now().Unix()
+		final.Done, final.Running = true, false
 		if failed {
-			report.Error = "Проверка прервана"
+			final.Error = "Проверка прервана"
 		}
-		if report.Error != "" {
-			report.Best, report.BestFamily = "", ""
-		}
-		data := httpx.MarshalLogged(report)
-		best := report.Best
+		a.recommendSurvey(id, &final)
+		data := httpx.MarshalLogged(final)
+		best := final.Best
+		surveyMu.Lock()
+		*report = final
 		surveyMu.Unlock()
 		a.Store.SetSetting("survey_"+id, string(data))
-		status, msg := "ok", "самый быстрый из проверенных: "+best+" / "+map[string]string{"ipv4": "IPv4", "ipv6": "IPv6"}[winner.Family]
+		status, msg := "ok", "самый быстрый без переноса порта: "+best+" / "+map[string]string{"ipv4": "IPv4", "ipv6": "IPv6"}[final.BestFamily]
 		if best == "" {
 			status, msg = "error", "нет успешных замеров"
+			if bestMeasurement(final.Results).Transport != "" {
+				status, msg = "warn", "для смены требуется отдельная проверка порта"
+			}
 		}
 		a.Store.AddEvent("node_survey", status, fmt.Sprintf("нода %s: сравнение завершено, %s", id, msg), fmt.Sprintf(`{"node":%q}`, id))
 	}()

@@ -81,10 +81,22 @@ func TestPanelTransportWire(t *testing.T) {
 					}
 					ob := map[string]any{"protocol": "freedom", "settings": map[string]any{}, "streamSettings": stream}
 					c.LockRules()
-					defer c.UnlockRules()
-					if err := c.SwitchPath(t.Context(), "direct", ob, snap); err != nil {
+					err = c.SwitchPath(t.Context(), "direct", ob, snap)
+					c.UnlockRules()
+					if err != nil {
 						t.Fatal(err)
 					}
+					if match, e := c.CascadeMatches(t.Context(), "direct", ob, true); e != nil || !match {
+						t.Fatal("wrong live outbound", match, e)
+					}
+					if match, e := c.CascadeMatches(t.Context(), "direct", ob, false); e == nil || match {
+						t.Fatal("ignored dynamic path")
+					}
+					if match, e := c.CascadeMatches(t.Context(), "direct", map[string]any{"protocol": "blackhole"}, true); e != nil || match {
+						t.Fatal("accepted different outbound", e)
+					}
+					c.LockRules()
+					defer c.UnlockRules()
 					if !c.HasPath("direct") {
 						t.Fatal("missing live path")
 					}

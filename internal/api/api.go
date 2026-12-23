@@ -36,28 +36,29 @@ import (
 )
 
 type Server struct {
-	fleet      fleetTracker
-	nodePaths  sync.Map
-	pathGuard  sync.Mutex
-	pathOps    *pathOperations
-	storageMu  sync.Mutex
-	storageJob storageTracker
-	doctorBusy atomic.Bool
-	doctorLast atomic.Pointer[doctorSnapshot]
-	store      *store.Store
-	xray       *xray.Client
-	bal        *balancer.Balancer
-	ctrl       *balancer.Controller
-	activity   clientactivity.Tracker
-	botMgr     *BotManager
-	backupMgr  *backup.Manager
-	backupDir  string
-	auth       *auth.Auth
-	version    string
-	domain     string
-	master     subscription.MasterParams
-	awgMu      awgState
-	webhook    *notify.Webhook
+	fleet         fleetTracker
+	nodePaths     sync.Map
+	pathGuard     sync.Mutex
+	pathOps       *pathOperations
+	cascadeChecks *cascadeChecks
+	storageMu     sync.Mutex
+	storageJob    storageTracker
+	doctorBusy    atomic.Bool
+	doctorLast    atomic.Pointer[doctorSnapshot]
+	store         *store.Store
+	xray          *xray.Client
+	bal           *balancer.Balancer
+	ctrl          *balancer.Controller
+	activity      clientactivity.Tracker
+	botMgr        *BotManager
+	backupMgr     *backup.Manager
+	backupDir     string
+	auth          *auth.Auth
+	version       string
+	domain        string
+	master        subscription.MasterParams
+	awgMu         awgState
+	webhook       *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
 	tgTunnel           *tgproxy.Tunnel
 	tgMgr              *tgproxy.Manager
@@ -99,8 +100,25 @@ func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 
 func (s *Server) SetController(c *balancer.Controller) {
 	s.ctrl = c
+	if s.xray != nil {
+		s.cascadeChecks = &cascadeChecks{
+			snapshot: s.nodesAPI().MasterSnapshot,
+			matches:  s.xray.CascadeMatches,
+			check:    nodesapi.CheckCascade,
+			https:    nodesapi.CheckCascadeHTTPS,
+		}
+	}
 	c.SetPathProbe(s.probeNodePath)
-	c.ProbeAWG = s.probeAWGCascade
+	c.ProbeAWG = func(ctx context.Context, id string) (bool, float64) {
+		if s.cascadeChecks == nil {
+			return false, 0
+		}
+		d, err := s.probeActiveAWG(ctx, id, 0)
+		if err != nil {
+			return false, 0
+		}
+		return true, float64(d) / float64(time.Millisecond)
+	}
 	c.RevokeAWGFlows = s.revokeAWGFlows
 }
 func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
@@ -225,6 +243,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/nodes/agent/install", s.nodeAgentInstall)
 	r.Get("/api/nodes/path", s.nodePath)
 	r.Post("/api/nodes/path", s.nodePath)
+	r.Get("/api/nodes/transport/plan", s.nodeTransportPlan)
 	r.Post("/api/nodes/transport", s.guardNodePath(s.changeNodeTransport))
 	// survey транспортов каскада (background job + polling)
 	r.Post("/api/nodes/survey", s.surveyStart)
@@ -471,7 +490,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	nodeTraffic := s.store.AllTrafficPeriods("node")
 	// последний сэмпл качества по ноде — UI показывает «15 с назад» / «устарело»
 	qualityAt := map[string]int64{}
-	if rows, err := s.store.DB().Query(`SELECT node_id, MAX(ts) FROM node_samples GROUP BY node_id`); err == nil {
+	if rows, err := s.store.DB().Query(`SELECT node_id, MAX(ts) FROM node_samples WHERE ts >= COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='cascade_health_since_v1'),0) GROUP BY node_id`); err == nil {
 		for rows.Next() {
 			var id string
 			var ts int64
@@ -640,7 +659,7 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		alive := 0
 		var nvs []nview
 		for _, n := range ns {
-			if n.Enabled && n.Health != "down" && !n.Billing.Limited() {
+			if n.Enabled && n.Health == "alive" && !n.Billing.Limited() {
 				alive++
 			}
 			nvs = append(nvs, nview{n.ID, n.Name, n.Priority, usage[n.ID], n.Health})

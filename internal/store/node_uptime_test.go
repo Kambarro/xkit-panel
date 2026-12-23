@@ -179,3 +179,36 @@ func BenchmarkNodeUptime5760(b *testing.B) {
 		})
 	}
 }
+func TestCascadeHistoryBoundary(t *testing.T) {
+	st := uptimeStore(t)
+	now := time.Now().Unix()
+	for _, ts := range []int64{now - 100, now - 1} {
+		if _, err := st.RecordNodeUptime(NodeSample{NodeID: "n", Ts: ts, OK: true, LatencyMs: 5025}, 24); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.StartCascadeHistory(now); err != nil {
+		t.Fatal(err)
+	}
+	if u, e := st.RecordNodeUptime(NodeSample{NodeID: "n", Ts: now}, 24); e != nil || u != 0 {
+		t.Fatal("legacy result was counted", u, e)
+	}
+	if e := st.StartCascadeHistory(now + 1); e != nil {
+		t.Fatal(e)
+	}
+	u, avg, m, _, n := st.NodeQualityStats("n", 0)
+	if n != 1 || u != 0 || avg != 0 || m != 0 {
+		t.Fatal("incorrect all-failure history", n, u, avg, m)
+	}
+	if u, e := st.RecordNodeUptime(NodeSample{NodeID: "n", Ts: now + 2, OK: true, LatencyMs: 17}, 24); e != nil || u != 50 {
+		t.Fatal("boundary shifted after restart", u, e)
+	}
+	var total int
+	if e := st.db.QueryRow(`SELECT COUNT(*) FROM node_samples`).Scan(&total); e != nil || total != 4 {
+		t.Fatal("history lost", total, e)
+	}
+	rows, e := st.NodeSamplesSince("n", 0)
+	if e != nil || len(rows) != 2 {
+		t.Fatal("legacy graph", len(rows), e)
+	}
+}

@@ -120,9 +120,9 @@ func TestClientIPTruncatedReceipt(t *testing.T) {
 }
 
 func TestBalancerDashboardOverCapacity(t *testing.T) {
-	runUIJavaScript(t, uiEscapingFunction(t)+"\n"+uiFunctionBetween(t, "function renderDashNodes(", "function updateActivityCount(")+`
+	runUIJavaScript(t, uiEscapingFunction(t)+"\n"+uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+uiFunctionBetween(t, "function renderDashNodes(", "function updateActivityCount(")+`
  const assert=require('node:assert/strict'),tr=(ru,en)=>en,box={querySelectorAll:()=>[]},document={getElementById:id=>id==='dash-nodes'?box:null};
- const nodeDashState=()=> 'alive',nodeSettingsButton=()=>'',providerBudget=()=>'';
+ const nodeSettingsButton=()=>'',providerBudget=()=>'';
  const n={id:'n',online_clients:12,capacity:10,load:120};renderDashNodes([n]);
  assert.match(box.innerHTML,/12 of 10[^<]*120%/);assert.match(box.innerHTML,/width:100%/);
  renderDashNodes([{...n,clients_na:true}]);assert.doesNotMatch(box.innerHTML,/120%|12 of 10/);

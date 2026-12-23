@@ -222,12 +222,18 @@ func TestProviderGuardResetWhileAllDown(t *testing.T) {
 					}
 				}
 			}
-			check("direct")
+			check("blackhole")
 			ordinary := mustRead(t, masterConfigPath)
+			if strings.Contains(ordinary, "budget-deny-") || c.budgetGuard {
+				t.Fatal("technical outage reported as financial")
+			}
 			must(s.AddNodeTraffic("node-de-1", 8<<30))
 			check("blackhole")
+			if !c.budgetGuard || !strings.Contains(mustRead(t, masterConfigPath), "budget-deny-") {
+				t.Fatal("missing financial guard")
+			}
 			must(s.ResetNodeBillingPeriod("node-de-1", 1))
-			check("direct")
+			check("blackhole")
 			if mustRead(t, masterConfigPath) != ordinary {
 				t.Error("reset did not restore the ordinary all-down policy")
 			}

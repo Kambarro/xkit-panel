@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,7 +34,27 @@ func TestProbeCancelInFlight(t *testing.T) {
 				defer udp.Close()
 				port = udp.LocalAddr().(*net.UDPAddr).Port
 			}
-			results := new(Controller).probeResults(ctx, []store.Node{{Host: "127.0.0.1", Port: port, Tunnel: tunnel}}, nil, 1)
+			ctrl := new(Controller)
+			// Exercise cancellation with real transport I/O, not the removed UDP heuristic.
+			ctrl.SetPathProbe(func(ctx context.Context, n store.Node) (bool, bool, float64) {
+				network := "tcp4"
+				if udp != nil {
+					network = "udp4"
+				}
+				conn, e := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
+				if e != nil {
+					return false, false, 0
+				}
+				defer conn.Close()
+				stop := context.AfterFunc(ctx, func() { conn.Close() })
+				defer stop()
+				if _, e = conn.Write([]byte("fixture")); e != nil {
+					return false, false, 0
+				}
+				_, e = conn.Read(make([]byte, 1))
+				return true, e == nil, 1
+			})
+			results := ctrl.probeResults(ctx, []store.Node{{Host: "127.0.0.1", Port: port, Tunnel: tunnel}}, nil, 1)
 			var b [1]byte
 			deadline := time.Now().Add(2 * time.Second)
 			if tcp != nil {
@@ -54,7 +75,7 @@ func TestProbeCancelInFlight(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// The peer saw a ClientHello/datagram. Keep silent so only cancellation wakes the probe.
+			// The peer saw a test payload. Keep silent so only cancellation wakes the probe.
 			time.Sleep(100 * time.Millisecond)
 			start := time.Now()
 			cancel()

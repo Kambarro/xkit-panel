@@ -4,11 +4,12 @@ import (
 	"context"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"sync"
+	"time"
 )
 
-const probeWorkers = 4
+const probeWorkers = 2
 
-// SetPathProbe installs an optional transport override. Workers may call it concurrently.
+// SetPathProbe supplies verified results; unhandled probes have no socket fallback. Workers may call it concurrently.
 func (c *Controller) SetPathProbe(fn func(context.Context, store.Node) (handled, ok bool, rtt float64)) {
 	c.mu.Lock()
 	c.pathProbe = fn
@@ -16,9 +17,9 @@ func (c *Controller) SetPathProbe(fn func(context.Context, store.Node) (handled,
 }
 
 type probeResult struct {
-	node    store.Node
-	ok      bool
-	latency float64
+	node      store.Node
+	known, ok bool
+	latency   float64
 }
 
 func (c *Controller) probeOne(ctx context.Context, n store.Node, awg bool, timeout int) probeResult {
@@ -26,18 +27,22 @@ func (c *Controller) probeOne(ctx context.Context, n store.Node, awg bool, timeo
 	c.mu.Lock()
 	probe := c.pathProbe
 	c.mu.Unlock()
+	child, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
 	if probe != nil {
-		if handled, ok, rtt := probe(ctx, n); handled {
-			r.ok, r.latency = ok, rtt
-			return r
-		}
+		r.known, r.ok, r.latency = probe(child, n)
+	} else if awg && c.ProbeAWG != nil {
+		r.known = true
+		r.ok, r.latency = c.ProbeAWG(child, n.ID)
 	}
-	if awg { // AWG replaces the node's Xray outbound.
-		if c.ProbeAWG != nil {
-			r.ok, r.latency = c.ProbeAWG(ctx, n.ID)
-		}
-	} else {
-		r.ok, r.latency = probeNodeTransportContext(ctx, n, timeout)
+	// Late success is inconclusive; two network timeouts still prove failure.
+	deadline, _ := child.Deadline()
+	if ctx.Err() != nil || r.ok && (child.Err() != nil || !time.Now().Before(deadline)) {
+		r.known = false
+	}
+	if !r.known || !r.ok || !(r.latency > 0 && r.latency < float64(timeout)*1000) {
+		r.ok = false
+		r.latency = 0
 	}
 	return r
 }

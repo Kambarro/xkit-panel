@@ -12,7 +12,7 @@ func TestAWGHealthUsesCascadeProbe(t *testing.T) {
 	const nodeID = "node-awg-health"
 	if err := st.UpsertNode(store.Node{
 		ID: nodeID, Host: "127.0.0.1", Port: 1, Tunnel: "hysteria2",
-		Health: "down", Enabled: true,
+		Health: "degraded", Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func (a *API) LockNodeChange(id string) (func(), error) {
 	}
 	if SiteMigrationPending(a.Store, id) {
 		unlock()
-		return nil, errors.New("сначала подтвердите результат миграции сайта ноды")
+		return nil, errors.New("сначала подтвердите результат миграции сайта или смены транспорта ноды")
 	}
 	return unlock, nil
 }

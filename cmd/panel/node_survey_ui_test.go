@@ -64,24 +64,33 @@ func TestIsolatedSurveyUI(t *testing.T) {
 		t.Skip("node unavailable")
 	}
 	html := nodeControlsHTML(t)
-	script := fnBody(html, "const checkLabels=", "async function nodeCheck(") + fnBody(html, "function pollNodeApply(", "async function openNodeTunnelEdit(")
+	script := fnBody(html, "const checkLabels=", "async function nodeCheck(") + fnBody(html, "function transportPort(", "async function openNodeTunnelEdit(")
 	cmd := exec.Command("node", "-")
 	cmd.Stdin = strings.NewReader(`
 const assert=require('node:assert/strict');
 let locale='ru', body, start, family, addresses, markup, requests=[], pending=[], timer, confirmation;
 const BASE='', tr=(ru,en)=>locale==='en'?en:ru;
-const document={getElementById:id=>({'sv-body':body,'sv-start':start,'sv-family':family,'sv-addresses':addresses}[id])};
+const path={allowProtocol:true},box={},protocol={},expertMode=true,plans=[];
+const document={getElementById:id=>({'sv-body':body,'sv-start':start,'sv-family':family,'sv-addresses':addresses,'node-path':path,'ns-protocol':protocol,'nt-plan':box,'node-page':{}}[id]),querySelectorAll:()=>[]};
+const confirmNodeAction=(_,q)=>askPanel(q);
 function modal(html){markup=html;body={};start={};family={value:'both'};addresses={};}
 function askPanel(text){confirmation=text;return false;}
 const lookups=[], posts=[];
 function fetch(url,opts){
  if(url.includes('address-families'))return new Promise(resolve=>lookups.push({url,send:data=>resolve({ok:true,json:async()=>data})}));
+ if(url.includes('/transport/plan?')){
+   const transport=new URL(url,'https://lab.invalid').searchParams.get('transport');plans.push(transport);
+   const conflict=transport==='tcp-reality';
+   if(transport==='hysteria2')return Promise.resolve(Response.json({id:'b',transport,port:443,original_port:443,applicable:false,conflict:true,suggested_port:9443,shared_443:false,revision:'',reason:'сначала отключите каскад AWG'}));
+   return Promise.resolve(Response.json({id:'b',transport,port:443,original_port:443,applicable:!conflict,conflict,suggested_port:conflict?9443:0,shared_443:false,revision:'r'}));
+ }
  if(opts?.method==='POST'){posts.push(JSON.parse(opts.body));return Promise.resolve({ok:true});}
  requests.push(url);return new Promise(resolve=>pending.push(d=>resolve({ok:true,json:async()=>d})));}
 function setTimeout(cb){timer=cb;return 1;}
 function clearTimeout(){timer=null;}
 function escHtml(v){return String(v).replaceAll('<','&lt;');}
 ` + script + `
+initNodePath=()=>{};
 (async()=>{
  const old=openNodeSurvey('a/?','old','');
  const fresh=openNodeSurvey('b',"O'Neil <img>",'');
@@ -91,7 +100,7 @@ function escHtml(v){return String(v).replaceAll('<','&lt;');}
  assert.match(markup,/value="both" selected/);
  assert.equal(lookups[0].url,'/api/nodes/address-families?id=a%2F%3F');
  lookups[1].send({ipv4:{master:'192.0.2.1',node:'<img>',state:'ready'},ipv6:{state:'node_missing'}});
- pending.pop()({isolated:true,done:true,results:[{transport:'awg',skipped:true,error:'нет <img>'},{transport:'ws-tls',ok:true}]});
+ pending.pop()({isolated:true,done:true,results:[{transport:'awg',skipped:true,error:'нет <img>'},{transport:'ws-tls',ok:true,rtt_ms:12}]});
  await fresh;
  lookups[0].send({ipv4:{master:'stale',state:'verified'}});
  await new Promise(setImmediate);
@@ -100,26 +109,33 @@ function escHtml(v){return String(v).replaceAll('<','&lt;');}
  pending.pop()({running:true,progress:'1/4'});await old;
  assert(!timer);assert.match(body.innerHTML,/Пропущено/);assert.match(body.innerHTML,/нет &lt;img>/);
  assert.doesNotMatch(body.innerHTML,/восстанов|<img>/i);
- assert.equal((body.innerHTML.match(/Применить/g)||[]).length,1);
+ assert.deepEqual(plans,['ws-tls']);assert.match(body.innerHTML,/data-survey-transport="ws-tls"/);
  await changeTransport('b','awg');assert.match(confirmation,/обрыв/i);
- await changeTransport('b','ws-tls');assert.match(confirmation,/обрыв/i);assert.equal(requests.length,2);
- const legacy=openNodeSurvey('b','B','');pending.pop()({done:true,restored:true});await legacy;
- assert.match(body.innerHTML,/Старый отчёт/);
+ box.selection={id:'b',transport:'ws-tls',original:443,port:9443};
+ await changeTransport('b','ws-tls');assert.match(confirmation,/443 → 9443.*обрыв/i);assert.equal(requests.length,2);
+ const legacy=openNodeSurvey('b','B','');pending.pop()({done:true,restored:true,best:'ws-tls',results:[{transport:'ws-tls',ok:true,rtt_ms:12}]});await legacy;
+ assert.match(body.innerHTML,/Старый отчёт/);assert.deepEqual(plans,['ws-tls','ws-tls']);
+ assert.doesNotMatch(body.innerHTML,/data-survey-transport=|лучший/);
  locale='en';const english=openNodeSurvey('b','B','');pending.pop()({isolated:true,done:true,error:'Нет доступной пары адресов мастера и ноды',results:[{family:'ipv6',transport:'awg',skipped:true,error:'Нет проверяемой пары адресов'}]});await english;
  assert.doesNotMatch(body.innerHTML,/[а-яё]/i);
  assert.match(body.innerHTML,/Skipped/);assert.doesNotMatch(body.innerHTML,/restore/i);
  const ready=openNodeSurvey('b','B','ws-tls');pending.pop()({isolated:true,done:true,best:'awg',results:[{transport:'awg',ok:true,rtt_ms:20,download_mbps:25}]});await ready;
  assert.match(body.innerHTML,/data-survey-transport="awg"/);assert.match(body.innerHTML,/25.0 Mbps/);assert.match(body.innerHTML,/best/);
- const dual=openNodeSurvey('b','B','awg');
- const results=['ipv4','ipv6'].flatMap(family=>['awg','tcp-reality','xhttp-reality','ws-tls','hysteria2'].map(transport=>({family,transport,ok:true})));
+ plans.length=0;const dual=openNodeSurvey('b','B','awg');
+ const results=['ipv4','ipv6'].flatMap(family=>['awg','tcp-reality','xhttp-reality','ws-tls','hysteria2'].map(transport=>({family,transport,ok:true,rtt_ms:15})));
  pending.pop()({done:true,isolated:true,results,best:'awg',best_family:'ipv6'});await dual;
- assert.equal(body.innerHTML.match(/ · best/g)?.length,1);
- assert.equal(body.innerHTML.match(/data-survey-transport=/g)?.length,5);
+ assert.deepEqual(plans,['tcp-reality','xhttp-reality','ws-tls','hysteria2']);
+ assert.doesNotMatch(body.innerHTML,/ · best|recommendation/);
+ assert.equal(body.innerHTML.match(/data-survey-transport=/g)?.length,3);
  const rows=body.innerHTML.split('data-survey-family=').slice(1);assert.equal(rows.length,10);
- assert.match(rows[5],/^"ipv6".*AWG.*best/s);
+ assert.match(rows[5],/^"ipv6".*AWG/s);
+ assert.match(rows[1],/9443/);assert.doesNotMatch(rows[4],/data-survey-transport=/);
  for(const row of rows.slice(5))assert.doesNotMatch(row,/data-survey-transport=/);
  assert.doesNotMatch(body.innerHTML,/diagnostic only/i);
- assert.match(body.innerHTML,/recommendation/i);
+ plans.length=0;const failed=openNodeSurvey('b','B','awg');
+ pending.pop()({done:true,isolated:true,best:'hysteria2',results:[{transport:'hysteria2',ok:true,rtt_ms:13},{transport:'ws-tls',ok:true,rtt_ms:0}]});await failed;
+ assert.deepEqual(plans,['hysteria2']);assert.doesNotMatch(body.innerHTML,/best|recommend|RTT 0 ms|data-survey-transport=/i);
+ assert.match(body.innerHTML,/disable the AWG cascade/i);assert.doesNotMatch(body.innerHTML,/9443|[а-яё]/i);
  assert.match(markup,/id="node-path"/);
  await changeTransport('b','awg');assert.match(confirmation,/address family/i);
  assert.equal(posts.length,0);
@@ -178,6 +194,8 @@ async function fetch(url,opts){
  assert.match(status.textContent,/Last 20 probes/);
  assert.match(status.textContent,/IPv4[^\n]*20[^\n]*95%[^\n]*32.5 ms[^\n]*101.2 Mbps[^\n]*isolated/i);
  assert.match(status.textContent,/IPv6[^\n]*2[^\n]*0%[^\n]*live/i);
+ state.quality={ipv4:{samples:2,rtt_ms:9000,success_pct:0}};await initNodePath('a/?');
+ assert.doesNotMatch(status.textContent,/9000 ms/);
  state.quality={ipv4:{samples:0}};await initNodePath('a/?');
  assert.doesNotMatch(status.textContent,/NaN|undefined|0%|Mbps/);
  state.quality.ipv4.mbps=45;await initNodePath('a/?');

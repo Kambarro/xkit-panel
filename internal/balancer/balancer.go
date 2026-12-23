@@ -8,6 +8,7 @@ package balancer
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,6 +31,8 @@ type Balancer struct {
 	store           *store.Store
 	xray            *xray.Client
 	checkGuard      bool // under LockRules; recheck until Xray no longer reports budget-deny
+	recoveryMu      sync.Mutex
+	recovery        map[string]recoveryRun
 	settingsMu      sync.RWMutex
 	defaultCapacity int
 	// настраиваемые параметры (из store settings, админ вкладка Балансировщик)
@@ -94,7 +97,7 @@ func pick(nodes []store.Node, country string, loads map[string]NodeLoad, bs stor
 	var best *store.Node
 	for i := range nodes {
 		n := &nodes[i]
-		if !n.Enabled || n.Health == "down" || n.Billing.Limited() {
+		if !n.Enabled || n.Health != "alive" || n.Billing.Limited() {
 			continue
 		}
 		preferred := store.AnyCountry(country) || country == n.Country
@@ -167,6 +170,14 @@ func (b *Balancer) assignLocked(ctx context.Context, email, country string, load
 	}
 	n := pick(in.nodes, country, loads, in.policy, true)
 	if n == nil {
+		// Re-publishing an existing sticky route is not a new placement.
+		old := in.base[email]
+		if cur := in.target(old); b.xray != nil && cur != nil && (cur.Health == "unknown" || cur.Health == "degraded") && store.SameCountry(old.Country, country) {
+			if err := b.applyBatch(ctx, in, nil, nil); err != nil {
+				return nil, err
+			}
+			return old, nil
+		}
 		return nil, fmt.Errorf("%w: %s", ErrNoAliveNode, country)
 	}
 	if b.xray == nil {
@@ -237,28 +248,79 @@ func (b *Balancer) failoverNodes(ctx context.Context, failed map[string]bool, lo
 	}, true)
 }
 
-// RecordProbe записывает результат health-пробы ноды. N=3 подряд неудач → down.
-// Восстановление с гистерезисом: одна удачная проба → alive (но sticky не дёргаем автоматически).
-func (b *Balancer) RecordProbe(ctx context.Context, nodeID string, ok bool) (becameDown bool, err error) {
-	var health string
-	var fails int
-	err = b.store.DB().QueryRow(`SELECT health,health_fails FROM nodes WHERE id=?`, nodeID).Scan(&health, &fails)
-	if err != nil {
+// Recovery requires consecutive proofs for the same endpoint. A panel restart
+// loses the streak, never the persisted down state.
+type recoveryRun struct {
+	host, transport string
+	config          [32]byte
+	port, count     int
+}
+
+func (b *Balancer) RecordProbe(ctx context.Context, nodeID string, ok bool) (bool, error) {
+	n := store.Node{ID: nodeID}
+	if err := b.store.DB().QueryRowContext(ctx, `SELECT host,port,tunnel,tunnel_cfg,health,health_fails FROM nodes WHERE id=? AND enabled=1`, nodeID).Scan(&n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails); err != nil {
 		return false, err
 	}
-	if ok {
-		if health == "down" {
-			b.store.AddEvent("node_up", "ok", fmt.Sprintf("нода %s восстановилась", nodeID), fmt.Sprintf(`{"node":%q}`, nodeID))
+	state, err := b.recordProbe(ctx, n, ok, false)
+	return state == "down" && n.Health != "down", err
+}
+
+func (b *Balancer) resetRecovery(id string) {
+	b.recoveryMu.Lock()
+	defer b.recoveryMu.Unlock()
+	delete(b.recovery, id)
+}
+
+func (b *Balancer) recordProbe(ctx context.Context, n store.Node, ok, stalled bool) (string, error) {
+	b.recoveryMu.Lock()
+	defer b.recoveryMu.Unlock()
+	state, fails := "alive", 0
+	if stalled && ok {
+		state = "degraded"
+		if n.Health == "down" {
+			state = "down"
 		}
-		return false, b.store.SetNodeHealth(nodeID, "alive", 0)
-	}
-	fails++
-	if fails >= b.policy().FailsToDown && health != "down" {
-		if err := b.store.SetNodeHealth(nodeID, "down", fails); err != nil {
-			return false, err
+		delete(b.recovery, n.ID)
+	} else if !ok {
+		fails = n.HealthFails + 1
+		state = "degraded"
+		if n.Health == "down" || fails >= b.policy().FailsToDown {
+			state = "down"
 		}
-		b.store.AddEvent("node_down", "error", fmt.Sprintf("нода %s недоступна, неудачных проверок подряд: %d", nodeID, fails), fmt.Sprintf(`{"node":%q}`, nodeID))
-		return true, nil
+	} else if n.Health == "down" {
+		digest := sha256.Sum256([]byte(n.TunnelCfg))
+		prev := b.recovery[n.ID]
+		if prev.host != n.Host || prev.transport != n.Tunnel || prev.port != n.Port || prev.config != digest {
+			prev = recoveryRun{host: n.Host, transport: n.Tunnel, port: n.Port, config: digest}
+		}
+		prev.count++
+		if prev.count < 3 {
+			if b.recovery == nil {
+				b.recovery = make(map[string]recoveryRun)
+			}
+			b.recovery[n.ID] = prev
+			state = "down"
+		}
 	}
-	return false, b.store.SetNodeHealth(nodeID, health, fails)
+	if !ok || state != "down" {
+		delete(b.recovery, n.ID)
+	}
+	// A response for the superseded tunnel must not mark its replacement up or down.
+	res, err := b.store.DB().ExecContext(ctx, `UPDATE nodes SET health=?,health_fails=?,updated_at=strftime('%s','now') WHERE id=? AND enabled=1 AND host=? AND port=? AND tunnel=? AND tunnel_cfg=? AND health=? AND health_fails=? AND health!='provisioning'`, state, fails, n.ID, n.Host, n.Port, n.Tunnel, n.TunnelCfg, n.Health, n.HealthFails)
+	if err != nil {
+		delete(b.recovery, n.ID)
+		return "", err
+	}
+	if count, e := res.RowsAffected(); e != nil || count != 1 {
+		delete(b.recovery, n.ID)
+		return "", errors.New("probe: node changed")
+	}
+	down := state == "down" && n.Health != "down"
+	if down {
+		b.store.AddEvent("node_down", "error", fmt.Sprintf("нода %s недоступна, неудачных проверок подряд: %d", n.ID, fails), fmt.Sprintf(`{"node":%q}`, n.ID))
+	}
+	if state == "alive" && n.Health == "down" {
+		b.store.AddEvent("node_up", "ok", fmt.Sprintf("нода %s восстановилась", n.ID), fmt.Sprintf(`{"node":%q}`, n.ID))
+	}
+	return state, nil
 }

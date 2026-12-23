@@ -26,16 +26,17 @@ type pathPreference struct {
 	Port                          int
 }
 type pathSlot struct {
-	history   *pathHistory
-	mu        sync.Mutex
-	policy    pathpolicy.State
-	paths     nodesapi.NodePaths
-	checked   time.Time
-	active    string
-	lastErr   string
-	lastAlert time.Time
-	endpoint  string
-	installed map[string]any
+	history    *pathHistory
+	mu         sync.Mutex
+	policy     pathpolicy.State
+	paths      nodesapi.NodePaths
+	checked    time.Time
+	active     string
+	lastErr    string
+	lastAlert  time.Time
+	endpoint   string
+	installed  map[string]any
+	nextTarget int // alternate providers independently per node
 }
 type pathOperations struct {
 	discover func(context.Context, string, string) nodesapi.NodePaths

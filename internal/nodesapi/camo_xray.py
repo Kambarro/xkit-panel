@@ -140,12 +140,16 @@ def reality_outcome(domain, network, expected_sha256, operation):
 
 
 def prepare_reality(domain, network, expected_sha256, undo, operation):
-    pending, done = reality_paths(operation)
     original = xray_snapshot(XRAY_CONFIG)
     old = original[-1]
     if hashlib.sha256(old).hexdigest() != expected_sha256:
         raise CamoError('изменилась конфигурация Xray ноды')
     new = reality_candidate(old, domain, network)
+    return prepare_xray(original, new, undo, operation)
+
+
+def prepare_xray(original, new, undo, operation):
+    pending, done = reality_paths(operation)
     pid = xray_unit()
 
     def exchange():

@@ -20,7 +20,7 @@ func (s *Server) completedSSHPort(id string) (int, error) {
 }
 
 func confirmedApply(kind string) bool {
-	return kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
+	return kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
 }
 
 func migrationJobStatus(id, jobID string) map[string]any {
@@ -34,6 +34,8 @@ func migrationJobStatus(id, jobID string) map[string]any {
 	switch {
 	case j.failed:
 		resp["status"], resp["error"] = "error", j.err
+	case j.done && j.kind == "transport":
+		resp["status"], resp["port"], resp["transport"] = "applied", j.port, j.transport
 	case j.done && j.kind == "mtu":
 		resp["status"], resp["mtu"], resp["transport"] = "applied", j.mtu, j.transport
 	case j.done && j.kind != "node_ssh":

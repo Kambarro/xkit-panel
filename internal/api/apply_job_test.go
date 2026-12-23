@@ -68,10 +68,10 @@ func TestSSHApplyStatusRequiresExactCompletedJob(t *testing.T) {
 	third, _ := s.startApplyJob(id, "node_ssh", func() error { return nil })
 	pollApplyDone(t, id)
 	check(third, "error", true, 0)
-	other, _ := s.startApplyJob(id, "transport", func() error { return nil })
+	other, _ := s.startApplyJob(id, "node_retunnel", func() error { return nil })
 	pollApplyDone(t, id)
 	if other != id {
-		t.Error("non-SSH job ID changed")
+		t.Error("legacy job ID changed")
 	}
 	check(other, "unknown", false, 0)
 }

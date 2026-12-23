@@ -64,6 +64,15 @@ func (s *Server) checkNodeRoute(ctx context.Context, n store.Node, ip string) (t
 	}
 	// A stale outbound for another transport or port is not a successful check.
 	ob = tunnel.FlatOutbound(ob)
+	return d, matchesTransport(ob, n)
+}
+
+func matchesTransport(ob map[string]any, n store.Node) bool {
+	switch canonicalTransport(n.Tunnel) {
+	case tunnel.TCPReality, tunnel.WSTLS, tunnel.GRPCTLS, tunnel.XHTTPReality, tunnel.Hysteria2:
+	default:
+		return false
+	}
 	stream, _ := ob["streamSettings"].(map[string]any)
 	dst, _ := ob["settings"].(map[string]any)
 	network, protocol := "hysteria", "hysteria"
@@ -71,5 +80,5 @@ func (s *Server) checkNodeRoute(ctx context.Context, n store.Node, ip string) (t
 		network, _, _ = strings.Cut(string(tr), "-")
 		protocol = "vless"
 	}
-	return d, ob["protocol"] == protocol && stream["network"] == network && (dst["port"] == n.Port || dst["port"] == float64(n.Port))
+	return ob["protocol"] == protocol && stream["network"] == network && (dst["port"] == n.Port || dst["port"] == float64(n.Port))
 }

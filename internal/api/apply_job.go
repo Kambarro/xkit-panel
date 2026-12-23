@@ -34,6 +34,7 @@ type applyJob struct {
 	mtu       int
 	transport string
 	sshPort   int
+	port      int
 }
 
 var (
@@ -89,20 +90,36 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 			if rec := recover(); rec != nil {
 				j.mu.Lock()
 				j.failed = true
-				j.err = fmt.Sprintf("panic: %v", rec)
+				j.err = "операция прервана, проверьте состояние ноды"
 				j.running = false
 				j.done = true
 				j.mu.Unlock()
-				s.store.AddEvent(kind, "error", fmt.Sprintf("нода %s: apply panic: %v", nodeID, rec), fmt.Sprintf(`{"node":%q}`, nodeID))
+				s.store.AddEvent(kind, "error", fmt.Sprintf("нода %s: операция прервана", nodeID), fmt.Sprintf(`{"node":%q}`, nodeID))
 			}
 		}()
 		err := run()
+		var resultPort int
+		var transport string
+		if err == nil && kind == "transport" {
+			if n := s.getNode(nodeID); n != nil && n.Port > 0 && n.Port <= 65535 && n.Tunnel != "" {
+				resultPort, transport = n.Port, n.Tunnel
+			} else {
+				err = fmt.Errorf("изменение туннеля не подтверждено")
+			}
+		}
 		var port int
 		if err == nil && kind == "node_ssh" {
 			port, err = s.completedSSHPort(nodeID)
 		}
 		j.mu.Lock()
 		j.sshPort = port
+		if kind == "transport" && err == nil {
+			if j.transport != "" && (j.transport != transport || j.port != 0 && j.port != resultPort) {
+				err = fmt.Errorf("параметры туннеля изменились")
+			} else {
+				j.port, j.transport = resultPort, transport
+			}
+		}
 		j.running = false
 		j.done = true
 		if err != nil {

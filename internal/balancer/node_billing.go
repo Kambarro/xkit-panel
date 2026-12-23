@@ -25,6 +25,7 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 	changed := len(due) > 0
 	for _, n := range nodes {
 		upDelta, downDelta := c.xray.NodeTrafficDelta(ctx, n.ID)
+		c.observeTraffic(n.ID, upDelta, downDelta)
 		delta := upDelta + downDelta
 		if delta > 0 {
 			if crossed, err := c.store.AddNodeTrafficAndCheckLimit(n.ID, delta); err != nil {
@@ -47,6 +48,22 @@ func (c *Controller) collectNodeTraffic(ctx context.Context, now int64) {
 	for _, n := range nodes {
 		c.billingAlerts(ctx, n.ID, n.Name)
 	}
+}
+
+// Only reuse the existing accounting delta: a second reset loses billed bytes.
+// A long upload may also be one way. Withhold the healthy verdict, never
+// evacuate active users solely because a download counter did not advance.
+func (c *Controller) observeTraffic(id string, up, down int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if up <= 0 || down > 0 || c.loads[id].Clients == 0 {
+		delete(c.oneWay, id)
+		return
+	}
+	if c.oneWay == nil {
+		c.oneWay = make(map[string]uint8)
+	}
+	c.oneWay[id] = min(c.oneWay[id]+1, 3)
 }
 
 const budgetWarning = "Достигнут порог трафика хостера. Нет доступных нод. Новые соединения через ноды заблокированы; разрешённые правилами выходы через мастер сохранены. Уже открытые соединения могут расходовать трафик."

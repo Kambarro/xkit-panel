@@ -34,7 +34,7 @@ func (s *Store) insertNodeSample(m NodeSample) error {
 
 // NodeSamplesSince — история ноды за период.
 func (s *Store) NodeSamplesSince(nodeID string, since int64) ([]NodeSample, error) {
-	rows, err := s.db.Query(`SELECT ts,node_id,ok,latency_ms,load_pct,clients FROM node_samples WHERE node_id=? AND ts>=? ORDER BY ts`, nodeID, since)
+	rows, err := s.db.Query(`SELECT ts,node_id,ok,latency_ms,load_pct,clients FROM node_samples WHERE node_id=? AND ts>=? ORDER BY ts`, nodeID, s.qualitySince(since))
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +67,10 @@ func (s *Store) NodeQualityStats(nodeID string, since int64) (uptimePct, avgLat,
 	err := s.db.QueryRow(`SELECT
 		COUNT(*),
 		SUM(CASE WHEN ok=1 THEN 1 ELSE 0 END),
-		AVG(CASE WHEN ok=1 THEN latency_ms END),
-		MAX(CASE WHEN ok=1 THEN latency_ms END),
-		AVG(CASE WHEN ok=1 THEN load_pct END)
-		FROM node_samples WHERE node_id=? AND ts>=?`, nodeID, since).
+		COALESCE(AVG(CASE WHEN ok=1 THEN latency_ms END),0),
+		COALESCE(MAX(CASE WHEN ok=1 THEN latency_ms END),0),
+		COALESCE(AVG(CASE WHEN ok=1 THEN load_pct END),0)
+		FROM node_samples WHERE node_id=? AND ts>=?`, nodeID, s.qualitySince(since)).
 		Scan(&total, &okCnt, &al, &ml, &aload)
 	if err == nil && total > 0 {
 		uptimePct = float64(okCnt) / float64(total) * 100
@@ -98,6 +98,6 @@ func (s *Store) ResetNodeSamples(nodeID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`UPDATE nodes SET uptime_pct=100, quality_score=0 WHERE id=?`, nodeID)
+	_, err = s.db.Exec(`UPDATE nodes SET uptime_pct=0, latency_ms=0, quality_score=0 WHERE id=?`, nodeID)
 	return err
 }

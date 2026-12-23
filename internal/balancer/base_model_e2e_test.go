@@ -176,8 +176,10 @@ func TestBaseFailoverCountryDownE2E(t *testing.T) {
 	assertNoCSRules(t, xc, "client@example.com")
 
 	// родная NL ожила (проба ok) + клиент offline → reevaluate возвращает на лучшую NL
-	if _, err := c.bal.RecordProbe(t.Context(), "node-nl-2", true); err != nil {
-		t.Fatal(err)
+	for range 3 {
+		if _, err := c.bal.RecordProbe(t.Context(), "node-nl-2", true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	afWaitOnline(t, xc, "client@example.com", false) // все соединения закрыты (Connection: close)
 	c.reevaluate(t.Context())
