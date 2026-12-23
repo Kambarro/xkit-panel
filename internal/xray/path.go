@@ -158,6 +158,9 @@ func (c *Client) preparePath(ctx context.Context, node string, outbound map[stri
 	if err != nil {
 		return zero, false, errors.New("cannot build path outbound")
 	}
+	if err := portableHandlerSettings(cfg.SenderSettings); err != nil {
+		return zero, false, errors.New("cannot encode path transport")
+	}
 	if err := c.reservePath(ctx); err != nil {
 		return zero, false, err
 	}

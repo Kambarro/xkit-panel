@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,8 +11,6 @@ import (
 	"github.com/kambarro/xkit-panel/internal/xray"
 	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/infra/conf"
-	"google.golang.org/protobuf/proto"
 )
 
 var firstOptional = [...]string{"xhttp", "hysteria2"}
@@ -52,16 +49,6 @@ func firstLiveInbounds(ctx context.Context, h proxycmd.HandlerServiceClient) map
 	return live
 }
 
-// A matching tag alone doesn't identify the running listener.
-func firstInboundMatches(got *core.InboundHandlerConfig, data []byte) bool {
-	var cfg conf.InboundDetourConfig
-	if got == nil || json.Unmarshal(data, &cfg) != nil {
-		return false
-	}
-	want, err := cfg.Build()
-	return err == nil && proto.Equal(want, got)
-}
-
 func (s *Server) firstProfilesLive(ctx context.Context, state setupProgress, h proxycmd.HandlerServiceClient) bool {
 	live := firstLiveInbounds(ctx, h)
 	if live == nil || (live[xray.ManagedAWGInboundTag] != nil) != state.AWGStarted {
@@ -79,7 +66,7 @@ func (s *Server) firstProfilesLive(ctx context.Context, state setupProgress, h p
 			}
 			continue
 		}
-		if !firstInboundMatches(got, []byte(buildInboundJSON(*ib))) {
+		if !xray.InboundMatches(got, []byte(buildInboundJSON(*ib))) {
 			return false
 		}
 	}

@@ -4,11 +4,11 @@
 
 # XKIT Panel
 
-> **Ветка dev: тестовая сборка 2.1.2-dev.2.** Стабильная версия остаётся в `main`. Эта сборка не заменяет stable/latest и предназначена для проверки перед следующим стабильным выпуском.
+> **Ветка dev: тестовая сборка 2.1.2-dev.3.** Стабильная версия остаётся в `main`. Эта сборка не заменяет stable/latest и предназначена для проверки перед следующим стабильным выпуском.
 
 **Ваш VPN-сервер под ключ: собственная Go-панель поверх Xray-core, все протоколы, одна подписка на пользователя, sticky-балансировщик и каскад через зарубежные ноды — всё мышкой в браузере.**
 
-![Version](https://img.shields.io/badge/version-2.1.2--dev.2-FFB020?style=flat-square)
+![Version](https://img.shields.io/badge/version-2.1.2--dev.3-FFB020?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%2B-orange?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Go%20%2B%20Xray-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Architecture](https://img.shields.io/badge/linux-amd64%20%C2%B7%20arm64-lightgrey?style=flat-square)

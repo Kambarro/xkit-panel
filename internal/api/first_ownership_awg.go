@@ -65,7 +65,7 @@ func (s *Server) firstAWGLive(ctx context.Context, state setupProgress, cl *stor
 	}
 	m := s.awgMu.managed
 	want := xray.ManagedAWGSOCKSInbound(m.upstream, m.password, []string{cl.Email})
-	return firstInboundMatches(live, marshalJSONLogged(want))
+	return xray.InboundMatches(live, marshalJSONLogged(want))
 }
 
 // Hold the same lock as awgEnable across comparison and change: calling

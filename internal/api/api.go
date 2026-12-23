@@ -64,6 +64,7 @@ type Server struct {
 	afMgr              *antifilter.Manager
 	ctx                context.Context
 	balancerSettingsMu sync.Mutex
+	dispatcherMu       sync.Mutex
 	wizardMu           sync.Mutex
 	panelUpdateMu      sync.Mutex
 	panelUpdate        panelUpdateState
