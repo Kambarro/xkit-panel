@@ -15,12 +15,15 @@ import (
 var transaction string
 
 // Options are trusted deployment paths, never fields accepted from HTTP JSON.
-// Master overrides LockPath with its DB restore lock; nodes use the binary lock.
+// Standalone master uses its DB restore lock. Fleet callers hold that lock
+// in Go and use the default binary lock here, as on nodes.
 type Options struct {
-	BinPath     string
-	ConfigPath  string
-	LockPath    string
-	ServiceName string
+	BinPath        string
+	ConfigPath     string
+	LockPath       string
+	ServiceName    string
+	Fleet          bool
+	FleetGuardPath string // shared restore guard, only on the fleet master
 }
 
 var versionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -44,7 +47,14 @@ func ScriptWithOptions(version string, o Options) (string, error) {
 	if o.ServiceName == "" {
 		o.ServiceName = "xray"
 	}
-	for _, p := range []string{o.BinPath, o.ConfigPath, o.LockPath} {
+	paths := []string{o.BinPath, o.ConfigPath, o.LockPath}
+	if o.FleetGuardPath != "" {
+		if !o.Fleet {
+			return "", fmt.Errorf("unexpected fleet guard")
+		}
+		paths = append(paths, o.FleetGuardPath)
+	}
+	for _, p := range paths {
 		if !filepath.IsAbs(p) || filepath.Clean(p) == "/" || strings.ContainsAny(p, "\x00\r\n") {
 			return "", fmt.Errorf("invalid update path %q", p)
 		}
@@ -52,7 +62,12 @@ func ScriptWithOptions(version string, o Options) (string, error) {
 	if !serviceRE.MatchString(o.ServiceName) {
 		return "", fmt.Errorf("invalid service name")
 	}
+	fleet := "0"
+	if o.Fleet {
+		fleet = "1"
+	}
 	body := strings.NewReplacer(
+		"@FLEET@", fleet, "@FLEET_GUARD@", quote(o.FleetGuardPath),
 		"@VERSION@", quote(version), "@BINARY@", quote(o.BinPath), "@CONFIG@", quote(o.ConfigPath),
 		"@LOCK@", quote(o.LockPath), "@SERVICE@", quote(o.ServiceName), "@FLATTEN@", flattenScript,
 	).Replace(transaction)

@@ -1270,7 +1270,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <p id="panel-update-msg" class="text-xs mt-2"></p>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> Версии компонентов</h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> Проверить</button></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="component_versions">Версии компонентов</span></h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
         <button onclick="openXrayVersions()" class="mb-3 px-3 py-2 rounded-lg cell border bd text-sm btn-neon" style="color:var(--acc)">Xray · <span data-i18n="xray_versions">Выбор версии</span></button>
         <div id="versions-list" class="space-y-2 text-sm"></div>
       </div>
@@ -1476,7 +1476,7 @@ function panelNetwork(base,send,expired,deadline=9000){
   return read;
 }
 const fetch=panelNetwork(BASE,window.fetch.bind(window),()=>location.replace(BASE+'/login'));
-const I18N={en:{trace_route:'Route map',panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Enabled clients by node. Load is based on online clients and can exceed 100%.',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',owner_block:'Always block',owner_torrent:'Block detected BitTorrent for all clients',owner_torrent_note:'The master sees only traffic passing through it. Direct INCY connections and undetected traffic are not covered.',always_priority:'Priority: block, direct, then proxy. One domain (includes subdomains), IP or CIDR per line.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
+const I18N={en:{trace_route:'Route map',panel_update:'Panel update',expert_versions:'Choose channel/version',xray_versions:'Choose version',component_versions:'Component versions',check:'Check',dash:'Dashboard',bal:'Balancer',clients:'Clients',nodes:'Nodes',settings:'Settings',master_online:'Master online',dash_title:'Dashboard',dash_sub:'Master & nodes overview',clients_active:'Active in last 10 s',traffic_today:'Traffic today',nodes_status:'Nodes',add_node:'+ Add',alerts:'Events',loading:'Loading…',bal_title:'Balancer',bal_sub:'Enabled clients by node. Load is based on online clients and can exceed 100%.',sticky_map:'Client → node map',clients_title:'Clients',add_client:'+ Create',nodes_title:'Nodes',settings_title:'Settings',theme:'Theme',language:'Language',change_pass:'Change password',logout:'Logout',alive:'alive',down:'down',move:'move',renew:'renew',expires:'Expires',quota:'Quota',status:'Status',country:'Country',node:'Node',traffic:'Traffic',client:'Client',priority:'priority',price:'Price',load:'load',bot_configure:'Configure',protocols:'Protocols',protocols_title:'Protocols',protocols_sub:'Toggles — subscriptions update live',add_protocol:'+ Add',mask_scan:'Masking target scan (REALITY)',mask_scan_sub:'Quiet :443 scan — suitable sites to impersonate (YES/YES+)',scan:'Scan',awg_sub:'Obfuscated WireGuard — DPI-resistant. Server runs inside the panel.',awg_add_peer:'+ Peer for client',net_in:'Inbound channel',net_out:'Outbound channel',webhook_adv:'Advanced: webhook for integrations',f2b_sub:'Brute-force protection: 5 attempts → ban 5 min → 1 h → permanent. Auto-installed on master and nodes.',camo:'Camouflage',camo_title:'Camouflage',camo_sub:'Cover site: what strangers see on your domain',camo_current:'Current site',camo_open:'Open site ↗',camo_upload:'Upload your site',camo_upload_desc:'ZIP archive with a static site (index.html required). Up to 10 MB. HTML/CSS/JS/images only — no server scripts. Your site is preserved across panel updates.',camo_drop:'Drop ZIP here or click to choose file',camo_rules:'Requirements',camo_r1:'index.html at archive root — required',camo_r2:'Static site: HTML, CSS, JS, images, fonts',camo_r3:'No server scripts (PHP, Python, CGI) — nginx serves static files',camo_r4:'Up to 10 MB. A realistic site = better masking',camo_r5:'Custom site is preserved across panel updates/backups',camo_r6:'REALITY protocols show this site when probed (plausible)',camo_settings_desc:'Cover site on your domain: preview, upload your own site',camo_open_tab:'Open ↗',routing_mode_title:'Routing mode',routing_mode_desc:'Solo — everything direct from master. RU-direct — Russian sites bypass nodes. Antifilter — only blocked traffic via nodes, rest direct.',af_refresh:'Refresh lists',always_rules_title:'Always via node / Always direct',always_proxy:'Always via node',always_direct:'Always direct',owner_block:'Always block',owner_torrent:'Block detected BitTorrent for all clients',owner_torrent_note:'The master sees only traffic passing through it. Direct INCY connections and undetected traffic are not covered.',always_priority:'Priority: block, direct, then proxy. One domain (includes subdomains), IP or CIDR per line.',save:'Save',apikeys_title:'API keys',apikeys_sub:'scoped access for automation',apikeys_desc:'Read = GET/HEAD only, Full = like admin session. Secret shown once on create. Use: Authorization: Bearer xk_...',apikeys_create:'+ Create key',apikeys_name:'Name',apikeys_scope:'Scope',apikeys_lastused:'Last used',apikeys_revoke:'Revoke',apikeys_revoke_confirm:'Revoke this key? Requests using it will fail immediately.',apikeys_secret_once:'Copy this key now — it will NOT be shown again',apikeys_revoked:'revoked',apikeys_never:'never',apikeys_empty:'No API keys yet',logs:'Logs',logs_title:'Logs',autorefresh:'Auto',download:'Download',all_levels:'All levels',dash_expiring_k:'Expiring ≤ 7 days',dash_backup_k:'Last backup',dash_traffic_title:'Traffic',dash_volume:'Volume for period',dash_now:'Now',dash_peak:'Peak in period',dash_all:'All →',dash_doc_never:'Not run yet',dash_check:'Check',dash_expand:'expand ▾',dash_collapse:'collapse ▴'}};
 let locale='{{.Locale}}';const orig={};document.querySelectorAll('[data-i18n]').forEach(e=>orig[e.dataset.i18n]=e.textContent);
 
 function setSidebarCollapsed(collapsed){
@@ -4871,39 +4871,195 @@ async function syncFirewall(){
 }
 
 async function openXrayVersions(){
-  if(!expertMode){toast(locale==='en'?'Enable expert mode to change Xray version':'Включите экспертный режим чтобы менять версию Xray',false);return;}
-  const en=locale==='en';
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-package"/></svg> ${en?'Xray version':'Версия Xray'}</h2>
-  <p class="muted text-xs mb-3">${en?'Click a version to install on the master. Service restarts briefly, clients restore automatically.':'Нажмите версию чтобы установить на мастер. Сервис кратко перезапустится, клиенты восстановятся автоматически.'}</p>
-  <div id="xray-ver-body"><span class="muted text-xs">${en?'Loading…':'Загрузка…'}</span></div>
-  <div class="flex gap-2 mt-3"><button onclick="closeModal()" class="cell">${en?'Close':'Закрыть'}</button></div>`);
-  const d=await(await fetch(BASE+'/api/system/xray-versions')).json();
-  const cur=d.current||'?';
-  window.__xrayPinned=d.pinned||'';
-  const mk=(v,isBeta)=>`<button onclick="changeXrayVersion('${v}')" class="px-2.5 py-1 rounded-lg text-xs cell border bd btn-neon ${v===cur?'opacity-50':''}" ${isBeta?'style="border-color:rgba(255,176,32,.4);color:var(--warn)"':''}>${v}${v===cur?' ✓':''}${window.__xrayPinned&&v===window.__xrayPinned?' 📌':''}</button>`;
-  let html=`<div class="text-xs muted mb-1">${en?'Installed':'Установлено'}: <b class="font-mono" style="color:var(--acc)">${cur}</b>${window.__xrayPinned?` · pinned (go.mod): <b class="font-mono">${window.__xrayPinned}</b> 📌`:''}</div>`;
-  html+=`<div class="text-[11px] muted mb-1 mt-2">${en?'Stable releases':'Стабильные релизы'}</div><div class="flex flex-wrap gap-1.5">${(d.stable||[]).map(v=>mk(v,false)).join('')}</div>`;
-  if((d.beta||[]).length){html+=`<details class="mt-3"><summary class="text-[11px] cursor-pointer" style="color:var(--warn)">${en?'Beta / pre-releases (unstable)':'Бета / пре-релизы (нестабильные)'}</summary><div class="flex flex-wrap gap-1.5 mt-1.5">${(d.beta||[]).map(v=>mk(v,true)).join('')}</div></details>`;}
-  document.getElementById('xray-ver-body').innerHTML=html;
-}
-async function changeXrayVersion(ver){
-  const en=locale==='en';
-  // ИНВАРИАНТ go.mod↔бинарь: НЕ-pinned версия может сломать gRPC wire-format (routing/hysteria)
-  const pin=window.__xrayPinned||'';
-  if(pin&&ver!==pin&&!await askPanel(en?'⚠️ Version '+ver+' differs from pinned '+pin+' (go.mod) — possible wire-format incompatibility (routing/hysteria gRPC may break). Continue anyway?':'⚠️ Версия '+ver+' отличается от pinned '+pin+' (go.mod) — возможна несовместимость wire-format (gRPC routing/hysteria может сломаться). Всё равно продолжить?'))return;
-  if(!await askPanel(en?'Install Xray '+ver+' on master? Service restarts briefly.':'Установить Xray '+ver+' на мастер? Сервис кратко перезапустится.'))return;
-  toast(en?'Installing Xray '+ver+'…':'Устанавливаю Xray '+ver+'…');
-  const r=await fetch(BASE+'/api/system/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({component:'xray',version:ver})});
-  if(r.ok){
+  if(!expertMode){toast(tr('Включите экспертный режим, чтобы менять версию Xray','Enable expert mode to change Xray version'),false);return;}
+  if(modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-package"/></svg> ${tr('Версия Xray','Xray version')}</h2>
+    <div id="xray-start-error" role="alert" class="text-sm" style="color:var(--bad)"></div>
+    <div id="xray-progress" role="status" class="text-sm"></div>
+    <fieldset id="xray-ver-body" class="min-w-0 mt-3" disabled>${tr('Загрузка…','Loading…')}</fieldset>
+    <button onclick="closeModal()" class="cell mt-3">${tr('Закрыть','Close')}</button>`)===false)return;
+  const fields=document.getElementById('xray-ver-body'),progress=document.getElementById('xray-progress');
+  const startError=document.getElementById('xray-start-error');
+  const valid=v=>typeof v==='string'&&/^\d+\.\d+\.\d+$/.test(v);
+  const endpoint=BASE+'/api/system/xray-fleet';
+  const states={
+    waiting:tr('ожидает','waiting'),running:tr('обновляется','updating'),updated:tr('обновлено','updated'),
+    current:tr('версия уже установлена','already current'),disabled:tr('отключена, пропущена','disabled, skipped'),
+    failed:tr('ошибка','failed'),rolled_back:tr('восстановлена прежняя версия','rolled back'),
+    unconfirmed:tr('нет подтверждения','not confirmed'),changed:tr('настройки изменились','settings changed')
+  };
+  const key='xray-fleet:'+BASE;
+  const validJob=j=>j&&typeof j.job_id==='string'&&/^[a-f0-9]{32}$/.test(j.job_id)&&valid(j.version);
+  function remember(job){
+    openXrayVersions.pending=job;
+    try{if(job)sessionStorage.setItem(key,JSON.stringify(job));else sessionStorage.removeItem(key);}catch{}
+  }
+  async function receipt(r,job,post=false){
+    if(r.status!==(post?202:200)||r.redirected||!/application\/json/i.test(r.headers.get('content-type')))throw Error();
+    const data=await r.json();
+    if(!validJob(data)||data.error||data.ok===false||(job&&(data.job_id!==job.job_id||data.version!==job.version))||
+       !Array.isArray(data.steps)||data.steps.length<2||
+       (data.status==='pending'?data.done!==false:post||data.done!==true||!['applied','error'].includes(data.status)))throw Error();
+    const targets=new Map(job?.targets||data.steps.map(s=>[s.id,s.state!=='disabled']));
+    if(targets.size!==data.steps.length||targets.get('')!==true)throw Error();
+    for(const s of data.steps){
+      if(typeof s.id!=='string'||!targets.has(s.id)||s.master!==(s.id==='')||typeof s.name!=='string'||
+         typeof s.state!=='string'||!Object.hasOwn(states,s.state))throw Error();
+      if(data.status==='applied'&&!(targets.get(s.id)?['updated','current'].includes(s.state):s.state==='disabled'))throw Error();
+      targets.delete(s.id);
+    }
+    return data;
+  }
+  function render(data,historical){
+    const ok=data.status==='applied',failed=data.status==='error';
+    const title=ok?tr('✓ Обновление завершено','✓ Update complete'):failed?tr('Обновление остановлено','Update stopped'):tr('Идёт обновление','Updating');
+    const items=data.steps.map(s=>{
+      const state=failed&&s.state==='waiting'?tr('не запускалось','not started'):states[s.state];
+      return `<li><b>${s.master?tr('Мастер','Master'):escHtml(s.name||s.id)}</b> — ${state}</li>`;
+    });
+    const list=`<ul class="mt-2 space-y-1">${items.join('')}</ul>`;
+    const heading=`<b style="color:var(${ok?'--ok':failed?'--bad':'--acc'})">${title} · Xray ${data.version}</b>`;
+    progress.innerHTML=historical?`<details><summary class="cursor-pointer">${tr('Последнее обновление','Last update')}: ${heading}</summary>${list}</details>`:heading+list;
+  }
+  let installed;
+  async function follow(job,data,startedHere=false){
+    let live=startedHere;
+    fields.disabled=true;
+    const deadline=Date.now()+30*60*1000;
+    try{
+      while(fields.isConnected){
+        if(!data){
+          const r=await fetch(endpoint+(job?'?job_id='+job.job_id:''),{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+          if(!job&&r.status===404){progress.textContent='';return;}
+          data=await receipt(r,job);
+        }
+        if(!fields.isConnected)return;
+        // A saved ID identifies a receipt, not the current master version.
+        render(data,!live&&data.done);
+        if(data.done){
+          if(job)remember(null);
+          if(live){
+            if(data.steps.some(s=>s.master&&['current','updated'].includes(s.state))){
+              installed=data.version;
+              for(const id of ['xray-current','xray-ver-side']){
+                const el=document.getElementById(id);if(el)el.textContent=installed;
+              }
+            }
+            loadVersions();
+          }
+          return;
+        }
+        live=true;
+        if(!job){
+          job={job_id:data.job_id,version:data.version,targets:data.steps.map(s=>[s.id,s.state!=='disabled'])};
+          remember(job);
+        }
+        data=null;
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if(Date.now()>deadline)throw Error();
+      }
+    }catch{
+      if(!fields.isConnected)return;
+      progress.innerHTML=`<p style="color:var(--warn)">${tr('Обновление Xray не подтверждено.','Xray update not confirmed.')}</p>
+        <button id="xray-recheck" class="cell mt-2">${tr('Проверить статус','Check status')}</button>`;
+      document.getElementById('xray-recheck').onclick=()=>{
+        if(fields.disabled||!fields.isConnected)return;
+        progress.textContent=tr('Проверка…','Checking…');return follow(job,null,live);
+      };
+    }finally{fields.disabled=false;}
+  }
+  async function startFleet(version,fleet){
+    const job_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    const job={job_id,version,targets:[['',true],...fleet.nodes.map(n=>[n.id,n.enabled])]};
+    remember(job);
+    progress.textContent=tr('Запускаю обновление…','Starting update…');
+    let data;
+    try{
+      const r=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({job_id,version,revision:fleet.revision,confirm:true})});
+      const reason={
+        400:tr('Проверьте версию и список серверов.','Check the version and server list.'),
+        401:tr('Войдите в панель заново.','Sign in again.'),
+        403:tr('Требуются права администратора.','Administrator access is required.'),
+        409:tr('Панель занята или список нод изменился. Проверьте список перед запуском.','The panel is busy or the node list changed. Check the list before starting.'),
+        415:tr('Панель не поддерживает формат запроса.','The panel does not support this request format.'),
+        503:tr('Обновление временно недоступно.','Updates are temporarily unavailable.')
+      }[r.status];
+      if(reason&&!r.redirected&&/^text\/plain(?:\s*;|$)/i.test(r.headers.get('content-type'))){
+        if(openXrayVersions.pending===job)remember(null);
+        if(!fields.isConnected)return;
+        startError.textContent=tr('Обновление Xray не запущено. ','Xray update not started. ')+reason;
+        progress.textContent='';
+        if(r.status===409)return follow(null);
+        return;
+      }
+      data=await receipt(r,job,true);
+    }catch{/* The job may have started. Only read its exact receipt. */}
+    return follow(job,data,true);
+  }
+  let pending=openXrayVersions.pending;
+  try{pending??=JSON.parse(sessionStorage.getItem(key));}catch{}
+  const history=follow(validJob(pending)?pending:null);
+  async function versionChoices(){
+    const r=await fetch(BASE+'/api/system/xray-versions',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+    if(r.status!==200||r.redirected||!/application\/json/i.test(r.headers.get('content-type')))throw Error();
     const d=await r.json();
-    toast(en?'Xray updated to '+(d.version||ver):'Xray обновлён до '+(d.version||ver));
-    closeModal();
-    const sv=document.getElementById('xray-ver-side');if(sv)sv.textContent=d.version||ver;
-    setTimeout(()=>location.reload(),3000);
-  } else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
+    if(!valid(d.pinned)||!Array.isArray(d.stable??[])||!Array.isArray(d.beta??[]))throw Error();
+    return d;
+  }
+  let d;
+  try{
+    d=await versionChoices();
+  }catch{fields.textContent=tr('Не удалось получить версии Xray.','Could not load Xray versions.');return history;}
+  if(!fields.isConnected)return;
+  const {pinned:pin,fleet}=d;
+  const beta=(d.beta||[]).filter(valid),stable=(d.stable||[]).filter(v=>valid(v)&&!beta.includes(v));
+  const canUpdateNodes=fleet=>typeof fleet?.revision==='string'&&fleet.revision.trim()&&Array.isArray(fleet.nodes)&&fleet.nodes.length&&
+    fleet.nodes.every(n=>n&&typeof n.id==='string'&&n.id&&typeof n.name==='string'&&typeof n.enabled==='boolean')&&
+    fleet.nodes.some(n=>n.enabled)&&new Set(fleet.nodes.map(n=>n.id)).size===fleet.nodes.length;
+  const buttons=list=>list.map(v=>`<button type="button" data-version="${v}" class="px-2.5 py-1 rounded-lg text-xs cell border bd btn-neon">${v}${v===pin?' 📌':''}</button>`).join('');
+  const available=canUpdateNodes(fleet);
+  fields.innerHTML=`<div class="text-xs muted">${tr('На мастере','On master')}: <b id="xray-current" class="font-mono">${escHtml(installed||d.current||'?')}</b> · 📌 ${tr('Рекомендуем','Recommended')}: <b class="font-mono">${pin}</b></div>
+    ${available?`<label class="flex items-center gap-2 mt-3 text-sm cursor-pointer"><input type="checkbox" autocomplete="off" id="xray-fleet">${tr('Обновить также включённые ноды','Also update enabled nodes')}</label>`:''}
+    <div class="text-xs muted mb-1 mt-3">${tr('Стабильные релизы','Stable releases')}</div>
+    <div class="flex flex-wrap gap-1.5">${buttons(stable)||tr('Нет доступных версий','No versions available')}</div>
+    ${beta.length?`<details id="xray-beta" class="mt-3"><summary class="text-xs cursor-pointer" style="color:var(--warn)">${tr('Бета / пре-релизы (только мастер)','Beta / pre-releases (master only)')}</summary><div class="flex flex-wrap gap-1.5 mt-1.5">${buttons(beta)}</div></details>`:''}`;
+  const check=document.getElementById('xray-fleet'),preview=document.getElementById('xray-beta');
+  if(check&&preview)check.onchange=()=>{preview.hidden=check.checked;};
+  fields.onclick=async e=>{
+    const version=e.target.dataset.version,all=check?.checked;
+    if(fields.disabled||!expertMode||!fields.isConnected||(!stable.includes(version)&&(all||!beta.includes(version))))return;
+    fields.disabled=true;
+    try{
+      if(version!==pin&&!await askPanel(tr(`⚠️ Версия ${version} отличается от рекомендованной ${pin} (go.mod). Возможна несовместимость wire-format: gRPC routing/hysteria может сломаться. Всё равно продолжить?`,`⚠️ Version ${version} differs from pinned ${pin} (go.mod) — possible wire-format incompatibility (routing/hysteria gRPC may break). Continue anyway?`)))return;
+      if(!fields.isConnected)return;
+      let message=tr(`Установить Xray ${version} на мастер? Сервис кратко перезапустится.`,`Install Xray ${version} on master? Service restarts briefly.`);
+      let plan;
+      if(all){
+        // A prior operation in the same dialog consumes its confirmation revision.
+        const fresh=await versionChoices();
+        if(!fields.isConnected)return;
+        plan=fresh.fleet;
+        if(!canUpdateNodes(plan)||fresh.pinned!==pin||!fresh.stable?.includes(version)||fresh.beta?.includes(version)){
+          progress.textContent=tr('Список изменился. Откройте выбор версии заново.','The list changed. Reopen the version picker.');return;
+        }
+        const list=plan.nodes.map(n=>'• '+(n.name||n.id).replace(/[\r\n]+/g,' ')+(n.enabled?'':tr(' — отключена, пропущена',' — disabled, skipped')));
+        message=tr(`Установить Xray ${version}? Обновляем по очереди до первой ошибки. Возможен краткий перезапуск Xray.`,`Install Xray ${version}? Servers update one at a time until the first error. Xray may restart briefly.`)+'\n\n• '+tr('Мастер','Master')+'\n'+list.join('\n');
+      }
+      if(!await askPanel(message)||!fields.isConnected||!expertMode)return;
+      startError.textContent='';
+      if(all)return await startFleet(version,plan);
+      progress.textContent=tr('Устанавливаю Xray…','Installing Xray…');
+      const r=await fetch(BASE+'/api/system/update',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({component:'xray',version})});
+      const result=await r.json();
+      if(!fields.isConnected)return;
+      if(r.status!==200||r.redirected||result.ok!==true||result.component!=='xray'||result.version!==version)throw Error();
+      const side=document.getElementById('xray-ver-side');if(side)side.textContent=version;
+      closeModal();toast(tr('Xray обновлён до ','Xray updated to ')+version);loadVersions();
+    }catch{progress.textContent=tr('Обновление Xray не подтверждено.','Xray update not confirmed.');}
+    finally{fields.disabled=false;}
+  };
+  return history;
 }
-
-
 
 function escHtml(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 
@@ -5602,19 +5758,32 @@ async function loadVersions(){
   const el=document.getElementById('versions-list');if(!el)return;
   const en=locale==='en';
   el.innerHTML='<span class="muted text-xs">'+(en?'Checking…':'Проверка…')+'</span>';
-  const d=await(await fetch(BASE+'/api/system/versions')).json();
+  const read=loadVersions.latest={};
+  let d;
+  try{
+    const response=await fetch(BASE+'/api/system/versions');
+    d=await response.json();
+    if(response.ok===false||!Array.isArray(d?.components))throw Error();
+  }catch{
+    // Starting a component update supersedes reads already in flight.
+    if(read===loadVersions.latest)el.textContent=en?'Check versions again.':'Проверьте версии ещё раз.';
+    return;
+  }
+  if(read!==loadVersions.latest)return;
   el.innerHTML=(d.components||[]).map(c=>{
     const canUpdate=c.name==='xray'||c.name==='nginx';
-    let badge=c.update_available?'<span class="badge-neon text-[10px] px-2 py-0.5 rounded">'+(en?'update':'обновление')+' '+c.latest+'</span>':'<span class="text-[10px] px-2 py-0.5 rounded" style="background:rgba(0,255,163,.1);color:var(--ok);border:1px solid rgba(0,255,163,.3)">'+(en?'current':'актуально')+'</span>';
-    let crit=c.critical_note?'<div class="text-xs mt-1" style="color:var(--bad)"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> '+c.critical_note+'</div>':'';
+    const latest=escHtml(c.latest);
+    let badge=c.update_available?'<span class="badge-neon text-[10px] px-2 py-0.5 rounded">'+(en?'update':'обновление')+' '+latest+'</span>':'<span class="text-[10px] px-2 py-0.5 rounded" style="background:rgba(0,255,163,.1);color:var(--ok);border:1px solid rgba(0,255,163,.3)">'+(en?'current':'актуально')+'</span>';
+    let crit=c.critical_note?'<div class="text-xs mt-1" style="color:var(--bad)"><svg class="icon icon-sm"><use href="#ic-alert"/></svg> '+escHtml(c.critical_note)+'</div>':'';
     let srcNote=c.name==='nginx'?'<div class="text-[10px] muted mt-1">'+(en?'Source: nginx.org stable repo (NGINX2Root-safe). Reload preserves config.':'Источник: стабильный канал nginx.org (NGINX2Root-safe). Перезагрузка сохраняет конфиг.')+'</div>':'';
     if(c.name==='hysteria2 (via xray)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'Hysteria2 runs inside xray-core — version follows xray, updates with it.':'Hysteria2 работает внутри xray-core — версия следует за xray, обновляется вместе с ним.')+'</div>';
     if(c.name==='AmneziaWG (встроена)')srcNote='<div class="text-[10px] muted mt-1">'+(en?'AmneziaWG is embedded in the panel (amneziawg-go library) — updates with the panel.':'AmneziaWG встроена в панель (библиотека amneziawg-go) — обновляется вместе с панелью.')+'</div>';
-    let btn=(canUpdate&&c.update_available)?'<button onclick="updateComponent(\''+c.name+'\',\''+(c.latest||'')+'\')" class="px-2.5 py-1 rounded-lg text-xs btn-neon mt-1.5" style="background:linear-gradient(90deg,rgba(0,229,255,.15),rgba(176,38,255,.15));border:1px solid rgba(0,229,255,.4);color:var(--acc)">'+(en?'Update':'Обновить')+'</button>':'';
-    return '<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between"><b class="text-sm">'+c.name+'</b>'+badge+'</div><div class="text-xs muted font-mono mt-0.5">'+(en?'installed: ':'установлено: ')+(c.current||'?')+(c.latest?' · latest: '+c.latest:'')+'</div>'+crit+srcNote+btn+'</div>';
+    let btn=(canUpdate&&c.update_available)?'<button data-name="'+escHtml(c.name)+'" data-version="'+latest+'" onclick="updateComponent(this.dataset.name,this.dataset.version)" class="px-2.5 py-1 rounded-lg text-xs btn-neon mt-1.5" style="background:linear-gradient(90deg,rgba(0,229,255,.15),rgba(176,38,255,.15));border:1px solid rgba(0,229,255,.4);color:var(--acc)">'+(en?'Update':'Обновить')+'</button>':'';
+    return '<div class="p-3 rounded-lg cell border bd"><div class="flex items-center justify-between"><b class="text-sm">'+escHtml(c.name)+'</b>'+badge+'</div><div class="text-xs muted font-mono mt-0.5">'+(en?'installed: ':'установлено: ')+escHtml(c.current||'?')+(c.latest?' · latest: '+latest:'')+'</div>'+crit+srcNote+btn+'</div>';
   }).join('');
 }
 async function updateComponent(name,ver){
+  if(name==='xray')return openXrayVersions();
   const en=locale==='en';
   if(!await askPanel(en?'Update '+name+' to '+(ver||'latest')+'? Service restarts briefly.':'Обновить '+name+' до '+(ver||'последней')+'? Сервис кратко перезапустится.'))return;
   toast(en?'Updating '+name+'…':'Обновляю '+name+'…');

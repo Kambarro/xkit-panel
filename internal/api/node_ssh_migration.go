@@ -71,21 +71,30 @@ func (s *Server) nodeMigrateSSH(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": n.ID, "job_id": jobID, "status": "pending"})
 }
 
-func (s *Server) requireOwnerSession(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) ownerSessionStatus(r *http.Request) int {
 	if s.auth == nil || r.Context().Value(apiKeyCtxKey{}) != nil || len(r.Header.Values("Authorization")) != 0 {
-		http.Error(w, "Требуется сессия администратора", http.StatusForbidden)
-		return false
+		return http.StatusForbidden
 	}
 	user := s.auth.User(r)
 	if user == "" {
-		http.Error(w, "Требуется вход в панель", http.StatusUnauthorized)
-		return false
+		return http.StatusUnauthorized
 	}
 	if user != s.auth.AdminUsername() || s.auth.MustChange(user) {
-		http.Error(w, "Требуется сессия администратора", http.StatusForbidden)
-		return false
+		return http.StatusForbidden
 	}
-	return true
+	return http.StatusOK
+}
+
+func (s *Server) requireOwnerSession(w http.ResponseWriter, r *http.Request) bool {
+	switch s.ownerSessionStatus(r) {
+	case http.StatusOK:
+		return true
+	case http.StatusUnauthorized:
+		http.Error(w, "Требуется вход в панель", http.StatusUnauthorized)
+	default:
+		http.Error(w, "Требуется сессия администратора", http.StatusForbidden)
+	}
+	return false
 }
 
 // requireOwnerJSON проверяет источник запроса и сессию владельца после смены пароля.

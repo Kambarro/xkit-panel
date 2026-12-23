@@ -36,6 +36,7 @@ import (
 )
 
 type Server struct {
+	fleet      fleetTracker
 	nodePaths  sync.Map
 	pathGuard  sync.Mutex
 	pathOps    *pathOperations
@@ -208,6 +209,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/panel-update/install", s.panelUpdateInstall)
 	r.Get("/api/system/panel-update/result", s.panelUpdateResult)
 	r.Get("/api/system/xray-versions", s.xrayVersions)
+	r.Post("/api/system/xray-fleet", s.startXrayFleet)
+	r.Get("/api/system/xray-fleet", s.xrayFleetStatus)
 	r.Get("/api/fail2ban", s.fail2banStatus)
 	r.Post("/api/fail2ban/unban", s.fail2banUnban)
 	r.Post("/api/fail2ban/setup", s.fail2banSetupNode)

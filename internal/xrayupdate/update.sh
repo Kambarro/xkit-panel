@@ -6,16 +6,25 @@ bin=@BINARY@
 config=@CONFIG@
 lock=@LOCK@
 service=@SERVICE@
+fleet=@FLEET@
+guard=@FLEET_GUARD@
+# Reserve stdout for the fleet result, including when a helper is noisy.
+if (( fleet )); then exec 6>&1 >/dev/null; fi
 for tool in python3 curl flock mktemp systemctl uname; do
   command -v "$tool" >/dev/null || { echo "required tool missing: $tool" >&2; exit 1; }
 done
 [[ -f "$bin" && -x "$bin" && -f "$config" ]] || { echo 'working binary/config required for safe update' >&2; exit 1; }
 exec 9>"$lock"
 flock -n 9 || { echo 'another update/restore job holds the lock' >&2; exit 75; }
+if [[ -n "$guard" ]]; then
+  exec 5>>"$guard"
+  flock -sn 5 || { echo 'restore in progress' >&2; exit 75; }
+fi
 work=$(mktemp -d "$(dirname "$bin")/.xkit-xray-update-XXXXXX")
 chmod 700 "$work"
 mutating=0
 was_active=0
+previous_version=
 stage=
 original=
 prepared=
@@ -108,9 +117,37 @@ elif op in ('apply', 'rollback'):
         finally: os.close(fd)
 PY
 }
+# Pin the live executable before comparing inodes: a recycled PID must not
+# turn a root version probe into execution of an unrelated program.
+live_xray() {
+  local pid exe actual
+  pid=$(systemctl show -p MainPID --value -- "$service") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  exe=/proc/$pid/exe
+  exec 7<"$exe" || return 1
+  [[ /proc/self/fd/7 -ef "$bin" ]] || return 1
+  actual=$(timeout -k 1 5 /proc/self/fd/7 version 2>/dev/null | awk 'NR==1 && $1=="Xray" {print $2}') || return 1
+  [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$exe" -ef /proc/self/fd/7 && "$exe" -ef "$bin" ]] || return 1
+  printf '%s %s\n' "$pid" "$actual"
+}
+still_running() {
+  local now
+  systemctl is-active --quiet -- "$service" >/dev/null 2>&1 || return 1
+  now=$(live_xray) && [[ "$now" == "$1" ]]
+}
 ready() {
+  local i started
   for i in {1..30}; do
-    if systemctl is-active --quiet -- "$service" >/dev/null 2>&1; then return 0; fi
+    if systemctl is-active --quiet -- "$service" >/dev/null 2>&1; then
+      (( fleet )) || return 0
+      # Type=simple can be active before exec. After the first verified PID,
+      # however, a restart is a real failure, not another candidate to accept.
+      if ! started=$(live_xray); then sleep 0.2; continue; fi
+      [[ "$started" == *" $1" ]] || return 1
+      sleep 1 || return 1
+      still_running "$started"
+      return
+    fi
     sleep 0.2
   done
   return 1
@@ -139,7 +176,7 @@ finish() {
     fi
     if (( was_active && recovery == 0 )); then
       if ! systemctl start -- "$service"; then echo 'rollback: previous service start failed' >&2; recovery=1;
-      elif ! ready; then echo 'rollback: previous service readiness failed' >&2; recovery=1; fi
+      elif ! ready "$previous_version"; then echo 'rollback: previous service readiness failed' >&2; recovery=1; fi
     fi
     if [[ -n "$original" ]] && (( ! recovery )) && ! config_step check; then
       echo 'rollback: previous Xray config no longer current' >&2
@@ -154,6 +191,11 @@ finish() {
   # Keep the working binary+config snapshot for manual recovery. Only remove
   # transaction-owned downloads; never remove an existing backup or user file.
   rm -f -- "$work/archive.zip" "$work/archive.zip.dgst" "$work/candidate"
+  if (( fleet && ! mutating )) && [[ ! -e "$work/previous" ]]; then
+    rm -f -- "$work/probe.log"
+    rmdir -- "$work"
+  fi
+  if (( fleet && rc != 0 && mutating && ! recovery )); then echo XKIT_FLEET_ROLLED_BACK >&2; fi
   exit "$rc"
 }
 trap finish EXIT
@@ -165,10 +207,22 @@ if state=$(systemctl is-active -- "$service" 2>"$work/probe.log"); then
 else
   case "$state" in inactive|failed) ;; *) echo 'cannot determine initial service state' >&2; exit 1;; esac
 fi
+if (( fleet )); then
+  (( was_active )) || { echo 'fleet update requires an active Xray service' >&2; exit 1; }
+  initial=$(live_xray) || { echo 'cannot verify running Xray binary/version' >&2; exit 1; }
+  read -r _ previous_version <<<"$initial"
+  if [[ "$previous_version" == "$version" ]]; then
+    sleep 1
+    still_running "$initial" || { echo 'running Xray changed during check' >&2; exit 1; }
+    printf 'current %s\n' "$version" >&6
+    exit 0
+  fi
+fi
 machine=$(uname -m)
 case "$machine" in x86_64) arch=64; elf_machine=62;; aarch64|arm64) arch=arm64-v8a; elf_machine=183;; *) echo 'unsupported Xray architecture' >&2; exit 1;; esac
-asset="Xray-linux-${arch}.zip"
-url="https://github.com/XTLS/Xray-core/releases/download/v${version}/${asset}"
+# Avoid braced substitutions: systemd-run may expand them before bash.
+asset="Xray-linux-$arch.zip"
+url="https://github.com/XTLS/Xray-core/releases/download/v$version/$asset"
 curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 --max-filesize 157286400 -o "$work/archive.zip" "$url"
 curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 60 --max-filesize 65536 -o "$work/archive.zip.dgst" "$url.dgst"
 # Upstream Xray-install checks the SHA256 line in the release .dgst. Require one
@@ -198,7 +252,7 @@ candidate_version=$("$work/candidate" version | awk 'NR==1 {print $2}')
 [[ "$candidate_version" == "$version" ]] || { echo 'candidate version does not match selected release' >&2; exit 1; }
 atomic_copy "$bin" "$work/previous"
 migrate=$(python3 -I -c 'import sys; print(int(tuple(map(int, sys.argv[1].split("."))) >= (26,12,22)))' "$version")
-if (( migrate )); then
+if (( migrate || fleet )); then
   exec 8<"$(dirname "$config")"
   flock -n 8 || { echo 'another migration holds the Xray config lock' >&2; exit 75; }
   original=$(config_step snapshot)
@@ -221,18 +275,21 @@ XKIT_FLATTEN_PY
   fi
 fi
 "$work/candidate" run -test -config "$test_config" >/dev/null 2>&1 || { echo 'candidate rejects current Xray config' >&2; exit 1; }
-if (( migrate )); then config_step check; fi
+if (( fleet )); then
+  still_running "$initial" || { echo 'running Xray changed before update' >&2; exit 1; }
+fi
+if [[ -n "$original" ]]; then config_step check; fi
 mutating=1
 if (( was_active )); then systemctl stop -- "$service"; fi
 if [[ -n "$prepared" ]]; then config_step apply; fi
 "$work/candidate" run -test -config "$config" >/dev/null 2>&1 || { echo 'candidate rejects latest Xray config' >&2; exit 1; }
-if (( migrate )); then config_step current; fi
+if [[ -n "$original" ]]; then config_step current; fi
 replacing_bin=1
 atomic_copy "$work/candidate" "$bin"
 if (( was_active )); then
-  if (( migrate )); then config_step current; fi
+  if [[ -n "$original" ]]; then config_step current; fi
   systemctl start -- "$service"
-  ready || { echo 'updated Xray service not ready' >&2; exit 1; }
+  ready "$version" || { echo 'updated Xray service not ready' >&2; exit 1; }
 fi
-if (( migrate )); then config_step current; fi
-printf '%s\n' "$version"
+if [[ -n "$original" ]]; then config_step current; fi
+if (( fleet )); then printf 'updated %s\n' "$version" >&6; else printf '%s\n' "$version"; fi

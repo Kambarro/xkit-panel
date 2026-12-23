@@ -120,6 +120,16 @@ func InspectBuild(path string) (BuildInfo, error) {
 	return b, nil
 }
 func AcquireJob(db string) (func(), error) {
+	return acquireJob(db, false)
+}
+
+// AcquireFleetJob admits exactly one coordinator, then lets the independent
+// master transaction co-hold the lock. All other jobs require exclusive access.
+func AcquireFleetJob(db string) (func(), error) {
+	return acquireJob(db, true)
+}
+
+func acquireJob(db string, fleet bool) (func(), error) {
 	f, e := os.OpenFile(db+".restore.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
 		return nil, e
@@ -127,6 +137,13 @@ func AcquireJob(db string) (func(), error) {
 	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
 		f.Close()
 		return nil, e
+	}
+	// Conversion is not atomic on Linux. If another writer won, fail before dispatch.
+	if fleet {
+		if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+			f.Close()
+			return nil, e
+		}
 	}
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }

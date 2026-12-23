@@ -23,7 +23,14 @@ func (s *Server) nodeReboot(w http.ResponseWriter, r *http.Request) { s.nodesAPI
 
 func (s *Server) nodeVersions(w http.ResponseWriter, r *http.Request) { s.nodesAPI().Versions(w, r) }
 
-func (s *Server) nodeUpdate(w http.ResponseWriter, r *http.Request) { s.nodesAPI().Update(w, r) }
+func (s *Server) nodeUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.fleet.gate.TryRLock() {
+		http.Error(w, "Идёт общее обновление Xray", 409)
+		return
+	}
+	defer s.fleet.gate.RUnlock()
+	s.nodesAPI().Update(w, r)
+}
 
 func (s *Server) nodeCheck(w http.ResponseWriter, r *http.Request) { s.nodesAPI().Check(w, r) }
 

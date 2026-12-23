@@ -608,23 +608,29 @@ func (c *Controller) disableClient(ctx context.Context, cl store.Client, cutoff 
 // Ловит катастрофический дрейф «после рестарта ядра все ушли в catch-all».
 // false также означает «проверка не удалась»; это НЕ подтверждение здоровья routing.
 func (c *Controller) RulesMissing(ctx context.Context) bool {
-	if c.xray == nil {
-		return false
+	missing, _ := c.RulesMissingChecked(ctx)
+	return missing
+}
+
+// RulesMissingChecked отличает отсутствие дрейфа от неудачной проверки.
+func (c *Controller) RulesMissingChecked(ctx context.Context) (bool, error) {
+	if c == nil || c.xray == nil || c.store == nil {
+		return false, fmt.Errorf("routing: проверка недоступна")
 	}
 	c.xray.LockRules()
 	defer c.xray.UnlockRules()
 	in, err := loadRoutingInputs(c.store)
 	if err != nil {
-		return false
+		return false, err
 	}
 	expected, _, err := in.userRules(nil)
 	if err != nil {
-		return false
+		return false, err
 	}
 	expected = c.xray.ExpectedPathRules(expected)
 	live, err := c.xray.ListRules(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
 	wantedBlocks := map[string]bool{}
 	for _, r := range ownerBlocks(in.always) {
@@ -638,13 +644,13 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 		tag := r.GetRuleTag()
 		if policyRank(tag) == -1 {
 			if !wantedBlocks[tag] || r.GetTag() != "blackhole" {
-				return true
+				return true, nil
 			}
 			delete(wantedBlocks, tag)
 		}
 	}
 	if len(wantedBlocks) > 0 {
-		return true
+		return true, nil
 	}
 	// Inspect stale groups even if the last filtered user switched off.
 	wantedAds := map[string]bool{}
@@ -655,11 +661,11 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 	}
 	for _, rule := range live {
 		if policyRank(rule.GetRuleTag()) == 2 && !wantedAds[rule.GetRuleTag()] {
-			return true
+			return true, nil
 		}
 	}
 	if len(expected) == 0 {
-		return false
+		return false, nil
 	}
 	targets := make(map[string]string, len(live))
 	lastRank := -1
@@ -669,35 +675,35 @@ func (c *Controller) RulesMissing(ctx context.Context) bool {
 			continue
 		}
 		if _, duplicate := targets[tag]; duplicate {
-			return true
+			return true, nil
 		}
 		rank := policyRank(tag)
 		if !isManagedAWGRule(tag) {
 			rank += 7
 		}
 		if rank < lastRank {
-			return true
+			return true, nil
 		}
 		lastRank = rank
 		targets[tag] = r.GetTag()
 	}
 	for _, r := range expected {
 		if target, ok := targets[r.GetRuleTag()]; !ok || target != r.GetTag() {
-			return true
+			return true, nil
 		}
 		// ListRule exposes ordered tags and targets, not user conditions.
 		// Probe the base route too, so a wrong user or an earlier catch-all cannot hide drift.
 		if strings.HasPrefix(r.GetRuleTag(), "c:") {
 			route, err := c.xray.TestRoute(ctx, c.InboundTag, r.UserEmail[0])
 			if err != nil {
-				return false
+				return false, err
 			}
 			if route.GetOutboundTag() != r.GetTag() {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 // SetPathOutbound changes only live rule targets. Keep the same lock order as applyBatch.

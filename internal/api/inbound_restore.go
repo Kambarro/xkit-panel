@@ -7,7 +7,16 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
+
+func inboundRestoreFlow(ib store.Inbound) string {
+	if ib.Protocol == "vless" && (ib.Network == "tcp" || ib.Network == "") && (ib.Security == "reality" || ib.Security == "tls") {
+		return "xtls-rprx-vision"
+	}
+	return ""
+}
 
 // RestoreInbounds — восстановление inbound'ов и доступа клиентов при старте панели.
 // УРОК 1: preset-inbound'ы в БД enabled, но после рестарта xray их нет в живом конфиге
@@ -133,11 +142,8 @@ func (s *Server) RestoreInbounds() {
 		}
 		// синхронизация доступа: разрешённых добавляем, запрещённых убираем (реальный запрет)
 		added, removed := 0, 0
+		flow := inboundRestoreFlow(ib)
 		for _, cl := range clients {
-			flow := ""
-			if ib.Protocol == "vless" && (ib.Network == "tcp" || ib.Network == "") && (ib.Security == "reality" || ib.Security == "tls") {
-				flow = "xtls-rprx-vision"
-			}
 			if s.store.ProtocolAllowed(cl.Email, ib.Tag) {
 				if err := s.xray.AddUserProto(ctx, ib.Tag, cl.Email, cl.UUID, flow, ib.Protocol); err != nil {
 					if !strings.Contains(err.Error(), "already") && !strings.Contains(err.Error(), "exists") {

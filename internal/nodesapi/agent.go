@@ -5,11 +5,13 @@ package nodesapi
 // Агент слушает 127.0.0.1:9101, публичного API нет — опрос идёт по SSH.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -47,6 +49,45 @@ func (a *API) SSH(host, remote string) (string, error) {
 func (a *API) SSHContext(ctx context.Context, host, remote string) (string, error) {
 	out, err := a.nodeSSHCommand(ctx, host, remote).CombinedOutput()
 	return string(out), err
+}
+
+// SSHEnabledTarget pins a queued update to the exact endpoint confirmed by the owner.
+// Never resolve the port a second time by host alone after the queue has started.
+func (a *API) SSHEnabledTarget(ctx context.Context, id, host string, port int, remote string) (string, error) {
+	if port < 1 || port > 65535 || (!camoDomainOK(host) && net.ParseIP(host) == nil) {
+		return "", fmt.Errorf("изменился адрес ноды")
+	}
+	cmd := nodeCommand(ctx, host, port, "", remote)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := a.startEnabledTarget(ctx, id, host, port, cmd.Start); err != nil {
+		return "", err
+	}
+	err := cmd.Wait()
+	return out.String(), err
+}
+
+func (a *API) startEnabledTarget(ctx context.Context, id, host string, port int, start func() error) error {
+	// Hold the Store's sole connection against toggle/delete and endpoint changes through Start, never Wait.
+	db := a.Store.DB()
+	if db.Stats().MaxOpenConnections != 1 {
+		return fmt.Errorf("не удалось исключить изменение ноды")
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	const query = `SELECT (SELECT count(*) FROM nodes WHERE host=n.host COLLATE NOCASE)
+		FROM nodes AS n WHERE id=? AND enabled=1 AND host=? AND ssh_port=?`
+	var count int
+	if err := conn.QueryRowContext(ctx, query, id, host, port).Scan(&count); err != nil {
+		return fmt.Errorf("изменился адрес ноды")
+	}
+	if count != 1 {
+		return fmt.Errorf("неоднозначный адрес ноды")
+	}
+	return start()
 }
 
 func (a *API) nodeSSHCommand(ctx context.Context, host, remote string) *exec.Cmd {
