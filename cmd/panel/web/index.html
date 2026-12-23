@@ -1924,11 +1924,29 @@ function latencyLabel(ms){
   return (ms<1?'<1':Math.round(ms))+tr(' мс',' ms');
 }
 function nodeLatency(n){return n?.health==='alive'&&n.enabled!==false?latencyLabel(n.latency_ms):'—';}
+function nodeProbeDetails(n){
+  if(!n.enabled||n.health==='provisioning')return '';
+  let html='';
+  if(n.health==='down'&&[0,1,2].includes(n.probe_recovery)){
+    html=`<span class="block text-xs muted">${tr('Восстановление','Recovery')}: ${n.probe_recovery}/3 ${tr('успешных проверок подряд','consecutive checks passed')}</span>`;
+  }
+  if(!n.probe_skip)return html;
+  const reasons={
+    rules_busy:tr('обновляются правила','rules are being updated'),
+    path_busy:tr('маршрут занят другой операцией','another operation is using the route'),
+    path_changed:tr('маршрут изменился','the route changed'),
+    checking_unavailable:tr('служба проверки недоступна','the check service is unavailable'),
+    cancelled:tr('проверка отменена','the check was cancelled'),
+    session_stalled:tr('сеанс проверки не отвечает','the check session stopped responding')
+  };
+  if(Object.hasOwn(reasons,n.probe_skip))html+=`<span class="block text-xs text-warn">${tr('Проверка пропущена: ','Check skipped: ')}${reasons[n.probe_skip]}</span>`;
+  return html;
+}
 function nodeStatusBadge(n){
   const s=n.health==='provisioning'?(window.__provisionWatch?.[n.id]?.done?'unknown':'provisioning'):nodeDashState(n);
   const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'text-muted';
   const pending=n.health==='provisioning'?` data-provision-health="${escHtml(n.id)}"`:'';
-  return `<span class="${cls} text-xs"${pending}>● ${nodeHealthLabel(s)}</span>`;
+  return `<span class="${cls} text-xs"${pending}>● ${nodeHealthLabel(s)}${nodeProbeDetails(n)}</span>`;
 }
 function nodeBarClass(n){
   const s=nodeDashState(n);
@@ -1959,6 +1977,7 @@ function renderDashNodes(nodes){
     return `<article class="dash-node" data-dash-node="${escHtml(n.id)}">
       <header class="dash-node-head"><strong class="dash-node-name">${escHtml(n.name||n.id)}</strong>${n.country?`<span class="cc">${escHtml(n.country)}</span>`:''}
         <span class="dash-node-status ${state}">${nodeHealthLabel(state)}</span>${nodeSettingsButton(n,tr('Управление нодой','Manage node'))}</header>
+      ${nodeProbeDetails(n)}
       <div class="dash-node-metrics">
         <div><small>${tr('Онлайн','Online')}</small><b>${count}</b>${measured?`<div class="load" role="meter" aria-label="${tr('Загрузка по клиентам','Client capacity used')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${load}" aria-valuetext="${n.load}%"><i style="width:${load}%;background:${color}"></i></div>`:''}</div>
         <div><small>${tr('Задержка','Latency')}</small><b>${latency}</b></div>
@@ -4269,6 +4288,19 @@ const checkLabels={
     'Нет ответа через тестовый транспорт':'No response over the test transport',
     'Неожиданный ответ при проверке':'Unexpected test response',
     'Тестовые данные получены не полностью':'Incomplete test data',
+    'Истекло время проверки':'Test timed out',
+    'Нет подходящей пары IP-адресов для проверки':'No suitable address pair for the test',
+    'Недоступны компоненты проверки этого семейства адресов':'Test components are unavailable for this address family',
+    'Адрес проверки недоступен на ноде':'Test address unavailable on the node',
+    'Не удалось подготовить временный туннель':'Could not prepare a temporary tunnel',
+    'Сборка без компонента проверки AmneziaWG':'This build lacks the AmneziaWG test component',
+    'Не удалось определить поддерживаемую архитектуру ноды':'Could not identify a supported node architecture',
+    'Нода не подтвердила компонент проверки':'The node did not confirm the test component',
+    'Не удалось передать компонент проверки':'Could not transfer the test component',
+    'Не удалось запустить временный клиент AmneziaWG':'Could not start the temporary AmneziaWG client',
+    'Нет соединения через тестовый AmneziaWG':'No connection over the AmneziaWG test tunnel',
+    'Не удалось отправить запрос AmneziaWG':'Could not send the AmneziaWG request',
+    'Нет контрольного ответа AmneziaWG':'No response to the AmneziaWG check',
     'Проверка прервана':'Test interrupted'
   },ru:{
     backend:'Серверная часть',health:'Работоспособность',port:'Порт',tunnel:'Туннель',ssh:'SSH',xray:'Xray',
@@ -4726,6 +4758,7 @@ function initNodePath(id){
 async function openNodeSurvey(id,name,cur,health){
   if(modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-chart"/></svg> ${tr('Сравнение транспортов','Compare transports')}: ${escHtml(name)}</h2>
   ${health?`<p class="text-xs mb-2">${tr('Сейчас','Current')}: ${escHtml(surveyTrLabel(cur))} · ${nodeHealthLabel(health)}</p>`:''}
+  ${health==='down'?`<p class="text-warn text-xs mb-2">${tr('Сравнение можно запустить и при сбое туннеля. Для замеров нужен доступ к ноде по SSH.','You can start a comparison even if the tunnel is down. Tests require SSH access to the node.')}</p>`:''}
   <p class="muted text-xs mb-2">${tr('Мастер → нода на временных портах, без переключения клиентов. Замеры занимают часть канала. Скорость на рабочем порту может отличаться.','Master → node on temporary ports without switching clients. Tests share bandwidth. Speed on the live port may differ.')}</p>
   <div id="sv-addresses" aria-live="polite" class="text-xs mb-2" style="overflow-wrap:anywhere">${tr('Получаем адреса…','Looking up addresses…')}</div>
   <label for="sv-family" class="text-xs">${tr('Семейство адресов для нового замера','Address family for the next test')}</label>
@@ -4804,23 +4837,70 @@ async function pollNodeSurvey(session){
   }
   setTimeout(()=>pollNodeSurvey(session),2000);
 }
+// Match the complete http.Error response, not just its status. Never render the response body.
+const surveyStartErrors={
+  '400:id обязателен':'missing_id',
+  '400:Неизвестное семейство адресов':'invalid_family',
+  '400:для сравнения необходим настроенный туннель':'no_tunnel',
+  '404:нода не найдена':'node_not_found',
+  '409:неоднозначный адрес управления или неверный порт SSH':'invalid_management',
+  '409:установка ноды не подтверждена':'installation_unconfirmed',
+  '409:на ноде уже идёт операция обслуживания':'maintenance',
+  '409:сначала подтвердите результат миграции сайта или смены транспорта ноды':'migration_pending',
+  '409:применение для этой ноды уже идёт — дождитесь завершения':'apply_running',
+  '409:уже идёт сравнение транспортов':'already_running',
+  '409:нода недоступна — сначала восстановите соединение':'node_unavailable'
+};
 async function startNodeSurvey(session){
   if(session.start.disabled||!session.current())return;
   session.running=true;
   session.start.disabled=true;
   showSurvey(session,{running:true,isolated:true});
+  let code='start_unconfirmed';
   try{
-    const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:session.id,family:session.family.value})});
-    if(!r.ok)throw new Error(await r.text());
-  }catch(e){
-    if(session.current())toast(tr('Не удалось запустить сравнение: ','Could not start comparison: ')+e.message,false);
+    const r=await fetch(BASE+'/api/nodes/survey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:session.id,family:session.family.value}),redirect:'error',signal:AbortSignal.timeout(30000)});
+    if(r.redirected||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
+    if([400,404,409].includes(r.status)){
+      const key=r.status+':'+(await r.text()).trim();
+      if(Object.hasOwn(surveyStartErrors,key))code=surveyStartErrors[key];
+      else if(r.status===409)code='conflict';
+    }
+    if(r.status!==200)throw Error();
+    const ack=await r.json();
+    if(ack?.started!==true||ack.id!==session.id||ack.error)throw Error();
+  }catch{
+    // GET returns the last saved report even when this start was rejected.
+    if(!session.current())return;
+    session.running=false;
+    return showSurvey(session,{error_code:code});
   }
   await pollNodeSurvey(session);
 }
-function surveyMessage(message){
+function surveyMessage(message,code){
+  switch(code){
+    case 'ssh_unavailable':return tr('Не удалось подключиться к ноде по SSH. Проверьте адрес, порт и доступ по ключу.','Could not connect to the node over SSH. Check its address, port and key access.');
+    case 'components_unavailable':return tr('Нужные для сравнения компоненты недоступны. Проверьте установку мастера и ноды.','Required test components are unavailable. Check the master and node installations.');
+    case 'no_safe_probe':return tr('Нет условий для безопасного замера без изменения рабочего туннеля.','No safe test is available without changing the live tunnel.');
+    case 'node_changed':return tr('Настройки ноды изменились. Откройте карточку ноды заново.','Node settings changed. Reopen the node details.');
+    case 'missing_id':return tr('Не указан идентификатор ноды.','The node ID is missing.');
+    case 'invalid_family':return tr('Неизвестное семейство адресов.','Unknown address family.');
+    case 'node_not_found':return tr('Нода не найдена. Обновите список нод.','Node not found. Refresh the node list.');
+    case 'invalid_management':return tr('Неоднозначный адрес управления или неверный порт SSH. Проверьте настройки ноды.','Ambiguous management address or invalid SSH port. Check the node settings.');
+    case 'installation_unconfirmed':return tr('Установка ноды не подтверждена. Проверьте результат установки.','Node installation has not been confirmed. Check the installation status.');
+    case 'maintenance':return tr('Дождитесь завершения обслуживания ноды.','Wait for node maintenance to finish.');
+    case 'migration_pending':return tr('Сначала подтвердите результат переноса сайта или смены транспорта ноды.','Confirm the site migration or node transport change first.');
+    case 'apply_running':return tr('Дождитесь применения настроек ноды.','Node settings are being applied. Wait for this to finish.');
+    case 'already_running':return tr('Уже идёт сравнение транспортов. Дождитесь его завершения.','A comparison is already running. Wait for it to finish.');
+    case 'busy':return tr('Сравнение недоступно: выполняется другая операция.','Comparison unavailable: another operation is in progress.');
+    case 'node_unavailable':return tr('Нода недоступна. Проверьте соединение.','The node is unavailable. Check the connection.');
+    case 'conflict':return tr('Сравнение не запущено: конфликт операций. Проверьте состояние ноды.','Comparison not started due to a conflict. Check the node status.');
+    case 'no_tunnel':return tr('Для сравнения нужен настроенный туннель.','Configure a tunnel before comparing transports.');
+    case 'start_unconfirmed':return tr('Запуск сравнения не подтверждён. Откройте сравнение заново, чтобы проверить статус.','Comparison start not confirmed. Reopen the comparison to check its status.');
+  }
   if(message==='Нет проверяемой пары адресов')return tr(message,'No address pair to test');
   if(message==='Нет доступной пары адресов мастера и ноды')return tr(message,'No available master–node address pair');
-  return checkText(message);
+  if(typeof message==='string'&&Object.hasOwn(checkLabels.en,message))return checkText(message);
+  return tr('Не удалось выполнить проверку.','Could not complete the test.');
 }
 function surveyMeasured(r){return r.ok===true&&!r.skipped&&!r.error&&Number.isFinite(r.rtt_ms)&&r.rtt_ms>0;}
 function surveyCandidate(r,cur){
@@ -4832,7 +4912,7 @@ async function showSurvey(session,d){
   path.refreshSurvey=()=>showSurvey(session,d);
   const plans=session.plans=new Map();
   renderSurvey(session,d);
-  if(!path.allowProtocol||d.running||!d.done)return;
+  if(!path.allowProtocol||d.running||!d.done||d.error||d.error_code)return;
   // Saved results describe temporary ports. Check each selectable transport once, in sequence.
   for(const r of d.results||[]){
     if(!surveyCandidate(r,session.cur)||r.transport==='awg'||plans.has(r.transport))continue;
@@ -4849,7 +4929,8 @@ function renderSurvey({body,start,cur,family,plans},d){
   const total=(m&&Number(m[2]))||((d.family||family.value)==='both'?10:5);
   family.disabled=start.disabled=!!d.running;
   start.textContent=d.running?tr('Сравниваем…','Comparing…'):d.done?tr('Сравнить снова','Compare again'):tr('Начать сравнение','Start comparison');
-  let html='';
+  const failed=d.error||d.error_code;
+  let html=failed?`<div class="text-xs text-bad mb-2">${escHtml(surveyMessage(d.error,d.error_code))}</div>`:'';
   if(d.running){
     const count=m?Number(m[1]):results.length;
     html+=`<div class="mb-2 text-xs">${tr('Проверено','Checked')}: ${count}/${total}<progress class="w-full" value="${count}" max="${total}"></progress></div>`;
@@ -4857,11 +4938,11 @@ function renderSurvey({body,start,cur,family,plans},d){
     html+=`<div class="mb-2 text-xs">${tr('Изолированная проверка · мастер → нода','Isolated test · master → node')}</div>`;
   }else if(d.done){
     html+=`<div class="mb-2 text-xs text-warn">${tr('Старый отчёт: проверка с переключением рабочего туннеля.','Legacy report: the test switched the live tunnel.')} ${d.restored?tr('Исходный транспорт восстановлен: ','Original transport restored: ')+escHtml(d.original_transport):tr('Не удалось восстановить транспорт. Проверьте события.','Restore failed. Check events.')}</div>`;
-  }else if(!d.error){
+  }else if(!failed){
     html=tr('Сравнение ещё не запускалось.','No comparison yet.');
   }
   if(results.length){
-    if(d.isolated)html+=`<p class="text-xs mb-2 text-warn">${tr('Замер не меняет туннель. Выберите транспорт и проверьте порт перед сменой. Семейство IP не изменится.','Tests leave the tunnel unchanged. Choose a transport and check its port before switching. The IP family stays the same.')}</p>`;
+    if(d.isolated&&!failed)html+=`<p class="text-xs mb-2 text-warn">${tr('Замер не меняет туннель. Выберите транспорт и проверьте порт перед сменой. Семейство IP не изменится.','Tests leave the tunnel unchanged. Choose a transport and check its port before switching. The IP family stays the same.')}</p>`;
     html+=results.map(r=>{
       const ok=surveyMeasured(r);
       const status=r.skipped?tr('Пропущено','Skipped'):ok?'✓':tr('Ошибка','Failed');
@@ -4871,7 +4952,7 @@ function renderSurvey({body,start,cur,family,plans},d){
       const family=r.family||'';
       const label=family==='ipv4'?'IPv4':family==='ipv6'?'IPv6':family?'?':'';
       const active=r.transport===cur?tr(' · текущий протокол',' · current protocol'):'';
-      const candidate=path.allowProtocol&&d.done&&!d.running&&surveyCandidate(r,cur);
+      const candidate=path.allowProtocol&&d.done&&!d.running&&!failed&&surveyCandidate(r,cur);
       const plan=plans.get(r.transport),awg=r.transport==='awg';
       const ready=candidate&&d.isolated&&(awg||transportReady(plan));
       const best=ready&&r.transport===d.best&&family===(d.best_family||'');
@@ -4894,7 +4975,6 @@ function renderSurvey({body,start,cur,family,plans},d){
     }).join('');
   }
   if(d.done&&!results.some(surveyMeasured))html+=`<div class="text-xs mt-2">${tr('Нет успешных замеров.','No successful measurements.')}</div>`;
-  if(d.error)html+=`<div class="text-xs text-bad mt-2">${escHtml(surveyMessage(d.error))}</div>`;
   body.innerHTML=html;
   syncPathProtocol(path);
 }

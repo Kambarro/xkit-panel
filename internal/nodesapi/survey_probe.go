@@ -70,7 +70,7 @@ func (a *API) CheckSpareAWG(ctx context.Context, id, sshHost string, workingPort
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	r := a.runPathProbe(ctx, id, sshHost, workingPort, "awg", masterIP, nodeIP, true)
+	r, _ := a.runPathProbe(ctx, surveyTarget{id: id, host: sshHost, port: workingPort}, "awg", masterIP, nodeIP, true)
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -81,10 +81,11 @@ func (a *API) CheckSpareAWG(ctx context.Context, id, sshHost string, workingPort
 }
 
 func (a *API) probePath(parent context.Context, id, sshHost string, workingPort int, cand, masterIP, nodeIP string) (r SurveyResult) {
-	return a.runPathProbe(parent, id, sshHost, workingPort, cand, masterIP, nodeIP, false)
+	r, _ = a.runPathProbe(parent, surveyTarget{id: id, host: sshHost, port: workingPort}, cand, masterIP, nodeIP, false)
+	return r
 }
 
-func (a *API) runPathProbe(parent context.Context, id, sshHost string, workingPort int, cand, masterIP, nodeIP string, control bool) (r SurveyResult) {
+func (a *API) runPathProbe(parent context.Context, n surveyTarget, cand, masterIP, nodeIP string, control bool) (r SurveyResult, abort string) {
 	size := SurveyPayloadBytes
 	if control {
 		size = 0
@@ -111,7 +112,7 @@ func (a *API) runPathProbe(parent context.Context, id, sshHost string, workingPo
 	}
 	ctx, cancel := context.WithTimeout(parent, 38*time.Second)
 	defer cancel()
-	tp := tunnel.Params{ExplicitFamily: true, Host: nodeIP, Transport: tunnel.Transport(cand), UUID: a.newUUID(), MTU: a.Store.NodeMTU(id), SNI: "probe.invalid"}
+	tp := tunnel.Params{ExplicitFamily: true, Host: nodeIP, Transport: tunnel.Transport(cand), UUID: a.newUUID(), MTU: a.Store.NodeMTU(n.id), SNI: "probe.invalid"}
 	switch tp.Transport {
 	case tunnel.TCPReality, tunnel.XHTTPReality:
 		priv, pub, err := a.genKeys()
@@ -145,33 +146,74 @@ func (a *API) runPathProbe(parent context.Context, id, sshHost string, workingPo
 	}
 	nonce := util.RandomHex(16)
 	// Only the fixed helper goes in argv; one-time credentials go through SSH stdin.
-	remote := a.nodeSSHCommand(ctx, sshHost, "exec python3 -c "+ShellQuote(surveyNode))
-	input, err := remote.StdinPipe()
-	if err != nil {
-		r.Error = "Не удалось подготовить канал проверки"
-		return
+	// Standalone control probes have no survey snapshot.
+	if n.ssh == 0 {
+		current, err := readSurveyTarget(ctx, a.Store.DB(), n.id)
+		if err != nil || current.host != n.host || current.port != n.port {
+			r.Error = surveyMessages[surveyChanged]
+			return r, surveyChanged
+		}
+		n = current
 	}
-	// Give the peer EOF and time to remove its rule before killing a stuck SSH client.
-	remote.Cancel = input.Close
-	remote.WaitDelay = 6 * time.Second
-	output, err := remote.StdoutPipe()
-	if err != nil || remote.Start() != nil {
-		r.Error = "Не удалось открыть канал проверки"
+	remote := nodeCommand(ctx, n.host, n.ssh, "", "exec python3 -c "+ShellQuote(surveyNode))
+	var input io.WriteCloser
+	var output io.ReadCloser
+	abort = a.startSurveySSH(ctx, n, func() error {
+		input, err = remote.StdinPipe()
+		if err != nil {
+			return err
+		}
+		output, err = remote.StdoutPipe()
+		if err != nil {
+			input.Close()
+			remote.Stdin.(*os.File).Close()
+			return err
+		}
+		// Give the peer EOF and time to remove its rule before killing a stuck SSH client.
+		remote.Cancel = input.Close
+		remote.WaitDelay = 6 * time.Second
+		return remote.Start()
+	})
+	if abort != "" {
+		r.Error = surveyMessages[abort]
 		return
 	}
 	defer func() {
 		input.Close()
-		if err := remote.Wait(); err != nil && tp.Port != 0 {
+		if err := remote.Wait(); err != nil {
 			r.OK = false
-			r.Error = "Нода не подтвердила завершение проверки"
+			switch remote.ProcessState.ExitCode() {
+			case 255:
+				abort = surveySSH
+			case 78:
+				// Only the pre-port helper check reports a missing family firewall.
+				if abort == "" && tp.Port == 0 {
+					r.Skipped = true
+					abort = surveyFamilyComponents
+				} else if abort == "" {
+					abort = surveyComponents
+				}
+			case 127:
+				abort = surveyComponents
+			default:
+				if tp.Port != 0 {
+					r.Error = "Нода не подтвердила завершение проверки"
+				}
+			}
+		}
+		if abort != "" {
+			r.Error = surveyMessages[abort]
 		}
 	}()
-	if err = json.NewEncoder(input).Encode(map[string]any{"master": masterIP, "node": nodeIP, "inbound": in, "exclude": workingPort, "nonce": nonce, "size": size}); err != nil {
+	if err = json.NewEncoder(input).Encode(map[string]any{"master": masterIP, "node": nodeIP, "inbound": in, "exclude": n.port, "ssh": n.ssh, "nonce": nonce, "size": size}); err != nil {
 		r.Error = "Не удалось передать параметры проверки"
 		return
 	}
 	reader := bufio.NewReader(io.LimitReader(output, 64))
 	line, readErr := reader.ReadString('\n')
+	if line == "unsafe\n" {
+		return r, surveyUnsafe
+	}
 	if line == "unavailable\n" {
 		r.Skipped = true
 		r.Error = "Адрес проверки недоступен на ноде"
@@ -204,7 +246,10 @@ func (a *API) runPathProbe(parent context.Context, id, sshHost string, workingPo
 		line, readErr = reader.ReadString('\n')
 	}
 	port, e := strconv.Atoi(strings.TrimSpace(line))
-	if readErr != nil || e != nil || port < 1024 || port > 65535 || port == workingPort {
+	if readErr == nil && (e != nil || port < 1024 || port > 65535 || port == n.port || port == n.ssh) {
+		return r, surveyUnsafe
+	}
+	if readErr != nil {
 		r.Error = "Нода не подготовила временный порт для проверки"
 		return
 	}
@@ -315,13 +360,14 @@ func awgProbeConfig(mtu int) (map[string]any, amnezia.ClientConfig, error) {
 	return map[string]any{"protocol": "awg", "params": params, "key": key, "peer": pub}, cfg, nil
 }
 
-func measureAWG(ctx context.Context, host string, port int, cfg amnezia.ClientConfig, nonce string, control bool, r *SurveyResult) error {
+func measureAWGInWorker(ctx context.Context, host string, port int, cfg amnezia.ClientConfig, nonce string, control bool, r *SurveyResult) error {
 	cfg.Endpoint = net.JoinHostPort(host, strconv.Itoa(port))
 	client, err := amnezia.NewClient(cfg)
 	if err != nil || client.Start(cfg) != nil {
 		return errors.New("Не удалось запустить временный клиент AmneziaWG")
 	}
-	defer client.Stop()
+	// This process exits after one reply. Calling Stop here would race a
+	// late gVisor WriteNotify against the upstream device's channel close.
 	conn, err := client.DialTCP(ctx, "10.9.0.1:8080")
 	if err != nil {
 		return errors.New("Нет соединения через тестовый AmneziaWG")

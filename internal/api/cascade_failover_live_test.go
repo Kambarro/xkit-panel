@@ -25,7 +25,10 @@ import (
 
 // The fixture is only safe with private mounts, PID and network namespaces.
 // A different HTTP responder behind each node proves the actual client exit.
-func TestCascadeFailoverLive(t *testing.T) {
+func TestCascadeFailoverLive(t *testing.T) { testCascadeLive(t, false) }
+func TestCascadeRecoveryLive(t *testing.T) { testCascadeLive(t, true) }
+
+func testCascadeLive(t *testing.T, recovery bool) {
 	if os.Getenv("XKIT_CASCADE_NETNS") != "yes" {
 		t.Skip("run scripts/test-cascade-failover.sh")
 	}
@@ -60,6 +63,9 @@ func TestCascadeFailoverLive(t *testing.T) {
 	bs.ProbeTimeoutSec = 2
 	bs.FailsToDown = 3
 	bs.ReevalSec = 120
+	if recovery {
+		bs.ProbeSec, bs.ReevalSec, bs.EnforceSec, bs.ProbeTimeoutSec = 15, 30, 60, 5
+	}
 	must(st.SetBalancerSettings(bs))
 	var outs = []any{obj{"protocol": "freedom", "tag": "direct"}, obj{"protocol": "blackhole", "tag": "blackhole"}}
 	for i, id := range []string{"node-primary", "node-backup"} {
@@ -112,7 +118,7 @@ func TestCascadeFailoverLive(t *testing.T) {
 	ctrl := balancer.NewController(st, xc)
 	s := NewServer(st, xc, "lab", "master.invalid")
 	s.SetController(ctrl)
-	ctx, stop := context.WithTimeout(t.Context(), 65*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), 78*time.Second)
 	defer stop()
 	time.Sleep(500 * time.Millisecond)
 	_, err = ctrl.PushAssignment(ctx, email, "DE")
@@ -129,6 +135,11 @@ func TestCascadeFailoverLive(t *testing.T) {
 		t.Fatal("initial client exit", exit)
 	}
 	t.Log("client on primary; starting background controller")
+	if recovery {
+		_, err = st.DB().Exec(`UPDATE nodes SET health='down',health_fails=3 WHERE id='node-backup'`)
+		must(err)
+	}
+	started := time.Now()
 	ctrl.Start(ctx)
 	defer ctrl.Stop()
 	wait := func(what string, fn func() bool) {
@@ -140,6 +151,45 @@ func TestCascadeFailoverLive(t *testing.T) {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
+	}
+	if recovery {
+		// Reproduce the 15/30/60 collision with both real HTTPS paths. At 60s
+		// force a short writer ahead of both readers as well as the normal timers.
+		for tick := 1; tick <= 4; tick++ {
+			at := started.Add(time.Duration(tick) * 15 * time.Second)
+			if tick == 4 {
+				time.Sleep(time.Until(at.Add(-80 * time.Millisecond)))
+				xc.LockRules()
+				time.Sleep(150 * time.Millisecond)
+				xc.UnlockRules()
+			}
+			time.Sleep(time.Until(at.Add(6 * time.Second)))
+			for _, id := range []string{"node-primary", "node-backup"} {
+				var total, verified int
+				must(st.DB().QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE ok=1 AND latency_ms>0) FROM node_samples WHERE node_id=?`, id).Scan(&total, &verified))
+				n := s.getNode(id)
+				if n == nil {
+					t.Fatal("missing node", id)
+				}
+				status := ctrl.ProbeStatus(*n)
+				t.Logf("slot=%ds node=%s verified=%d/%d health=%s recovery=%d skip=%s", 15*tick, id, verified, total, n.Health, status.Recovery, status.Skip)
+				if total != tick || verified != tick || n.HealthFails != 0 || status.Skip != "" {
+					t.Fatal("lost or duplicate sample", id)
+				}
+				wantHealth, wantRecovery := "alive", 0
+				if id == "node-backup" && tick < 3 {
+					wantHealth, wantRecovery = "down", tick
+				}
+				if n.Health != wantHealth || status.Recovery != wantRecovery {
+					t.Fatal("wrong recovery threshold", id)
+				}
+			}
+		}
+		must(master.Process.Signal(syscall.Signal(0)))
+		if fetch() != "node-primary" {
+			t.Fatal("client moved on recovery")
+		}
+		return
 	}
 	wait("authenticated baseline on both nodes", func() bool {
 		var count int

@@ -5,16 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
+	"github.com/kambarro/xkit-panel/internal/util"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	"golang.org/x/net/proxy"
 )
 
 var errHealthUnknown = nodesapi.ErrProbeUnavailable
 var errHealthFailed = errors.New("нет подтверждённого HTTPS-ответа через туннель")
+var errVerifiedFailure = fmt.Errorf("маршрут проверен повторно: %w", errHealthFailed)
 
 // Keep one total budget and one result. In particular a timeout on the first
 // provider cannot exhaust the second provider's share. Never average in a timeout.
@@ -62,15 +67,29 @@ func cascadeOutbound(raw []byte, n store.Node) (map[string]any, error) {
 // The production adapters only receive a bounded context and one validated
 // outbound. Tests can replace them without changing system DNS or networking.
 type cascadeChecks struct {
-	snapshot func() ([]byte, error)
+	snapshot func(context.Context) ([]byte, error)
 	matches  func(context.Context, string, map[string]any, bool) (bool, error)
 	check    func(context.Context, map[string]any, int, int, bool) (time.Duration, error)
 	https    func(context.Context, int, func(context.Context, string) (net.Conn, error)) (time.Duration, error)
 }
 
+var errPathBusy = errors.New("cascade path busy")
+
+func probeMasterSnapshot(ctx context.Context) ([]byte, error) {
+	if !balancer.LockProbeConfig(ctx) {
+		return nil, xray.ErrRulesBusy
+	}
+	defer balancer.UnlockMasterConfig()
+	return os.ReadFile(masterConfigPath)
+}
+
 func (h *cascadeChecks) running(ctx context.Context, id string, ob map[string]any, dynamic bool) error {
 	match, err := h.matches(ctx, id, ob, dynamic)
 	if err != nil {
+		return errors.Join(errHealthUnknown, err)
+	}
+	deadline, bounded := ctx.Deadline()
+	if ctx.Err() != nil || bounded && !time.Now().Before(deadline) {
 		return errHealthUnknown
 	}
 	if !match {
@@ -91,7 +110,7 @@ func (h *cascadeChecks) outbound(ctx context.Context, n store.Node, ob map[strin
 
 func (h *cascadeChecks) probeRunning(ctx context.Context, id string, ob map[string]any, probe func(context.Context) (time.Duration, error)) (time.Duration, error) {
 	deadline, bounded := ctx.Deadline()
-	if !bounded || ctx.Err() != nil {
+	if !bounded || ctx.Err() != nil || !time.Now().Before(deadline) {
 		return 0, errHealthUnknown
 	}
 	// Leave 5% for verifying the same outbound even after two network timeouts.
@@ -103,33 +122,42 @@ func (h *cascadeChecks) probeRunning(ctx context.Context, id string, ob map[stri
 	d, err := probe(network)
 	cancel()
 	if errors.Is(err, errHealthUnknown) {
+		return 0, err
+	}
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return 0, errHealthUnknown
 	}
-	if h.running(ctx, id, ob, false) != nil || ctx.Err() != nil || !time.Now().Before(deadline) {
-		return 0, errHealthUnknown
+	if verify := h.running(ctx, id, ob, false); verify != nil {
+		if errors.Is(verify, errHealthFailed) {
+			return 0, errors.Join(errHealthUnknown, xray.ErrCascadeChanged)
+		}
+		return 0, verify
+	}
+	if err == errHealthFailed {
+		return 0, errVerifiedFailure
 	}
 	return d, err
 }
 
-func (s *Server) probeLegacy(ctx context.Context, n store.Node, first int) (time.Duration, error) {
+func (s *Server) probeLegacy(ctx context.Context, n store.Node, first int) (time.Duration, map[string]any, error) {
 	h := s.cascadeChecks
 	if h == nil {
-		return 0, errHealthUnknown
+		return 0, nil, errHealthUnknown
 	}
 	if n.Tunnel == "awg" {
-		return s.probeActiveAWG(ctx, n.ID, first)
+		d, err := s.probeActiveAWG(ctx, n.ID, first)
+		return d, nil, err
 	}
-	raw, err := h.snapshot()
+	raw, err := h.snapshot(ctx)
 	if err != nil {
-		return 0, errHealthUnknown
+		return 0, nil, errors.Join(errHealthUnknown, err)
 	}
 	ob, err := cascadeOutbound(raw, n)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return h.probeRunning(ctx, n.ID, ob, func(network context.Context) (time.Duration, error) {
-		return h.outbound(network, n, ob, first)
-	})
+	d, err := h.probeRunning(ctx, n.ID, ob, func(network context.Context) (time.Duration, error) { return h.outbound(network, n, ob, first) })
+	return d, ob, err
 }
 
 // AWG's public port can differ from the stored fallback Xray port. Bind the
@@ -141,8 +169,8 @@ func (s *Server) probeActiveAWG(ctx context.Context, id string, first int) (time
 	if c == nil {
 		return 0, errHealthFailed
 	}
-	if !c.pathMu.TryLock() {
-		return 0, errHealthUnknown
+	if !util.LockProbe(ctx, &c.pathMu) {
+		return 0, errors.Join(errHealthUnknown, errPathBusy)
 	}
 	defer c.pathMu.Unlock()
 	return s.probeLockedAWG(ctx, c, first)
@@ -177,7 +205,7 @@ func (s *Server) probeLockedAWG(ctx context.Context, c *awgCascade, first int) (
 	cascadesMu.Lock()
 	defer cascadesMu.Unlock()
 	if cascades[c.nodeID] != c {
-		return 0, errHealthUnknown
+		return 0, errors.Join(errHealthUnknown, xray.ErrCascadeChanged)
 	}
 	return d, err
 }

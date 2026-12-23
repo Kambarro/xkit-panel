@@ -33,7 +33,7 @@ func TestTransportBrowser(t *testing.T) {
  const page=await browser.newPage({viewport:{width:320,height:820},serviceWorkers:'block'});
  page.setDefaultTimeout(6500);
  const errors=[],posts=[],plans=[],polls=[];
- let release,planReads=0,peak=0,original=443;
+ let release,planReads=0,peak=0,original=443,surveyReply,surveyReads=0;
  page.on('pageerror',e=>errors.push(e.message));
  const node={id:'n/?',name:'Lab',enabled:true,health:'alive',tunnel:'hysteria2',xray_tunnel:'hysteria2',country:'DE',latency_ms:17};
  const job={id:node.id,job_id:'j/?',kind:'transport'};
@@ -45,9 +45,12 @@ func TestTransportBrowser(t *testing.T) {
    if(u.pathname==='/lab/')return route.fulfill({contentType:'text/html',body:html});
    const send=(json,status=200)=>route.fulfill({status,json});
    if(req.method()!=='GET'){
-     posts.push([k,req.postDataJSON()]);return send({...job,status:'pending'},202);
+     posts.push([k,req.postDataJSON()]);
+     if(k==='nodes/survey')return surveyReply?route.fulfill(surveyReply):route.abort();
+     return send({...job,status:'pending'},202);
    }
    if(k==='panel-snapshot')return send({results:q.getAll('read').map(x=>({status:200,body:fixture(x)}))});
+   if(k==='nodes/survey')surveyReads++;
    if(k==='nodes/survey')return send({done:true,isolated:true,best:'tcp-reality',best_family:'ipv4',results:[
       {transport:'tcp-reality',ok:true,rtt_ms:3,family:'ipv4'},{transport:'tcp-reality',ok:true,rtt_ms:2,family:'ipv6'},
       {transport:'hysteria2',ok:true,rtt_ms:1},{transport:'awg',ok:true,rtt_ms:6},{transport:'ws-tls',ok:true,rtt_ms:4}]});
@@ -134,6 +137,37 @@ func TestTransportBrowser(t *testing.T) {
    assert.equal(await el('#nt-plan').evaluate(box=>box.selection),null);
  }
  assert.equal(posts.length,1);
+ await page.evaluate(()=>closeModal());
+ Object.assign(node,{health:'down',probe_skip:'path_changed',probe_recovery:2});
+ await page.evaluate(()=>show('nodes'));await el('#nodes-table .node-link').waitFor();
+ assert.match(await el('#nodes-table').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
+ await page.setViewportSize({width:320,height:820});
+ assert.match(await el('#nodes-cards').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
+ await click('#nodes-cards .node-link');
+ assert.match(await el('.node-heading').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
+ assert(await page.evaluate(()=>document.querySelector('#modal>.card').scrollWidth<=document.querySelector('#modal>.card').clientWidth));
+ await click('[data-node-section=connection]>summary');await click('button[onclick^=openNodeSurvey]');
+ await el('[data-survey-transport=ws-tls]').waitFor();
+ assert.match(await el('#modal').innerText(),/сравнение можно запустить.*SSH/i);
+ assert.match(await el('#sv-body').innerText(),/RTT/);
+ const reads=surveyReads;
+ for(const [lang,status,text,expected] of [
+   ['ru',409,'уже идёт сравнение транспортов',/уже идёт сравнение/i],
+   ['ru',404,'нода не найдена',/нода не найдена/i],
+   ['ru',409,'установка ноды не подтверждена',/установка ноды не подтверждена/i],
+   ['en',409,'неоднозначный адрес управления или неверный порт SSH',/management address.*SSH port/i],
+   ['en',404,'нода не найдена',/node not found/i],
+   ['en',200,'<html>PRIVATE</html>',/start not confirmed/i],
+   ['ru',0,'',/запуск сравнения не подтверждён/i]
+ ]){
+   await page.evaluate(lang=>locale=lang,lang);
+   surveyReply=status?{status,contentType:status===200?'text/html':'text/plain',body:text+'\n'}:null;
+   const before=posts.length;
+   await click('#sv-start');await page.waitForFunction(()=>!document.querySelector('#sv-start').disabled);
+   const message=await el('#sv-body').innerText();assert.match(message,expected);
+   assert.doesNotMatch(message,/RTT|PRIVATE|html/i);assert.equal(await el('[data-survey-transport]').count(),0);
+   assert.deepEqual(posts.slice(before),[['nodes/survey',{id:node.id,family:'both'}]]);assert.equal(surveyReads,reads);
+ }
  assert.deepEqual(errors,[]);
  } finally {await browser.close()}
  })().catch(e=>{console.error(e);process.exitCode=1});`)

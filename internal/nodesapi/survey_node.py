@@ -13,6 +13,7 @@ import re
 import secrets
 import select
 import signal
+import shutil
 import socket
 import stat
 import subprocess
@@ -151,6 +152,8 @@ def main():
         src, _, dst, _ = os.environ['SSH_CONNECTION'].split()
         if ipaddress.ip_address(src).version == 4:
             peer = str(ipaddress.IPv4Address(src))
+    if not shutil.which(tool):
+        return 78
     inbound, size, nonce = job['inbound'], job['size'], job['nonce']
     awg = inbound['protocol'] == 'awg'
     control = awg and size == 0
@@ -167,7 +170,8 @@ def main():
             local = str(ipaddress.IPv4Address(dst))
             s.bind((local, 0))
         port = s.getsockname()[1]
-    if port == job['exclude'] or port < 1024:
+    if port in (job['exclude'], job.get('ssh')) or port < 1024:
+        print('unsafe', flush=True)
         return 1
     if awg:
         print(os.uname().machine, flush=True)

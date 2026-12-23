@@ -38,8 +38,8 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
-	pathProbe   func(context.Context, store.Node) (bool, bool, float64) // protected by mu
-	probing     atomic.Bool                                             // skip overlapping full rounds, including failover
+	pathProbe   func(context.Context, store.Node) ProbeObservation // protected by mu
+	probing     atomic.Bool                                        // skip overlapping full rounds, including failover
 	mu          sync.Mutex
 	loads       map[string]NodeLoad
 	oneWay      map[string]uint8              // passive traffic evidence; never a failure by itself
@@ -213,6 +213,9 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 		return
 	}
 	only := round.retry
+	if only == nil {
+		c.bal.pruneRuns(nodes)
+	}
 	round.retry = make(map[string]bool)
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
@@ -262,15 +265,18 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 		}
 	}
 	for result := range c.probeResults(ctx, nodes, awgNodes, bs.ProbeTimeoutSec) {
-		if ctx.Err() != nil || !result.known {
-			c.bal.resetRecovery(result.node.ID)
+		if ctx.Err() != nil {
+			// Wait for cancelled workers to reset their own recovery runs.
 			continue
 		}
 		n, ok, latencyMs := result.node, result.ok, result.latency
 		stalled := oneWay[n.ID] >= 3 && loads[n.ID].Clients > 0
-		state, err := c.bal.recordProbe(ctx, n, ok, stalled)
+		state, err := c.bal.recordProbe(ctx, result, stalled, time.Duration(3*bs.ProbeSec+bs.ProbeTimeoutSec)*time.Second)
 		if err != nil {
 			logf("probe %s: результат не сохранён", n.ID)
+			continue
+		}
+		if !result.known {
 			continue
 		}
 		if state == "alive" && ok {
@@ -751,18 +757,35 @@ func (c *Controller) RulesMissingChecked(ctx context.Context) (bool, error) {
 
 // SetPathOutbound changes only live rule targets. Keep the same lock order as applyBatch.
 func (c *Controller) SetPathOutbound(ctx context.Context, nodeID string, outbound map[string]any) error {
+	return c.setPathOutbound(ctx, nodeID, outbound, false)
+}
+
+// SetProbePathOutbound keeps manual changes and rollback independent of the short probe budget.
+func (c *Controller) SetProbePathOutbound(ctx context.Context, nodeID string, outbound map[string]any) error {
+	return c.setPathOutbound(ctx, nodeID, outbound, true)
+}
+
+func (c *Controller) setPathOutbound(ctx context.Context, nodeID string, outbound map[string]any, probe bool) error {
 	if c == nil || c.xray == nil {
 		if outbound == nil {
 			return nil
 		}
 		return fmt.Errorf("routing: Xray недоступен")
 	}
-	c.xray.LockRules()
+	if !probe {
+		c.xray.LockRules()
+	} else if !c.xray.LockProbeRules(ctx) {
+		return xray.ErrRulesBusy
+	}
 	defer c.xray.UnlockRules()
 	if outbound == nil && !c.xray.HasPath(nodeID) {
 		return nil
 	}
-	masterConfigMu.Lock()
+	if !probe {
+		masterConfigMu.Lock()
+	} else if !LockProbeConfig(ctx) {
+		return xray.ErrRulesBusy
+	}
 	defer masterConfigMu.Unlock()
 	snapshot, err := readRoutingSnapshot()
 	if err != nil {
@@ -968,6 +991,9 @@ var masterConfigMu sync.Mutex
 // для пакета api (rewriteMasterOutbound), который пишет тот же config.json.
 func LockMasterConfig()   { masterConfigMu.Lock() }
 func UnlockMasterConfig() { masterConfigMu.Unlock() }
+
+// LockProbeConfig bounds background reads without changing the write protocol.
+func LockProbeConfig(ctx context.Context) bool { return util.LockProbe(ctx, &masterConfigMu) }
 
 // WriteConfigAtomic — ЕДИНСТВЕННАЯ атомарная запись config.json мастера
 // (temp в том же каталоге → fsync → rename). Экспортирована, чтобы пакет api

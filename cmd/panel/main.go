@@ -31,6 +31,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -44,12 +45,15 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.2-dev.4"
+var Version = "2.1.2-dev.5"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == nodesapi.SurveyAWGWorker {
+		os.Exit(nodesapi.RunSurveyAWG(os.Stdin, os.Stdout))
+	}
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
 	panelupdate.SetCurrentBuild(panelupdate.BuildInfo{Version: Version, Channel: BuildChannel, Commit: BuildCommit, Dirty: BuildDirty == "true"})
 	if len(os.Args) > 1 && runUpdateCLI(os.Args[1:]) {

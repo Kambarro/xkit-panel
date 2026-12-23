@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/xray"
@@ -32,7 +33,7 @@ type Balancer struct {
 	xray            *xray.Client
 	checkGuard      bool // under LockRules; recheck until Xray no longer reports budget-deny
 	recoveryMu      sync.Mutex
-	recovery        map[string]recoveryRun
+	recovery        map[string]*recoveryRun
 	settingsMu      sync.RWMutex
 	defaultCapacity int
 	// настраиваемые параметры (из store settings, админ вкладка Балансировщик)
@@ -250,69 +251,75 @@ func (b *Balancer) failoverNodes(ctx context.Context, failed map[string]bool, lo
 
 // Recovery requires consecutive proofs for the same endpoint. A panel restart
 // loses the streak, never the persisted down state.
-type recoveryRun struct {
-	host, transport string
-	config          [32]byte
-	port, count     int
-}
-
 func (b *Balancer) RecordProbe(ctx context.Context, nodeID string, ok bool) (bool, error) {
 	n := store.Node{ID: nodeID}
 	if err := b.store.DB().QueryRowContext(ctx, `SELECT host,port,tunnel,tunnel_cfg,health,health_fails FROM nodes WHERE id=? AND enabled=1`, nodeID).Scan(&n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails); err != nil {
 		return false, err
 	}
-	state, err := b.recordProbe(ctx, n, ok, false)
+	state, err := b.recordProbe(ctx, probeResult{node: n, run: b.probeRun(n.ID), known: true, ok: ok}, false, 0)
 	return state == "down" && n.Health != "down", err
 }
 
-func (b *Balancer) resetRecovery(id string) {
+func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled bool, window time.Duration) (string, error) {
 	b.recoveryMu.Lock()
 	defer b.recoveryMu.Unlock()
-	delete(b.recovery, id)
-}
-
-func (b *Balancer) recordProbe(ctx context.Context, n store.Node, ok, stalled bool) (string, error) {
-	b.recoveryMu.Lock()
-	defer b.recoveryMu.Unlock()
+	n, ok, run := result.node, result.ok, result.run
+	if run == nil || b.recovery[n.ID] != run {
+		return "", errors.New("probe: node toggled")
+	}
+	if !run.same(n) {
+		*run = recoveryRun{host: n.Host, transport: n.Tunnel, port: n.Port, config: sha256.Sum256([]byte(n.TunnelCfg))}
+	}
+	now := time.Now()
+	// Only confirmed probes extend freshness. A busy tick neither counts nor
+	// erases fresh successes. Never join evidence across two different paths.
+	if n.Health != "down" || (!run.expires.IsZero() && !now.Before(run.expires)) {
+		run.Recovery = 0
+	}
+	if !result.known {
+		run.skip(n, result.skip)
+		return n.Health, nil
+	}
+	if !stalled || !ok {
+		run.Skip, run.SkippedAt = "", 0
+	}
 	state, fails := "alive", 0
 	if stalled && ok {
 		state = "degraded"
 		if n.Health == "down" {
 			state = "down"
 		}
-		delete(b.recovery, n.ID)
+		run.skip(n, "session_stalled")
 	} else if !ok {
 		fails = n.HealthFails + 1
 		state = "degraded"
 		if n.Health == "down" || fails >= b.policy().FailsToDown {
 			state = "down"
 		}
+		run.Recovery = 0
 	} else if n.Health == "down" {
-		digest := sha256.Sum256([]byte(n.TunnelCfg))
-		prev := b.recovery[n.ID]
-		if prev.host != n.Host || prev.transport != n.Tunnel || prev.port != n.Port || prev.config != digest {
-			prev = recoveryRun{host: n.Host, transport: n.Tunnel, port: n.Port, config: digest}
+		if run.route != result.route {
+			run.Recovery = 0
 		}
-		prev.count++
-		if prev.count < 3 {
-			if b.recovery == nil {
-				b.recovery = make(map[string]recoveryRun)
-			}
-			b.recovery[n.ID] = prev
+		run.route = result.route
+		run.Recovery++
+		if window > 0 {
+			run.expires = now.Add(window)
+		}
+		if run.Recovery < 3 {
 			state = "down"
+		} else {
+			run.Recovery = 0
 		}
-	}
-	if !ok || state != "down" {
-		delete(b.recovery, n.ID)
 	}
 	// A response for the superseded tunnel must not mark its replacement up or down.
 	res, err := b.store.DB().ExecContext(ctx, `UPDATE nodes SET health=?,health_fails=?,updated_at=strftime('%s','now') WHERE id=? AND enabled=1 AND host=? AND port=? AND tunnel=? AND tunnel_cfg=? AND health=? AND health_fails=? AND health!='provisioning'`, state, fails, n.ID, n.Host, n.Port, n.Tunnel, n.TunnelCfg, n.Health, n.HealthFails)
 	if err != nil {
-		delete(b.recovery, n.ID)
+		run.skip(n, CheckUnavailable)
 		return "", err
 	}
 	if count, e := res.RowsAffected(); e != nil || count != 1 {
-		delete(b.recovery, n.ID)
+		run.skip(n, PathChanged)
 		return "", errors.New("probe: node changed")
 	}
 	down := state == "down" && n.Health != "down"

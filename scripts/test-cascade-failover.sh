@@ -17,6 +17,6 @@ unshare -Urmpnf --mount-proc --propagation private bash -ec '
  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout /run/key -out /run/cert \
   -subj /CN=node.invalid -addext subjectAltName=DNS:connectivitycheck.gstatic.com,DNS:cp.cloudflare.com,DNS:node.invalid >/dev/null 2>&1
  go test -c -o /run/cascade.test ./internal/api
- TMPDIR=/run SSL_CERT_FILE=/run/cert XKIT_CASCADE_NETNS=yes /run/cascade.test -test.run "^TestCascadeFailoverLive$" -test.v -test.timeout=90s
+ TMPDIR=/run SSL_CERT_FILE=/run/cert XKIT_CASCADE_NETNS=yes /run/cascade.test -test.run "^Test(Cascade(Failover|Recovery)Live|AWGPathLive)$" -test.v -test.timeout=160s
  true
 ' bash "$core"

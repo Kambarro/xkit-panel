@@ -40,6 +40,9 @@ type applyJob struct {
 var (
 	applyJobsMu sync.Mutex
 	applyJobs   = map[string]*applyJob{} // nodeID → активный/последний job
+	// Guard admission under applyJobsMu without hiding the previous receipt
+	// or making the health controller treat a survey as a changing route.
+	surveyReserved = map[string]bool{}
 )
 
 func lookupApplyJob(nodeID string) *applyJob {
@@ -70,6 +73,10 @@ func applyJobStatus(nodeID string) (status, errMsg string, mtu int, transport st
 // Возвращает (jobID, true) если запущено; (("", false) если уже идёт — caller отдаёт 409).
 func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, bool) {
 	applyJobsMu.Lock()
+	if surveyReserved[nodeID] {
+		applyJobsMu.Unlock()
+		return "", false
+	}
 	if j := applyJobs[nodeID]; j != nil {
 		j.mu.Lock()
 		running := j.running
@@ -85,6 +92,10 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 	}
 	applyJobs[nodeID] = j
 	applyJobsMu.Unlock()
+	// Even a quick change and rollback between ticks starts a new evidence window.
+	if s.ctrl != nil && (kind == "node_path" || kind == "transport" || kind == "mtu" || kind == "node_retunnel") {
+		s.ctrl.InvalidateProbe(nodeID)
+	}
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {

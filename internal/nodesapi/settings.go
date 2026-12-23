@@ -140,6 +140,11 @@ func (a *API) setNodeEnabled(id string, enabled bool) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n == 1 && !enabled {
+		if ctrl := a.ctrlC(); ctrl != nil {
+			ctrl.InvalidateProbe(id)
+		}
+	}
 	return n == 1, err
 }
 

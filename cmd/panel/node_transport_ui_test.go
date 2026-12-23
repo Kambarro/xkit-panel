@@ -33,6 +33,33 @@ func TestTransportHistoryRTT(t *testing.T) {
  }).catch(e=>{console.error(e);process.exitCode=1});`)
 }
 
+func TestNodeProbeStatus(t *testing.T) {
+	runUIJavaScript(t, uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+`
+ const assert=require('node:assert/strict'),tr=(ru,en)=>english?en:ru;
+ let english;const n={enabled:true,health:'down',probe_skip:'path_changed',probe_recovery:0};
+ for(const englishMode of [false,true]){
+   english=englishMode;
+   for(const probe_recovery of [0,1,2]){
+     const text=nodeStatusBadge({...n,probe_recovery});
+     assert.match(text,english?/Unavailable.*Recovery/s:/Недоступна.*Восстановление/s);
+     assert(text.includes(probe_recovery+'/3'));
+   }
+   const reasons=new Set();
+   for(const probe_skip of ['rules_busy','path_busy','path_changed','checking_unavailable','cancelled','session_stalled']){
+     const text=nodeStatusBadge({...n,health:'alive',probe_skip});
+     assert.match(text,english?/Check skipped: /:/Проверка пропущена: /);
+     assert(!text.includes(': '+probe_skip+'<'));assert(!text.includes('/3'));reasons.add(text);
+   }
+   assert.equal(reasons.size,6);
+   const disabled=nodeStatusBadge({...n,enabled:false});
+   assert.match(disabled,english?/Disabled/:/Отключена/);
+   assert.doesNotMatch(disabled,/пропущена|skipped|\/3/i);
+   assert.doesNotMatch(nodeStatusBadge({...n,probe_skip:'<img>',probe_recovery:3}),/img|\/3/);
+   assert.doesNotMatch(nodeStatusBadge({enabled:true,health:'down'}),/\/3/);
+ }
+`)
+}
+
 func TestTransportHealth(t *testing.T) {
 	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+uiFunctionBetween(t, "function renderDashNodes(", "function updateActivityCount(")+uiFunctionBetween(t, "async function loadNodeFacts(", "function bindNodeSettings(")+`
  const assert=require('node:assert/strict'),tr=(ru,en)=>en,BASE='',providerBudget=()=>'',nodeSettingsButton=()=>'';

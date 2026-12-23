@@ -54,9 +54,9 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	ops := s.pathOperations()
 	background := !manual && s.cascadeChecks != nil
 	if background && n.Tunnel != "awg" {
-		raw, err := s.cascadeChecks.snapshot()
+		raw, err := s.cascadeChecks.snapshot(ctx)
 		if err != nil {
-			return 0, errHealthUnknown
+			return 0, errors.Join(errHealthUnknown, err)
 		}
 		local := *ops
 		local.test = func(attempt context.Context, n store.Node, ip string) (map[string]any, time.Duration, error) {
@@ -121,7 +121,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 				probeBudget /= 3
 			}
 		}
-		unavailable := false
+		var unavailable error
 		attempted := false
 		verified := false
 		primaryHealthy := false
@@ -148,7 +148,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 				candidates[family], samples[family], err = ops.test(attempt, n, ip)
 			}
 			if errors.Is(err, errHealthUnknown) {
-				unavailable = true
+				unavailable = err
 				return false
 			}
 			attempted = true
@@ -161,7 +161,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		}
 		check := func(family string) bool {
 			// Retrying another endpoint cannot validate a replaced SOCKS outbound.
-			if background && awg && unavailable {
+			if background && awg && unavailable != nil {
 				return false
 			}
 			ip := pathIP(slot.paths, family)
@@ -229,7 +229,10 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		if selected == "" && primaryHealthy && testEndpoint(previous, slot.endpoint, false) {
 			selected = previous
 		}
-		if selected == "" && background && (unavailable || !attempted) {
+		if selected == "" && background && unavailable != nil {
+			return 0, unavailable
+		}
+		if selected == "" && background && !attempted {
 			return 0, errHealthUnknown
 		}
 		if selected == "" {
@@ -239,19 +242,22 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	} else {
 		selected = "legacy"
 	}
-	install := func(c context.Context, family string, ob map[string]any, paths nodesapi.NodePaths) error {
+	install := func(c context.Context, family string, ob map[string]any, paths nodesapi.NodePaths, probe bool) error {
 		if awg {
 			_, err := peer.explicit(c, n.ID, pathIP(paths, family))
 			return err
+		}
+		if probe && s.pathOps == nil {
+			return s.ctrl.SetProbePathOutbound(c, n.ID, ob)
 		}
 		return ops.install(c, n.ID, ob)
 	}
 	// Xray's in-memory route may have disappeared on restart. Reconciliation
 	// is idempotent. AWG already changed its endpoint in the verified attempt.
 	if !awg || selected == "legacy" {
-		if err := install(ctx, selected, candidates[selected], slot.paths); err != nil {
+		if err := install(ctx, selected, candidates[selected], slot.paths, background); err != nil {
 			if background {
-				return 0, errHealthUnknown
+				return 0, errors.Join(errHealthUnknown, err)
 			}
 			return 0, errors.New("Не удалось подтвердить переключение маршрута")
 		}
@@ -262,7 +268,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		if err := s.store.SetSetting(pathKey(n.ID), string(b)); err != nil {
 			rollback, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			if install(rollback, previous, slot.installed, before) != nil {
+			if install(rollback, previous, slot.installed, before, false) != nil {
 				return 0, errors.New("Ошибка сохранения и отката маршрута. Требуется проверка ноды")
 			}
 			return 0, errors.New("Не удалось сохранить выбор, возвращён прежний маршрут")
@@ -287,47 +293,4 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	slot.endpoint = endpoints[selected]
 	slot.lastErr = ""
 	return d, nil
-}
-
-func (s *Server) probeNodePath(ctx context.Context, n store.Node) (handled, ok bool, elapsedMS float64) {
-	slot := s.pathSlot(n.ID)
-	if !slot.mu.TryLock() {
-		return false, false, 0
-	}
-	defer slot.mu.Unlock()
-	job := lookupApplyJob(n.ID)
-	if status, _, _, _ := applyJobStatus(n.ID); status == "pending" {
-		return false, false, 0
-	}
-	current := s.pathNode(n.ID)
-	p, e := s.preference(n.ID)
-	if e != nil || current == nil || !current.Enabled || current.Host != n.Host || current.Port != n.Port || (current.Tunnel != "awg" && current.Tunnel != n.Tunnel) || current.TunnelCfg != n.TunnelCfg || ctx.Err() != nil {
-		return false, false, 0
-	}
-	first := slot.nextTarget
-	slot.nextTarget = 1 - first
-	var d time.Duration
-	if p.Mode == "legacy" {
-		d, e = s.probeLegacy(ctx, *current, first)
-	} else {
-		if p.Host != current.Host || p.Transport != current.Tunnel || p.Port != current.Port {
-			return false, false, 0
-		}
-		d, e = s.selectPath(ctx, slot, *current, p.Mode, false)
-		if e == nil && s.cascadeChecks != nil && current.Tunnel != "awg" {
-			e = s.cascadeChecks.running(ctx, n.ID, slot.installed, true)
-		}
-	}
-	if lookupApplyJob(n.ID) != job || errors.Is(e, errHealthUnknown) || errors.Is(ctx.Err(), context.Canceled) {
-		return false, false, 0
-	}
-	if e != nil {
-		if slot.lastErr != e.Error() {
-			s.pathEvent(n.ID, "error", e.Error())
-		}
-		slot.lastErr = e.Error()
-		return true, false, 0
-	}
-	slot.lastErr = ""
-	return true, true, float64(d) / float64(time.Millisecond)
 }

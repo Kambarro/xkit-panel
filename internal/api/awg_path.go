@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 var errAWGPrimaryHealthy = errors.New("AWG: primary path healthy, endpoint unchanged")
@@ -87,8 +88,12 @@ func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool
 	if c == nil {
 		return 0, errors.New("AWG: missing cascade")
 	}
-	if !c.pathMu.TryLock() {
-		return 0, errors.New("AWG: path change in progress")
+	if explicit || s.cascadeChecks == nil {
+		if !c.pathMu.TryLock() {
+			return 0, errors.New("AWG: path change in progress")
+		}
+	} else if !util.LockProbe(ctx, &c.pathMu) {
+		return 0, errors.Join(errHealthUnknown, errPathBusy)
 	}
 	defer c.pathMu.Unlock()
 	// Stop takes pathMu before closing the device. Do not hold the status

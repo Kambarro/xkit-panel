@@ -8,9 +8,17 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
 )
+
+// Preserve the original three-value assertions for the transport contract.
+func (s *Server) probeNodePath(ctx context.Context, n store.Node) (bool, bool, float64) {
+	r := s.observeNodePath(ctx, n)
+	return r.Known, r.OK, r.RTT
+}
 
 func TestCascadeTwoTargets(t *testing.T) {
 	for _, mode := range []string{"first", "second", "timeout", "local", "both", "cancel", "late"} {
@@ -84,7 +92,7 @@ func TestCascadeLegacyActualDispatch(t *testing.T) {
 	cfg := []byte(`{"outbounds":[{"tag":"a","protocol":"hysteria","settings":{"address":"endpoint.invalid","port":443,"version":2},"streamSettings":{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"sni.invalid"}}}]}`)
 	live := true
 	var calls []int
-	s.cascadeChecks = &cascadeChecks{snapshot: func() ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
+	s.cascadeChecks = &cascadeChecks{snapshot: func(context.Context) ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
 		return live && !dynamic && id == "a", nil
 	}, check: func(_ context.Context, ob map[string]any, port, target int, fresh bool) (time.Duration, error) {
 		if port != 443 || ob["settings"].(map[string]any)["address"] != "endpoint.invalid" {
@@ -112,7 +120,7 @@ func TestCascadeLegacyActualDispatch(t *testing.T) {
 	if known, ok, d := s.probeNodePath(ctx, n); !known || ok || d != 0 {
 		t.Fatal("healthy copy masked drift", known, ok, d)
 	}
-	s.cascadeChecks.snapshot = func() ([]byte, error) { return nil, errors.New("busy") }
+	s.cascadeChecks.snapshot = func(context.Context) ([]byte, error) { return nil, errors.New("busy") }
 	if known, ok, _ := s.probeNodePath(ctx, n); known || ok {
 		t.Fatal("local error counted")
 	}
@@ -182,7 +190,7 @@ func testCascadeFailureRecheck(t *testing.T, srv *Server, n store.Node) {
 					return fail(c, target)
 				}
 				s := &Server{store: srv.store, cascadeChecks: h}
-				if d, err := s.probeLegacy(ctx, n, 0); d != 0 || !errors.Is(err, tc.want) || attempts != 2 || matches != tc.wantMatches {
+				if d, _, err := s.probeLegacy(ctx, n, 0); d != 0 || !errors.Is(err, tc.want) || attempts != 2 || matches != tc.wantMatches {
 					t.Fatalf("latency=%v err=%v attempts=%d matches=%d, want %v and %d matches", d, err, attempts, matches, tc.want, tc.wantMatches)
 				}
 			})
@@ -213,7 +221,7 @@ func TestCascadeSelectedPath(t *testing.T) {
 				},
 				install: func(context.Context, string, map[string]any) error { install++; return nil },
 			}
-			s.cascadeChecks = &cascadeChecks{snapshot: func() ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
+			s.cascadeChecks = &cascadeChecks{snapshot: func(context.Context) ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
 				return dynamic && id == n.ID, nil
 			}, check: func(_ context.Context, ob map[string]any, port, target int, fresh bool) (time.Duration, error) {
 				addr := ob["settings"].(map[string]any)["address"]
@@ -231,7 +239,22 @@ func TestCascadeSelectedPath(t *testing.T) {
 			if known, ok, d := s.probeNodePath(ctx, n); !known || !ok || d != 20 || checks < 2 || install != 1 {
 				t.Fatalf("%t %t %.2f %d %d", known, ok, d, checks, install)
 			}
-			s.cascadeChecks.snapshot = func() ([]byte, error) { return nil, errors.New("local") }
+			t.Run("rulesBusy", func(t *testing.T) {
+				// Use the real path installer with a concurrent routing writer.
+				x := new(xray.Client)
+				s.ctrl = balancer.NewController(s.store, x)
+				s.pathOps = nil
+				x.LockRules()
+				released := make(chan struct{})
+				time.AfterFunc(500*time.Millisecond, func() { x.UnlockRules(); close(released) })
+				defer func() { <-released }()
+				started := time.Now()
+				res := s.observeNodePath(ctx, n)
+				if res.Skip != balancer.RulesBusy || res.Known || time.Since(started) >= 450*time.Millisecond {
+					t.Errorf("blocked install: %s (%s)", res.Skip, time.Since(started))
+				}
+			})
+			s.cascadeChecks.snapshot = func(context.Context) ([]byte, error) { return nil, errors.New("local") }
 			if known, ok, _ := s.probeNodePath(ctx, n); known || ok {
 				t.Fatal("local error counted as tunnel result")
 			}

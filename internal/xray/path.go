@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/tunnel"
+	"github.com/kambarro/xkit-panel/internal/util"
 	"github.com/xtls/xray-core/app/proxyman"
 	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
 	"github.com/xtls/xray-core/app/router"
@@ -85,6 +86,14 @@ func (c *Client) outboundTags(ctx context.Context) (map[string]bool, error) {
 	return tags, nil
 }
 
+var (
+	ErrRulesBusy      = errors.New("cascade rules busy")
+	ErrCascadeChanged = errors.New("cascade routing changed")
+)
+
+// LockProbeRules limits contention on the control plane to a short slice of the existing deadline.
+func (c *Client) LockProbeRules(ctx context.Context) bool { return util.LockProbe(ctx, &c.rulesMu) }
+
 // CascadeMatches binds an isolated proof to the actual handler, not just a
 // saved tag. Never hold the rule lock across RPC or expose the settings.
 func (c *Client) CascadeMatches(ctx context.Context, node string, ob map[string]any, dynamic bool) (bool, error) {
@@ -105,15 +114,17 @@ func matchesHandler(got, want *core.OutboundHandlerConfig) bool {
 }
 
 func (c *Client) cascadeSnapshot(ctx context.Context, node string, ob map[string]any, dynamic bool) (*core.OutboundHandlerConfig, []*core.OutboundHandlerConfig, error) {
-	busy := errors.New("cascade routing changed")
-	if node == "" || !c.rulesMu.TryLock() {
-		return nil, nil, busy
+	if node == "" {
+		return nil, nil, ErrCascadeChanged
+	}
+	if !c.LockProbeRules(ctx) {
+		return nil, nil, ErrRulesBusy
 	}
 	path, active := c.paths[node]
 	pending := c.pendingPath.node == node
 	c.UnlockRules()
 	if pending || dynamic != active {
-		return nil, nil, busy
+		return nil, nil, ErrCascadeChanged
 	}
 	tag := node
 	if active {
@@ -137,13 +148,13 @@ func (c *Client) cascadeSnapshot(ctx context.Context, node string, ob map[string
 	if err != nil {
 		return nil, nil, errors.New("cannot read running outbounds")
 	}
-	if !c.rulesMu.TryLock() {
-		return nil, nil, busy
+	if !c.LockProbeRules(ctx) {
+		return nil, nil, ErrRulesBusy
 	}
 	changed := path != c.paths[node] || c.pendingPath.node == node
 	c.UnlockRules()
 	if changed {
-		return nil, nil, busy
+		return nil, nil, ErrCascadeChanged
 	}
 	return want, live.GetOutbounds(), nil
 }

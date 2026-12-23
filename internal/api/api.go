@@ -102,13 +102,13 @@ func (s *Server) SetController(c *balancer.Controller) {
 	s.ctrl = c
 	if s.xray != nil {
 		s.cascadeChecks = &cascadeChecks{
-			snapshot: s.nodesAPI().MasterSnapshot,
+			snapshot: probeMasterSnapshot,
 			matches:  s.xray.CascadeMatches,
 			check:    nodesapi.CheckCascade,
 			https:    nodesapi.CheckCascadeHTTPS,
 		}
 	}
-	c.SetPathProbe(s.probeNodePath)
+	c.SetCascadeProbe(s.observeNodePath)
 	c.ProbeAWG = func(ctx context.Context, id string) (bool, float64) {
 		if s.cascadeChecks == nil {
 			return false, 0
@@ -462,6 +462,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Stopped bool `json:"limited"`
 	}
 	type nodeView struct {
+		balancer.ProbeStatus
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Country  string `json:"country"`
@@ -526,7 +527,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if cap <= 0 {
 			cap = defaultCap
 		}
-		v := nodeView{Billing: billingView{n.Billing, n.Billing.WarningReached(), n.Billing.Limited()}, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+		v := nodeView{ProbeStatus: s.ctrl.ProbeStatus(n), Billing: billingView{n.Billing, n.Billing.WarningReached(), n.Billing.Limited()}, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
 			Usage:      usage[n.ID],
@@ -776,6 +777,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	totals := s.store.AllTrafficTotals("node")
 	periods := s.store.AllTrafficPeriods("node")
 	type nv struct {
+		balancer.ProbeStatus
 		ID              string  `json:"id"`
 		Name            string  `json:"name"`
 		Country         string  `json:"country"`
@@ -807,7 +809,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		if mtu == 0 {
 			mtu = p.effectiveMTU(s.store, n.ID)
 		}
-		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
+		v := nv{ProbeStatus: s.ctrl.ProbeStatus(n), ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
 			SiteMigration: !awg && nodesapi.SiteMigrationAvailable(n),
 			SSHPort:       n.SSHPort, MTU: mtu, Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
 			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
