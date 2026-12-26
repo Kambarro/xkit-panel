@@ -224,18 +224,37 @@ function saveCountry(c){
   });
 }
 loadCountry();
-function saveAdsBlock(level){
-  var sel=document.getElementById('ads-sel');
-  var msg=document.getElementById('ads-msg');
-  var prev=sel.getAttribute('data-prev')||'0';
-  // guard: блокируем селектор на время запроса, чтобы наложенные onChange
-  // не соревновались (out-of-order UI updates).
-  sel.disabled=true;
-  var done=function(){sel.disabled=false;};
-  fetch(SUB_ADSBLOCK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({level:Number(level)})}).then(r=>{
-    if(r.ok){msg.style.color='var(--ok)';msg.textContent=document.documentElement.lang==='en'?'✓ Applied. Refresh subscription / Happ link.':'✓ Применено. Обновите подписку / ссылку Happ.';sel.setAttribute('data-prev',level);done();setTimeout(()=>location.reload(),1200);}
-    else{r.text().then(t=>{msg.style.color='var(--bad)';msg.textContent=t;sel.value=prev;done();});}
-  }).catch(()=>{msg.style.color='var(--bad)';msg.textContent=document.documentElement.lang==='en'?'network error':'ошибка сети';sel.value=prev;done();});
+async function saveAdsBlock(level){
+  const sel=document.getElementById('ads-sel'),msg=document.getElementById('ads-msg');
+  if(sel.disabled)return;
+  const en=document.documentElement.lang==='en';
+  sel.disabled=true;msg.style.color='';msg.textContent=en?'Saving…':'Сохранение…';
+  let saved=false,applied=false;
+  try{
+    const r=await fetch(SUB_ADSBLOCK_URL,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({level:Number(level)})});
+    const d=await r.json();
+    saved=r.ok&&d.ok===true&&d.level===Number(level);
+    applied=saved&&d.applied===true;
+  }catch{}
+  // A read can confirm the preset, never its application by the master.
+  if(!saved){
+    try{
+      const r=await fetch(SUB_ADSBLOCK_URL,{cache:'no-store',redirect:'error'});
+      const d=await r.json();
+      if(r.ok&&[0,1,2].includes(d.level)){
+        sel.value=String(d.level);sel.setAttribute('data-prev',sel.value);saved=d.level===Number(level);
+      }
+    }catch{sel.value=sel.getAttribute('data-prev')||'0'}
+  }
+  if(saved)sel.setAttribute('data-prev',level);
+  if(applied){
+    msg.style.color='var(--ok)';msg.textContent=en?'✓ Applied on master. Refresh subscription / Happ link.':'✓ Применено на мастере. Обновите подписку / ссылку Happ.';
+    setTimeout(()=>location.reload(),1200);
+  }else{
+    msg.style.color='var(--bad)';
+    msg.textContent=saved?(en?'Saved. Application not confirmed. Reload this page before updating Happ.':'Сохранено. Применение не подтверждено. Перед обновлением Happ перезагрузите страницу.'):(en?'Change not confirmed. Check the setting.':'Изменение не подтверждено. Проверьте настройку.');
+    sel.disabled=false;
+  }
 }
 </script></body></html>`,
 		t("ru", "en"), html.EscapeString(d.Name), pageCSS,

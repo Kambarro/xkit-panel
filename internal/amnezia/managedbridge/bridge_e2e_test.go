@@ -297,7 +297,7 @@ func TestE2E_SplitExitAndNodeFailure(t *testing.T) {
 		rules = append(rules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "direct"})
 		return startXray(t, map[string]any{
 			"inbounds":  []any{map[string]any{"tag": tag, "listen": "127.0.0.1", "port": masterAddr.Port(), "protocol": "socks", "settings": map[string]any{"auth": "password", "udp": true, "ip": "127.0.0.1", "accounts": []any{map[string]string{"user": peerUser, "pass": secret}, map[string]string{"user": secondUser, "pass": secret}}}}},
-			"outbounds": []any{exitOutbound(exitIP, sink), map[string]any{"tag": "blackhole", "protocol": "blackhole"}, map[string]any{"tag": "node", "protocol": "vless", "settings": map[string]any{"vnext": []any{map[string]any{"address": nodeAddr.Addr().String(), "port": nodeAddr.Port(), "users": []any{map[string]any{"id": nodeAccount, "encryption": "none"}}}}}}},
+			"outbounds": []any{exitOutbound(exitIP, sink), map[string]any{"tag": "blackhole", "protocol": "blackhole"}, map[string]any{"tag": "node", "protocol": "vless", "settings": map[string]any{"address": nodeAddr.Addr().String(), "port": nodeAddr.Port(), "id": nodeAccount, "encryption": "none"}}},
 			"routing":   map[string]any{"rules": rules},
 		})
 	}

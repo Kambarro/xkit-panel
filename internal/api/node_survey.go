@@ -28,7 +28,36 @@ func surveyRunning(nodeID string) bool { return nodesapi.SurveyRunning(nodeID) }
 
 // POST /api/nodes/survey {id} — запуск опроса транспортов (background job).
 func (s *Server) surveyStart(w http.ResponseWriter, r *http.Request) {
-	s.nodesAPI().SurveyStart(w, r)
+	s.nodesAPI().SurveyStartGuarded(w, r, s.reserveSurvey)
+}
+
+// A check alone races the next startApplyJob (including a return to the
+// legacy path). Borrow the slot without replacing the last apply result.
+func (s *Server) reserveSurvey(id string) func() {
+	if !s.pathGuard.TryLock() {
+		return nil
+	}
+	defer s.pathGuard.Unlock()
+	applyJobsMu.Lock()
+	defer applyJobsMu.Unlock()
+	if surveyReserved[id] {
+		return nil
+	}
+	previous := applyJobs[id]
+	if previous != nil {
+		previous.mu.Lock()
+		busy := previous.running
+		previous.mu.Unlock()
+		if busy {
+			return nil
+		}
+	}
+	surveyReserved[id] = true
+	return func() {
+		applyJobsMu.Lock()
+		defer applyJobsMu.Unlock()
+		delete(surveyReserved, id)
+	}
 }
 
 // GET /api/nodes/survey?id= — прогресс + результаты (UI polling).

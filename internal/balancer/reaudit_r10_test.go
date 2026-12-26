@@ -96,8 +96,9 @@ func TestR10RulesMissingLegalEmptyAndReadErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if c.RulesMissing(t.Context()) {
-				t.Fatal("legal empty set or failed DB read must not trigger destructive repair")
+			wantGuard := state == "down-node" || state == "disabled-node"
+			if c.RulesMissing(t.Context()) != wantGuard {
+				t.Fatalf("expected guard missing only for stranded assignments: %s", state)
 			}
 		})
 	}

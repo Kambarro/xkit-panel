@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -31,6 +30,8 @@ import (
 	"github.com/kambarro/xkit-panel/internal/auth"
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/routing"
@@ -39,18 +40,20 @@ import (
 	"github.com/kambarro/xkit-panel/internal/subscription"
 	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"github.com/kambarro/xkit-panel/internal/xray"
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.1"
+var Version = "2.1.2"
 var BuildChannel = "main"
 var BuildCommit = ""
 var BuildDirty = "true"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == nodesapi.SurveyAWGWorker {
+		os.Exit(nodesapi.RunSurveyAWG(os.Stdin, os.Stdout))
+	}
 	logx.Init(os.Getenv("XKIT_LOG_LEVEL"))
 	panelupdate.SetCurrentBuild(panelupdate.BuildInfo{Version: Version, Channel: BuildChannel, Commit: BuildCommit, Dirty: BuildDirty == "true"})
 	if len(os.Args) > 1 && runUpdateCLI(os.Args[1:]) {
@@ -160,6 +163,13 @@ func main() {
 	// АВТО-ОТКАТ (1.3.0): если предыдущее обновление было откачено watchdog-ом,
 	// он оставил маркер — публикуем событие update/error и удаляем маркер.
 	srv.PublishPendingRollback()
+	// Reconcile before starting routing, background editors and HTTP jobs.
+	switchCtx, stopSwitch := context.WithTimeout(context.Background(), 90*time.Second)
+	if err := srv.RecoverTransportSwitches(switchCtx, *dbPath); err != nil {
+		log.Printf("WARN transport: %v", err)
+		st.AddEvent("transport", "error", "Не подтверждена смена транспорта; проверьте ноду, мастер, HTTPS и UFW", "{}")
+	}
+	stopSwitch()
 	// REALITY параметры мастера для подписок (из env)
 	srv.SetMaster(subscription.MasterParams{
 		Address: *domain, Port: 443, SNI: *domain,
@@ -362,7 +372,6 @@ func main() {
 	// без рестарта панели. УРОК: замыкание захватывало старое значение → рестарт был нужен.
 	curLocale := func() string { return st.GetSetting("locale", "ru") }
 	curTheme := func() string { return st.GetSetting("theme", "dark") }
-	xrayVer := "26.11.9"
 	loginPath := prefix + "/login"
 
 	renderLogin := func(w http.ResponseWriter, r *http.Request, errMsg bool) {
@@ -426,6 +435,11 @@ func main() {
 		if p == "" || p == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
+			// The core is upgraded independently and can still be on the previous release.
+			xrayVer := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
+			if xrayVer == "" {
+				xrayVer = "—"
+			}
 			tmpl.Execute(w, map[string]string{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "XrayVersion": xrayVer, "Domain": *domain, "Base": prefix})
 			return
 		}
@@ -630,10 +644,7 @@ func main() {
 
 		if wantsPage {
 			// браузерная страница: QR (go-qrcode в процесс) + трафик/срок + приложения
-			qrDataURL := ""
-			if png, err := qrcode.Encode(subURL, qrcode.Medium, 256); err == nil {
-				qrDataURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-			}
+			qrDataURL, _ := httpx.QRDataURL(subURL) // The public page also provides the text link.
 			locale := st.GetSetting("locale", "ru")
 			// Happ получает правила владельца независимо от старых настроек клиента.
 			rDeeplink := subscription.HappPolicy("XKIT "+name, base, policy.Always, adsLevel, dnsCfg, afRules)

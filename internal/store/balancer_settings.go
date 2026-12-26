@@ -12,14 +12,16 @@ type BalancerSettings struct {
 	QualityGap           int     `json:"quality_gap"`
 	QualityConfirmations int     `json:"quality_confirmations"`
 	QualityWindowHours   int     `json:"quality_window_hours"`
-	LoadThreshold        float64 `json:"load_threshold"`      // 0..1, загрузка выше → нода загружена
-	FailsToDown          int     `json:"fails_to_down"`       // неудач подряд → down
-	ProbeSec             int     `json:"probe_sec"`           // интервал health-проб
-	ReevalSec            int     `json:"reeval_sec"`          // интервал переназначения
-	EnforceSec           int     `json:"enforce_sec"`         // интервал expiry/quota
-	ProbeTimeoutSec      int     `json:"probe_timeout_sec"`   // таймаут health-пробы ноды
+	LoadThreshold        float64 `json:"load_threshold"`    // 0..1, загрузка выше → нода загружена
+	FailsToDown          int     `json:"fails_to_down"`     // неудач подряд → down
+	ProbeSec             int     `json:"probe_sec"`         // интервал health-проб
+	ReevalSec            int     `json:"reeval_sec"`        // интервал переназначения
+	EnforceSec           int     `json:"enforce_sec"`       // интервал expiry/quota
+	ProbeTimeoutSec      int     `json:"probe_timeout_sec"` // таймаут health-пробы ноды
+	IPControl            bool    `json:"ip_control"`
 	IPWindowSec          int     `json:"ip_window_sec"`       // окно свежести IP для ip-лимита
 	NotifyCooldownMin    int     `json:"notify_cooldown_min"` // антиспам уведомлений (мин)
+	NodeAlertPct         int     `json:"node_alert_pct"`      // предупреждение администратору о расходе трафика ноды
 	AlertPct             int     `json:"alert_pct"`           // порог % квоты/трафика для уведомления
 	DefaultCapacity      int     `json:"default_capacity"`    // ёмкость ноды по умолчанию (клиентов=100%)
 	SelectByQuality      bool    `json:"select_by_quality"`   // выбирать ноду по качеству (latency/uptime/load), не только priority
@@ -27,11 +29,12 @@ type BalancerSettings struct {
 
 // Keep legacy installation defaults separate from the explicit UI recommendation.
 func DefaultBalancerSettings() BalancerSettings {
-	return BalancerSettings{LoadThreshold: 0.80, FailsToDown: 3, ProbeSec: 15, ReevalSec: 30, EnforceSec: 60, ProbeTimeoutSec: 5, IPWindowSec: 90, NotifyCooldownMin: 5, AlertPct: 90, DefaultCapacity: 50, QualityGap: 5, QualityConfirmations: 2, QualityWindowHours: 24}
+	return BalancerSettings{LoadThreshold: 0.80, FailsToDown: 3, ProbeSec: 15, ReevalSec: 30, EnforceSec: 60, ProbeTimeoutSec: 5, IPWindowSec: 90, NotifyCooldownMin: 5, AlertPct: 90, NodeAlertPct: DefaultNodeWarning, DefaultCapacity: 50, QualityGap: 5, QualityConfirmations: 2, QualityWindowHours: 24}
 }
 func RecommendedBalancerSettings() BalancerSettings {
 	b := DefaultBalancerSettings()
 	b.LoadThreshold = 0.90
+	b.NodeAlertPct = 90
 	b.SelectByQuality = true
 	return b
 }
@@ -46,7 +49,7 @@ func (b *BalancerSettings) integers() []policyInt {
 	return []policyInt{
 		{"fails_to_down", &b.FailsToDown, 1, 20}, {"probe_sec", &b.ProbeSec, 5, 300}, {"reeval_sec", &b.ReevalSec, 5, 600},
 		{"enforce_sec", &b.EnforceSec, 10, 3600}, {"probe_timeout_sec", &b.ProbeTimeoutSec, 1, 30}, {"ip_window_sec", &b.IPWindowSec, 10, 86400},
-		{"notify_cooldown_min", &b.NotifyCooldownMin, 1, 1440}, {"alert_pct", &b.AlertPct, 1, 100}, {"default_capacity", &b.DefaultCapacity, 1, 100000},
+		{"notify_cooldown_min", &b.NotifyCooldownMin, 1, 1440}, {"node_alert_pct", &b.NodeAlertPct, 1, 100}, {"alert_pct", &b.AlertPct, 1, 100}, {"default_capacity", &b.DefaultCapacity, 1, 100000},
 		{"quality_gap", &b.QualityGap, 1, 100}, {"quality_confirmations", &b.QualityConfirmations, 1, 10}, {"quality_window_hours", &b.QualityWindowHours, 1, 24},
 	}
 }
@@ -78,7 +81,8 @@ func (s *Store) BalancerSettingsChecked() (BalancerSettings, error) {
 }
 func (s *Store) BalancerSettingsCheckedContext(ctx context.Context) (BalancerSettings, error) {
 	b := DefaultBalancerSettings()
-	rows, err := s.db.QueryContext(ctx, `SELECT key,value FROM settings WHERE key GLOB 'bal_*'`)
+	rows, err := s.db.QueryContext(ctx, `SELECT key,value FROM settings WHERE key GLOB 'bal_*' AND key!='bal_ip_control'
+		UNION ALL SELECT 'bal_ip_control', `+IPControlSQL)
 	if err != nil {
 		return b, err
 	}
@@ -103,6 +107,7 @@ func (s *Store) BalancerSettingsCheckedContext(ctx context.Context) (BalancerSet
 		}
 	}
 	b.SelectByQuality = values["bal_select_by_quality"] == "1"
+	b.IPControl = values["bal_ip_control"] == "1"
 	return b, nil
 }
 
@@ -135,6 +140,22 @@ func (s *Store) SetBalancerSettings(b BalancerSettings) error {
 	}
 	if _, err = stmt.Exec("bal_select_by_quality", quality); err != nil {
 		return err
+	}
+	if _, err = stmt.Exec("bal_ip_control", b2i(b.IPControl)); err != nil {
+		return err
+	}
+	var saved int
+	if err = tx.QueryRow(`SELECT value FROM settings WHERE key='bal_node_alert_pct'`).Scan(&saved); err != nil {
+		return err
+	}
+	if saved != b.NodeAlertPct {
+		return fmt.Errorf("node_alert_pct not saved")
+	}
+	if err = tx.QueryRow(`SELECT value FROM settings WHERE key='bal_ip_control'`).Scan(&saved); err != nil {
+		return err
+	}
+	if saved != b2i(b.IPControl) {
+		return fmt.Errorf("ip_control not saved")
 	}
 	return tx.Commit()
 }

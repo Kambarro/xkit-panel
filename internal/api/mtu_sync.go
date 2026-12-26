@@ -38,7 +38,7 @@ func (s *Server) SyncNodeMTUs() {
 		}
 		// R-17: UDP-транспорты (hysteria2) MTU через конфиг не применяют —
 		// переприменение и событие «ok» были ложными. Пропускаем осознанно.
-		if !tunnel.Transport(n.Tunnel).MTUSupported() {
+		if !canonicalTransport(n.Tunnel).MTUSupported() {
 			if s.masterOutboundMTU(n.ID) != n.MTU {
 				s.store.AddEvent("mtu", "info",
 					fmt.Sprintf("нода %s: транспорт %s не поддерживает MTU (UDP) — досинхронизация не требуется", n.ID, n.Tunnel),
@@ -46,9 +46,13 @@ func (s *Server) SyncNodeMTUs() {
 			}
 			continue
 		}
+		// RestoreAWGCascades runs concurrently. Never replace its SOCKS outbound by the fallback Xray transport.
+		if _, c, err := s.activeNodeMTU(n.ID); err != nil || c != nil {
+			continue
+		}
 		cfgMTU := s.masterOutboundMTU(n.ID)
-		if cfgMTU == n.MTU {
-			continue // уже синхронно
+		if cfgMTU < 0 || cfgMTU == n.MTU {
+			continue // уже синхронно или нет однозначного TCP-выхода
 		}
 		s.store.AddEvent("mtu", "info",
 			fmt.Sprintf("нода %s: досинхронизация MTU %d (в конфиге мастера %d)", n.ID, n.MTU, cfgMTU),
@@ -67,29 +71,24 @@ func (s *Server) SyncNodeMTUs() {
 }
 
 // masterOutboundMTU — sockopt.tcpMaxSeg outbound-а ноды в config.json мастера
-// (0 если outbound отсутствует или tcpMaxSeg не задан). A-01: ядро применяет MTU
-// через tcpMaxSeg (= MTU-40); восстанавливаем link MTU для сравнения с БД.
+// (0 если outbound или tcpMaxSeg отсутствует, -1 если менять нельзя). Ядро применяет MTU
+// через tcpMaxSeg; восстанавливаем MTU по адресу из того же конфига.
 func (s *Server) masterOutboundMTU(nodeID string) int {
 	data, err := os.ReadFile(masterConfigPath)
 	if err != nil {
+		return -1
+	}
+	ob, err := tunnel.ReadMasterOutbound(data, nodeID)
+	if err != nil || ob != nil && ob["protocol"] != "vless" {
+		return -1 // Unknown or non-TCP outbound: never replace it during startup.
+	}
+	ss, _ := ob["streamSettings"].(map[string]any)
+	sock, _ := ss["sockopt"].(map[string]any)
+	v, ok := sock["tcpMaxSeg"].(float64)
+	if !ok {
 		return 0
 	}
-	var cfg map[string]any
-	if err := unmarshalJSONLogged(data, &cfg); err != nil {
-		return 0
-	}
-	outbounds, _ := cfg["outbounds"].([]any)
-	for _, raw := range outbounds {
-		ob, ok := raw.(map[string]any)
-		if !ok || ob["tag"] != nodeID {
-			continue
-		}
-		ss, _ := ob["streamSettings"].(map[string]any)
-		sock, _ := ss["sockopt"].(map[string]any)
-		if v, ok := sock["tcpMaxSeg"].(float64); ok {
-			return int(v) + 40 // tcpMaxSeg → link MTU (IPv4)
-		}
-		return 0
-	}
-	return 0
+	settings, _ := ob["settings"].(map[string]any)
+	host, _ := settings["address"].(string)
+	return int(v) + (tunnel.Params{Host: host, ExplicitFamily: true}).TCPHeaderSize()
 }

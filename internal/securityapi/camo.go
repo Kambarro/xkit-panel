@@ -242,15 +242,6 @@ func wrapError(prefix string, err error) error {
 	return fmt.Errorf("%s: %w", prefix, err)
 }
 
-func (a *API) SyncCamoNginx() error {
-	release, err := nginxlock.Acquire()
-	if err != nil {
-		return err
-	}
-	defer release()
-	return syncCamoNginxLocked()
-}
-
 func syncCamoNginxLocked() error {
 	root := camoDefaultDir
 	if _, err := os.Stat(filepath.Join(camoCustomDir, "index.html")); err == nil {

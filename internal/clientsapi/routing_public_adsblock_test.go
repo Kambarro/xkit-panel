@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
@@ -62,8 +63,9 @@ func TestPublicClientAdsBlock(t *testing.T) {
 		return w
 	}
 	w = post(`{"level":2,"email":"attacker@x"}`, "application/json")
-	if w.Code != 200 {
-		t.Fatalf("POST 0→2: %d %s", w.Code, w.Body.String())
+	var receipt map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt["applied"] != false || receipt["email"] != nil || receipt["ok"] != true {
+		t.Errorf("POST 0→2: %d %s", w.Code, w.Body.String())
 	}
 	if got := st.AdsBlock("pub@xkit.local"); got != 2 {
 		t.Fatalf("stored level=%d want 2 (payload email must be ignored)", got)
@@ -77,8 +79,9 @@ func TestPublicClientAdsBlock(t *testing.T) {
 	var changedBefore int64
 	st.DB().QueryRow(`SELECT ads_changed_at FROM clients WHERE email='pub@xkit.local'`).Scan(&changedBefore)
 	w = post(`{"level":2}`, "application/json")
-	if w.Code != 200 {
-		t.Fatalf("no-op same level: %d", w.Code)
+	receipt = nil
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt["applied"] != false || receipt["ok"] != true {
+		t.Errorf("no-op same level: %d %s", w.Code, w.Body)
 	}
 	var changedAfter int64
 	st.DB().QueryRow(`SELECT ads_changed_at FROM clients WHERE email='pub@xkit.local'`).Scan(&changedAfter)
@@ -139,5 +142,26 @@ func TestPublicClientAdsBlock(t *testing.T) {
 	a.PublicClientAdsBlock(w, req, "subpub")
 	if w.Code != 404 {
 		t.Fatalf("disabled subId POST: %d want 404", w.Code)
+	}
+}
+
+func TestAdsBlockReceipt(t *testing.T) {
+	a := cardAPI(t)
+	const email = "ads@example.com"
+	if err := a.Store.UpsertClient(store.Client{Email: email, Enabled: true, SubID: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, withController := range []bool{false, true} {
+		req := httptest.NewRequest("POST", "/api/clients/ads-block", strings.NewReader(`{"email":"ads@example.com","level":2}`))
+		if withController {
+			a.ctrl = func() *balancer.Controller { return balancer.NewController(a.Store, nil) }
+			req.Header.Set("X-XKIT-Receipt", "routing")
+		}
+		w := httptest.NewRecorder()
+		a.SetClientAdsBlock(w, req)
+		var got map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got["ok"] != true || got["email"] != email || got["level"] != float64(2) || got["applied"] != false || a.Store.AdsBlock(email) != 2 {
+			t.Errorf("controller=%v: %d %s", withController, w.Code, w.Body)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
@@ -22,8 +23,8 @@ import (
 // GET → {mode, effective, has_nodes, margin, always, conflicts, categories, antifilter}
 // POST {mode?, margin?, always?, dns?} — переключение/правила владельца.
 func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
+	var body store.RoutingSettingsPatch
 	if r.Method == http.MethodPost {
-		var body store.RoutingSettingsPatch
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -39,15 +40,24 @@ func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "invalid preview", 400)
 				return
 			}
-			httpx.WriteJSON(w, map[string]any{"conflicts": routing.AlwaysConflicts(*body.Always)})
+			httpx.WriteJSON(w, map[string]any{"always": body.Always, "conflicts": routing.AlwaysConflicts(*body.Always)})
 			return
 		}
+	}
+	var n int
+	refreshNodeCount := func() bool {
+		if err := a.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&n); err != nil {
+			http.Error(w, "node count unavailable", http.StatusInternalServerError)
+			return false
+		}
+		return true
+	}
+	if !refreshNodeCount() {
+		return
+	}
+	var applied bool
+	if r.Method == http.MethodPost {
 		if body.Mode != nil && *body.Mode == "antifilter" {
-			var n int
-			if err := a.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&n); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
 			if n == 0 {
 				http.Error(w, "antifilter недоступен без нод (соло-режим)", http.StatusBadRequest)
 				return
@@ -68,6 +78,7 @@ func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
 		if body.Mode != nil {
 			a.Store.AddEvent("routing", "ok", "режим маршрутизации: "+modeLabel(*body.Mode), "{}")
 		}
+		marginReady := !marginChanged
 		if body.Margin != nil {
 			a.Store.AddEvent("routing", "ok", "antifilter /24-margin: "+boolOnOff(*body.Margin), "{}")
 			if marginChanged {
@@ -75,6 +86,8 @@ func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
 					ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 					if _, err := af.RefreshNow(ctx); err != nil {
 						log.Printf("antifilter: refresh после смены margin: %v", err)
+					} else {
+						marginReady = true
 					}
 					cancel()
 				}
@@ -86,33 +99,56 @@ func (a *API) RoutingMode(w http.ResponseWriter, r *http.Request) {
 		if body.DNS != nil {
 			a.Store.AddEvent("routing", "ok", "DNS подписок обновлён", "{}")
 		}
-		// горячая пересборка правил мастера; подписки станут mode-aware при запросе.
-		// A-27: единый SyncRulesNow в конце — все поля применены консистентно.
-		if ctrl := a.ctrlC(); ctrl != nil {
-			ctrl.SyncRulesNow(r.Context())
+		// DNS читается при выдаче подписки, остальные поля требуют единого sync.
+		if body.Mode != nil || body.Always != nil || body.Margin != nil {
+			applied = a.syncRules(r.Context()) && marginReady
+			// За время обновления /24 и синхронизации состав нод мог измениться.
+			if !refreshNodeCount() {
+				return
+			}
+		} else {
+			applied = body.DNS != nil
 		}
 	}
-	var n int
-	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&n)
 	mode := a.Store.RoutingMode()
 	afState := a.Store.AntifilterState()
+	// При сбое источника RefreshNow может вернуть прежний набор без ошибки.
+	if body.Margin != nil && slices.Contains(afState.Sources, "allyouneed") != *body.Margin {
+		applied = false
+	}
+	always := a.Store.AlwaysRules()
 	af := a.afMgr()
 	resp := map[string]any{
-		"mode":       mode,
-		"effective":  a.Store.EffectiveRoutingMode(n > 0),
-		"has_nodes":  n > 0,
-		"margin":     a.Store.AntifilterMargin(),
-		"always":     a.Store.AlwaysRules(),
-		"conflicts":  routing.AlwaysConflicts(a.Store.AlwaysRules()),
-		"categories": routing.AlwaysCategories(),
-		"antifilter": afState,
-		"dns":        a.Store.DNSSettings(),
-		"ready":      af != nil && af.Ready(),
+		"mode":         mode,
+		"effective":    a.Store.EffectiveRoutingMode(n > 0),
+		"has_nodes":    n > 0,
+		"margin":       a.Store.AntifilterMargin(),
+		"always":       always,
+		"conflicts":    routing.AlwaysConflicts(always),
+		"categories":   routing.AlwaysCategories(),
+		"antifilter":   afState,
+		"dns":          a.Store.DNSSettings(),
+		"dns_defaults": routing.DefaultDNS(),
+		"ready":        af != nil && af.Ready(),
 	}
 	if r.Method == http.MethodPost {
 		resp["ok"] = true
+		resp["applied"] = applied
 	}
 	httpx.WriteJSON(w, resp)
+}
+
+func (a *API) syncRules(ctx context.Context) bool {
+	ctrl := a.ctrlC()
+	if ctrl == nil {
+		return false
+	}
+	if err := ctrl.SyncRulesChecked(ctx); err != nil {
+		a.Store.AddEvent("routing", "error", err.Error(), "{}")
+		log.Printf("routing: sync: %v", err)
+		return false
+	}
+	return true
 }
 
 func modeLabel(m string) string {
@@ -145,13 +181,10 @@ func (a *API) AntifilterRefresh(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	st, err := af.RefreshNow(ctx)
 	if err != nil {
-		httpx.WriteJSON(w, map[string]any{"ok": false, "error": err.Error(), "state": st})
+		httpx.WriteJSON(w, map[string]any{"ok": false, "applied": false, "error": err.Error(), "state": st})
 		return
 	}
-	if ctrl := a.ctrlC(); ctrl != nil {
-		ctrl.SyncRulesNow(ctx)
-	}
-	httpx.WriteJSON(w, map[string]any{"ok": true, "state": st})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "applied": a.syncRules(ctx), "state": st})
 }
 
 // ClientCryptoLink — GET /api/clients/crypto-link?email=... → {link, available}.

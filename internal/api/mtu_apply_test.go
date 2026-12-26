@@ -86,6 +86,50 @@ func pollApplyDone(t *testing.T, nodeID string) (failed bool, errMsg string) {
 	return false, ""
 }
 
+func TestMTUTCPOriginalIPv6(t *testing.T) {
+	const id = "node-mtu"
+	s, st, master := setupMTUApplyTest(t, 1397)
+	if _, err := st.DB().Exec(`UPDATE nodes SET host='2001:db8::1', mtu=1397 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	// The old IPv4-sized readback must fail even if the master was written correctly.
+	if err := s.reapplyNodeTunnel(id); err == nil || !strings.Contains(err.Error(), "tcpMaxSeg=1357") {
+		t.Errorf("unexpected node readback result: %v", err)
+	}
+	if err := os.WriteFile(os.Getenv("MTU_NODE_CONFIG"), []byte(st.NodeLastGoodCfg(id)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reapplyNodeTunnel(id); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for section, raw := range map[string][]byte{"inbounds": []byte(st.NodeLastGoodCfg(id)), "outbounds": data} {
+		type entry struct {
+			Tag            string
+			StreamSettings struct{ Sockopt struct{ TCPMaxSeg int } }
+		}
+		var cfg struct{ Inbounds, Outbounds []entry }
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		mss := 0
+		for _, item := range append(cfg.Inbounds, cfg.Outbounds...) {
+			if item.Tag == id || item.Tag == "vless-tunnel" {
+				mss = item.StreamSettings.Sockopt.TCPMaxSeg
+			}
+		}
+		if mss != 1337 {
+			t.Errorf("%s: MSS=%d, want 1337", section, mss)
+		}
+	}
+	if got := s.masterOutboundMTU(id); got != 1397 {
+		t.Fatalf("IPv6 master MTU=%d, want 1397", got)
+	}
+}
+
 func TestSetNodeMTUVerifiesBothConfigs(t *testing.T) {
 	applyJobsMu.Lock()
 	delete(applyJobs, "node-mtu")
@@ -169,6 +213,18 @@ func TestSetNodeMTUErrorOnNodeReadbackMismatch(t *testing.T) {
 	t.Fatal("mtu error event not found")
 }
 
+func TestReplaceMasterOutboundIPv6MTU(t *testing.T) {
+	s, st, _ := setupMTUApplyTest(t, 0)
+	st.SetNodeMTU("node-mtu", 1397)
+	tp := tunnel.Params{Transport: tunnel.WSTLS, Host: "2001:db8::1", Port: 443, UUID: "uuid", SNI: "node.example.com"}
+	if err := s.replaceMasterOutbound("node-mtu", tp); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.masterOutboundMTU("node-mtu"); got != 1397 {
+		t.Fatalf("master MTU=%d, want 1397", got)
+	}
+}
+
 func TestReplaceMasterOutboundUsesStoredMTU(t *testing.T) {
 	srv, st, masterCfg := setupMTUApplyTest(t, 1340)
 	st.SetNodeMTU("node-mtu", 1340)
@@ -249,7 +305,7 @@ esac
 				}
 				if !changed {
 					// Детерминированное чередование: нода уже записана, мастер ещё нет.
-					if err := verifyConfigMTU(read(node), "inbounds", "vless-tunnel", 1280); err != nil {
+					if err := verifyConfigMTU(read(node), "inbounds", "vless-tunnel", tunnel.Params{MTU: 1280}); err != nil {
 						t.Fatal(err)
 					}
 					rec := httptest.NewRecorder()
@@ -276,7 +332,7 @@ esac
 				if string(read(master)) != string(oldMaster) || string(read(node)) != oldNode || after.Tunnel != before.Tunnel || after.TunnelCfg != before.TunnelCfg {
 					t.Fatalf("неполный откат при смене общего MTU: %v", err)
 				}
-				if err := verifyConfigMTU(read(master+".first"), "outbounds", id, 1280); err != nil {
+				if err := verifyConfigMTU(read(master+".first"), "outbounds", id, tunnel.Params{MTU: 1280}); err != nil {
 					t.Fatal(err)
 				}
 				if string(read(master+".rollback")) != string(oldMaster) {
@@ -287,7 +343,7 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyConfigMTU(read(master), "outbounds", id, 1280); err != nil {
+			if err := verifyConfigMTU(read(master), "outbounds", id, tunnel.Params{MTU: 1280}); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -345,7 +401,8 @@ func TestReplaceMasterOutboundPreservesMTUAcrossTransports(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := verifyConfigMTU(data, "outbounds", "node-mtu", 1340); err != nil {
+		tp.MTU = 1340
+		if err := verifyConfigMTU(data, "outbounds", "node-mtu", tp); err != nil {
 			t.Fatalf("%s потерял MTU: %v", tr, err)
 		}
 	}
@@ -353,14 +410,14 @@ func TestReplaceMasterOutboundPreservesMTUAcrossTransports(t *testing.T) {
 
 func TestVerifyConfigMTUZeroRequiresAbsentKey(t *testing.T) {
 	without := []byte(`{"outbounds":[{"tag":"n","streamSettings":{"network":"ws"}}]}`)
-	if err := verifyConfigMTU(without, "outbounds", "n", 0); err != nil {
+	if err := verifyConfigMTU(without, "outbounds", "n", tunnel.Params{}); err != nil {
 		t.Fatalf("отсутствующий sockopt при MTU=0: %v", err)
 	}
 	withMTU := []byte(`{"outbounds":[{"tag":"n","streamSettings":{"sockopt":{"tcpMaxSeg":1300}}}]}`)
-	if err := verifyConfigMTU(withMTU, "outbounds", "n", 0); err == nil {
+	if err := verifyConfigMTU(withMTU, "outbounds", "n", tunnel.Params{}); err == nil {
 		t.Fatal("MTU=0 принят при сохранившемся sockopt.tcpMaxSeg")
 	}
-	if err := verifyConfigMTU(without, "outbounds", "n", 1340); err == nil {
+	if err := verifyConfigMTU(without, "outbounds", "n", tunnel.Params{MTU: 1340}); err == nil {
 		t.Fatal("отсутствующий MTU принят за 1340")
 	}
 }

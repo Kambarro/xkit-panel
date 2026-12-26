@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	"github.com/xtls/xray-core/app/router"
 	cmd "github.com/xtls/xray-core/app/router/command"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -30,6 +31,9 @@ type MasterTrace struct {
 
 func traceSource(r *router.RoutingRule) string {
 	tag := r.GetRuleTag()
+	if strings.HasPrefix(strings.TrimPrefix(tag, xray.ManagedAWGRulePrefix), "budget-deny-") {
+		return "budget"
+	}
 	switch policyRank(tag) {
 	case -1:
 		return "owner-block"
@@ -111,11 +115,11 @@ func (c *Controller) TracePacket(ctx context.Context, email, target, network str
 	} else {
 		rc.TargetDomain = target
 	}
-	live, err := c.xray.TestRoutingContext(ctx, rc)
-	if err != nil || live.GetOutboundTag() == "" {
+	live, err := c.xray.TraceOutbound(ctx, rc)
+	if err != nil || live == "" {
 		return out, errors.New("no live result")
 	}
-	out.Live = live.GetOutboundTag()
+	out.Live = live
 	data, err := os.ReadFile(masterConfigPath)
 	if err != nil {
 		return out, nil

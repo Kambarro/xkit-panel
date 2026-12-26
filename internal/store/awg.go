@@ -116,22 +116,6 @@ func (s *Store) DeleteAWGPeer(email string) error {
 	return err
 }
 
-// AWGUsedAddresses — занятые адреса пиров (для AssignIP).
-func (s *Store) AWGUsedAddresses() map[string]bool {
-	used := map[string]bool{}
-	rows, err := s.db.Query(`SELECT address FROM awg_peers`)
-	if err != nil {
-		return used
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var a string
-		rows.Scan(&a)
-		used[a] = true
-	}
-	return used
-}
-
 // AWGParamsJSON — маршалинг параметров (helper).
 func AWGParamsJSON(v any) string {
 	b, _ := json.Marshal(v)

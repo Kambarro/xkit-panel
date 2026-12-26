@@ -49,7 +49,7 @@ func TestNodeTunnelChoices(t *testing.T) {
  const expected=['xhttp-reality',tcp,'ws-tls','hysteria2'];
  if(tcp==='tcp-reality')expected.push('awg'); // requires an installed agent
  assert.deepEqual([...options.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),expected);
- assert(options.includes(locale==='ru'?'рекомендуется':'recommended'));
+ assert.equal(options.includes(locale==='ru'?'рекомендуется':'recommended'),tcp==='reality');
  }`)
 }
 

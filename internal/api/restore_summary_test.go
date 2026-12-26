@@ -20,7 +20,7 @@ func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
 	if _, err := st.DB().Exec(`INSERT INTO inbounds(tag,protocol,port) VALUES ('ws','vless',1010),('grpc','vless',1011),(?,'vless',1012)`, dispatcherTag); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetSetting("always_rules", `{"block_domains":["a.test"],"block_ips":["192.0.2.1"],"block_torrent":true,"proxy_domains":["b.test"],"direct_domains":["c.test"],"proxy_ips":["192.0.2.2"],"direct_ips":["192.0.2.3"],"proxy_categories":["geosite:google"],"direct_categories":["geoip:ru"]}`); err != nil {
+	if err := st.SetSetting("always_rules", `{"block_categories":["geosite:youtube","geoip:telegram"],"block_domains":["a.test"],"block_ips":["192.0.2.1"],"block_torrent":true,"proxy_domains":["b.test"],"direct_domains":["c.test"],"proxy_ips":["192.0.2.2"],"direct_ips":["192.0.2.3"],"proxy_categories":["geosite:google"],"direct_categories":["geoip:ru"]}`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB().Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
@@ -30,7 +30,7 @@ func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatal(rec.Body.String())
 	}
-	for k, want := range map[string]any{"protocols": float64(2), "rules": float64(9), "created": "2026-12-01T00:00:00Z", "archive_domain": "archive.example", "domain_match": false} {
+	for k, want := range map[string]any{"protocols": float64(2), "rules": float64(11), "created": "2026-12-01T00:00:00Z", "archive_domain": "archive.example", "domain_match": false} {
 		if got[k] != want {
 			t.Errorf("%s=%v, want %v", k, got[k], want)
 		}

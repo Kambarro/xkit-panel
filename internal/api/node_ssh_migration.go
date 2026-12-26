@@ -20,7 +20,7 @@ func (s *Server) completedSSHPort(id string) (int, error) {
 }
 
 func confirmedApply(kind string) bool {
-	return kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
+	return kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
 }
 
 func migrationJobStatus(id, jobID string) map[string]any {
@@ -34,6 +34,10 @@ func migrationJobStatus(id, jobID string) map[string]any {
 	switch {
 	case j.failed:
 		resp["status"], resp["error"] = "error", j.err
+	case j.done && j.kind == "transport":
+		resp["status"], resp["port"], resp["transport"] = "applied", j.port, j.transport
+	case j.done && j.kind == "mtu":
+		resp["status"], resp["mtu"], resp["transport"] = "applied", j.mtu, j.transport
 	case j.done && j.kind != "node_ssh":
 		resp["status"] = "applied"
 	case j.done && j.sshPort != 0:
@@ -68,30 +72,48 @@ func (s *Server) nodeMigrateSSH(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	writeJSON(w, map[string]string{"id": n.ID, "job_id": jobID, "status": "pending"})
 }
-func (s *Server) confirmNodeMigration(w http.ResponseWriter, r *http.Request, action string) string {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "Требуется POST", http.StatusMethodNotAllowed)
-		return ""
-	}
+
+func (s *Server) ownerSessionStatus(r *http.Request) int {
 	if s.auth == nil || r.Context().Value(apiKeyCtxKey{}) != nil || len(r.Header.Values("Authorization")) != 0 {
-		http.Error(w, "Требуется сессия администратора", http.StatusForbidden)
-		return ""
+		return http.StatusForbidden
 	}
 	user := s.auth.User(r)
 	if user == "" {
-		http.Error(w, "Требуется вход в панель", http.StatusUnauthorized)
-		return ""
+		return http.StatusUnauthorized
 	}
 	if user != s.auth.AdminUsername() || s.auth.MustChange(user) {
+		return http.StatusForbidden
+	}
+	return http.StatusOK
+}
+
+func (s *Server) requireOwnerSession(w http.ResponseWriter, r *http.Request) bool {
+	switch s.ownerSessionStatus(r) {
+	case http.StatusOK:
+		return true
+	case http.StatusUnauthorized:
+		http.Error(w, "Требуется вход в панель", http.StatusUnauthorized)
+	default:
 		http.Error(w, "Требуется сессия администратора", http.StatusForbidden)
-		return ""
+	}
+	return false
+}
+
+// requireOwnerJSON проверяет источник запроса и сессию владельца после смены пароля.
+func (s *Server) requireOwnerJSON(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "Требуется POST", http.StatusMethodNotAllowed)
+		return false
+	}
+	if !s.requireOwnerSession(w, r) {
+		return false
 	}
 
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if len(r.Header.Values("Content-Type")) != 1 || err != nil || media != "application/json" {
 		http.Error(w, "Требуется application/json", http.StatusUnsupportedMediaType)
-		return ""
+		return false
 	}
 	if origins := r.Header.Values("Origin"); len(origins) > 0 {
 		scheme := "http://"
@@ -103,14 +125,21 @@ func (s *Server) confirmNodeMigration(w http.ResponseWriter, r *http.Request, ac
 		via8443 := proxyHTTPS && !strings.Contains(r.Host, ":") && strings.EqualFold(origins[0], "https://"+r.Host+":8443")
 		if len(origins) != 1 || !(strings.EqualFold(origins[0], scheme+r.Host) || via8443) {
 			http.Error(w, "Недопустимый источник запроса", http.StatusForbidden)
-			return ""
+			return false
 		}
+	}
+	return true
+}
+
+func (s *Server) confirmNodeMigration(w http.ResponseWriter, r *http.Request, action string) string {
+	if !s.requireOwnerJSON(w, r) {
+		return ""
 	}
 	var req struct {
 		ID      string `json:"id"`
 		Confirm bool   `json:"confirm"`
 	}
-	err = json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 4096), &req, json.RejectUnknownMembers(true))
+	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 4096), &req, json.RejectUnknownMembers(true))
 	if err != nil || strings.TrimSpace(req.ID) == "" || !req.Confirm {
 		http.Error(w, "Укажите id ноды и подтвердите "+action, http.StatusBadRequest)
 		return ""

@@ -10,12 +10,24 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"syscall"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
+	"github.com/xtls/xray-core/app/proxyman"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/infra/conf"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -57,9 +69,19 @@ func maskBadge(ib store.Inbound) (level, labelRu, labelEn string) {
 // ensureDispatcher — создаёт/обновляет внутренний TLS-dispatcher inbound.
 // REALITY dest=:9443 → dispatcher терминирует TLS (LE домена) → fallbacks по path/alpn.
 func (s *Server) ensureDispatcher(r *http.Request) error {
-	ibs, _ := s.store.AllInbounds()
+	s.dispatcherMu.Lock()
+	defer s.dispatcherMu.Unlock()
+	ibs, err := s.store.AllInbounds()
+	if err != nil {
+		return err
+	}
+	var old *store.Inbound
 	var fallbacks []map[string]any
 	for _, ib := range ibs {
+		if ib.Tag == dispatcherTag {
+			old = &ib
+			continue
+		}
 		if !ib.Enabled || !ib.Hidden {
 			continue
 		}
@@ -107,14 +129,7 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 		Tag: dispatcherTag, Protocol: "vless", Port: dispatcherPort, Listen: "127.0.0.1",
 		Network: "tcp", Security: "tls", Settings: string(sj), Stream: string(stj), Enabled: true,
 	}
-	if s.xray != nil {
-		ctx := r.Context()
-		_ = s.xray.RemoveInbound(ctx, dispatcherTag)
-		if err := s.xray.AddInbound(ctx, buildInboundJSON(disp)); err != nil {
-			return fmt.Errorf("dispatcher: %w", err)
-		}
-	}
-	if err := s.store.UpsertInbound(disp); err != nil {
+	if err := s.syncDispatcher(r.Context(), old, disp); err != nil {
 		return err
 	}
 	// REALITY :443 dest → dispatcher. Конфиг-файловый reality: правим ФАЙЛ (персист),
@@ -149,6 +164,195 @@ func (s *Server) ensureDispatcher(r *http.Request) error {
 		}
 	}
 	return nil
+}
+
+// Only the generated fallback table may differ. Never replay arbitrary settings as a rollback.
+func dispatcherSnapshot(old, desired store.Inbound) bool {
+	desired.Settings = old.Settings
+	if old != desired {
+		return false
+	}
+	var cfg struct {
+		Clients    []json.RawMessage `json:"clients"`
+		Decryption string            `json:"decryption"`
+		Fallbacks  []struct {
+			Dest int    `json:"dest"`
+			Path string `json:"path,omitempty"`
+			Xver int    `json:"xver"`
+		} `json:"fallbacks"`
+	}
+	if json.Unmarshal([]byte(old.Settings), &cfg) != nil || cfg.Decryption != "none" || len(cfg.Clients) != 0 || cfg.Clients == nil || len(cfg.Fallbacks) == 0 || string(marshalJSONLogged(cfg)) != old.Settings {
+		return false
+	}
+	for i, fb := range cfg.Fallbacks {
+		if fb.Xver != 0 || fb.Dest < 1 || fb.Dest > 65535 || (i == len(cfg.Fallbacks)-1 && (fb.Dest != 8081 || fb.Path != "")) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) liveDispatcher(ctx context.Context) *core.InboundHandlerConfig {
+	check, err := xray.Dial(s.xray.Addr()) // private Handler: Reconnect replaces the shared one
+	if err != nil {
+		return nil
+	}
+	defer check.Close()
+	return firstLiveInbounds(ctx, check.Handler)[dispatcherTag]
+}
+
+// Check the address and VLESS fallback table independently of the transport's wire name.
+func (s *Server) dispatcherMatches(ctx context.Context, ib store.Inbound) bool {
+	got := s.liveDispatcher(ctx)
+	var cfg conf.InboundDetourConfig
+	if got == nil || json.Unmarshal([]byte(buildInboundJSON(ib)), &cfg) != nil {
+		return false
+	}
+	want, err := cfg.Build()
+	if err != nil || !proto.Equal(got.GetProxySettings(), want.GetProxySettings()) {
+		return false
+	}
+	var live, expected proxyman.ReceiverConfig
+	if proto.Unmarshal(got.GetReceiverSettings().GetValue(), &live) != nil || proto.Unmarshal(want.GetReceiverSettings().GetValue(), &expected) != nil {
+		return false
+	}
+	stream := live.GetStreamSettings()
+	switch stream.GetProtocolName() {
+	case "tcp", "raw": // read-only identity check, never rewrite the wire config here
+		return proto.Equal(live.Listen, expected.Listen) && proto.Equal(live.PortList, expected.PortList) &&
+			stream.GetSecurityType() == expected.GetStreamSettings().GetSecurityType() && len(stream.GetTransportSettings()) == 0
+	default:
+		return false
+	}
+}
+
+func (s *Server) dispatcherTLS() (*tls.Config, error) {
+	dir := "/etc/letsencrypt/live/" + s.domain + "/"
+	pair, err := tls.LoadX509KeyPair(dir+"fullchain.pem", dir+"privkey.pem")
+	if err != nil || pair.Leaf == nil {
+		return nil, errors.New("dispatcher: invalid TLS certificate or key")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(pair.Leaf)
+	if _, err := pair.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: s.domain}); err != nil {
+		return nil, errors.New("dispatcher: invalid certificate for domain")
+	}
+	return &tls.Config{ServerName: s.domain, RootCAs: roots, NextProtos: []string{"http/1.1"}}, nil
+}
+
+func dispatcherProbe(ctx context.Context, config *tls.Config) error {
+	d := tls.Dialer{Config: config}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	c, err := d.DialContext(ctx, "tcp4", "127.0.0.1:9443")
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if c.(*tls.Conn).ConnectionState().NegotiatedProtocol != "http/1.1" {
+		return errors.New("dispatcher: unexpected ALPN")
+	}
+	return nil
+}
+
+func (s *Server) syncDispatcher(ctx context.Context, old *store.Inbound, disp store.Inbound) error {
+	if old != nil && !dispatcherSnapshot(*old, disp) {
+		return errors.New("dispatcher: unknown snapshot")
+	}
+	if s.xray == nil {
+		return errors.New("dispatcher: Xray unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	exists, err := s.xray.HasInboundTag(ctx, dispatcherTag)
+	if err != nil {
+		return err
+	}
+	config, err := s.dispatcherTLS()
+	if err != nil {
+		return err
+	}
+	if exists {
+		if old == nil || !s.dispatcherMatches(ctx, *old) {
+			return errors.New("dispatcher: unknown inbound")
+		}
+		if err := dispatcherProbe(ctx, config); err != nil {
+			return fmt.Errorf("dispatcher: %w", err)
+		}
+		if *old == disp {
+			return nil
+		}
+		err = s.xray.RemoveInbound(ctx, dispatcherTag)
+	}
+	var attempted bool
+	if err == nil {
+		attempted, err = s.addDispatcher(ctx, disp, config)
+	}
+	if err == nil && (old == nil || *old != disp) {
+		err = s.store.UpsertInbound(disp)
+	}
+	if err == nil || (!exists && !attempted) {
+		return err
+	}
+	// A failed RPC may already have taken effect. Check again with an independent deadline.
+	restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if rollbackErr := s.rollbackDispatcher(restore, old, disp, config, exists, attempted); rollbackErr != nil {
+		return errors.Join(err, fmt.Errorf("dispatcher rollback: %w", rollbackErr))
+	}
+	return err
+}
+
+func (s *Server) rollbackDispatcher(ctx context.Context, old *store.Inbound, disp store.Inbound, config *tls.Config, wasLive, attempted bool) error {
+	exists, err := s.xray.HasInboundTag(ctx, dispatcherTag)
+	if err != nil {
+		return err
+	}
+	saved, err := s.store.GetInbound(dispatcherTag)
+	if err != nil || (saved == nil) != (old == nil) || old != nil && *saved != *old {
+		return errors.New("dispatcher: state changed")
+	}
+	if exists {
+		if wasLive && s.dispatcherMatches(ctx, *old) {
+			return dispatcherProbe(ctx, config)
+		}
+		if !attempted || !xray.InboundMatches(s.liveDispatcher(ctx), []byte(buildInboundJSON(disp))) {
+			return errors.New("dispatcher: state changed")
+		}
+		if err := s.xray.RemoveInbound(ctx, dispatcherTag); err != nil {
+			return err
+		}
+	}
+	if !wasLive {
+		return nil
+	}
+	_, err = s.addDispatcher(ctx, *old, config)
+	return err
+}
+
+func (s *Server) addDispatcher(ctx context.Context, disp store.Inbound, config *tls.Config) (attempted bool, err error) {
+	exists, err := s.xray.HasInboundTag(ctx, dispatcherTag)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		return false, errors.New("dispatcher: tag occupied")
+	}
+	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", "127.0.0.1:9443")
+	if err == nil {
+		c.Close()
+		return false, errors.New("dispatcher: port in use")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return false, err
+	}
+	if err := s.xray.AddInbound(ctx, buildInboundJSON(disp)); err != nil {
+		return true, fmt.Errorf("dispatcher: %w", err)
+	}
+	if !s.xray.InboundExists(ctx, dispatcherTag) {
+		return true, errors.New("dispatcher: tag unavailable after add")
+	}
+	return true, dispatcherProbe(ctx, config)
 }
 
 // patchRealityDestInConfig — правит dest vless-reality в config.json мастера (персист).

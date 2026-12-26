@@ -180,7 +180,7 @@ func (b *Bot) nodesListView(ctx context.Context, chat int64, title string) {
 	var sb strings.Builder
 	sb.WriteString(title + "\n\n")
 	n := 0
-	now := time.Now().Unix()
+	now := time.Now()
 	for rows.Next() {
 		var name, country, host, health string
 		var exp int64
@@ -191,15 +191,7 @@ func (b *Bot) nodesListView(ctx context.Context, chat int64, title string) {
 		} else if health != "alive" {
 			icon = "🟡"
 		}
-		rent := "бессрочно"
-		if exp > 0 {
-			days := (exp - now) / 86400
-			if days < 0 {
-				rent = "⚠️ ИСТЕКЛА " + time.Unix(exp, 0).Format("02.01.2006")
-			} else {
-				rent = fmt.Sprintf("до %s (%d дн.)", time.Unix(exp, 0).Format("02.01.2006"), days)
-			}
-		}
+		rent := rentalLabel(now, exp, "02.01.2006")
 		sb.WriteString(fmt.Sprintf("%s %s [%s] %s\n   аренда: %s\n", icon, esc(name), esc(country), esc(host), rent))
 		n++
 	}

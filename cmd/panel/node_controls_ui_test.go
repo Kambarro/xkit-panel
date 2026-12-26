@@ -21,7 +21,7 @@ func TestNodeSingleHubButton(t *testing.T) {
 	html := nodeControlsHTML(t)
 	tableStart := strings.Index(html, `document.getElementById('nodes-table')`)
 	cardsStart := strings.Index(html, `document.getElementById('nodes-cards')`)
-	cardsEnd := strings.Index(html[cardsStart:], "if(id==='nodes'){loadNodesQuality")
+	cardsEnd := strings.Index(html[cardsStart:], "if(id==='nodes'){pollProvisioningNodes")
 	if tableStart < 0 || cardsStart <= tableStart || cardsEnd < 0 {
 		t.Fatal("node views not found")
 	}
@@ -40,7 +40,7 @@ func TestNodeSingleHubButton(t *testing.T) {
 	}
 	// в хаб-модалке присутствуют ключевые секции
 	hub := fnBody(html, "async function openNodeHub(", "let passportPollTimer")
-	for _, want := range []string{"saveNodeSettings(", "changeTransport(", "testTunnel(", "doFailover(", "actionTile('trash','deleteNodeUI',{id,name}", "ns-tunnel"} {
+	for _, want := range []string{"bindNodeSettings(id,n)", "changeTransport(", "nodeCheck(", "doFailover(", "actionTile('trash','deleteNodeUI',{id,name}", "ns-tunnel"} {
 		if !strings.Contains(hub, want) {
 			t.Errorf("openNodeHub missing %s", want)
 		}

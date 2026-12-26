@@ -30,13 +30,28 @@ import (
 // ломается между схемами (живой баг: панель v1.260327.0 + ядро 26.11.9 →
 // ReplaceRules «invalid wire-format», balancer/survey/failover мертвы).
 // Поднял go.mod — подними здесь и XRAY_PIN в install.sh, и наоборот.
-const xrayPinnedVersion = "26.11.9"
+const xrayPinnedVersion = "26.12.22"
 
 // xrayVersions — GET /api/system/xray-versions: текущая + стабильные + бета (для мастера).
 func (s *Server) xrayVersions(w http.ResponseWriter, r *http.Request) {
 	cur := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
+	stable, beta := xrayReleaseChoices()
+	if len(beta) > 4 {
+		beta = beta[:4]
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	result := map[string]any{"current": cur, "pinned": xrayPinnedVersion, "stable": stable, "beta": beta}
+	// Unavailable inventory must not prevent a manual master-only update.
+	if s.store != nil && s.ownerSessionStatus(r) == http.StatusOK {
+		if plan, err := s.fleetPlan(r.Context()); err == nil {
+			result["fleet"] = plan
+		}
+	}
+	writeJSON(w, result)
+}
+
+func xrayReleaseChoices() (stable, beta []string) {
 	full := githubReleasesFull("XTLS/Xray-core", 14)
-	var stable, beta []string
 	for _, rel := range full {
 		if rel.Prerelease {
 			beta = append(beta, rel.Tag)
@@ -47,10 +62,7 @@ func (s *Server) xrayVersions(w http.ResponseWriter, r *http.Request) {
 	if len(stable) > 8 {
 		stable = stable[:8]
 	}
-	if len(beta) > 4 {
-		beta = beta[:4]
-	}
-	writeJSON(w, map[string]any{"current": cur, "pinned": xrayPinnedVersion, "stable": stable, "beta": beta})
+	return stable, beta
 }
 
 // systemUpdate — POST /api/system/update {component, version}.
@@ -67,6 +79,11 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Component {
 	case "xray":
+		if !s.fleet.gate.TryRLock() {
+			http.Error(w, "Идёт общее обновление Xray", 409)
+			return
+		}
+		defer s.fleet.gate.RUnlock()
 		ver := req.Version
 		if ver == "" {
 			ver = xrayPinnedVersion // дефолт — парная версия (инвариант go.mod ↔ бинарь)
@@ -554,9 +571,6 @@ func (s *Server) panelUpdateReleases(w http.ResponseWriter, r *http.Request) {
 		"channel":   channel,
 	})
 }
-
-// devBackupFn — injectable: prepareDevBackup для тестов (production = prepareDevBackup).
-var devBackupFn = prepareDevBackup
 
 // panelUpdateAcquireLock — exclusive non-blocking flock на restoreDBPath()+".restore.lock".
 // Тот же файл что restore.Apply и xrayupdate ScriptWithOptions — единый gate против

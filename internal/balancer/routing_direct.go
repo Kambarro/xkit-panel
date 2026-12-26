@@ -17,8 +17,9 @@ func ownerBlocks(ar routing.AlwaysRules) []map[string]any {
 		hash := sha256.Sum256([]byte(strings.Join(values, "\x00")))
 		rules = append(rules, map[string]any{"type": "field", "ruleTag": fmt.Sprintf("always-block-%s:%x", key, hash[:12]), "outboundTag": "blackhole", key: values})
 	}
-	add("domain", routing.DomainTokens(ar.BlockDomains))
-	add("ip", ar.BlockIPs)
+	domains, ips := routing.XrayTokens(ar.BlockTokens())
+	add("domain", domains)
+	add("ip", ips)
 	if ar.BlockTorrent {
 		add("protocol", []string{"bittorrent"})
 	}
@@ -39,7 +40,7 @@ func directPolicy(mode string, hasNodes bool, datFile string, always routing.Alw
 			rules = append(rules, map[string]any{"type": "field", "ruleTag": tag, "outboundTag": "direct", field: values})
 		}
 	}
-	domains, ips := always.DirectTokens()
+	domains, ips := routing.XrayTokens(always.DirectTokens())
 	add("always-direct-ip", "ip", ips)
 	add("always-direct-domain", "domain", domains)
 	if strict || (hasNodes && (mode == "ru-direct" || (mode == "antifilter" && datFile != ""))) {

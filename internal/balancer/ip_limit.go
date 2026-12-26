@@ -12,16 +12,19 @@ import (
 // Превышение → событие + уведомление (не блокируем автоматически жёстко —
 // IP могут быть динамическими/NAT; владелец решает). Логируем превышение.
 func (c *Controller) enforceIPLimits(ctx context.Context) {
+	bs, err := c.store.BalancerSettingsCheckedContext(ctx)
+	if err != nil || !bs.IPControl {
+		return
+	}
 	clients, err := c.store.EnabledClients()
 	if err != nil {
 		return
 	}
 	now := time.Now().Unix()
-	bs := c.store.BalancerSettings()
 	ipWindow := int64(bs.IPWindowSec) // окно свежести IP (настраиваемое)
 	cooldown := time.Duration(bs.NotifyCooldownMin) * time.Minute
 	for _, cl := range clients {
-		limit := c.store.ClientIPLimit(cl.Email)
+		limit := c.store.ActiveClientIPLimit(ctx, cl.Email)
 		if limit <= 0 {
 			continue
 		}
@@ -38,7 +41,8 @@ func (c *Controller) enforceIPLimits(ctx context.Context) {
 				ipList = append(ipList, ip)
 			}
 		}
-		if active > limit {
+		// Настройка или лимит могли измениться, пока ждали Xray.
+		if active > limit && c.store.ActiveClientIPLimit(ctx, cl.Email) == limit {
 			// дедуп: не спамим событием каждый цикл (раз в 5 мин)
 			key := "iplimit:" + cl.Email
 			if c.shouldNotify(key, cooldown) {

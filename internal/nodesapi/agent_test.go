@@ -1,11 +1,15 @@
 package nodesapi
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 )
@@ -120,4 +124,143 @@ func TestNodeSSHCommandNoPortFallback(t *testing.T) {
 	if _, err := os.Stat(os.Getenv("TRACE")); !os.IsNotExist(err) {
 		t.Fatal("retried on port 22")
 	}
+}
+
+func TestSSHEnabledTargetChangedBeforeStart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		handle func(*API, http.ResponseWriter, *http.Request)
+		sql    string
+	}{
+		{"toggle", (*API).Toggle, ""},
+		{"bulk-disable", (*API).BulkEnable, ""},
+		{"delete", (*API).DeleteNode, ""},
+		{"bulk-delete", (*API).BulkDelete, ""},
+		{"expired", (*API).DeleteExpired, ""},
+		{"host", nil, `UPDATE nodes SET host='other.example.org'`},
+		{"port", nil, `UPDATE nodes SET ssh_port=22`},
+		{"duplicate", nil, `INSERT INTO nodes(id,name,country,host,enabled) VALUES('other','other','NL','NODE.example.org',0)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := provisionFixture(t, `echo unexpected >> "$TRACE"`)
+			n := store.Node{ID: "n", Host: "node.example.org", SSHPort: 24222, Enabled: true, Expiry: 1}
+			if err := st.UpsertNode(n); err != nil {
+				t.Fatal(err)
+			}
+			a := New(st)
+			unlock, err := a.LockNodeChange(n.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			// Complete a competing request during command preparation, before exec.Start.
+			key := nodeSSHKey
+			defer func() { nodeSSHKey = key }()
+			nodeSSHKey = func() string {
+				if tc.handle != nil {
+					other := NewDeps(Deps{Store: st, GetNode: func(string) *store.Node { return &n }})
+					w := httptest.NewRecorder()
+					tc.handle(other, w, httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"n","ids":["n"],"enabled":false}`)))
+					if w.Code != http.StatusOK {
+						t.Fatalf("change: %d %s", w.Code, w.Body)
+					}
+				} else if _, err := st.DB().Exec(tc.sql); err != nil {
+					t.Fatal(err)
+				}
+				return key()
+			}
+			_, err = a.SSHEnabledTarget(t.Context(), n.ID, n.Host, n.SSHPort, "update")
+			if _, statErr := os.Stat(os.Getenv("TRACE")); err == nil || !os.IsNotExist(statErr) {
+				t.Fatalf("SSH started after %s: %v", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestSSHEnabledTargetSerializesStart(t *testing.T) {
+	st := provisionFixture(t, "exit 1")
+	n := store.Node{ID: "n", Host: "node.example.org", SSHPort: 24222, Enabled: true}
+	if err := st.UpsertNode(n); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := New(st).startEnabledTarget(ctx, n.ID, n.Host, n.SSHPort, func() error {
+		before := st.DB().Stats().WaitCount
+		go func() {
+			defer close(done)
+			New(st).BulkEnable(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"ids":["n"],"enabled":false}`)))
+		}()
+		// Wait for the writer to queue rather than assuming it ran after a sleep.
+		for st.DB().Stats().WaitCount == before {
+			select {
+			case <-done:
+				t.Error("disable overtook Start")
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"changed":1`) {
+			t.Fatalf("bulk disable: %d %s", w.Code, w.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal("disable still blocked after Start")
+	}
+}
+
+func TestSSHEnabledTargetAllowsDisableDuringWait(t *testing.T) {
+	st := provisionFixture(t, `echo "$*" > "$TRACE"
+while [ ! -f "$TRACE.done" ]; do /bin/sleep 0.01; done
+echo stdout; echo stderr >&2; exit 7`)
+	fixturePanelKey(t)
+	n := store.Node{ID: "n", Host: "node.example.org", SSHPort: 24222, Enabled: true}
+	if err := st.UpsertNode(n); err != nil {
+		t.Fatal(err)
+	}
+	a := New(st)
+	unlock, err := a.LockNodeChange(n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	trace := os.Getenv("TRACE")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			if _, err := os.Stat(trace); err == nil {
+				w := httptest.NewRecorder()
+				other := NewDeps(Deps{Store: st, GetNode: func(string) *store.Node { return &n }})
+				other.Toggle(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"n","enabled":false}`)))
+				if w.Code != http.StatusOK || os.WriteFile(trace+".done", nil, 0600) != nil {
+					t.Error("disable failed")
+				}
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	out, err := a.SSHEnabledTarget(ctx, n.ID, n.Host, n.SSHPort, "update")
+	<-done
+	if ctx.Err() != nil || err == nil || out != "stdout\nstderr\n" {
+		t.Fatalf("expected stub failure after disable: %q, %v, %v", out, err, ctx.Err())
+	}
+	args, err := os.ReadFile(trace)
+	if err != nil || !strings.HasSuffix(string(args), "root@node.example.org update\n") {
+		t.Fatalf("wrong SSH target: %s, %v", args, err)
+	}
+	checkPanelSSH(t, strings.TrimSpace(string(args)), "-p 24222", "[node.example.org]:24222")
 }

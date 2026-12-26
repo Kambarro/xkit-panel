@@ -55,7 +55,7 @@ func OnlineLoads(st *store.Store, online map[string]bool) (map[string]NodeLoad, 
 	return SnapshotLoads(nodes, cur, online, bs.DefaultCapacity), nil
 }
 
-func loadFor(n store.Node, count, defaultCapacity int) NodeLoad {
+func nodeCapacity(n store.Node, defaultCapacity int) int {
 	cap := n.Capacity
 	if cap <= 0 {
 		cap = defaultCapacity
@@ -63,6 +63,11 @@ func loadFor(n store.Node, count, defaultCapacity int) NodeLoad {
 	if cap <= 0 {
 		cap = 50
 	}
+	return cap
+}
+
+func loadFor(n store.Node, count, defaultCapacity int) NodeLoad {
+	cap := nodeCapacity(n, defaultCapacity)
 	return NodeLoad{NodeID: n.ID, Clients: count, Load: float64(count) / float64(cap)}
 }
 

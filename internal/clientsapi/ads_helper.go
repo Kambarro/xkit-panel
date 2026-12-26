@@ -8,19 +8,25 @@ package clientsapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 )
 
-// recordAdsBlockChange — общая хвостовая логика админ- и публичного путей:
-// горячая пересборка правил мастера (SyncRulesNow) + аудит. Мутирующая запись
-// (Store.SetAdsBlock для админа / SetAdsBlockCAS для публичного) выполняется ДО
-// вызова; здесь только синхронизация и событие. Один путь — нет дублей.
-func (a *API) recordAdsBlockChange(ctx context.Context, email string, level int, via string) {
-	if ctrl := a.ctrlC(); ctrl != nil {
-		ctrl.SyncRulesNow(ctx)
-	}
+// Пресет уже записан; результат подтверждает только применение правил мастера.
+func (a *API) recordAdsBlockChange(ctx context.Context, email string, level int, via string) bool {
 	a.Store.AddEvent("ads_block", "ok", fmt.Sprintf("%s: реклама preset=%d (%s)", email, level, via), "{}")
+	ctrl := a.ctrlC()
+	if ctrl == nil {
+		return false
+	}
+	applied, err := ctrl.SyncAdsBlockChecked(ctx, email, level)
+	if err != nil {
+		a.Store.AddEvent("routing", "error", err.Error(), "{}")
+		log.Printf("ads_block: sync: %v", err)
+		return false
+	}
+	return applied
 }
 
 // requireJSONContentType — отклоняет cross-origin simple POST (form-encoded /

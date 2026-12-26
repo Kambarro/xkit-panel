@@ -98,14 +98,6 @@ var FetchPublicIP = func() string {
 	return ip
 }
 
-// SetPublicIPCache — тест-хелпер: задаёт кеш напрямую (без сети).
-func SetPublicIPCache(ip string) {
-	publicIPMu.Lock()
-	publicIPCache = ip
-	publicIPCachedAt = time.Now()
-	publicIPMu.Unlock()
-}
-
 // PublicAddress distinguishes missing local connectivity from an inconclusive probe.
 type PublicAddress struct{ IP, Status string }
 type PublicIPs struct{ V4, V6 PublicAddress }

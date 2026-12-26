@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
 	router "github.com/xtls/xray-core/app/router"
 	"google.golang.org/protobuf/proto"
 	"slices"
@@ -17,16 +18,32 @@ import (
 
 var errSessionChanged = errors.New("online state changed before routing commit")
 
+// A client may already be admitted by the time its first placement fails.
+func (b *Balancer) protectUnassigned(ctx context.Context, cause error) error {
+	if !errors.Is(cause, ErrNoAliveNode) {
+		return cause
+	}
+	in, err := b.routingInputs(ctx)
+	if err == nil && in.recovering {
+		err = b.applyBatch(ctx, in, nil, nil)
+	}
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
+}
+
 // Caller holds LockRules from reading the assignment snapshot through commit.
 // Keep the config writer lock through compensation: never restore over a newer outbound.
 func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []store.Assignment, verify func() error) error {
+	b.checkGuard = true
 	pb, raw, err := in.userRules(changes)
 	if err != nil {
 		return err
 	}
-	oldPB := pb
+	oldPB, oldRaw := pb, raw
 	if len(changes) > 0 {
-		oldPB, _, err = in.userRules(nil)
+		oldPB, oldRaw, err = in.userRules(nil)
 		if err != nil {
 			return err
 		}
@@ -44,14 +61,6 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 	}
 	sameDisk := bytes.Equal(bytes.TrimSpace(old), next)
 	changedUsers := len(changes) > 0 && !proto.Equal(&router.Config{Rule: oldPB}, &router.Config{Rule: pb})
-	if sameDisk && !changedUsers {
-		if verify != nil {
-			if err := verify(); err != nil {
-				return err
-			}
-		}
-		return b.store.SetAssignmentBatch(ctx, writes)
-	}
 	previous, err := parseRoutingSnapshot(old)
 	if err != nil {
 		return err
@@ -60,8 +69,32 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 	if err != nil {
 		return err
 	}
+	nextLive := MergeSurveyRules(proposed.Rule)
+	guarded := hasRoutingGuard(pb)
 	liveChanged := changedUsers || !proto.Equal(previous, proposed)
+	if !liveChanged {
+		// An interrupted sync can leave the file ahead of Xray.
+		err := confirmRouting(ctx, b.xray, nextLive, "vless-reality")
+		// A failed read must not leave an unverifiable guard in front of direct.
+		if err != nil && !guarded && !errors.Is(err, errRoutingDrift) {
+			return err
+		}
+		liveChanged = err != nil
+	}
 	restore := func(cause error, diskChanged bool) error {
+		// A legacy or incomplete file may lack even the old sticky route.
+		// In that case compensate with the guarded SQL plan, never bare direct.
+		if hasRoutingGuard(oldPB) && in.unprotected(previous.Rule) {
+			safe, err := renderRoutingConfig(old, in.mode, in.hasNodes, in.datFile, in.always, oldRaw)
+			if err != nil {
+				return errors.Join(cause, err)
+			}
+			snapshot, err := parseRoutingSnapshot(safe)
+			if err != nil {
+				return errors.Join(cause, err)
+			}
+			old, previous, diskChanged = safe, snapshot, true
+		}
 		if diskChanged {
 			if err := WriteConfigAtomic(masterConfigPath, old); err != nil {
 				cause = errors.Join(cause, fmt.Errorf("restore previous config: %w", err))
@@ -82,12 +115,26 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 			return err
 		}
 	}
+	// With no assignment transaction, keep the deny on disk even if Xray is offline.
+	persistGuard := guarded && len(writes) == 0
+	if persistGuard && !sameDisk {
+		if err := WriteConfigAtomic(masterConfigPath, next); err != nil {
+			return err
+		}
+	}
 	if liveChanged {
-		if err := b.xray.ReplaceRules(ctx, MergeSurveyRules(proposed.Rule), proposed.BalancingRule); err != nil {
+		err := b.xray.ReplaceRules(ctx, nextLive, proposed.BalancingRule)
+		if err == nil {
+			err = confirmPublication(ctx, b.xray, proposed, nextLive, "vless-reality", persistGuard)
+		}
+		if err != nil {
+			if persistGuard {
+				return err
+			}
 			return restore(err, false)
 		}
 	}
-	if !sameDisk {
+	if !sameDisk && !persistGuard {
 		if err := WriteConfigAtomic(masterConfigPath, next); err != nil {
 			// Directory fsync may fail after a successful rename.
 			return restore(err, true)
@@ -96,6 +143,7 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 	if err := b.store.SetAssignmentBatch(ctx, writes); err != nil {
 		return restore(err, !sameDisk)
 	}
+	b.checkGuard = guarded
 	return nil
 }
 
@@ -167,4 +215,102 @@ func (in *routingInputs) guardedWrites(changes []store.Assignment) []store.Assig
 		writes = append(writes, w)
 	}
 	return writes
+}
+
+var errRoutingDrift = errors.New("routing: Xray не подтвердил применённые правила")
+
+func hasRoutingGuard(rules []*router.RoutingRule) bool {
+	return slices.ContainsFunc(rules, func(r *router.RoutingRule) bool {
+		return isRoutingGuard(r.GetRuleTag())
+	})
+}
+
+// Under LockRules: verify the exact publication (including live-only paths), not a new SQL read.
+func confirmPublication(ctx context.Context, xc *xray.Client, snapshot *router.Config, rules []*router.RoutingRule, inbound string, persistGuard bool) error {
+	err := confirmRouting(ctx, xc, rules, inbound)
+	if persistGuard && errors.Is(err, errRoutingDrift) {
+		// Leave the desired guard installed, but do not acknowledge a failed receipt.
+		return errors.Join(err, xc.ReplaceRules(ctx, rules, snapshot.BalancingRule))
+	}
+	return err
+}
+
+func confirmRouting(ctx context.Context, xc *xray.Client, rules []*router.RoutingRule, inbound string) error {
+	live, err := xc.ListRules(ctx)
+	if err != nil {
+		return err
+	}
+	expected := xc.ExpectedPathRules(rules)
+	if len(live) != len(expected) {
+		return errRoutingDrift
+	}
+	for i, r := range expected {
+		if live[i].GetRuleTag() != r.GetRuleTag() || live[i].GetTag() != r.GetTag() {
+			return errRoutingDrift
+		}
+	}
+	drift, err := baseRouteDrift(ctx, xc, inbound, expected)
+	if drift {
+		return errRoutingDrift
+	}
+	return err
+}
+
+// ListRule omits conditions. Probe unconditional assignments and default denies too.
+func baseRouteDrift(ctx context.Context, xc *xray.Client, inbound string, rules []*router.RoutingRule) (bool, error) {
+	if hasRoutingGuard(rules) {
+		if drift, err := guardRouteDrift(ctx, xc, inbound, rules); drift || err != nil {
+			return drift, err
+		}
+	}
+	for _, r := range rules {
+		tag := r.GetRuleTag()
+		entry, user := inbound, ""
+		switch {
+		case strings.HasPrefix(tag, "c:") && len(r.UserEmail) == 1:
+			user = r.UserEmail[0]
+		case strings.HasPrefix(tag, xray.ManagedAWGRulePrefix+"peer:") && len(r.UserEmail) == 1:
+			entry, user = xray.ManagedAWGInboundTag, r.UserEmail[0]
+		case tag == xray.ManagedAWGRulePrefix+"deny":
+			entry = xray.ManagedAWGInboundTag
+		case tag == "node-deny-rest" || tag == "budget-deny-rest":
+		default:
+			continue
+		}
+		route, err := xc.TestRoute(ctx, entry, user)
+		if err != nil {
+			return false, err
+		}
+		if route.GetOutboundTag() != r.GetTag() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (in *routingInputs) unprotected(rules []*router.RoutingRule) bool {
+	if hasRoutingGuard(rules) {
+		return false
+	}
+	published := make(map[string]string, len(rules))
+	for _, r := range rules {
+		published[r.GetRuleTag()] = r.GetTag()
+	}
+	for _, cl := range in.clients {
+		a := in.base[cl.Email]
+		if !cl.Enabled || in.target(a) != nil {
+			continue
+		}
+		if a == nil {
+			return true
+		}
+		if in.mode == "antifilter" {
+			if published["afpd:"+cl.Email] != a.NodeID || published["afpi:"+cl.Email] != a.NodeID {
+				return true
+			}
+		} else if published["c:"+cl.Email+":"+cl.Country] != a.NodeID {
+			return true
+		}
+	}
+	return false
 }

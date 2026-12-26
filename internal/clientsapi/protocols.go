@@ -56,6 +56,12 @@ func (a *API) SetClientProtocols(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email обязателен", 400)
 		return
 	}
+	unlock, err := a.Store.LockClientAccess(r.Context(), body.Email)
+	if err != nil {
+		http.Error(w, "client unavailable", 503)
+		return
+	}
+	defer unlock()
 	cl, _ := a.Store.GetClient(body.Email)
 	if cl == nil {
 		http.Error(w, "клиент не найден", 404)
@@ -97,6 +103,14 @@ func (a *API) SetClientProtocols(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) SyncClientInboundAccess(r *http.Request, email, uuid string) error {
+	// Editing a paused subscription changes its future preferences, not live access.
+	cl, err := a.Store.GetClient(email)
+	if err != nil || cl == nil || cl.UUID != uuid {
+		return fmt.Errorf("клиент недоступен или изменился")
+	}
+	if !cl.Enabled {
+		return nil
+	}
 	if a.XrayAvailable == nil || !a.XrayAvailable() {
 		ibs, err := a.Store.AllInbounds()
 		if err != nil {
@@ -203,8 +217,8 @@ func (a *API) SubscriptionLinks(uuid, email, name, subID string) []string {
 			}
 		}
 		links = subscription.LinksFromInboundsHosts(specs, uuid, email, name, hosts, a.domain())
-	} else {
-		// Старые установки без строк inbounds сохраняют legacy REALITY fallback.
+	} else if a.needsLegacyProfile() {
+		// Только установки без строк inbounds: скрытый REALITY не возвращаем через fallback.
 		master := a.masterParams()
 		master.Address, master.Port, master.SNI = a.domain(), 443, a.domain()
 		links = subscription.ClientLinks(uuid, email, name, master)
@@ -216,6 +230,12 @@ func (a *API) SubscriptionLinks(uuid, email, name, subID string) []string {
 	}
 	links = append(links, a.tgProxyLinks()...)
 	return links
+}
+
+func (a *API) needsLegacyProfile() bool {
+	var empty bool
+	err := a.Store.DB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM inbounds WHERE tag NOT IN ('api-in','api','tls-dispatcher'))`).Scan(&empty)
+	return err == nil && empty
 }
 
 func (a *API) domain() string {

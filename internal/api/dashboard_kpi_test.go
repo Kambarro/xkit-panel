@@ -121,3 +121,39 @@ func TestDashboardNodeCarriesQualityAndTraffic(t *testing.T) {
 		t.Fatalf("effective node capacity=%d, want %d", got, want)
 	}
 }
+func TestCascadeZeroUptimeNotReplacedByOldRating(t *testing.T) {
+	st := testStoreAPI(t)
+	srv := NewServer(st, nil, "test", "lab.invalid")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.UpsertNode(store.Node{ID: "node-1", Name: "lab", Enabled: true, Health: "degraded"}))
+	must(st.SetNodeQuality("node-1", 0, 98, 0))
+	must(st.AddNodeSample(store.NodeSample{NodeID: "node-1", Ts: time.Now().Unix() - 10}))
+	w := httptest.NewRecorder()
+	srv.nodesQualityAll(w, httptest.NewRequest(http.MethodGet, "/api/nodes/quality/all?period=1h", nil))
+	var got struct {
+		Nodes []struct {
+			Uptime float64 `json:"uptime_pct"`
+		} `json:"nodes"`
+	}
+	must(json.Unmarshal(w.Body.Bytes(), &got))
+	if len(got.Nodes) != 1 || got.Nodes[0].Uptime != 0 {
+		t.Fatal("displayed legacy uptime during outage", got.Nodes)
+	}
+	must(st.StartCascadeHistory(time.Now().Unix()))
+	w = httptest.NewRecorder()
+	srv.dashboard(w, httptest.NewRequest(http.MethodGet, "/api/dashboard", nil))
+	var dash struct {
+		Nodes []struct {
+			At int64 `json:"quality_at"`
+		} `json:"nodes"`
+	}
+	must(json.Unmarshal(w.Body.Bytes(), &dash))
+	if len(dash.Nodes) != 1 || dash.Nodes[0].At != 0 {
+		t.Fatal("legacy result presented as fresh", dash.Nodes)
+	}
+}

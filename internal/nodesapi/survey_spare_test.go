@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as root:
 }
 
 func TestSpareHelperLifecycle(t *testing.T) {
-	for _, phase := range []string{"before-start", "before-rule", "kill", "wait", "close", "delete"} {
+	for _, phase := range []string{"before-ssh-port", "before-start", "before-rule", "kill", "wait", "close", "delete"} {
 		t.Run(phase, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "python3", "-c", "__name__='test'\n"+surveyNode+`
 from unittest.mock import MagicMock
@@ -153,13 +153,14 @@ def start(*args, **kwargs):
     return child
 
 subprocess.Popen = start
+shutil.which = lambda tool: tool
 socket.socket = MagicMock()
 socket.socket.return_value.__enter__.return_value.getsockname.return_value = ('127.0.0.2', 12345)
 HTTPServer = MagicMock()
 HTTPServer.return_value.server_port = 8080
 HTTPServer.return_value.server_close.side_effect = lambda: record('close')
 os.environ['SSH_CONNECTION'] = '127.0.0.1 22345 127.0.0.2 22'
-job = dict(master='127.0.0.1', node='127.0.0.2', nonce='test', size=0, exclude=443,
+job = dict(master='127.0.0.1', node='127.0.0.2', nonce='test', size=0, exclude=443, ssh=12345 if phase == 'before-ssh-port' else 22,
            inbound=dict(protocol='tcp' if phase == 'close' else 'awg'))
 reader, writer = os.pipe()
 sys.stdin = os.fdopen(reader)
@@ -180,7 +181,7 @@ with tempfile.TemporaryDirectory() as root:
         assert str(exc) == phase
     else:
         assert phase.startswith('before-') and result != 0, (phase, events)
-    if phase == 'before-start':
+    if phase in ('before-ssh-port', 'before-start'):
         assert events == [], events
     elif phase == 'before-rule':
         assert events == ['start', 'kill', 'wait'], events

@@ -1,34 +1,40 @@
 package bot
 
 // Редактирование сроков аренды нод из бота. ЕДИНЫЙ ИСТОЧНИК ПРАВДЫ —
-// таблица nodes.expiry (тот же, что пишет веб-панель через /api/nodes/settings).
+// таблица nodes.expiry (тот же, что пишет веб-панель через /api/rental).
 // Бот не хранит копий: читает и обновляет ту же строку + пишет событие
 // node_settings, как API. Логика продления общая: от max(now, expiry).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
+
+// Keep the same calendar day on the dashboard, cards and reminders, even
+// when the host and the browser are on opposite sides of UTC midnight.
+func rentalLabel(now time.Time, expiry int64, layout string) string {
+	if expiry == 0 {
+		return "бессрочно"
+	}
+	date := time.Unix(expiry, 0).UTC().Format(layout)
+	if expiry < now.Unix() {
+		return "⚠️ истекла " + date
+	}
+	return fmt.Sprintf("до %s (%d дн.)", date, store.RentalDays(now, expiry))
+}
 
 // nodeExpiryList — список нод с датами аренды, каждая кнопкой (callback nx:<id>).
 // Первой строкой — мастер (settings master_expiry, тот же приём, что у нод).
 func (b *Bot) nodeExpiryList(ctx context.Context, chat int64) {
-	now := time.Now().Unix()
+	now := time.Now()
 	var kbdRows [][][2]string
-	// мастер
-	mexp := b.store.MasterExpiry()
-	rent := "бессрочно"
-	if mexp > 0 {
-		days := (mexp - now) / 86400
-		if days < 0 {
-			rent = "⚠️ истекла " + time.Unix(mexp, 0).Format("02.01.06")
-		} else {
-			rent = fmt.Sprintf("до %s (%d дн.)", time.Unix(mexp, 0).Format("02.01.06"), days)
-		}
-	}
+	rent := rentalLabel(now, b.store.MasterExpiry(), "02.01.06")
 	kbdRows = append(kbdRows, [][2]string{{"🖥 Мастер · " + rent, "mx:master"}})
 
 	rows, err := b.store.DB().Query(`SELECT id,name,country,COALESCE(expiry,0) FROM nodes WHERE enabled=1 ORDER BY country,priority`)
@@ -44,15 +50,7 @@ func (b *Bot) nodeExpiryList(ctx context.Context, chat int64) {
 		if rows.Scan(&id, &name, &country, &exp) != nil {
 			continue
 		}
-		rent := "бессрочно"
-		if exp > 0 {
-			days := (exp - now) / 86400
-			if days < 0 {
-				rent = "⚠️ истекла " + time.Unix(exp, 0).Format("02.01.06")
-			} else {
-				rent = fmt.Sprintf("до %s (%d дн.)", time.Unix(exp, 0).Format("02.01.06"), days)
-			}
-		}
+		rent := rentalLabel(now, exp, "02.01.06")
 		label := fmt.Sprintf("🖥 %s [%s] · %s", name, country, rent)
 		if len([]rune(label)) > 60 {
 			label = string([]rune(label)[:57]) + "…"
@@ -73,19 +71,10 @@ func (b *Bot) nodeExpiryCard(ctx context.Context, chat int64, id string) {
 		b.sendMessage(ctx, chat, "Нода не найдена.", mainMenu())
 		return
 	}
-	now := time.Now().Unix()
-	cur := "бессрочно"
-	if exp > 0 {
-		days := (exp - now) / 86400
-		if days < 0 {
-			cur = "⚠️ истекла " + time.Unix(exp, 0).Format("02.01.2006")
-		} else {
-			cur = fmt.Sprintf("%s (осталось %d дн.)", time.Unix(exp, 0).Format("02.01.2006"), days)
-		}
-	}
+	cur := rentalLabel(time.Now(), exp, "02.01.2006")
 	msg := fmt.Sprintf("📅 <b>%s</b> [%s]\n\nАренда: %s", esc(name), esc(country), cur)
 	b.sendMessage(ctx, chat, msg, kb([][][2]string{
-		{{"✏️ Ввести число дней", "ni:" + id}},
+		{{"✏️ Продлить на … дней", "ni:" + id}},
 		{{"♾ Бессрочно", "ne:" + id + ":0"}},
 		{{"⬅️ К списку", "nx:list"}},
 	}))
@@ -100,17 +89,8 @@ func (b *Bot) nodeExpirySet(ctx context.Context, chat int64, id, days string) {
 		b.sendMessage(ctx, chat, "Нода не найдена.", mainMenu())
 		return
 	}
-	n := atoiSafe(days)
-	var exp int64
-	if n > 0 {
-		base := time.Now()
-		if cur > base.Unix() {
-			base = time.Unix(cur, 0)
-		}
-		exp = base.AddDate(0, 0, n).Unix()
-	}
-	if _, err := b.store.DB().Exec(`UPDATE nodes SET expiry=?, updated_at=strftime('%s','now') WHERE id=?`, exp, id); err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
+	exp, n, ok := b.extendRental(ctx, chat, "node", id, cur, days)
+	if !ok {
 		return
 	}
 	label := fmt.Sprintf("+%d дней", n)
@@ -119,11 +99,38 @@ func (b *Bot) nodeExpirySet(ctx context.Context, chat int64, id, days string) {
 	}
 	when := "бессрочно"
 	if exp > 0 {
-		when = time.Unix(exp, 0).Format("02.01.2006")
+		when = time.Unix(exp, 0).UTC().Format("02.01.2006")
 	}
 	b.store.AddEvent("node_settings", "ok", fmt.Sprintf("бот: аренда ноды %s → %s (%s)", name, when, label), "{}")
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ <b>%s</b>: аренда обновлена — %s", esc(name), when), "")
 	b.nodeExpiryCard(ctx, chat, id)
+}
+
+// The bot has a dedicated extension action. Preserve previously sent buttons:
+// a positive day count adds time; only the explicit zero callback clears it.
+func (b *Bot) extendRental(ctx context.Context, chat int64, target, id string, cur int64, days string) (int64, int, bool) {
+	n, err := strconv.Atoi(days)
+	if err != nil || n < 0 || n > 3650 || (n == 0 && days != "0") {
+		b.sendMessage(ctx, chat, "Неверный срок аренды. Откройте список заново.", mainMenu())
+		return 0, 0, false
+	}
+	value := "forever"
+	if n > 0 {
+		value = "+" + strconv.Itoa(n)
+	}
+	exp, err := store.RentalExpiry(time.Now(), cur, value)
+	if err == nil {
+		err = b.store.SaveRental(target, id, cur, exp)
+	}
+	if err != nil {
+		msg := "Не удалось сохранить срок аренды. Проверьте текущую дату."
+		if errors.Is(err, store.ErrRentalChanged) {
+			msg = "Срок уже изменён. Откройте список и проверьте дату."
+		}
+		b.sendMessage(ctx, chat, msg, mainMenu())
+		return 0, 0, false
+	}
+	return exp, n, true
 }
 
 // --- ввод числа дней для аренды (нода/мастер) ---
@@ -137,7 +144,7 @@ func (b *Bot) beginRentInput(ctx context.Context, chat int64, target string) {
 	if strings.HasPrefix(target, "node:") {
 		what = "ноды"
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("✏️ Введите число дней аренды %s (1–3650).\nНапример: 5, 14, 60.\n\nОтмена — /menu.", what), "")
+	b.sendMessage(ctx, chat, fmt.Sprintf("✏️ На сколько дней продлить аренду %s? Введите от 1 до 3650.\nНапример: +30. Если срок ещё не истёк, дни добавятся к нему.\n\nОтмена — /menu.", what), "")
 }
 
 // applyRentDays — применяет введённое число дней к цели из состояния.
@@ -154,6 +161,10 @@ func (b *Bot) applyRentDays(ctx context.Context, chat int64, text string) {
 		return
 	}
 	b.mu.Lock()
+	if b.states[chat] != st {
+		b.mu.Unlock()
+		return
+	}
 	delete(b.states, chat)
 	b.mu.Unlock()
 	if target := st.RentTarget; strings.HasPrefix(target, "node:") {
@@ -174,20 +185,10 @@ func (b *Bot) nodeExpiryCardOrList(ctx context.Context, chat int64, arg string) 
 
 // masterExpiryCard — карточка аренды мастера.
 func (b *Bot) masterExpiryCard(ctx context.Context, chat int64) {
-	mexp := b.store.MasterExpiry()
-	now := time.Now().Unix()
-	cur := "бессрочно"
-	if mexp > 0 {
-		days := (mexp - now) / 86400
-		if days < 0 {
-			cur = "⚠️ истекла " + time.Unix(mexp, 0).Format("02.01.2006")
-		} else {
-			cur = fmt.Sprintf("%s (осталось %d дн.)", time.Unix(mexp, 0).Format("02.01.2006"), days)
-		}
-	}
+	cur := rentalLabel(time.Now(), b.store.MasterExpiry(), "02.01.2006")
 	msg := fmt.Sprintf("🖥 <b>Мастер %s</b>\n\nАренда: %s", esc(b.domain), cur)
 	b.sendMessage(ctx, chat, msg, kb([][][2]string{
-		{{"✏️ Ввести число дней", "mi:master"}},
+		{{"✏️ Продлить на … дней", "mi:master"}},
 		{{"♾ Бессрочно", "me:0"}},
 		{{"⬅️ К списку", "nx:list"}},
 	}))
@@ -196,17 +197,8 @@ func (b *Bot) masterExpiryCard(ctx context.Context, chat int64) {
 // masterExpirySet — продлить срок аренды мастера (settings master_expiry).
 func (b *Bot) masterExpirySet(ctx context.Context, chat int64, days string) {
 	cur := b.store.MasterExpiry()
-	n := atoiSafe(days)
-	var exp int64
-	if n > 0 {
-		base := time.Now()
-		if cur > base.Unix() {
-			base = time.Unix(cur, 0)
-		}
-		exp = base.AddDate(0, 0, n).Unix()
-	}
-	if err := b.store.SetSetting("master_expiry", fmt.Sprintf("%d", exp)); err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
+	exp, n, ok := b.extendRental(ctx, chat, "master", "", cur, days)
+	if !ok {
 		return
 	}
 	label := fmt.Sprintf("+%d дней", n)
@@ -215,7 +207,7 @@ func (b *Bot) masterExpirySet(ctx context.Context, chat int64, days string) {
 	}
 	when := "бессрочно"
 	if exp > 0 {
-		when = time.Unix(exp, 0).Format("02.01.2006")
+		when = time.Unix(exp, 0).UTC().Format("02.01.2006")
 	}
 	b.store.AddEvent("master_expiry", "ok", fmt.Sprintf("бот: аренда мастера → %s (%s)", when, label), "{}")
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Мастер: аренда обновлена — %s", when), "")

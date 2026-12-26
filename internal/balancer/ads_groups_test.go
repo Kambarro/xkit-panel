@@ -95,6 +95,15 @@ func benchmarkAdsSwitch(b *testing.B, n int) {
 		}
 	}
 }
+
+// AdsReceiptFixture exposes the real publication path to the HTTP test without an import cycle.
+func AdsReceiptFixture(t *testing.T, afterApply func()) (*store.Store, *Controller, *int) {
+	t.Helper()
+	st, ctrl, rpc := batchFixture(t)
+	rpc.afterApply = afterApply
+	return st, ctrl, &rpc.calls
+}
+
 func TestAdsGroupLive(t *testing.T) {
 	writeTestGeoFiles(t)
 	st := testStore(t)

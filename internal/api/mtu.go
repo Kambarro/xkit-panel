@@ -1,13 +1,19 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/mtuprobe"
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
@@ -53,7 +59,7 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 	if req.Node != nil && *req.Node != s.store.DefaultNodeMTU() {
 		s.pathGuard.Lock()
 		defer s.pathGuard.Unlock()
-		nodes, err := s.store.AllNodesFull()
+		nodes, err := s.nodesForDefaultMTU()
 		if err != nil {
 			http.Error(w, "Не удалось проверить маршруты", 503)
 			return
@@ -95,12 +101,27 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// reapplyInheritingNodes — A-31: повторно применить туннель к нодам с mtu=0
-// (наследуют глобальный дефолт) после смены DefaultNodeMTU. AWG-каскад и
-// xray-транспорт обрабатываются reapplyNodeTunnel/reapplyAWGCascade. Ошибки
-// per-node логируются событием, не прерывая остальные ноды.
+// Select the active transport and its raw override for both the guard and reapply.
+func (s *Server) nodesForDefaultMTU() ([]store.Node, error) {
+	nodes, err := s.store.AllNodesFull()
+	if err != nil {
+		return nil, err
+	}
+	awg := s.cascadeMTUs()
+	for i := range nodes {
+		n := &nodes[i]
+		if p, ok := awg[n.ID]; ok {
+			n.Tunnel = "awg"
+			if p.MTUOverride != nil {
+				n.MTU = *p.MTUOverride
+			}
+		}
+	}
+	return nodes, nil
+}
+
 func (s *Server) reapplyInheritingNodes() {
-	all, err := s.store.AllNodesFull()
+	all, err := s.nodesForDefaultMTU()
 	if err != nil {
 		s.store.AddEvent("mtu", "error", "не удалось загрузить список нод для обновления MTU: "+err.Error(), "{}")
 		return
@@ -131,70 +152,79 @@ func (s *Server) reapplyInheritingNodes() {
 // MTU при старте) зовут reapplyNodeTunnel напрямую — тот остался синхронным.
 func (s *Server) setNodeMTU(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID  string `json:"id"`
-		MTU int    `json:"mtu"`
+		ID        string `json:"id"`
+		MTU       *int   `json:"mtu"`
+		Transport string `json:"transport"`
+		ProbeID   string `json:"probe_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-		http.Error(w, "id обязателен", 400)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" || req.MTU == nil {
+		http.Error(w, "ожидалось {id, mtu}", 400)
 		return
 	}
-	if req.MTU != 0 && (req.MTU < store.MTUMin || req.MTU > store.MTUMax) {
-		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=дефолт)", store.MTUMin, store.MTUMax), 400)
+	mtu := *req.MTU
+	if mtu != 0 && (mtu < store.MTUMin || mtu > store.MTUMax) {
+		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=сброс)", store.MTUMin, store.MTUMax), 400)
 		return
 	}
 	if surveyRunning(req.ID) {
-		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", http.StatusConflict)
+		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", 409)
 		return
 	}
 	var previous int
 	if err := s.store.DB().QueryRow(`SELECT mtu FROM nodes WHERE id=?`, req.ID).Scan(&previous); err != nil {
-		http.Error(w, "нода не найдена", http.StatusNotFound)
+		http.Error(w, "нода не найдена", 404)
 		return
 	}
-	// оптимистично кладём MTU в БД (UI сразу видит новое значение в /api/nodes);
-	// при провале apply горутина откатит к previous (как бывший синхронный путь).
-	s.store.SetNodeMTU(req.ID, req.MTU)
+	tr, active, err := s.activeNodeMTU(req.ID)
+	if err != nil || req.Transport != "" && req.Transport != tr || active != nil && (active.client == nil || !active.client.Running()) {
+		http.Error(w, "MTU недоступен или транспорт изменился", 409)
+		return
+	}
+	if req.ProbeID != "" && !active.matchesMTUProbe(req.ProbeID, mtu) {
+		http.Error(w, "подбор устарел, повторите подбор", http.StatusConflict)
+		return
+	}
+	// Reserve the job before changing the value read by both tunnel builders.
 	jobID, ok := s.startApplyJob(req.ID, "mtu", func() error {
-		applyErr := s.reapplyNodeTunnel(req.ID)
-		s.reapplyAWGCascade(req.ID)
+		id := req.ID
+		current, c, err := s.activeNodeMTU(id)
+		if err != nil || current != tr || c != active || c != nil && !c.client.Running() {
+			return fmt.Errorf("подключение изменилось")
+		}
+		var effective int
+		var applyErr error
+		if c != nil {
+			// nodes.mtu belongs to the dormant Xray inbound, including its zero override.
+			effective, applyErr = s.applyCascadeMTU(c, req.MTU, req.ProbeID)
+		} else {
+			if err := s.store.CompareAndSetNodeMTU(id, previous, mtu); err != nil {
+				return err
+			}
+			effective = s.store.NodeMTU(id)
+			if applyErr = s.reapplyNodeTunnel(id); applyErr != nil {
+				if err := s.store.CompareAndSetNodeMTU(id, mtu, previous); err != nil {
+					applyErr = fmt.Errorf("%w; возврат MTU не подтверждён", applyErr)
+				} else {
+					_ = s.reapplyNodeTunnel(id)
+				}
+			}
+		}
 		if applyErr != nil {
-			// откат: возвращаем previous в БД и переприменяем, чтобы конфиг совпал.
-			s.store.SetNodeMTU(req.ID, previous)
-			_ = s.reapplyNodeTunnel(req.ID)
-			s.reapplyAWGCascade(req.ID)
-			s.store.AddEvent("mtu", "error", fmt.Sprintf("нода %s: %v", req.ID, applyErr), fmt.Sprintf(`{"node":%q}`, req.ID))
+			s.store.AddEvent("mtu", "error", fmt.Sprintf("нода %s: %v", id, applyErr), fmt.Sprintf(`{"node":%q}`, id))
 			return applyErr
 		}
-		effective := s.store.NodeMTU(req.ID)
-		// A-01: честное событие. TCP-транспорты — MTU применён (tcpMaxSeg проверен).
-		// Hysteria2 (UDP) — ядро не поддерживает udpMTU; не пишем ложный «проверен».
-		var trStr string
-		s.store.DB().QueryRow(`SELECT tunnel FROM nodes WHERE id=?`, req.ID).Scan(&trStr)
-		tp := s.paramsFromCfg(trStr, "", 0, "")
-		if !tp.MTUSupported() && effective > 0 {
-			s.store.AddEvent("mtu", "warn",
-				fmt.Sprintf("нода %s: транспорт %s не поддерживает MTU в конфиге Xray (UDP; udpMTU отсутствует) — значение %d сохранено в БД, но не применяется",
-					req.ID, tp.Transport, effective),
-				fmt.Sprintf(`{"node":%q}`, req.ID))
-		} else {
-			s.store.AddEvent("mtu", "ok", fmt.Sprintf("нода %s: MTU → %d проверен на обоих концах (tcpMaxSeg=%d)", req.ID, effective, effective-40), fmt.Sprintf(`{"node":%q}`, req.ID))
-		}
-		// зафиксируем итог для status-эндпоинта
-		applyJobsMu.Lock()
-		if j := applyJobs[req.ID]; j != nil {
-			j.mu.Lock()
-			j.mtu = effective
-			j.mu.Unlock()
-		}
-		applyJobsMu.Unlock()
+		s.store.AddEvent("mtu", "ok", fmt.Sprintf("нода %s: %s, MTU %d", id, tr, effective), fmt.Sprintf(`{"node":%q}`, id))
+		j := lookupApplyJob(id)
+		j.mu.Lock()
+		j.mtu, j.transport = effective, tr
+		j.mu.Unlock()
 		return nil
 	})
 	if !ok {
-		// откатываем оптимистичную запись — apply уже идёт, новую не запускаем
-		s.store.SetNodeMTU(req.ID, previous)
-		http.Error(w, "применение для этой ноды уже идёт — дождитесь завершения", http.StatusConflict)
+		http.Error(w, "применение для этой ноды уже идёт — дождитесь завершения", 409)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	writeJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID})
 }
@@ -218,58 +248,224 @@ func (s *Server) setClientMTU(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "email": req.Email, "mtu": s.store.ClientMTU(req.Email)})
 }
 
-// POST /api/nodes/mtu-probe {id} — подобрать MTU каскада: DF-пинги мастер→нода,
-// бинарный поиск максимального проходящего. recommended = path - запас на обфускацию.
+// POST /api/nodes/mtu-probe {id, transport?} — DF-пинги до внешнего адреса активного транспорта.
 func (s *Server) probeNodeMTU(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID string `json:"id"`
+		ID        string `json:"id"`
+		Transport string `json:"transport"`
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	fail := func(status int, msg string) {
+		if ctx.Err() != nil {
+			status, msg = 504, "подбор MTU прерван"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		writeJSON(w, map[string]any{"ok": false, "id": req.ID, "error": msg, "path_mtu": 0})
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-		http.Error(w, "id обязателен", 400)
+		fail(400, "id обязателен")
 		return
 	}
-	var host string
-	if err := s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, req.ID).Scan(&host); err != nil {
-		http.Error(w, "нода не найдена", 404)
+	const maxPathMTU = 1500
+	type target struct {
+		transport, host string
+		cascade         *awgCascade
+		port            uint16
+		s4              int
+	}
+	snapshot := func() (target, error) {
+		tr, c, err := s.activeNodeMTUContext(ctx, req.ID)
+		if err != nil {
+			return target{}, err
+		}
+		if req.Transport != "" && req.Transport != tr {
+			return target{}, errors.New("транспорт ноды изменился, повторите подбор")
+		}
+		dst := target{transport: tr, cascade: c}
+		if c != nil {
+			if !c.pathMu.TryLock() {
+				return target{}, errors.New("меняется маршрут AWG")
+			}
+			defer c.pathMu.Unlock()
+			if !c.mu.TryLock() {
+				return target{}, errors.New("каскад AWG занят, повторите попытку")
+			}
+			client := c.client
+			dst.s4 = c.params.S4
+			c.mu.Unlock()
+			if client == nil || dst.s4 < 0 || dst.s4 > maxPathMTU {
+				return target{}, errors.New("не удалось проверить параметры AWG")
+			}
+			addr, err := client.LiveEndpoint()
+			if err != nil {
+				return target{}, errors.New("не удалось определить текущий адрес AWG")
+			}
+			dst.host, dst.port = addr.Addr().String(), addr.Port()
+			return dst, nil
+		}
+		if entry, ok := s.nodePaths.Load(req.ID); ok {
+			slot := entry.(*pathSlot)
+			if !slot.lockContext(ctx) {
+				return target{}, errPathTimeout
+			}
+			dst.host = slot.endpoint
+			slot.mu.Unlock()
+		}
+		if dst.host == "" {
+			if err := s.store.DB().QueryRowContext(ctx, `SELECT host FROM nodes WHERE id=?`, req.ID).Scan(&dst.host); err != nil {
+				return target{}, errors.New("не удалось проверить адрес ноды")
+			}
+		}
+		return dst, nil
+	}
+	dst, err := snapshot()
+	if err == sql.ErrNoRows {
+		fail(404, "нода не найдена")
 		return
 	}
-	lo, hi := store.MTUMin, store.MTUMax
-	// Поиск вынесен в internal/mtuprobe: чистая логика + счётчик успешных проб.
-	// Inspect the selected transport address, never change the SSH host.
-	slot := s.pathSlot(req.ID)
-	slot.mu.Lock()
-	if slot.endpoint != "" {
-		host = slot.endpoint
+	if err != nil {
+		fail(409, err.Error())
+		return
 	}
-	slot.mu.Unlock()
-	overhead := pathPingOverhead(host)
-	best, successes := mtuprobe.Search(lo, hi, func(mtu int) bool {
-		return s.pingDF(host, mtu-overhead)
+	// Все размеры проверяем на одном IP, даже если у домена несколько A/AAAA.
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", dst.host)
+	if err != nil || len(ips) == 0 {
+		fail(422, "не удалось определить адрес ноды")
+		return
+	}
+	ip := ips[0].Unmap()
+	if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		fail(422, "некорректный адрес ноды")
+		return
+	}
+	overhead := pathPingOverhead(ip.String())
+	var pingErr error
+	best, successes := mtuprobe.Search(store.MTUMin, maxPathMTU, func(mtu int) bool {
+		if pingErr != nil || ctx.Err() != nil {
+			return false
+		}
+		var ok bool
+		ok, pingErr = s.pingDF(ctx, ip, mtu-overhead)
+		return ok
 	})
-	// R-18: best инициализирован минимумом, поэтому при полном провале пингов
-	// возвращался «path_mtu = min» с ok=true. Нет успешных пингов — нет измерения.
-	if successes == 0 {
-		s.store.AddEvent("mtu", "error",
-			fmt.Sprintf("нода %s: проба MTU — ни один DF-пинг не прошёл (ICMP заблокирован или нода недоступна)", req.ID),
-			fmt.Sprintf(`{"node":%q}`, req.ID))
-		writeJSON(w, map[string]any{"ok": false, "id": req.ID, "path_mtu": 0,
-			"error": "ни один DF-пинг не прошёл — MTU не измерен", "min": store.MTUMin, "max": store.MTUMax})
+	if pingErr != nil {
+		fail(502, "не удалось выполнить DF-пинг")
 		return
 	}
-	rec := best - 80 // запас на AWG padding/trailers
-	if rec < store.MTUMin {
-		rec = store.MTUMin
+	if successes == 0 {
+		fail(422, "ни один DF-пинг не прошёл — MTU не измерен")
+		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "id": req.ID, "path_mtu": best, "recommended": rec, "min": store.MTUMin, "max": store.MTUMax})
+	// Не удерживаем блокировки на время DNS и пингов. Ответ относится только к исходному пути.
+	if now, err := snapshot(); err != nil || now != dst || ctx.Err() != nil {
+		fail(409, "маршрут ноды изменился или недоступен, повторите подбор")
+		return
+	}
+	// Заголовки IP+UDP занимают столько же, сколько IP+ICMP. Поверх них
+	// AWG добавляет 16 байт заголовка, 16 тега, S4; оставляем ещё 16 в запасе.
+	rec := best
+	if dst.cascade != nil {
+		const wgHeader, tag, margin = 16, 16, 16
+		rec -= overhead + wgHeader + tag + dst.s4 + margin
+		if rec < store.MTUMin {
+			fail(422, "измеренный путь слишком мал даже для минимального MTU AWG")
+			return
+		}
+	} else {
+		// Для домена MSS считается как для IPv4. Если пинг шёл по IPv6, учитываем только разницу IP-заголовков.
+		rec -= overhead - pathPingOverhead(dst.host)
+		if rec < store.MTUMin {
+			fail(422, "измеренный путь слишком мал даже для минимального MTU TCP")
+			return
+		}
+	}
+	rec = min(rec, store.MTUMax)
+	result := map[string]any{"ok": true, "id": req.ID, "transport": dst.transport, "recommended": rec, "path_mtu": best, "min": store.MTUMin, "max": store.MTUMax}
+	if c := dst.cascade; c != nil {
+		// Keep the target server-side. The browser never supplies a network address.
+		p := awgMTUProbe{id: newUUID(), endpoint: netip.AddrPortFrom(ip, dst.port), mtu: rec, expires: time.Now().Add(10 * time.Minute)}
+		c.mu.Lock()
+		c.mtuProbe = p
+		c.mu.Unlock()
+		result["probe_id"] = p.id
+	}
+	writeJSON(w, result)
 }
 
-// pingDF — DF-пинг payload-размера (не фрагментировать). true = прошёл.
-func (s *Server) pingDF(host string, payload int) bool {
-	out, err := exec.Command("ping", "-M", "do", "-c", "1", "-W", "2", "-s", strconv.Itoa(payload), host).CombinedOutput()
-	if err != nil {
+// Store only the latest estimate. Replacing the cascade invalidates its estimates.
+type awgMTUProbe struct {
+	id       string
+	endpoint netip.AddrPort
+	mtu      int
+	expires  time.Time
+}
+
+func (c *awgCascade) matchesMTUProbe(id string, mtu int) bool {
+	if c == nil || c.client == nil {
 		return false
 	}
-	return strings.Contains(string(out), "bytes from")
+	addr, err := c.client.LiveEndpoint()
+	return err == nil && c.matchesMTUAt(id, mtu, addr)
+}
+
+func (c *awgCascade) matchesMTUAt(id string, mtu int, addr netip.AddrPort) bool {
+	c.mu.Lock()
+	p := c.mtuProbe
+	c.mu.Unlock()
+	if p.id != id || p.mtu != mtu || !time.Now().Before(p.expires) {
+		return false
+	}
+	return p.endpoint == netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+}
+
+// Authenticate the exact endpoint once, before stopping anything. A rollback must
+// not re-resolve the host or replace another session that took over in the interim.
+func (s *Server) applyCascadeMTU(c *awgCascade, override *int, probeID string) (int, error) {
+	if c.client == nil || !c.pathMu.TryLock() {
+		return 0, errMTUPathChanged
+	}
+	endpoint, err := c.client.LiveEndpoint()
+	c.pathMu.Unlock()
+	if err != nil || int(endpoint.Port()) != c.nodePort {
+		return 0, errMTUPathChanged
+	}
+	if probeID != "" && (override == nil || !c.matchesMTUAt(probeID, *override, endpoint)) {
+		return 0, errMTUPathChanged
+	}
+	n := s.getNode(c.nodeID)
+	if n == nil {
+		return 0, errors.New("нода не найдена")
+	}
+	target, err := s.nodesAPI().AWGEnsureTunnelAccessAt(c.nodeID, n.Host, endpoint)
+	if err != nil {
+		return 0, err
+	}
+	next, err := s.restartMTUCascade(c, endpoint, target, c, override)
+	if err == nil {
+		return next.params.MTU, nil
+	}
+	if !errors.Is(err, errMTUPathChanged) && !c.client.Running() {
+		if _, rollbackErr := s.restartMTUCascade(c, endpoint, target, next, c.mtuOverride); rollbackErr != nil {
+			return 0, fmt.Errorf("%w; восстановление AWG не подтверждено", err)
+		}
+	}
+	return 0, err
+}
+
+// pingDF проверяет внешний IP с запретом фрагментации, без обратного DNS.
+func (s *Server) pingDF(ctx context.Context, ip netip.Addr, payload int) (bool, error) {
+	family := "-4"
+	if ip.Is6() {
+		family = "-6"
+	}
+	err := exec.CommandContext(ctx, "ping", family, "-n", "-M", "do", "-c", "1", "-W", "2", "-s", strconv.Itoa(payload), ip.String()).Run()
+	// iputils: 1 — нет ответа, 2 — ошибка самой команды, а не предел пути.
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // POST /api/clients/mtu-probe {email} — рекомендованный MTU клиента. Клиентский путь
@@ -325,7 +521,7 @@ func (s *Server) reapplyNodeTunnel(nodeID string) error {
 	if !tp.MTUSupported() {
 		return nil
 	}
-	if err := verifyConfigMTU([]byte(out), "inbounds", "vless-tunnel", tp.MTU); err != nil {
+	if err := verifyConfigMTU([]byte(out), "inbounds", "vless-tunnel", tp); err != nil {
 		return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
 	}
 	return nil
@@ -336,7 +532,7 @@ func (s *Server) paramsFromCfg(tr, host string, port int, tunnelCfg string) tunn
 	var tc map[string]any
 	unmarshalJSONLogged([]byte(tunnelCfg), &tc)
 	str := func(k string) string { v, _ := tc[k].(string); return v }
-	tp := tunnel.Params{Transport: canonicalTransport(tr), Host: host, Port: port,
+	tp := tunnel.Params{Transport: canonicalTransport(tr), Host: host, ExplicitFamily: true, Port: port,
 		UUID: str("uuid"), SNI: str("sni"), PublicKey: str("publicKey"), ShortID: str("shortId"),
 		Hy2Pass: str("hy2Pass"), Hy2Obfs: str("hy2Obfs"), Path: str("path"), ServiceName: str("serviceName")}
 	if site := str("siteName"); site != "" && strings.EqualFold(site, host) {
@@ -458,10 +654,10 @@ func (s *Server) deliverNodeConfigSSH(host, cfg string) error {
 
 // verifyConfigMTU — перечитывает конфиг (мастер или нода) и проверяет, что у
 // элемента section (outbounds/inbounds) с тегом tag реально стоит sockopt.tcpMaxSeg
-// (= MTU-40 для IPv4). A-01: ядро Xray не имеет поля sockopt.mtu — readback по
+// для заданного адреса. A-01: ядро Xray не имеет поля sockopt.mtu — readback по
 // `mtu` доказывал лишь присутствие поля в JSON, а не применение ядром.
-// wantMTU=0 означает сброс (tcpMaxSeg не должен присутствовать).
-func verifyConfigMTU(data []byte, section, tag string, wantMTU int) error {
+// MTU=0 означает сброс (tcpMaxSeg не должен присутствовать).
+func verifyConfigMTU(data []byte, section, tag string, tp tunnel.Params) error {
 	var cfg map[string]any
 	if err := unmarshalJSONLogged(data, &cfg); err != nil {
 		return fmt.Errorf("config не парсится: %w", err)
@@ -478,15 +674,15 @@ func verifyConfigMTU(data []byte, section, tag string, wantMTU int) error {
 		if v, ok := sock["tcpMaxSeg"].(float64); ok {
 			gotMSS = int(v)
 		}
-		if wantMTU == 0 {
+		if tp.MTU == 0 {
 			if gotMSS != 0 {
 				return fmt.Errorf("ожидался сброс MTU, в конфиге tcpMaxSeg=%d", gotMSS)
 			}
 			return nil
 		}
-		wantMSS := wantMTU - 40
+		wantMSS := tp.TCPMSS()
 		if gotMSS != wantMSS {
-			return fmt.Errorf("в конфиге tcpMaxSeg=%d, ожидалось %d (MTU %d)", gotMSS, wantMSS, wantMTU)
+			return fmt.Errorf("в конфиге tcpMaxSeg=%d, ожидалось %d (MTU %d)", gotMSS, wantMSS, tp.MTU)
 		}
 		return nil
 	}

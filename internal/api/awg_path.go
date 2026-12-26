@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 var errAWGPrimaryHealthy = errors.New("AWG: primary path healthy, endpoint unchanged")
@@ -63,15 +64,15 @@ func (target awgPathTarget) probe(ctx context.Context, client *amnezia.Client) (
 
 // Automatic failover must not move traffic off a working primary.
 func (s *Server) switchAWGPath(ctx context.Context, id, ip string) (time.Duration, error) {
-	return s.changeAWGPath(ctx, id, ip, false)
+	return s.changeAWGPath(ctx, id, ip, false, 0)
 }
 
 // Owner selection and confirmed promotion bypass the guard, not verification.
 func (s *Server) switchAWGPathExplicit(ctx context.Context, id, ip string) (time.Duration, error) {
-	return s.changeAWGPath(ctx, id, ip, true)
+	return s.changeAWGPath(ctx, id, ip, true, 0)
 }
 
-func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool) (time.Duration, error) {
+func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool, first int) (time.Duration, error) {
 	var next netip.Addr
 	if ip != "" {
 		var err error
@@ -87,8 +88,12 @@ func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool
 	if c == nil {
 		return 0, errors.New("AWG: missing cascade")
 	}
-	if !c.pathMu.TryLock() {
-		return 0, errors.New("AWG: path change in progress")
+	if explicit || s.cascadeChecks == nil {
+		if !c.pathMu.TryLock() {
+			return 0, errors.New("AWG: path change in progress")
+		}
+	} else if !util.LockProbe(ctx, &c.pathMu) {
+		return 0, errors.Join(errHealthUnknown, errPathBusy)
 	}
 	defer c.pathMu.Unlock()
 	// Stop takes pathMu before closing the device. Do not hold the status
@@ -117,16 +122,24 @@ func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool
 	if ip == "" {
 		next = c.originalIP
 	}
+	check := func() (time.Duration, error) {
+		if s.cascadeChecks != nil {
+			return s.probeLockedAWG(ctx, c, first)
+		}
+		return c.pathTarget.probe(ctx, c.client)
+	}
 	if !explicit && current == c.originalIP && next != current {
-		if _, err := c.pathTarget.probe(ctx, c.client); err == nil {
+		if _, err := check(); err == nil {
 			return 0, errAWGPrimaryHealthy
+		} else if errors.Is(err, errHealthUnknown) {
+			return 0, err
 		}
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
 	}
 	if !live() {
-		return 0, errors.New("AWG: cascade replaced")
+		return 0, errHealthUnknown
 	}
 	if next != current {
 		if err := c.client.SetEndpointIP(next); err != nil {
@@ -137,12 +150,12 @@ func (s *Server) changeAWGPath(ctx context.Context, id, ip string, explicit bool
 	if ip == "" {
 		return 0, nil
 	}
-	elapsed, err := c.pathTarget.probe(ctx, c.client)
+	elapsed, err := check()
 	if err == nil {
 		err = ctx.Err()
 	}
 	if !live() {
-		err = errors.New("AWG: cascade replaced")
+		err = errHealthUnknown
 	}
 	if err != nil {
 		if next != current {

@@ -88,20 +88,10 @@ func siteProbeOutbound(raw []byte, id string, p tunnel.Params, ip netip.Addr) (m
 	// The working master is never rewritten. Verify that we can actually use its
 	// credentials against this exact node, not a second address from DNS.
 	invalid := errors.New("исходящий туннель мастера не совпадает с настройками ноды")
-	var root struct {
-		Outbounds []map[string]any `json:"outbounds"`
-	}
-	if json.Unmarshal(raw, &root) != nil || !ip.IsGlobalUnicast() {
+	ob, err := tunnel.ReadMasterOutbound(raw, id)
+	ep, _ := ob["settings"].(map[string]any)
+	if err != nil || ep == nil || ob["protocol"] != "vless" || !ip.IsGlobalUnicast() {
 		return nil, invalid
-	}
-	var ob map[string]any
-	for _, v := range root.Outbounds {
-		if v["tag"] == id {
-			if ob != nil {
-				return nil, invalid
-			}
-			ob = v
-		}
 	}
 	expected, err := p.MasterOutbound(id)
 	if err != nil {
@@ -109,7 +99,7 @@ func siteProbeOutbound(raw []byte, id string, p tunnel.Params, ip netip.Addr) (m
 	}
 	b, _ := json.Marshal(expected)
 	var want map[string]any
-	if json.Unmarshal(b, &want) != nil || ob == nil || ob["protocol"] != "vless" || !reflect.DeepEqual(ob["settings"], want["settings"]) {
+	if json.Unmarshal(b, &want) != nil || !reflect.DeepEqual(ep, want["settings"]) {
 		return nil, invalid
 	}
 	st, _ := ob["streamSettings"].(map[string]any)
@@ -119,7 +109,7 @@ func siteProbeOutbound(raw []byte, id string, p tunnel.Params, ip netip.Addr) (m
 			return nil, invalid
 		}
 	}
-	ob["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["address"] = ip.String()
+	ep["address"] = ip.String()
 	if !validPathOutbound(ob) {
 		return nil, invalid
 	}

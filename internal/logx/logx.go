@@ -15,7 +15,6 @@ package logx
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -380,13 +379,4 @@ func LogPath() string {
 	globalLogPathMu.RLock()
 	defer globalLogPathMu.RUnlock()
 	return globalLogPath
-}
-
-// MarshalLogEntry — сериализация строки лога в JSON (для тестов/совместимости).
-func MarshalLogEntry(entry map[string]any) string {
-	b, err := json.Marshal(entry)
-	if err != nil {
-		return "{}"
-	}
-	return string(b)
 }

@@ -34,11 +34,15 @@ type applyJob struct {
 	mtu       int
 	transport string
 	sshPort   int
+	port      int
 }
 
 var (
 	applyJobsMu sync.Mutex
 	applyJobs   = map[string]*applyJob{} // nodeID → активный/последний job
+	// Guard admission under applyJobsMu without hiding the previous receipt
+	// or making the health controller treat a survey as a changing route.
+	surveyReserved = map[string]bool{}
 )
 
 func lookupApplyJob(nodeID string) *applyJob {
@@ -69,6 +73,10 @@ func applyJobStatus(nodeID string) (status, errMsg string, mtu int, transport st
 // Возвращает (jobID, true) если запущено; (("", false) если уже идёт — caller отдаёт 409).
 func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, bool) {
 	applyJobsMu.Lock()
+	if surveyReserved[nodeID] {
+		applyJobsMu.Unlock()
+		return "", false
+	}
 	if j := applyJobs[nodeID]; j != nil {
 		j.mu.Lock()
 		running := j.running
@@ -84,25 +92,45 @@ func (s *Server) startApplyJob(nodeID, kind string, run func() error) (string, b
 	}
 	applyJobs[nodeID] = j
 	applyJobsMu.Unlock()
+	// Even a quick change and rollback between ticks starts a new evidence window.
+	if s.ctrl != nil && (kind == "node_path" || kind == "transport" || kind == "mtu" || kind == "node_retunnel") {
+		s.ctrl.InvalidateProbe(nodeID)
+	}
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				j.mu.Lock()
 				j.failed = true
-				j.err = fmt.Sprintf("panic: %v", rec)
+				j.err = "операция прервана, проверьте состояние ноды"
 				j.running = false
 				j.done = true
 				j.mu.Unlock()
-				s.store.AddEvent(kind, "error", fmt.Sprintf("нода %s: apply panic: %v", nodeID, rec), fmt.Sprintf(`{"node":%q}`, nodeID))
+				s.store.AddEvent(kind, "error", fmt.Sprintf("нода %s: операция прервана", nodeID), fmt.Sprintf(`{"node":%q}`, nodeID))
 			}
 		}()
 		err := run()
+		var resultPort int
+		var transport string
+		if err == nil && kind == "transport" {
+			if n := s.getNode(nodeID); n != nil && n.Port > 0 && n.Port <= 65535 && n.Tunnel != "" {
+				resultPort, transport = n.Port, n.Tunnel
+			} else {
+				err = fmt.Errorf("изменение туннеля не подтверждено")
+			}
+		}
 		var port int
 		if err == nil && kind == "node_ssh" {
 			port, err = s.completedSSHPort(nodeID)
 		}
 		j.mu.Lock()
 		j.sshPort = port
+		if kind == "transport" && err == nil {
+			if j.transport != "" && (j.transport != transport || j.port != 0 && j.port != resultPort) {
+				err = fmt.Errorf("параметры туннеля изменились")
+			} else {
+				j.port, j.transport = resultPort, transport
+			}
+		}
 		j.running = false
 		j.done = true
 		if err != nil {

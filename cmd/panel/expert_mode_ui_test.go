@@ -185,7 +185,7 @@ func TestExpertModeStructure(t *testing.T) {
 	if !strings.Contains(hub, `data-expert style="display:none" class="grid grid-cols-2 gap-2">`) {
 		t.Error("priority/price inputs not gated data-expert")
 	}
-	if !strings.Contains(hub, `data-expert style="display:none"><label class="text-xs muted">${en?'Capacity`) {
+	if !strings.Contains(hub, `data-expert style="display:none"><label class="text-xs muted">${en?'Estimated capacity`) {
 		t.Error("capacity input not gated data-expert")
 	}
 	if !strings.Contains(hub, `value="${escHtml(name)}"`) {
@@ -242,12 +242,9 @@ func TestExpertModeStructure(t *testing.T) {
 
 	// 14. Balancer: ручные move-кнопки (desktop table + mobile cards) → expert;
 	// карта/статус остаются basic.
-	balS := strings.Index(html, `if(id==='bal'){loadBalancerSettings()`)
-	balE := strings.Index(html[balS:], "if(id==='clients'){stopClientActivity()")
-	bal := html[balS : balS+balE]
-	// две move-кнопки (table + cards) обёрнуты data-expert
-	if c := strings.Count(bal, `data-expert style="display:none"><button onclick="moveAssignment(`); c < 2 {
-		t.Errorf("balancer move buttons not wrapped data-expert (got %d, want >=2)", c)
+	bal := fnBody(html, "function filterAssignments(){", "window.__provisionWatch=")
+	if !strings.Contains(bal, `data-expert style="display:none"><button onclick="moveAssignment(`) || strings.Count(bal, `${move}`) != 2 {
+		t.Error("both assignment views must use the expert-only action")
 	}
 
 	// 15. Загрузка persisted expert_mode при старте + синхронизация toggles;

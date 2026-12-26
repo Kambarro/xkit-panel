@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // Squad — группа доступа/тариф (P1 #8, Remnawave internal squads).
@@ -72,15 +73,38 @@ func (s *Store) AllSquads() ([]Squad, error) {
 }
 
 func (s *Store) DeleteSquad(id string) error {
-	// клиенты группы → squad_id='' (не удаляем клиентов)
-	s.execLogged(`UPDATE clients SET squad_id='' WHERE squad_id=?`, id)
-	_, err := s.db.Exec(`DELETE FROM squads WHERE id=?`, id)
+	// Не оставляем окно для назначения между отвязкой клиентов и удалением группы.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE clients SET squad_id='' WHERE squad_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM squads WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AssignSquad — назначить клиента в группу без применения тарифа.
+func (s *Store) AssignSquad(email, squadID string) error {
+	_, err := s.db.Exec(`UPDATE clients SET squad_id=? WHERE email=?`, squadID, email)
 	return err
 }
 
-// AssignSquad — назначить клиента в группу (применяет дефолты группы: hwid/quota/expiry/autorenew).
-func (s *Store) AssignSquad(email, squadID string) error {
-	_, err := s.db.Exec(`UPDATE clients SET squad_id=? WHERE email=?`, squadID, email)
+// CompareAndSetClientSquad защищает назначение и откат от смены клиента или группы.
+func (s *Store) CompareAndSetClientSquad(email, uuid, from, to string) error {
+	res, err := s.db.Exec(`UPDATE clients SET squad_id=? WHERE email=? AND uuid=? AND squad_id=?
+		AND (?='' OR EXISTS(SELECT 1 FROM squads WHERE id=?))`, to, email, uuid, from, to, to)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return errors.New("клиент или группа изменились")
+	}
 	return err
 }
 

@@ -455,26 +455,27 @@ func buildClientXray(links []string, extraRules []map[string]any, withBalancer b
 		if firstTag == "" {
 			firstTag = tag
 		}
-		ob := map[string]any{"tag": tag, "protocol": p.Type}
+		settings := map[string]any{"address": p.Server, "port": p.Port}
+		ob := map[string]any{"tag": tag, "protocol": p.Type, "settings": settings}
 		switch p.Type {
 		case "vless":
-			user := map[string]any{"id": p.UUID, "encryption": "none"}
+			settings["id"] = p.UUID
+			settings["encryption"] = "none"
 			if p.Flow != "" {
-				user["flow"] = p.Flow
+				settings["flow"] = p.Flow
 			}
-			ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": p.Server, "port": p.Port, "users": []any{user}}}}
 		case "trojan":
-			ob["settings"] = map[string]any{"servers": []any{map[string]any{"address": p.Server, "port": p.Port, "password": p.Password}}}
+			settings["password"] = p.Password
 		case "hysteria2":
 			ob["protocol"] = "hysteria"
-			// УРОК (Ops b737b05): HysteriaClientConfig ядра 26.11.9 = {version,address,port} —
-			// auth в settings молча дропается (auth 404). Транспорт читает ТОЛЬКО
-			// stream.hysteriaSettings.auth — кладём туда (ниже).
-			ob["settings"] = map[string]any{"version": 2, "address": p.Server, "port": p.Port}
+			settings["version"] = 2
 		case "vmess":
-			ob["settings"] = map[string]any{"vnext": []any{map[string]any{"address": p.Server, "port": p.Port, "users": []any{map[string]any{"id": p.UUID, "alterId": 0, "security": "auto"}}}}}
+			settings["id"] = p.UUID
+			settings["alterId"] = 0
+			settings["security"] = "auto"
 		case "shadowsocks":
-			ob["settings"] = map[string]any{"servers": []any{map[string]any{"address": p.Server, "port": p.Port, "method": p.Method, "password": p.Password}}}
+			settings["method"] = p.Method
+			settings["password"] = p.Password
 		}
 		stream := map[string]any{"network": p.Network}
 		switch p.Security {

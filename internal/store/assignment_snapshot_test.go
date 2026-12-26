@@ -4,7 +4,7 @@ import "testing"
 
 func TestBalancerSettingsSnapshot(t *testing.T) {
 	st := countFixtureStore(t)
-	want := BalancerSettings{QualityGap: 8, QualityConfirmations: 3, QualityWindowHours: 12, LoadThreshold: 0.91, FailsToDown: 6, ProbeSec: 12, ReevalSec: 29, EnforceSec: 50, ProbeTimeoutSec: 6, IPWindowSec: 45, NotifyCooldownMin: 7, AlertPct: 77, DefaultCapacity: 18, SelectByQuality: true}
+	want := BalancerSettings{QualityGap: 8, QualityConfirmations: 3, QualityWindowHours: 12, LoadThreshold: 0.91, FailsToDown: 6, ProbeSec: 12, ReevalSec: 29, EnforceSec: 50, ProbeTimeoutSec: 6, IPWindowSec: 45, NotifyCooldownMin: 7, AlertPct: 77, NodeAlertPct: 92, DefaultCapacity: 18, SelectByQuality: true}
 	if err := st.SetBalancerSettings(want); err != nil {
 		t.Fatal(err)
 	}

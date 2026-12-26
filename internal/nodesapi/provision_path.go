@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +51,20 @@ func (p AWGTarget) Run(remote string) (string, error) {
 func (a *API) AWGEnsureTunnelAccess(id, host string, port int) (AWGTarget, error) {
 	return a.pinAWG(id, host, port, net.DefaultResolver.LookupNetIP)
 }
+
+// AWGEnsureTunnelAccessAt restricts a running peer's MTU change to its registered address.
+func (a *API) AWGEnsureTunnelAccessAt(id, host string, endpoint netip.AddrPort) (AWGTarget, error) {
+	if !endpoint.IsValid() || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" {
+		return AWGTarget{}, fmt.Errorf("неверный адрес AWG")
+	}
+	return a.pinAWGAt(id, host, int(endpoint.Port()), endpoint.Addr().Unmap(), net.DefaultResolver.LookupNetIP)
+}
+
 func (a *API) pinAWG(id, host string, port int, resolve func(context.Context, string, string) ([]netip.Addr, error)) (AWGTarget, error) {
+	return a.pinAWGAt(id, host, port, netip.Addr{}, resolve)
+}
+
+func (a *API) pinAWGAt(id, host string, port int, required netip.Addr, resolve func(context.Context, string, string) ([]netip.Addr, error)) (AWGTarget, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var sshPort int
@@ -65,6 +79,12 @@ func (a *API) pinAWG(id, host string, port int, resolve func(context.Context, st
 		if err != nil {
 			return AWGTarget{}, fmt.Errorf("не удалось определить адрес ноды")
 		}
+	}
+	if required.IsValid() {
+		if !slices.ContainsFunc(ips, func(ip netip.Addr) bool { return ip.Unmap() == required }) {
+			return AWGTarget{}, fmt.Errorf("текущий адрес AWG не соответствует адресу ноды")
+		}
+		ips = []netip.Addr{required}
 	}
 	for _, addr := range ips {
 		addr = addr.Unmap()
@@ -81,6 +101,11 @@ func (a *API) pinAWG(id, host string, port int, resolve func(context.Context, st
 		paths := installationPaths(string(raw), addr.String(), routeSource)
 		if !dst.IsValid() || dst != addr && !(dst.Is4() && dst.IsPrivate() && addr.Is4()) || awgDestination(ctx, addr.String(), dst, paths, resolve) != addr {
 			break
+		}
+		if required.Is4() {
+			paths.IPv6 = AddressPath{}
+		} else if required.Is6() {
+			paths.IPv4 = AddressPath{}
 		}
 		script := installationAccess(string(raw), paths, port, "awg")
 		if script == "" {

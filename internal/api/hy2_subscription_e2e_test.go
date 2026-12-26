@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,6 +96,7 @@ func socksGET(socksAddr, url string, timeout time.Duration) (int, string, error)
 			DialContext: dialer.(proxy.ContextDialer).DialContext,
 		},
 	}
+	defer cl.CloseIdleConnections()
 	resp, err := cl.Get(url)
 	if err != nil {
 		return 0, "", err
@@ -110,6 +112,11 @@ func socksGET(socksAddr, url string, timeout time.Duration) (int, string, error)
 // на 127.0.0.1. В проде таргеты публичные — правило не нужно.
 func startHy2SubServerXray(t *testing.T) *xray.Client {
 	t.Helper()
+	return startHy2Server(t, "")
+}
+
+func startHy2Server(t *testing.T, bin string) *xray.Client {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -118,23 +125,34 @@ func startHy2SubServerXray(t *testing.T) *xray.Client {
 	ln.Close()
 	cfgJSON := fmt.Sprintf(`{
 		"log": {"loglevel": "error"},
+		"stats": {}, "policy": {"levels": {"0": {"statsUserUplink": true, "statsUserDownlink": true}}},
 		"api": {"tag": "api", "listen": %q, "services": ["HandlerService", "RoutingService", "StatsService"]},
 		"inbounds": [{"tag": "api-in", "listen": "127.0.0.1", "port": 0, "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1"}}],
 		"outbounds": [{"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}}, {"tag": "api", "protocol": "freedom"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["api-in"], "outboundTag": "api"}]}
 	}`, addr)
-	pbCfg, err := serial.LoadJSONConfig(strings.NewReader(cfgJSON))
-	if err != nil {
-		t.Fatalf("xray config: %v", err)
+	if bin != "" {
+		cmd := exec.CommandContext(t.Context(), bin, "run", "-config", "stdin:")
+		cmd.Stdin = strings.NewReader(cfgJSON)
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	} else {
+		pbCfg, err := serial.LoadJSONConfig(strings.NewReader(cfgJSON))
+		if err != nil {
+			t.Fatalf("xray config: %v", err)
+		}
+		inst, err := core.New(pbCfg)
+		if err != nil {
+			t.Fatalf("core.New: %v", err)
+		}
+		if err := inst.Start(); err != nil {
+			t.Fatalf("xray start: %v", err)
+		}
+		t.Cleanup(func() { inst.Close() })
 	}
-	inst, err := core.New(pbCfg)
-	if err != nil {
-		t.Fatalf("core.New: %v", err)
-	}
-	if err := inst.Start(); err != nil {
-		t.Fatalf("xray start: %v", err)
-	}
-	t.Cleanup(func() { inst.Close() })
 	xc, err := xray.Dial(addr)
 	if err != nil {
 		t.Fatalf("xray dial: %v", err)
@@ -144,18 +162,42 @@ func startHy2SubServerXray(t *testing.T) *xray.Client {
 }
 
 func TestXrayJSONHy2SubscriptionE2E(t *testing.T) {
+	testHy2Subscription(t, "", "obfspass")
+}
+
+func TestHy2IdleReconnectE2E(t *testing.T) {
+	bin := os.Getenv("XKIT_XRAY_BIN")
+	if bin == "" {
+		t.Skip("set XKIT_XRAY_BIN to test the external server")
+	}
+	for name, pass := range map[string]string{"plain": "", "salamander": "obfspass"} {
+		t.Run(name, func(t *testing.T) { testHy2Subscription(t, bin, pass) })
+	}
+}
+
+func testHy2Subscription(t *testing.T, bin, pass string) {
 	writeClientGeoFiles(t)
 	s := testStoreAPI(t)
-	xc := startHy2SubServerXray(t)
+	xc := startHy2Server(t, bin)
 	cert, key := testCertPEM(t)
 	certJSON, _ := json.Marshal([]string{cert})
 	keyJSON, _ := json.Marshal([]string{key})
+	mask := map[string]any{}
+	obfs := ""
+	if pass != "" {
+		obfs = "salamander"
+		mask["udp"] = []any{map[string]any{"type": obfs, "settings": map[string]string{"password": pass}}}
+	}
+	if bin != "" {
+		mask["quicParams"] = map[string]int{"maxIdleTimeout": 4}
+	}
+	maskJSON, _ := json.Marshal(mask)
 	const authUUID = "a1b2c3d4-0000-4000-8000-subscriptionhy2"
 	ib := store.Inbound{
 		Tag: "preset-hysteria2", Protocol: "hysteria2", Port: 18447, Listen: "127.0.0.1",
 		Network: "hysteria", Security: "tls", Enabled: true,
 		Settings: fmt.Sprintf(`{"version":2,"clients":[{"auth":%q,"email":"client@example.com","level":0}]}`, authUUID),
-		Stream: fmt.Sprintf(`{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},"tlsSettings":{"serverName":"test.local","alpn":["h3"],"certificates":[{"certificate":%s,"key":%s}]},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"obfspass"}}]}}`, certJSON, keyJSON),
+		Stream:   fmt.Sprintf(`{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},"tlsSettings":{"serverName":"test.local","alpn":["h3"],"certificates":[{"certificate":%s,"key":%s}]},"finalmask":%s}`, certJSON, keyJSON, maskJSON),
 	}
 	if err := s.UpsertInbound(ib); err != nil {
 		t.Fatal(err)
@@ -176,7 +218,7 @@ func TestXrayJSONHy2SubscriptionE2E(t *testing.T) {
 		t.Fatalf("not hy2 link: %s", link)
 	}
 	p := subscription.ParseLink(link)
-	if p == nil || p.Password != authUUID || p.Obfs != "salamander" || p.ObfsPass != "obfspass" {
+	if p == nil || p.Password != authUUID || p.Obfs != obfs || p.ObfsPass != pass {
 		t.Fatalf("link roundtrip: %+v", p)
 	}
 
@@ -202,20 +244,33 @@ func TestXrayJSONHy2SubscriptionE2E(t *testing.T) {
 		t.Fatalf("stream.hysteriaSettings.auth=%v want %s", hy["auth"], authUUID)
 	}
 	fm, ok := stream["finalmask"].(map[string]any)
-	if !ok {
-		t.Fatal("finalmask отсутствует — salamander не транслирован (таймаут под маской)")
-	}
-	udp0 := fm["udp"].([]any)[0].(map[string]any)
-	if udp0["type"] != "salamander" || udp0["settings"].(map[string]any)["password"] != "obfspass" {
-		t.Fatalf("finalmask.udp[0]=%v", udp0)
+	if pass == "" {
+		if _, present := stream["finalmask"]; present {
+			t.Fatal("finalmask added to plain subscription")
+		}
+	} else {
+		if !ok {
+			t.Fatal("finalmask отсутствует — salamander не транслирован (таймаут под маской)")
+		}
+		udp0 := fm["udp"].([]any)[0].(map[string]any)
+		if udp0["type"] != "salamander" || udp0["settings"].(map[string]any)["password"] != pass {
+			t.Fatalf("finalmask.udp[0]=%v", udp0)
+		}
 	}
 
 	// auth-проба значениями ИЗ сгенерированного конфига (паттерн TestHy2AuthProbeE2E): 233
 	pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
-	code, err := hy2AuthProbe(pctx, "127.0.0.1", ib.Port, "test.local", hy["auth"].(string), "obfspass")
+	code, err := hy2AuthProbe(pctx, "127.0.0.1", ib.Port, "test.local", hy["auth"].(string), pass)
 	pcancel()
 	if err != nil || code != 233 {
 		t.Fatalf("auth probe из подписки: code=%d err=%v want 233", code, err)
+	}
+
+	if bin != "" {
+		code, err = hy2AuthProbe(ctx, "127.0.0.1", ib.Port, "test.local", "wrong-auth", pass)
+		if err != nil || code != 404 {
+			t.Fatalf("wrong auth: code=%d err=%v want 404", code, err)
+		}
 	}
 
 	// test-only адаптация сгенерированного JSON (auth/маска НЕ трогаются):
@@ -261,6 +316,38 @@ func TestXrayJSONHy2SubscriptionE2E(t *testing.T) {
 		t.Fatalf("трафик через hy2 из xray-json подписки не прошёл: %v", lastErr)
 	}
 
+	if bin != "" {
+		checkTraffic := func(email string) {
+			t.Helper()
+			counters, err := xc.UserTrafficCounters(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := "user>>>" + email + ">>>traffic>>>"
+			up, down := counters[prefix+"uplink"], counters[prefix+"downlink"]
+			if up <= 0 || down <= 0 {
+				t.Fatalf("no traffic via %s: %v", email, counters)
+			}
+			t.Logf("%s: up=%d down=%d", email, up, down)
+		}
+		checkTraffic("client@example.com")
+		// Новая метка на том же auth: старый QUIC-сеанс не может засчитать трафик ей.
+		// QUIC ждёт минимум 5 с после последнего пакета, включая служебные.
+		time.Sleep(10 * time.Second)
+		if err := xc.RemoveUser(ctx, ib.Tag, "client@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		const next = "reconnected@example.com"
+		if err := xc.AddUserProto(ctx, ib.Tag, next, authUUID, "", ib.Protocol); err != nil {
+			t.Fatal(err)
+		}
+		code, body, err := socksGET(socksAddr, target.URL, 10*time.Second)
+		if err != nil || code != 200 || body != "tunnel-ok" {
+			t.Fatalf("after idle: code=%d body=%q err=%v", code, body, err)
+		}
+		checkTraffic(next)
+	}
+
 	// контроль (репро бага Ops): auth убран из hysteriaSettings (как дропало ядро
 	// из settings.auth) → пустой auth → сервер отвечает 404. Детерминированно:
 	// auth-проба тем же пустым auth, что ушёл бы у broken-клиента.
@@ -269,7 +356,7 @@ func TestXrayJSONHy2SubscriptionE2E(t *testing.T) {
 		t.Fatal("broken-конфиг всё ещё содержит auth")
 	}
 	pctx, pcancel = context.WithTimeout(context.Background(), 12*time.Second)
-	code, err = hy2AuthProbe(pctx, "127.0.0.1", ib.Port, "test.local", "", "obfspass")
+	code, err = hy2AuthProbe(pctx, "127.0.0.1", ib.Port, "test.local", "", pass)
 	pcancel()
 	if err != nil || code != 404 {
 		t.Fatalf("КОНТРОЛЬ: пустой auth обязан давать 404 (баг Ops), code=%d err=%v", code, err)

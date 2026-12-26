@@ -183,13 +183,14 @@ func (a *API) ToggleClient(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Email      string `json:"email"`
-		ExpiryDays *int   `json:"expiry_days"` // ДОБАВИТЬ дней к текущему сроку (0 = бессрочно)
-		DaysLeft   *int   `json:"days_left"`   // УСТАНОВИТЬ остаток: expiry = сегодня + N (0 = бессрочно)
-		ExpiryDate string `json:"expiry_date"` // точная дата YYYY-MM-DD
-		NoExpiry   bool   `json:"no_expiry"`   // сделать бессрочным
-		QuotaGB    *int   `json:"quota_gb"`    // nil = не менять; 0 = безлимит
-		ResetUsed  bool   `json:"reset_used"`  // сбросить использованный трафик
+		Email        string `json:"email"`
+		ExpiryDays   *int   `json:"expiry_days"`   // ДОБАВИТЬ дней к текущему сроку (0 = бессрочно)
+		DaysLeft     *int   `json:"days_left"`     // УСТАНОВИТЬ остаток: expiry = сегодня + N (0 = бессрочно)
+		ExpiryDate   string `json:"expiry_date"`   // точная дата YYYY-MM-DD
+		NoExpiry     bool   `json:"no_expiry"`     // сделать бессрочным
+		QuotaGB      *int   `json:"quota_gb"`      // nil = не менять; 0 = безлимит
+		ResetUsed    bool   `json:"reset_used"`    // сбросить использованный трафик
+		SettingsOnly bool   `json:"settings_only"` // editing one field is not a renewal
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
 		http.Error(w, "email required", 400)
@@ -206,6 +207,19 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 	if body.QuotaGB != nil && (*body.QuotaGB < 0 || *body.QuotaGB > 102400) {
 		http.Error(w, "quota_gb: допустимо 0–102400", 400)
 		return
+	}
+	if body.SettingsOnly {
+		// Reset is an explicit action, never a side effect of leaving an input.
+		edits := 0
+		for _, set := range []bool{body.QuotaGB != nil, body.DaysLeft != nil, body.NoExpiry, body.ResetUsed} {
+			if set {
+				edits++
+			}
+		}
+		if edits != 1 || body.ExpiryDays != nil || body.ExpiryDate != "" {
+			http.Error(w, "Измените один параметр", 400)
+			return
+		}
 	}
 	unlock, lockErr := a.Store.LockClientAccess(r.Context(), body.Email)
 	if lockErr != nil {
@@ -257,8 +271,24 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 		if a.QuotaBaseline != nil {
 			sample = func(email string) (int64, int64, bool) { return a.QuotaBaseline(r.Context(), email) }
 		}
-		if err := a.Store.RenewClientQuota(body.Email, expiry, quota, sample); err != nil {
+		var err error
+		if body.SettingsOnly {
+			err = a.Store.ResetClientUsage(body.Email, sample)
+		} else {
+			err = a.Store.RenewClientQuota(body.Email, expiry, quota, sample)
+		}
+		if err != nil {
 			http.Error(w, "renew client: "+err.Error(), 500)
+			return
+		}
+	} else if body.SettingsOnly {
+		// A concurrent renewal may have changed the other field since the read.
+		q, value := `UPDATE clients SET expiry=?,updated_at=unixepoch() WHERE email=? RETURNING expiry,quota_bytes`, expiry
+		if body.QuotaGB != nil {
+			q, value = `UPDATE clients SET quota_bytes=?,updated_at=unixepoch() WHERE email=? RETURNING expiry,quota_bytes`, quota
+		}
+		if err := a.Store.DB().QueryRowContext(r.Context(), q, value, body.Email).Scan(&expiry, &quota); err != nil {
+			http.Error(w, "Не удалось сохранить параметр", 500)
 			return
 		}
 	} else {
@@ -267,13 +297,21 @@ func (a *API) RenewClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// если был отключён по квоте/сроку — вернём в inbound
-	if a.XrayAvailable() {
+	// Only an explicit renewal may reactivate a user.
+	if !body.SettingsOnly && a.XrayAvailable() {
 		var uuid string
 		a.Store.DB().QueryRow(`SELECT uuid FROM clients WHERE email=?`, body.Email).Scan(&uuid)
 		a.syncInboundUsers(r, body.Email, uuid)
 	}
-	a.Store.AddEvent("client_renew", "ok", "клиент "+body.Email+" продлён", "{}")
+	if body.SettingsOnly {
+		message := "Обновлены лимиты: " + body.Email
+		if body.ResetUsed {
+			message = "Сброшен трафик: " + body.Email
+		}
+		a.Store.AddEvent("client_settings", "ok", message, "{}")
+	} else {
+		a.Store.AddEvent("client_renew", "ok", "клиент "+body.Email+" продлён", "{}")
+	}
 	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "expiry": expiry, "quota_bytes": quota})
 }
 

@@ -62,7 +62,14 @@ func TestLivePolicyAPI(t *testing.T) {
 		t.Fatalf("missing policy: %v", d)
 	}
 	do(`{"quality_gap":8,"quality_confirmations":3,"quality_window_hours":6,"reeval_sec":10,"select_by_quality":true}`, 200)
+	do(`{"node_alert_pct":93}`, 200)
+	for _, bad := range []string{`{"node_alert_pct":0}`, `{"node_alert_pct":101}`, `{"node_alert_pct":1.5}`, `{"node_alert_pct":null}`} {
+		do(bad, 400)
+	}
 	do(`{"probe_sec":8}`, 200)
+	if got := do("", 200); got["node_alert_pct"] != 93.0 || got["alert_pct"] != 90.0 {
+		t.Fatal(got)
+	}
 	d = do("", 200)
 	if d["quality_gap"] != 8.0 || d["quality_confirmations"] != 3.0 || d["quality_window_hours"] != 6.0 || d["reeval_sec"] != 10.0 || d["select_by_quality"] != true || d["probe_sec"] != 8.0 {
 		t.Fatal(d)

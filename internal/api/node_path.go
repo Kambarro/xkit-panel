@@ -26,16 +26,17 @@ type pathPreference struct {
 	Port                          int
 }
 type pathSlot struct {
-	history   *pathHistory
-	mu        sync.Mutex
-	policy    pathpolicy.State
-	paths     nodesapi.NodePaths
-	checked   time.Time
-	active    string
-	lastErr   string
-	lastAlert time.Time
-	endpoint  string
-	installed map[string]any
+	history    *pathHistory
+	mu         sync.Mutex
+	policy     pathpolicy.State
+	paths      nodesapi.NodePaths
+	checked    time.Time
+	active     string
+	lastErr    string
+	lastAlert  time.Time
+	endpoint   string
+	installed  map[string]any
+	nextTarget int // alternate providers independently per node
 }
 type pathOperations struct {
 	discover func(context.Context, string, string) nodesapi.NodePaths
@@ -87,39 +88,20 @@ func (s *Server) pathNode(id string) *store.Node {
 // Copy the actual outbound, including SNI and keys. No config regeneration,
 // DNS override or edits to the master file. Refuse ambiguous destinations.
 func pathOutbound(raw []byte, id, ip string, mtu int) (map[string]any, error) {
-	var cfg struct {
-		Outbounds []map[string]any `json:"outbounds"`
-	}
 	invalid := errors.New("Не найден однозначный исходящий туннель ноды")
 	addr, e := netip.ParseAddr(ip)
-	if e != nil || addr.Is4In6() || !addr.IsGlobalUnicast() || json.Unmarshal(raw, &cfg) != nil {
+	if e != nil || addr.Is4In6() || !addr.IsGlobalUnicast() {
 		return nil, invalid
 	}
-	var ob map[string]any
-	for _, o := range cfg.Outbounds {
-		if o["tag"] == id {
-			if ob != nil {
-				return nil, invalid
-			}
-			ob = o
-		}
-	}
-	dst, _ := ob["settings"].(map[string]any)
+	ob, err := tunnel.ReadMasterOutbound(raw, id)
 	stream, _ := ob["streamSettings"].(map[string]any)
-	if stream == nil || ob["proxySettings"] != nil {
-		return nil, invalid
-	}
-	sock, _ := stream["sockopt"].(map[string]any)
-	if sock["dialerProxy"] != nil {
+	dst, _ := ob["settings"].(map[string]any)
+	if err != nil || stream == nil || dst == nil {
 		return nil, invalid
 	}
 	switch ob["protocol"] {
 	case "vless":
-		servers, _ := dst["vnext"].([]any)
-		if len(servers) != 1 {
-			return nil, invalid
-		}
-		dst, _ = servers[0].(map[string]any)
+		sock, _ := stream["sockopt"].(map[string]any)
 		params := tunnel.Params{Host: ip, ExplicitFamily: true, MTU: mtu}
 		if mss := params.TCPMSS(); mss > 0 {
 			if sock == nil {
@@ -132,11 +114,16 @@ func pathOutbound(raw []byte, id, ip string, mtu int) (map[string]any, error) {
 	default:
 		return nil, invalid
 	}
-	if dst["address"] == nil || dst["port"] == nil {
-		return nil, invalid
-	}
 	dst["address"] = ip
 	return ob, nil
+}
+
+func (s *Server) snapshotPathOutbound(id, ip string) (map[string]any, error) {
+	raw, err := s.nodesAPI().MasterSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	return pathOutbound(raw, id, ip, s.store.NodeMTU(id))
 }
 
 func (s *Server) pathOperations() *pathOperations {
@@ -145,11 +132,7 @@ func (s *Server) pathOperations() *pathOperations {
 	}
 	a := s.nodesAPI()
 	return &pathOperations{discover: a.CurrentPaths, install: s.ctrl.SetPathOutbound, test: func(ctx context.Context, n store.Node, ip string) (map[string]any, time.Duration, error) {
-		raw, e := a.MasterSnapshot()
-		if e != nil {
-			return nil, 0, e
-		}
-		ob, e := pathOutbound(raw, n.ID, ip, s.store.NodeMTU(n.ID))
+		ob, e := s.snapshotPathOutbound(n.ID, ip)
 		if e != nil {
 			return nil, 0, e
 		}

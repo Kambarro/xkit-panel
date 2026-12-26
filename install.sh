@@ -133,13 +133,31 @@ TMP=$(mktemp -d)
 # ИНВАРИАНТ: версия xray = xrayPinnedVersion в internal/api/system_update.go
 # (= xray-core в go.mod панели). latest ЗАПРЕЩЁН: новое ядро меняет wire-format
 # gRPC (routing geodata 26.11.x) и молча ломает ReplaceRules у собранной панели.
-XRAY_PIN="26.11.9"
+XRAY_PIN="26.12.22"
+case "$XRAY_ARCH" in
+  64) XRAY_SHA256=70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e;;
+  arm64-v8a) XRAY_SHA256=8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6;;
+  *) exit 1;;
+esac
 curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -C - --max-time 600 \
   -o "$TMP/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_PIN}/Xray-linux-${XRAY_ARCH}.zip" \
   || { echo "ОШИБКА: не удалось скачать Xray с GitHub (сеть/троттлинг). Повторите позже."; exit 1; }
+XRAY_SUM=$(sha256sum "$TMP/xray.zip")
+[[ "${XRAY_SUM%% *}" == "$XRAY_SHA256" ]] || {
+  echo "ОШИБКА: контрольная сумма архива Xray не совпадает. Установка остановлена." >&2
+  exit 1
+}
 unzip -o -q "$TMP/xray.zip" xray -d "$TMP" || { echo "ОШИБКА: архив Xray повреждён"; exit 1; }
-install -m755 "$TMP/xray" "$INSTALL_DIR/xray"
-XRAY_VER=$("$INSTALL_DIR/xray" version 2>/dev/null | awk 'NR==1{print $2}')
+# TMP может быть noexec; проверяем рядом с целью до атомарной замены.
+(
+  candidate=$(mktemp "$INSTALL_DIR/.xray.XXXXXX")
+  trap 'rm -f -- "$candidate"' EXIT
+  install -m755 "$TMP/xray" "$candidate"
+  XRAY_VER=$("$candidate" version 2>/dev/null | awk 'NR==1{print $2}')
+  [[ "$XRAY_VER" == "$XRAY_PIN" ]] || { echo "ОШИБКА: неверная версия Xray" >&2; exit 1; }
+  mv -fT "$candidate" "$INSTALL_DIR/xray"
+)
+XRAY_VER=$XRAY_PIN
 echo "  Xray $XRAY_VER"
 
 # === REALITY ключи мастера ===

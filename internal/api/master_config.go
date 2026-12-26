@@ -19,6 +19,7 @@ import (
 	"slices"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
 // writeMasterConfigAtomic — единая точка записи config.json мастера для пакета api.
@@ -101,11 +102,23 @@ func restoreOutboundLocked(id string, before []byte, expected map[string]any) (b
 // → applyRoutingRules → снова masterConfigMu). Atomic rename уже не единственная
 // защита: теперь оба писателя сериализованы на цикле транзакции.
 func (s *Server) rewriteMasterOutbound(nodeID string, mob map[string]any) error {
+	return s.rewriteOutboundIf(nodeID, mob, nil)
+}
+
+func (s *Server) rewriteOutboundIf(nodeID string, mob map[string]any, before []byte) error {
 	balancer.LockMasterConfig()
 	out, err := os.ReadFile(masterConfigPath)
 	if err != nil {
 		balancer.UnlockMasterConfig()
 		return fmt.Errorf("config не прочитан: %w", err)
+	}
+	if before != nil {
+		prev, e := tunnel.ReadMasterOutbound(before, nodeID)
+		now, f := tunnel.ReadMasterOutbound(out, nodeID)
+		if e != nil || f != nil || !reflect.DeepEqual(prev, now) {
+			balancer.UnlockMasterConfig()
+			return fmt.Errorf("исходящий туннель изменён")
+		}
 	}
 	var cfg map[string]any
 	if err := unmarshalJSONLogged(out, &cfg); err != nil {

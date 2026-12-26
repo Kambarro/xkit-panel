@@ -184,7 +184,7 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 	if tp.Transport == tunnel.WSTLS || tp.Transport == tunnel.GRPCTLS || tp.Transport == tunnel.Hysteria2 {
 		tp.TLSCert = "/etc/letsencrypt/live/" + tp.SNI + "/fullchain.pem"
 		tp.TLSKey = "/etc/letsencrypt/live/" + tp.SNI + "/privkey.pem"
-		if err := EnsureTLSCert(tp.SNI, func(remote string) (string, error) { return a.SSH(host, remote) }); err != nil {
+		if err := a.existingTunnelCertificate(host, tp.SNI); err != nil {
 			a.Store.AddEvent("node_tls", "error", err.Error(), fmt.Sprintf(`{"node":%q}`, body.ID))
 			http.Error(w, err.Error(), 500)
 			return

@@ -690,23 +690,6 @@ func extractTelemtBinary(tarPath, destDir string) (string, error) {
 	return "", fmt.Errorf("telemt binary not found in archive")
 }
 
-// copyFile copies src to dst with the given mode.
-// DEPRECATED: use atomicCopyFile for binary installs. Kept for downloadFile staging.
-func copyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
-}
-
 // atomicCopyFile copies src to dst atomically: same-dir temp → copy → fsync → close → rename.
 // Readers with an open old inode see the complete previous file. Staging temp is cleaned up.
 func atomicCopyFile(src, dst string, mode os.FileMode) error {
@@ -833,11 +816,6 @@ func writeNginxConfTransactionallySeam(path string, orig []byte, modified string
 		return restore(fmt.Errorf("reload nginx: %w", err), true)
 	}
 	return nil
-}
-
-// writeNginxConfTransactionally — legacy wrapper для callers без seam.
-func writeNginxConfTransactionally(path string, orig []byte, modified string) error {
-	return writeNginxConfTransactionallySeam(path, orig, modified, defaultNginxRun)
 }
 
 // insertTGWebBlock inserts or replaces the marked WEB location block in ALL

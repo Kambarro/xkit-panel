@@ -47,7 +47,7 @@ func TestPortabilityBackupRestore(t *testing.T) {
 	must(s.SetSetting("domain", "move.example.test"))
 	must(s.SetSetting("secret_path", "old-admin"))
 	must(s.SetRoutingMode("ru-direct"))
-	must(s.SetAlwaysRules(routing.AlwaysRules{ProxyDomains: []string{"vk.com"}, DirectDomains: []string{"direct.example"}, BlockDomains: []string{"deny.example"}, DirectIPs: []string{"192.0.2.0/24"}}))
+	must(s.SetAlwaysRules(routing.AlwaysRules{BlockCategories: []string{"geosite:youtube", "geoip:telegram"}, ProxyDomains: []string{"vk.com"}, DirectDomains: []string{"direct.example"}, BlockDomains: []string{"deny.example"}, DirectIPs: []string{"192.0.2.0/24"}}))
 	for i, proto := range []string{"vless", "trojan", "vmess", "shadowsocks", "hysteria2"} {
 		ib := store.Inbound{Tag: proto, Protocol: proto, Port: 12000 + i, Network: "tcp", Security: "tls", Enabled: true, InSub: true, Settings: `{"method":"aes-128-gcm","password":"synthetic","realityPub":"testPublicKey","realitySid":"abcd"}`, Stream: `{"tlsSettings":{"serverName":"move.example.test"},"wsSettings":{"path":"/synthetic"}}`}
 		if proto == "hysteria2" {
@@ -148,6 +148,9 @@ func TestPortabilityBackupRestore(t *testing.T) {
 		v.Incy = subscription.IncyPolicy("synthetic", routing.BaseRules{}, v.Rules, 2, routing.DefaultDNS(), nil)
 		return v
 	}
+	must(s.SetSetting("bal_node_alert_pct", "91"))
+	_, err = s.SetNodeWarning(t.Context(), "node-test", 84)
+	must(err)
 	before := capture(s)
 	for _, scheme := range []string{"vless://", "trojan://", "vmess://", "ss://", "hysteria2://", "vpn://"} {
 		found := false
@@ -183,6 +186,11 @@ func TestPortabilityBackupRestore(t *testing.T) {
 	must(err)
 	defer s.Close()
 	after := capture(s)
+	budget, err := s.ReadNodeBilling(t.Context(), "node-test")
+	must(err)
+	if budget.WarningPct != 84 || budget.DefaultWarningPct != 91 {
+		t.Fatal("node warning override or global threshold lost after restore")
+	}
 	checks := []struct {
 		name string
 		a, b any

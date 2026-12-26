@@ -115,7 +115,10 @@ func (a *API) discoverPaths(ctx context.Context, host string) NodePaths {
 	defer cancel()
 	raw, err := a.nodeSSHCommand(ctx, host, nodeInventory).Output()
 	v4, v6, known := nodeIPs(string(raw))
-	known = known && err == nil
+	return inventoryPaths(ctx, host, v4, v6, known && err == nil)
+}
+
+func inventoryPaths(ctx context.Context, host string, v4, v6 netip.Addr, known bool) NodePaths {
 	// Preserve the registered IPv4 destination when a node is behind NAT.
 	if ip, e := netip.ParseAddr(host); e == nil {
 		ip = ip.Unmap()

@@ -263,9 +263,10 @@ func TestAllDownReevaluationRemovesAndRecoversRoute(t *testing.T) {
 	for range 2 {
 		c.reevaluate(t.Context())
 	}
-	if got := baseRoute(t, c.xray, "existing"); got != "direct" || rpc.calls != 1 {
+	if got := baseRoute(t, c.xray, "existing"); got != "blackhole" || rpc.calls != 1 {
 		t.Fatalf("all down: route=%s replace=%d", got, rpc.calls)
 	}
+	checkNode(t, s, "existing", "DE", "node-de-1")
 	if err := s.SetNodeHealth("node-de-1", "alive", 0); err != nil {
 		t.Fatal(err)
 	}

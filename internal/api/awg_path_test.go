@@ -2,12 +2,17 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,6 +21,9 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun/netstack"
 	"github.com/kambarro/xkit-panel/internal/amnezia"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
+	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/miekg/dns"
 )
 
 func TestAWGPathLive(t *testing.T) {
@@ -43,7 +51,7 @@ func TestAWGPathLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := netip.MustParseAddrPort("10.9.0.1:443")
-	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{target.Addr()}, nil, params.MTU)
+	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{target.Addr(), netip.MustParseAddr("1.1.1.1")}, nil, params.MTU)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +101,9 @@ func TestAWGPathLive(t *testing.T) {
 	cascades[id] = c
 	cascadesMu.Unlock()
 	defer func() { cascadesMu.Lock(); delete(cascades, id); cascadesMu.Unlock() }()
+	if os.Getenv("XKIT_CASCADE_NETNS") == "yes" {
+		t.Run("cascade", func(t *testing.T) { testAWGCascadePath(t, c, stack) })
+	}
 	check := func(ip string) {
 		t.Helper()
 		if !client.Running() || !strings.Contains(client.UAPI(), "endpoint="+endpoint(ip)+"\n") {
@@ -151,6 +162,26 @@ func TestAWGPathLive(t *testing.T) {
 	}
 	check("127.0.0.1")
 
+	t.Run("fullNodeCheck", func(t *testing.T) {
+		st := testStoreAPI(t)
+		if err := st.UpsertNode(store.Node{ID: id, Host: "127.0.0.1", Port: 443, Tunnel: "tcp-reality", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertAWGCascade(store.AWGCascade{NodeID: id, Port: port, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{store: st}
+		stubNodeCheckSSH(t, port)
+		for _, want := range []bool{true, false} {
+			failNext.Store(!want)
+			start := requests.Load()
+			assertFullNodeCheck(t, srv, id, want)
+			if requests.Load() != start+1 {
+				t.Fatal("expected one HTTPS request through AWG")
+			}
+			check("127.0.0.1")
+		}
+	})
 	// The client must stay available while the new path awaits a reply.
 	stall.Store(true)
 	defer close(release)
@@ -184,4 +215,155 @@ func TestAWGPathLive(t *testing.T) {
 		t.Fatal("cancelled probe did not return")
 	}
 	check("127.0.0.1")
+}
+
+// The DNS server and both HTTPS names exist only inside the peer's netstack.
+func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	links, err := net.Interfaces()
+	must(err)
+	if len(links) != 1 || links[0].Name != "lo" {
+		t.Fatal("not in isolated lab")
+	}
+	hosts := []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com"}
+	u, err := stack.ListenUDPAddrPort(netip.MustParseAddrPort("1.1.1.1:53"))
+	must(err)
+	defer u.Close()
+	var resolved [2]atomic.Bool
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := u.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var q dns.Msg
+			if q.Unpack(buf[:n]) != nil || len(q.Question) != 1 {
+				continue
+			}
+			r := new(dns.Msg).SetReply(&q)
+			name := q.Question[0].Name
+			if i := slices.Index(hosts, strings.TrimSuffix(name, ".")); i >= 0 && q.Question[0].Qtype == dns.TypeA {
+				resolved[i].Store(true)
+				r.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(1, 1, 1, 1)}}
+			}
+			b, _ := r.Pack()
+			u.WriteTo(b, addr)
+		}
+	}()
+	cert, err := tls.LoadX509KeyPair("/run/cert", "/run/key")
+	must(err)
+	var drift, changed atomic.Bool
+	hits := make(chan string, 16)
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.RequestURI != "/generate_204" || r.TLS.ServerName != r.Host || !slices.Contains(hosts, r.Host) {
+			t.Error("wrong HTTPS request")
+		}
+		hits <- r.Host
+		if drift.Load() {
+			changed.Store(true)
+		}
+		if r.Host == hosts[0] {
+			w.WriteHeader(302)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	ts.Listener.Close()
+	ts.Listener, err = stack.ListenTCPAddrPort(netip.MustParseAddrPort("1.1.1.1:443"))
+	must(err)
+	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	ts.StartTLS()
+	defer ts.Close()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(err)
+	defer ln.Close()
+	c.socksLn, c.socksPort = ln, ln.Addr().(*net.TCPAddr).Port
+	var reject atomic.Bool
+	var refused atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if !reject.Load() {
+				go c.handleSocks(conn)
+				continue
+			}
+			conn.SetDeadline(time.Now().Add(time.Second))
+			var b [4]byte
+			io.ReadFull(conn, b[:3])
+			conn.Write([]byte{5, 0})
+			if _, err := io.ReadFull(conn, b[:]); err == nil && b == [4]byte{5, 1, 0, 3} {
+				refused.Add(1)
+			}
+			conn.Close()
+		}
+	}()
+	s := &Server{store: testStoreAPI(t), cascadeChecks: &cascadeChecks{https: nodesapi.CheckCascadeHTTPS,
+		matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
+			return !changed.Load() && !dynamic && id == c.nodeID && ob["settings"].(map[string]any)["port"] == c.socksPort, nil
+		}}}
+	n := store.Node{ID: c.nodeID, Host: "127.0.0.1", Enabled: true, Port: 443, Tunnel: "awg"}
+	must(s.store.UpsertNode(n))
+	must(s.store.UpsertAWGCascade(store.AWGCascade{NodeID: n.ID, Port: c.nodePort, Enabled: true}))
+	t.Run("recheck", func(t *testing.T) { testCascadeFailureRecheck(t, s, n) })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	reject.Store(true)
+	if known, ok, d := s.probeNodePath(ctx, n); !known || ok || d != 0 || refused.Load() != 2 || len(hits) != 0 {
+		t.Errorf("SOCKS CONNECT bypassed: known=%t ok=%t refused=%d hits=%d", known, ok, refused.Load(), len(hits))
+	}
+	reject.Store(false)
+	for len(hits) > 0 {
+		<-hits
+	}
+	slot := s.pathSlot(n.ID)
+	slot.active, slot.endpoint, slot.checked = "ipv4", n.Host, time.Now()
+	slot.paths.IPv4 = nodesapi.AddressPath{Node: n.Host, State: "ready"}
+	pref, _ := json.Marshal(pathPreference{Mode: "ipv4", Active: "ipv4", Host: n.Host, Port: n.Port, Transport: "awg"})
+	must(s.store.SetSetting(pathKey(n.ID), string(pref)))
+	for range 2 {
+		if known, ok, d := s.probeNodePath(ctx, n); !known || !ok || d <= 0 {
+			t.Fatalf("AWG selected path known=%t ok=%t latency=%v", known, ok, d)
+		}
+	}
+	if !resolved[0].Load() || !resolved[1].Load() || len(hits) != 3 || <-hits != hosts[1] || <-hits != hosts[0] || <-hits != hosts[1] {
+		t.Error("wrong target order, DNS or redirect handling")
+	}
+	drift.Store(true)
+	if d, e := s.probeActiveAWG(ctx, n.ID, 1); !changed.Load() || !errors.Is(e, errHealthUnknown) || d != 0 {
+		t.Error("changed AWG outbound accepted as proof")
+	}
+	drift.Store(false)
+	changed.Store(false)
+	pref, _ = json.Marshal(pathPreference{Mode: "auto", Active: "ipv4", Host: n.Host, Port: n.Port, Transport: "awg"})
+	must(s.store.SetSetting(pathKey(n.ID), string(pref)))
+	checks := 0
+	s.cascadeChecks.matches = func(context.Context, string, map[string]any, bool) (bool, error) {
+		checks++
+		return checks != 2, nil
+	}
+	if known, ok, d := s.probeNodePath(ctx, n); known || ok || d != 0 || checks != 2 {
+		t.Error("changed AWG outbound retried as a path failure")
+	}
+	s.cascadeChecks.https = func(ctx context.Context, target int, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
+		d, err := nodesapi.CheckCascadeHTTPS(ctx, target, dial)
+		if err == nil {
+			cascadesMu.Lock()
+			delete(cascades, n.ID)
+			cascadesMu.Unlock()
+		}
+		return d, err
+	}
+	defer func() { cascadesMu.Lock(); cascades[n.ID] = c; cascadesMu.Unlock() }()
+	if known, ok, d := s.probeNodePath(ctx, n); known || ok || d != 0 {
+		t.Error("changed AWG cascade recorded as a measurement")
+	}
 }

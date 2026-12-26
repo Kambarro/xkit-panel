@@ -353,19 +353,24 @@ test "$DENY" != yes`)
 func TestSiteMigrationProbe(t *testing.T) {
 	p := tunnel.Params{Host: "site.example.org", Transport: tunnel.TCPReality, Port: 443, UUID: "id1", ShortID: "12345678", PublicKey: "pub"}
 	ob, _ := p.MasterOutbound("n")
-	raw, _ := json.Marshal(map[string]any{"outbounds": []any{ob}})
 	ip := netip.MustParseAddr("192.0.2.1")
-	for _, bad := range []string{"", "id1", "12345678", "cloudflare-dns.com", "site.example.org", "pub"} {
-		b := string(raw)
-		if bad != "" {
-			b = strings.Replace(b, bad, "other", 1)
-		}
-		got, e := siteProbeOutbound([]byte(b), "n", p, ip)
-		if (e == nil) != (bad == "") {
-			t.Fatalf("%q: %v", bad, e)
-		}
-		if e == nil && !validPathOutbound(got) {
-			t.Error("not pinned")
+	legacy := map[string]any{"vnext": []any{map[string]any{"address": p.Host, "port": p.Port, "users": []any{map[string]any{"id": p.UUID, "encryption": "none", "flow": ""}}}}}
+	for _, settings := range []any{ob["settings"], legacy} {
+		ob["settings"] = settings
+		raw, _ := json.Marshal(map[string]any{"outbounds": []any{ob}})
+		for _, bad := range []string{"", "id1", "12345678", "cloudflare-dns.com", "site.example.org", "pub"} {
+			b := string(raw)
+			if bad != "" {
+				b = strings.Replace(b, bad, "other", 1)
+			}
+			got, e := siteProbeOutbound([]byte(b), "n", p, ip)
+			if (e == nil) != (bad == "") {
+				t.Fatalf("%q: %v", bad, e)
+			}
+			ep, _ := got["settings"].(map[string]any)
+			if e == nil && (!validPathOutbound(got) || ep["address"] != ip.String() || ep["id"] != p.UUID) {
+				t.Error("not pinned")
+			}
 		}
 	}
 }

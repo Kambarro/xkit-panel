@@ -14,7 +14,7 @@ func policyRank(tag string) int {
 		return -1
 	case strings.HasPrefix(tag, "always-direct-"):
 		return 0
-	case strings.HasPrefix(tag, "apd:"), strings.HasPrefix(tag, "api:"):
+	case strings.HasPrefix(tag, "apd:"), strings.HasPrefix(tag, "api:"), strings.HasPrefix(tag, "budget-deny-proxy-"), strings.HasPrefix(tag, "node-deny-proxy-"):
 		return 1
 	case strings.HasPrefix(tag, "ads:"):
 		return 2

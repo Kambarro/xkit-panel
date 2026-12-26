@@ -72,3 +72,38 @@ func TestWizardProtocols2xxWhenNoErrors(t *testing.T) {
 		t.Fatalf("ok=false без ошибок: %s", rec.Body.String())
 	}
 }
+
+func TestWizardHysteriaRunsInXray(t *testing.T) {
+	srv := NewServer(testStoreAPI(t), nil, "test", "test.invalid")
+	rec := httptest.NewRecorder()
+	srv.wizardProtocols(rec, httptest.NewRequest(http.MethodGet, "/api/wizard/protocols", nil))
+	var response struct {
+		Protocols []struct {
+			ID     string `json:"id"`
+			RAM    int    `json:"ram_mb"`
+			Light  bool   `json:"light"`
+			RU     string `json:"desc_ru"`
+			EN     string `json:"desc_en"`
+			CostRU string `json:"cost_ru"`
+			CostEN string `json:"cost_en"`
+		} `json:"protocols"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range response.Protocols {
+		if p.ID != "hysteria2" {
+			continue
+		}
+		if p.RAM != 0 || p.Light || p.CostRU == "" || p.CostEN == "" {
+			t.Errorf("expected a load warning without a fixed RAM estimate: %+v", p)
+		}
+		for _, text := range []string{p.RU + " " + p.CostRU, p.EN + " " + p.CostEN} {
+			if !strings.Contains(text, "Xray") || strings.Contains(text, "30") || strings.Contains(text, "демон") || strings.Contains(text, "daemon") {
+				t.Errorf("incorrect Hysteria2 description: %q", text)
+			}
+		}
+		return
+	}
+	t.Fatal("missing Hysteria2 preset")
+}

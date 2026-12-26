@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // NodeTags — теги ноды (P1 #13). CSV в nodes.tags.
 func (s *Store) SetNodeTags(id, tags string) error {
@@ -65,32 +69,14 @@ func (s *Store) NodesByTag(tag string) ([]Node, error) {
 func (s *Store) BulkDeleteNodes(ids []string) (int, error) {
 	n := 0
 	for _, id := range ids {
-		res, err := s.db.Exec(`DELETE FROM nodes WHERE id=?`, id)
+		err := s.DeleteNodeRows(context.Background(), id)
+		if errors.Is(err, ErrNodeDisappeared) {
+			continue
+		}
 		if err != nil {
 			return n, err
 		}
-		if aff, _ := res.RowsAffected(); aff > 0 {
-			n++
-		}
-	}
-	return n, nil
-}
-
-// SetNodesEnabled — bulk вкл/выкл нод.
-func (s *Store) SetNodesEnabled(ids []string, enabled bool) (int, error) {
-	en := 0
-	if enabled {
-		en = 1
-	}
-	n := 0
-	for _, id := range ids {
-		res, err := s.db.Exec(`UPDATE nodes SET enabled=? WHERE id=?`, en, id)
-		if err != nil {
-			return n, err
-		}
-		if aff, _ := res.RowsAffected(); aff > 0 {
-			n++
-		}
+		n++
 	}
 	return n, nil
 }

@@ -14,20 +14,40 @@ import (
 	"time"
 )
 
+const legacyPathSettings = `{"vnext":[{"address":"mgmt.example","port":443,"users":[{"id":"user","encryption":"none","flow":""}]}]}`
+const flatPathSettings = `{"address":"mgmt.example","port":443,"id":"user","encryption":"none","flow":""}`
+
 func TestPathOutboundDoesNotChangeManagement(t *testing.T) {
-	raw := []byte(`{"outbounds":[{"tag":"n","protocol":"vless","settings":{"vnext":[{"address":"mgmt.example","port":443}]},"streamSettings":{"tlsSettings":{"serverName":"name.example"},"sockopt":{"tcpMaxSeg":1360}}}]}`)
-	ob, e := pathOutbound(raw, "n", "2001:db8::1", 1400)
-	if e != nil {
-		t.Fatal(e)
-	}
-	b, _ := json.Marshal(ob)
-	if !strings.Contains(string(b), `"tcpMaxSeg":1340`) || !strings.Contains(string(b), `"serverName":"name.example"`) || !strings.Contains(string(b), `"address":"2001:db8::1"`) || !strings.Contains(string(raw), "mgmt.example") {
-		t.Fatal(string(b))
-	}
-	if _, err := pathOutbound(raw, "missing", "192.0.2.1", 1400); err == nil {
-		t.Fatal("wrong outbound selected")
+	for _, settings := range []string{legacyPathSettings, flatPathSettings} {
+		raw := []byte(`{"outbounds":[{"tag":"n","protocol":"vless","settings":` + settings + `,"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"name.example"},"sockopt":{"tcpMaxSeg":1360}}}]}`)
+		ob, e := pathOutbound(raw, "n", "2001:db8::1", 1400)
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, _ := json.Marshal(ob)
+		ep, _ := ob["settings"].(map[string]any)
+		if ep["address"] != "2001:db8::1" || ep["id"] != "user" || ep["encryption"] != "none" || ep["flow"] != "" || len(ep) != 5 || !strings.Contains(string(b), `"tcpMaxSeg":1340`) || !strings.Contains(string(b), `"serverName":"name.example"`) || !strings.Contains(string(raw), "mgmt.example") {
+			t.Error(string(b))
+		}
+		if _, err := pathOutbound(raw, "missing", "192.0.2.1", 1400); err == nil {
+			t.Fatal("wrong outbound selected")
+		}
 	}
 }
+
+func TestPathOutboundRejectsAmbiguousInput(t *testing.T) {
+	for _, fields := range []string{
+		`"address":"other",`, `"vnext":null,`, `"users":[],`, `"Port":8443,`, `"port":8443,`, `"ID":"other",`, `"custom":false,`,
+	} {
+		for _, settings := range []string{legacyPathSettings, flatPathSettings} {
+			raw := []byte(`{"outbounds":[{"tag":"n","protocol":"vless","settings":{` + fields + settings[1:] + `,"streamSettings":{"network":"tcp","security":"reality"}}]}`)
+			if _, err := pathOutbound(raw, "n", "192.0.2.1", 1400); err == nil {
+				t.Errorf("accepted %s", raw)
+			}
+		}
+	}
+}
+
 func TestNodePathTransaction(t *testing.T) {
 	st, e := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if e != nil {

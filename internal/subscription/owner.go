@@ -7,12 +7,15 @@ func PrependOwner(ar AntifilterRules, clash []string, xray []map[string]any) ([]
 	c := clashAntifilterRules(ar.BlockSites, ar.BlockIP, "REJECT")
 	c = append(c, clashAntifilterRules(ar.DirectSites, ar.DirectIP, "DIRECT")...)
 	c = append(c, clashAntifilterRules(ar.ProxySites, ar.ProxyIP, "PROXY")...)
-	x := append(ownerXrayBlocks(ar), routing.XrayRules(ar.DirectSites, ar.ProxySites, nil, ar.DirectIP, ar.ProxyIP, nil)...)
+	dd, di := routing.XrayTokens(ar.DirectSites, ar.DirectIP)
+	pd, pi := routing.XrayTokens(ar.ProxySites, ar.ProxyIP)
+	x := append(ownerXrayBlocks(ar), routing.XrayRules(dd, pd, nil, di, pi, nil)...)
 	return append(c, clash...), append(x, xray...)
 }
 
 func ownerXrayBlocks(ar AntifilterRules) []map[string]any {
-	rules := routing.XrayRules(nil, nil, ar.BlockSites, nil, nil, ar.BlockIP)
+	bd, bi := routing.XrayTokens(ar.BlockSites, ar.BlockIP)
+	rules := routing.XrayRules(nil, nil, bd, nil, nil, bi)
 	if ar.BlockTorrent {
 		rules = append(rules, map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "block"})
 	}

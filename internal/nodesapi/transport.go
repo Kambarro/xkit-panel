@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -26,11 +27,11 @@ func (a *API) masterSnapshot() ([]byte, error) {
 	return a.MasterSnapshot()
 }
 
-func (a *API) verifyMTU(cfg []byte, section, tag string, mtu int) error {
+func (a *API) verifyMTU(cfg []byte, section, tag string, tp tunnel.Params) error {
 	if a.VerifyMTU == nil {
 		return nil
 	}
-	return a.VerifyMTU(cfg, section, tag, mtu)
+	return a.VerifyMTU(cfg, section, tag, tp)
 }
 
 func (a *API) ipv4OnlyDNS() map[string]any {
@@ -137,8 +138,23 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "применение для этой ноды уже идёт — дождитесь завершения", http.StatusConflict)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	httpx.WriteJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID, "transport": string(tr)})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "id": req.ID, "status": "pending", "job_id": jobID, "kind": "transport", "transport": string(tr)})
+}
+
+// Switching a tunnel is not authorization to install packages, issue or renew certificates.
+func (a *API) existingTunnelCertificate(host, sni string) error {
+	if !camoDomainOK(sni) {
+		return errors.New("TLS требует домен ноды с действующим сертификатом")
+	}
+	cmd := `dir=/etc/letsencrypt/live/` + ShellQuote(sni) + `
+[ -s "$dir/fullchain.pem" ] && [ -s "$dir/privkey.pem" ] && openssl x509 -in "$dir/fullchain.pem" -noout -checkend 0 >/dev/null && echo TLS_CERT_OK`
+	out, e := a.SSH(host, cmd)
+	if e != nil || strings.TrimSpace(out) != "TLS_CERT_OK" {
+		return errors.New("не подтверждён существующий сертификат домена ноды")
+	}
+	return nil
 }
 
 // ApplyTransport меняет рабочую конфигурацию на ОБОИХ концах:
@@ -180,7 +196,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if uuid == "" {
 		uuid = util.RandomHex(8) + "-" + util.RandomHex(4) + "-4" + util.RandomHex(3) + "-8" + util.RandomHex(3) + "-" + util.RandomHex(12)
 	}
-	tp := tunnel.Params{Transport: tr, Host: host, Port: port, UUID: uuid, SNI: sni, MTU: a.Store.NodeMTU(nodeID)}
+	tp := tunnel.Params{Transport: tr, Host: host, ExplicitFamily: true, Port: port, UUID: uuid, SNI: sni, MTU: a.Store.NodeMTU(nodeID)}
 	managedSite := inheritSite(&tp, tunnelCfg)
 	if err := a.checkTransportSite(nodeID, managedSite); err != nil {
 		return err
@@ -197,7 +213,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	if tr == tunnel.WSTLS || tr == tunnel.GRPCTLS || tr == tunnel.Hysteria2 {
 		tp.TLSCert = "/etc/letsencrypt/live/" + sni + "/fullchain.pem"
 		tp.TLSKey = "/etc/letsencrypt/live/" + sni + "/privkey.pem"
-		if err := EnsureTLSCert(sni, func(remote string) (string, error) { return a.SSH(host, remote) }); err != nil {
+		if err := a.existingTunnelCertificate(host, sni); err != nil {
 			a.Store.AddEvent("node_tls", "error", err.Error(), fmt.Sprintf(`{"node":%q}`, nodeID))
 			return err
 		}
@@ -261,7 +277,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 	// к нему неприменима (как в reapplyNodeTunnel). Транспорт применён корректно.
 	if !tp.MTUSupported() {
 		// skip MTU verify
-	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp.MTU); err != nil {
+	} else if err := a.verifyMTU([]byte(nodeRB), "inbounds", "vless-tunnel", tp); err != nil {
 		return restoreNode(fmt.Errorf("проверка входящего подключения на ноде: %w", err))
 	}
 	// 2) обновим tunnel_cfg в БД
@@ -317,6 +333,7 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 // ReplaceMasterOutbound берёт актуальный MTU для отдельной замены outbound.
 func (a *API) ReplaceMasterOutbound(nodeID string, tp tunnel.Params) error {
 	tp.MTU = a.Store.NodeMTU(nodeID)
+	tp.ExplicitFamily = true
 	mob, err := tp.MasterOutbound(nodeID)
 	if err != nil {
 		return fmt.Errorf("outbound config: %w", err)
@@ -336,7 +353,7 @@ func (a *API) applyMasterOutbound(nodeID string, tp tunnel.Params, mob map[strin
 	// A-01: Hysteria2 (UDP) — MTU через конфиг не применяется, верификация
 	// tcpMaxSeg неприменима (как на node-inbound).
 	if tp.MTUSupported() {
-		if err := a.verifyMTU(written, "outbounds", nodeID, tp.MTU); err != nil {
+		if err := a.verifyMTU(written, "outbounds", nodeID, tp); err != nil {
 			return fmt.Errorf("проверка исходящего подключения на основном сервере: %w", err)
 		}
 	}

@@ -1,4 +1,4 @@
-package store
+package store_test
 
 import (
 	"os"
@@ -6,18 +6,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kambarro/xkit-panel/internal/panelupdate"
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 // Verify the DB with the previous release, not with the candidate's own checker.
 func TestTelegramMainCompatibility(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
-	st, err := Open(path)
+	// Use the panel's fresh-install path: store.Open alone omits the required MAIN checkpoint.
+	st, err := panelupdate.OpenPanelStore(path, "2.1.1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	for _, id := range []string{"first", "second"} {
-		if err = st.UpsertClient(Client{Email: id, SubID: id, UUID: id, Enabled: true}); err != nil {
+		if err = st.UpsertClient(store.Client{Email: id, SubID: id, UUID: id, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

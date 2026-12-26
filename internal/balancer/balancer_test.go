@@ -137,7 +137,16 @@ func TestRecordProbe_FailsToDown(t *testing.T) {
 			t.Errorf("probe 3: должен стать down")
 		}
 	}
-	// восстановление
+	// Защита от ложного возврата после единственного ответа.
+	for range 2 {
+		if _, err := b.RecordProbe(ctx, "node-de-1", true); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if e := s.DB().QueryRow(`SELECT health FROM nodes WHERE id='node-de-1'`).Scan(&got); e != nil || got != "down" {
+			t.Fatal("premature recovery", got, e)
+		}
+	}
 	down, _ := b.RecordProbe(ctx, "node-de-1", true)
 	if down {
 		t.Errorf("удачная проба не должна давать down")

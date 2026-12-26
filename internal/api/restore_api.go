@@ -31,6 +31,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/routing"
+	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 const restoreMaxSize = 128 << 20 // 128 МБ сжатого
@@ -39,6 +40,7 @@ const restoreMaxSize = 128 << 20 // 128 МБ сжатого
 // analyze складирует preflight-проверенный архив и выдаёт opaque token; apply
 // принимает ТОЛЬКО token (не произвольный путь) и сверяет hash staged-файла.
 type pendingArchive struct {
+	unit    string
 	path    string
 	hash    string
 	created time.Time
@@ -165,8 +167,17 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "чтение архива: "+err.Error(), 500)
 		return
 	}
-	tmpArchive.Close()
-	defer os.Remove(tmpArchive.Name())
+	if err := tmpArchive.Close(); err != nil {
+		os.Remove(tmpArchive.Name())
+		http.Error(w, "stage: "+err.Error(), 500)
+		return
+	}
+	staged := false
+	defer func() {
+		if !staged {
+			os.Remove(tmpArchive.Name())
+		}
+	}()
 
 	// preflight: safe extract + validate (integrity + schema compat + manifest).
 	// На мусоре/новой схеме — ошибка, has_db=true не возвращается.
@@ -197,7 +208,7 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 	}
 	report := buildRestoreReport(staging, s, lay)
 
-	// stage: persistent copy + opaque token + hash binding (apply примет только это).
+	// Оставляем проверенный файл под случайным именем, не связанным с токеном.
 	data, err := os.ReadFile(tmpArchive.Name())
 	if err != nil {
 		http.Error(w, "read archive: "+err.Error(), 500)
@@ -205,11 +216,8 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256(data)
 	token := newToken()
-	stagedPath := filepath.Join(os.TempDir(), "xkit-restore-staged-"+token+".tar.gz")
-	if err := os.WriteFile(stagedPath, data, 0600); err != nil {
-		http.Error(w, "stage: "+err.Error(), 500)
-		return
-	}
+	// Клиент знает ожидаемый unit до apply, даже если ответ потеряется.
+	unit := newRestoreUnit()
 	pendingMu.Lock()
 	// capacity: слишком много staged архивов — evict oldest (защита /tmp).
 	if len(pending) >= maxPending {
@@ -225,7 +233,8 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 			delete(pending, oldestTok)
 		}
 	}
-	pending[token] = pendingArchive{path: stagedPath, hash: hex.EncodeToString(sum[:]), created: time.Now()}
+	staged = true
+	pending[token] = pendingArchive{unit: unit, path: tmpArchive.Name(), hash: hex.EncodeToString(sum[:]), created: time.Now()}
 	// cleanup expired staged archives (deferred GC).
 	for t, p := range pending {
 		if time.Since(p.created) > tokenTTL {
@@ -235,9 +244,10 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 	}
 	pendingMu.Unlock()
 
-	// wire key archive_path сохранён (UI не меняется), но значение — opaque token,
+	// wire key archive_path сохранён, но значение — opaque token,
 	// не filesystem path: apply не принимает произвольный путь.
 	report["archive_path"] = token
+	report["unit"] = unit
 	report["archive_name"] = header.Filename
 	httpx.WriteJSON(w, report)
 }
@@ -248,11 +258,18 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ArchivePath string `json:"archive_path"`
+		Unit        string `json:"unit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ArchivePath == "" {
 		http.Error(w, "archive_path обязателен", 400)
 		return
 	}
+	// Не допускаем второй apply между проверкой токена и его погашением.
+	if !runMu.TryLock() {
+		http.Error(w, "восстановление уже запущено", 409)
+		return
+	}
+	defer runMu.Unlock()
 	// resolve opaque token → staged verified archive (expired/reused → reject).
 	pendingMu.Lock()
 	pa, ok := pending[body.ArchivePath]
@@ -266,6 +283,11 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pendingMu.Unlock()
+	// Старые клиенты не присылают unit. Имя для systemd берём только с сервера.
+	if body.Unit != "" && body.Unit != pa.unit {
+		http.Error(w, "архив не соответствует операции", 409)
+		return
+	}
 	// hash binding: staged файл не подменён.
 	data, err := os.ReadFile(pa.path)
 	if err != nil {
@@ -285,43 +307,46 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "восстановление уже выполняется (lock занят)", 409)
 		return
 	}
-	// concurrent guard: если running, но status говорит done/error — предыдущий
-	// job закончился (панель выжила при сбое до stop) → снимаем stale running,
-	// retry разрешён. Иначе второй apply пока идёт — 409.
-	runMu.Lock()
-	if running {
-		switch readStatusState() {
-		case "done", "error":
-			running = false // stale: job завершился, панель жива — разрешаем retry
-		}
-	}
-	if running {
-		runMu.Unlock()
+	// При гибели unit до stop панель выживает, а вкладка могла не опросить /status.
+	if running && !previousRestoreFinished() {
 		http.Error(w, "восстановление уже запущено", 409)
 		return
 	}
 	running = true
-	runMu.Unlock()
 	// unit — уникальный durable идентификатор job: пишется в status JSON при
 	// каждом write (running и error-on-launch-failure) и передаётся launcher
 	// через launchUnit (--setenv=XKIT_RESTORE_UNIT). CLI job читает env и пишет
 	// тот же unit. Сигнатура launcher сохранена (1-arg seam).
-	unit := newRestoreUnit()
+	unit := pa.unit
+	if unit == "" {
+		unit = newRestoreUnit()
+	}
+	// БД будет заменена. Сохраняем только unit подтверждённого мастера, не токен.
+	if body.Unit != "" {
+		if err := util.WriteFileAtomic(resolvedStatusFilePath()+".wizard", []byte(unit), 0600); err != nil {
+			running = false
+			http.Error(w, "не удалось сохранить операцию восстановления", 500)
+			return
+		}
+	}
 	launchUnit = unit
 	// running-статус до запуска (UI видит running сразу). Ошибка записи статуса →
 	// 5xx без запуска (нельзя запустить restore, не имея возможности сообщить ход).
 	if err := writeStatusFile(`{"state":"running","unit":"` + unit + `"}`); err != nil {
-		runMu.Lock()
 		running = false
-		runMu.Unlock()
 		http.Error(w, "status write: "+err.Error(), 500)
 		return
 	}
 	// launch via systemd-run (transient unit, own cgroup — R01).
 	if err := restoreJobLauncher(pa.path); err != nil {
-		runMu.Lock()
 		running = false
-		runMu.Unlock()
+		// Ручной повтор старым клиентом не должен подменять результат этого unit.
+		pendingMu.Lock()
+		if _, ok := pending[body.ArchivePath]; ok {
+			pa.unit = newRestoreUnit()
+			pending[body.ArchivePath] = pa
+		}
+		pendingMu.Unlock()
 		writeStatusFile(`{"state":"error","unit":"` + unit + `","message":"запуск не удался: ` + jsonEscape(err.Error()) + `"}`)
 		http.Error(w, "запуск restore не удался: "+err.Error(), 500)
 		return
@@ -333,38 +358,65 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 	// running сбросится когда панель перезапустится (процесс умирает); status file
 	// покажет done/error после завершения transient job. При job-failure без stop
 	// status=error снимет stale running при следующем apply.
-	httpx.WriteJSON(w, map[string]any{"ok": true, "message": "восстановление запущено, панель перезапустится"})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "unit": unit, "message": "восстановление запущено, панель перезапустится"})
+}
+
+const restoreResultTTL = 5 * time.Minute
+
+// wizardRestoreUnit не переносит в мастер старые ошибки CLI или других загрузок.
+// Итог можно увидеть и после повторного входа, в том же окне, что у /status.
+func wizardRestoreUnit() string {
+	path := resolvedStatusFilePath()
+	marker, err := os.ReadFile(path + ".wizard")
+	if err != nil || !restoreUnitRe.Match(marker) {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	var s struct {
+		State    string    `json:"state"`
+		Unit     string    `json:"unit"`
+		Started  time.Time `json:"started_at"`
+		Finished time.Time `json:"finished_at"`
+	}
+	if err != nil || json.Unmarshal(data, &s) != nil || s.Unit != string(marker) {
+		return ""
+	}
+	switch s.State {
+	case "running":
+		if age := time.Since(s.Started); age >= 0 && age <= restoreResultTTL {
+			return s.Unit
+		}
+		// После долгого обрыва отличаем работающую службу от зависшего JSON.
+		active, _, err := restoreUnitProbe(s.Unit, 3*time.Second)
+		if err == nil && (active == "active" || active == "activating" || active == "reloading") {
+			return s.Unit
+		}
+	case "done", "error":
+		if age := time.Since(s.Finished); age >= 0 && age <= restoreResultTTL {
+			return s.Unit
+		}
+	}
+	return ""
 }
 
 // restoreStatus — GET /api/restore/status. running/done/error без ложного успеха.
 func (s *Server) restoreStatus(w http.ResponseWriter, r *http.Request) {
-	path := resolvedStatusFilePath()
-	data, err := os.ReadFile(path)
-	if err != nil {
+	status := readRestoreStatus()
+	if status == nil {
 		httpx.WriteJSON(w, map[string]any{"state": "idle"})
 		return
 	}
-	var status map[string]any
-	if err := json.Unmarshal(data, &status); err != nil {
-		httpx.WriteJSON(w, map[string]any{"state": "idle"})
-		return
+	if message := restoreUnitFailure(status); message != "" && runMu.TryLock() {
+		status = finishDeadRestore(status, message)
+		runMu.Unlock()
 	}
-	// done > 5мин назад → idle (stale cleanup). error остаётся видимым до след.
+	// Старый done → idle. Не удаляем файл: его уже мог заменить другой job.
+	// error остаётся видимым до след.
 	// restore (пользователь видит сбой, не теряется).
 	if state, _ := status["state"].(string); state == "done" {
 		if fin, _ := status["finished_at"].(string); fin != "" {
-			if t, err := time.Parse(time.RFC3339, fin); err == nil && time.Since(t) > 5*time.Minute {
-				os.Remove(path)
+			if t, err := time.Parse(time.RFC3339, fin); err == nil && time.Since(t) > restoreResultTTL {
 				httpx.WriteJSON(w, map[string]any{"state": "idle"})
-				return
-			}
-		}
-	}
-	// running с unit: наблюдаем реальное состояние transient unit (Cycle C).
-	// Без unit (старый формат) — просто отдаём status из файла.
-	if state, _ := status["state"].(string); state == "running" {
-		if unit, _ := status["unit"].(string); unit != "" && restoreUnitRe.MatchString(unit) {
-			if observeUnit(status, unit, path, w) {
 				return
 			}
 		}
@@ -407,7 +459,7 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 		var raw string
 		var ar routing.AlwaysRules
 		if err := db.QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key='always_rules'),'')`).Scan(&raw); err == nil && (raw == "" || json.Unmarshal([]byte(raw), &ar) == nil) {
-			n := len(ar.BlockDomains) + len(ar.BlockIPs) + len(ar.DirectIPs) + len(ar.ProxyIPs) + len(ar.DirectCategories) + len(ar.ProxyCategories) + len(ar.DirectDomains) + len(ar.ProxyDomains)
+			n := len(ar.BlockCategories) + len(ar.BlockDomains) + len(ar.BlockIPs) + len(ar.DirectIPs) + len(ar.ProxyIPs) + len(ar.DirectCategories) + len(ar.ProxyCategories) + len(ar.DirectDomains) + len(ar.ProxyDomains)
 			if ar.BlockTorrent {
 				n++
 			}
@@ -492,18 +544,25 @@ func writeStatusFile(payload string) error {
 	return (restore.FileStatusWriter{Path: resolvedStatusFilePath(), Unit: doc.Unit}).Write(doc.State, doc.Message)
 }
 
-// readStatusState — state из restore-status.json ("" если нет/не читается).
-func readStatusState() string {
+func readRestoreStatus() map[string]any {
 	data, err := os.ReadFile(resolvedStatusFilePath())
-	if err != nil {
-		return ""
-	}
 	var st map[string]any
-	if err := json.Unmarshal(data, &st); err != nil {
-		return ""
+	if err != nil || json.Unmarshal(data, &st) != nil {
+		return nil
 	}
-	s, _ := st["state"].(string)
-	return s
+	return st
+}
+
+// Вызывается под runMu. Чужой результат не снимает защиту текущего запуска.
+func previousRestoreFinished() bool {
+	status := readRestoreStatus()
+	if status["unit"] == launchUnit && status["state"] == "running" && pastGrace(status) {
+		if message := restoreUnitFailure(status); message != "" {
+			status = finishDeadRestore(status, message)
+		}
+	}
+	terminal := status["state"] == "done" || status["state"] == "error"
+	return terminal && status["unit"] == launchUnit && !restore.RestoreLockHeld(restoreDBPath())
 }
 
 // restoreUnitRe — валидация durable unit-имени из status-файла (trusted только
@@ -538,33 +597,39 @@ var restoreUnitProbe = func(unit string, timeout time.Duration) (string, string,
 	return active, sub, nil
 }
 
-// observeUnit — наблюдение transient unit для restoreStatus. Запрашивает реальное
-// состояние через restoreUnitProbe; failed → terminal error (persist), dead/
-// not-found past grace → terminal error (job умер без отчёта), в пределах grace
-// или active/activating → running (не выносим не-стартовавший unit в ошибку).
-// probe error → доверяем файлу (running). Никогда не пишет ложный done.
-// Возвращает true если ответ уже записан в w (terminal error).
-func observeUnit(status map[string]any, unit, path string, w http.ResponseWriter) bool {
-	active, _, perr := restoreUnitProbe(unit, 3*time.Second)
-	if perr != nil {
-		return false // DBus/timeout → доверяем файлу (running)
+// Ошибка опроса или переходное состояние не доказывают завершение службы.
+func restoreUnitFailure(status map[string]any) string {
+	unit, _ := status["unit"].(string)
+	if status["state"] != "running" || !restoreUnitRe.MatchString(unit) {
+		return ""
+	}
+	active, _, err := restoreUnitProbe(unit, 3*time.Second)
+	if err != nil {
+		return ""
 	}
 	switch active {
-	case "active", "activating", "reloading":
-		return false // действительно running
 	case "failed":
-		writeTerminalError(path, unit, "восстановление завершилось с ошибкой (служба: "+unit+")")
-		httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "восстановление завершилось с ошибкой (служба: " + unit + ")"})
-		return true
-	case "inactive", "deactivating", "":
+		return "восстановление завершилось с ошибкой (служба: " + unit + ")"
+	case "inactive", "":
 		if pastGrace(status) {
-			writeTerminalError(path, unit, "восстановление завершилось без отчёта (служба: "+unit+")")
-			httpx.WriteJSON(w, map[string]any{"state": "error", "unit": unit, "message": "восстановление завершилось без отчёта (служба: " + unit + ")"})
-			return true
+			return "восстановление завершилось без отчёта (служба: " + unit + ")"
 		}
-		return false // в пределах grace — launch ещё в процессе, не ошибка
 	}
-	return false
+	return ""
+}
+
+// Под runMu перепроверяем снимок и lock: за время systemctl мог смениться job.
+func finishDeadRestore(status map[string]any, message string) map[string]any {
+	latest := readRestoreStatus()
+	if latest == nil || restore.RestoreLockHeld(restoreDBPath()) {
+		return status
+	}
+	if latest["unit"] != status["unit"] || latest["state"] != "running" || latest["started_at"] != status["started_at"] {
+		return latest
+	}
+	unit := status["unit"].(string)
+	_ = (restore.FileStatusWriter{Path: resolvedStatusFilePath(), Unit: unit}).Write("error", message)
+	return map[string]any{"state": "error", "unit": unit, "message": message}
 }
 
 // pastGrace — true если started_at старее restoreUnitGrace (или отсутствует).
@@ -578,12 +643,6 @@ func pastGrace(status map[string]any) bool {
 		return true
 	}
 	return time.Since(t) > restoreUnitGrace
-}
-
-// writeTerminalError — persist честного error в status-файл (сходимость: следующий
-// poll увидит error, а не вечный running). Ошибки записи не блокируют ответ.
-func writeTerminalError(path, unit, msg string) {
-	_ = writeStatusFile(`{"state":"error","unit":"` + unit + `","message":"` + jsonEscape(msg) + `"}`)
 }
 
 // resetRestoreState — сброс token store + concurrent guard (тесты).

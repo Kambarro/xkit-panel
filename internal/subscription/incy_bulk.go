@@ -30,8 +30,8 @@ func incyDomainTokens(domains []string) []string {
 // IncyAntifilterBody builds the same raw subscription without materializing
 // the inner base64 string, the joined body, or a copy of the outer string.
 func IncyAntifilterBody(links []string, name string, owner routing.AlwaysRules, level int, dns routing.DNSConfig, ar *AntifilterRules) []byte {
-	proxy, blocks := ar.linkGroups(owner, level, incyDomainTokens(ar.BlockedDomains))
-	cfg := routing.AntifilterIncyRoutingJSON(name, ar.DirectSites, proxy, blocks, ar.DirectIP, ar.ProxyIP, owner.BlockIPs, dns)
+	proxy, blocks, blockIP := ar.linkGroups(owner, level, incyDomainTokens(ar.BlockedDomains))
+	cfg := routing.AntifilterIncyRoutingJSON(name, ar.DirectSites, proxy, blocks, ar.DirectIP, ar.ProxyIP, blockIP, dns)
 	data, _ := json.Marshal(cfg)
 	const prefix = "incy://routing/onadd/"
 	n := len(prefix) + base64.RawURLEncoding.EncodedLen(len(data))

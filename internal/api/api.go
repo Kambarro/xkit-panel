@@ -36,33 +36,37 @@ import (
 )
 
 type Server struct {
-	nodePaths  sync.Map
-	pathGuard  sync.Mutex
-	pathOps    *pathOperations
-	storageMu  sync.Mutex
-	storageJob storageTracker
-	doctorBusy atomic.Bool
-	doctorLast atomic.Pointer[doctorSnapshot]
-	store      *store.Store
-	xray       *xray.Client
-	bal        *balancer.Balancer
-	ctrl       *balancer.Controller
-	activity   clientactivity.Tracker
-	botMgr     *BotManager
-	backupMgr  *backup.Manager
-	backupDir  string
-	auth       *auth.Auth
-	version    string
-	domain     string
-	master     subscription.MasterParams
-	awgMu      awgState
-	webhook    *notify.Webhook
+	fleet         fleetTracker
+	nodePaths     sync.Map
+	pathGuard     sync.Mutex
+	pathOps       *pathOperations
+	cascadeChecks *cascadeChecks
+	storageMu     sync.Mutex
+	storageJob    storageTracker
+	doctorBusy    atomic.Bool
+	doctorLast    atomic.Pointer[doctorSnapshot]
+	store         *store.Store
+	xray          *xray.Client
+	bal           *balancer.Balancer
+	ctrl          *balancer.Controller
+	activity      clientactivity.Tracker
+	botMgr        *BotManager
+	backupMgr     *backup.Manager
+	backupDir     string
+	auth          *auth.Auth
+	version       string
+	domain        string
+	master        subscription.MasterParams
+	awgMu         awgState
+	webhook       *notify.Webhook
 	// Telegram-прокси (MTProto FakeTLS + Web Proxy), каскад через ноду
 	tgTunnel           *tgproxy.Tunnel
 	tgMgr              *tgproxy.Manager
 	afMgr              *antifilter.Manager
 	ctx                context.Context
 	balancerSettingsMu sync.Mutex
+	dispatcherMu       sync.Mutex
+	wizardMu           sync.Mutex
 	panelUpdateMu      sync.Mutex
 	panelUpdate        panelUpdateState
 	// rate-limit неудачных API-key попыток (per-IP); lazy-init.
@@ -96,8 +100,25 @@ func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
 
 func (s *Server) SetController(c *balancer.Controller) {
 	s.ctrl = c
-	c.SetPathProbe(s.probeNodePath)
-	c.ProbeAWG = s.probeAWGCascade
+	if s.xray != nil {
+		s.cascadeChecks = &cascadeChecks{
+			snapshot: probeMasterSnapshot,
+			matches:  s.xray.CascadeMatches,
+			check:    nodesapi.CheckCascade,
+			https:    nodesapi.CheckCascadeHTTPS,
+		}
+	}
+	c.SetCascadeProbe(s.observeNodePath)
+	c.ProbeAWG = func(ctx context.Context, id string) (bool, float64) {
+		if s.cascadeChecks == nil {
+			return false, 0
+		}
+		d, err := s.probeActiveAWG(ctx, id, 0)
+		if err != nil {
+			return false, 0
+		}
+		return true, float64(d) / float64(time.Millisecond)
+	}
 	c.RevokeAWGFlows = s.revokeAWGFlows
 }
 func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
@@ -188,6 +209,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/health", s.health)
 	r.Get("/api/system/versions", s.systemVersions)
 	r.Get("/api/server/info", s.serverInfo)
+	r.Get("/api/rental", s.rental)
+	r.Post("/api/rental", s.rental)
 	r.Get("/api/system/bbr", s.systemBBR)
 	r.Post("/api/system/bbr", s.systemBBR)
 	r.Get("/api/metrics", s.metricsHistory)
@@ -205,6 +228,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/system/panel-update/install", s.panelUpdateInstall)
 	r.Get("/api/system/panel-update/result", s.panelUpdateResult)
 	r.Get("/api/system/xray-versions", s.xrayVersions)
+	r.Post("/api/system/xray-fleet", s.startXrayFleet)
+	r.Get("/api/system/xray-fleet", s.xrayFleetStatus)
 	r.Get("/api/fail2ban", s.fail2banStatus)
 	r.Post("/api/fail2ban/unban", s.fail2banUnban)
 	r.Post("/api/fail2ban/setup", s.fail2banSetupNode)
@@ -218,6 +243,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/api/nodes/agent/install", s.nodeAgentInstall)
 	r.Get("/api/nodes/path", s.nodePath)
 	r.Post("/api/nodes/path", s.nodePath)
+	r.Get("/api/nodes/transport/plan", s.nodeTransportPlan)
 	r.Post("/api/nodes/transport", s.guardNodePath(s.changeNodeTransport))
 	// survey транспортов каскада (background job + polling)
 	r.Post("/api/nodes/survey", s.surveyStart)
@@ -282,12 +308,14 @@ func (s *Server) Router() http.Handler {
 	// трафик-бюджет ноды под биллинг хостера (P1 #5)
 	r.Get("/api/nodes/billing", s.nodeBilling)
 	r.Post("/api/nodes/billing", s.setNodeBilling)
+	r.Post("/api/nodes/billing/warning", s.setNodeBillingWarning)
 	r.Post("/api/nodes/billing/reset", s.resetNodeBilling)
 	r.Get("/api/setup-status", s.setupStatus)
 	// мастер первого запуска (протоколы ≥1, чеклист, завершение)
 	r.Get("/api/wizard/protocols", s.wizardProtocols)
 	r.Post("/api/wizard/protocols", s.wizardProtocols)
 	r.Get("/api/wizard/checklist", s.wizardChecklist)
+	r.Get("/api/wizard/subscription", s.wizardSubscription)
 	r.Post("/api/wizard/done", s.wizardDone)
 	// управление протоколами мастера (inbounds, горячо gRPC)
 	r.Get("/api/inbounds", s.listInbounds)
@@ -427,7 +455,14 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ноды недоступны", http.StatusInternalServerError)
 		return
 	}
+	// JavaScript cannot distinguish adjacent byte counts beyond 2^53.
+	type billingView struct {
+		store.NodeBilling
+		Reached bool `json:"warning_reached"`
+		Stopped bool `json:"limited"`
+	}
 	type nodeView struct {
+		balancer.ProbeStatus
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Country  string `json:"country"`
@@ -436,27 +471,27 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		Tunnel   string `json:"tunnel"`
 		Health   string `json:"health"`
 		nodesapi.Usage
-		ClientsNA  bool              `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
-		LatencyMs  float64           `json:"latency_ms"`
-		UptimePct  float64           `json:"uptime_pct"`
-		Quality    float64           `json:"quality_score"`
-		QualityAt  int64             `json:"quality_at"`
-		TrafficDay int64             `json:"traffic_today_bytes"`
-		Billing    store.NodeBilling `json:"billing"`
-		Expiry     int64             `json:"expiry"`
-		Note       string            `json:"note"`
-		Price      float64           `json:"price"`
-		Capacity   int               `json:"capacity"`
-		Enabled    bool              `json:"enabled"`
-		XrayTunnel string            `json:"xray_tunnel"`
-		AWGCascade bool              `json:"awg_cascade"`
+		ClientsNA  bool        `json:"clients_na,omitempty"` // fail-closed: показать «н/д» вместо ложного 0
+		LatencyMs  float64     `json:"latency_ms"`
+		UptimePct  float64     `json:"uptime_pct"`
+		Quality    float64     `json:"quality_score"`
+		QualityAt  int64       `json:"quality_at"`
+		TrafficDay int64       `json:"traffic_today_bytes"`
+		Billing    billingView `json:"billing"`
+		Expiry     int64       `json:"expiry"`
+		Note       string      `json:"note"`
+		Price      float64     `json:"price"`
+		Capacity   int         `json:"capacity"`
+		Enabled    bool        `json:"enabled"`
+		XrayTunnel string      `json:"xray_tunnel"`
+		AWGCascade bool        `json:"awg_cascade"`
 	}
 	var nv []nodeView
 	awgNodes := s.awgCascadeNodeSet()
 	nodeTraffic := s.store.AllTrafficPeriods("node")
 	// последний сэмпл качества по ноде — UI показывает «15 с назад» / «устарело»
 	qualityAt := map[string]int64{}
-	if rows, err := s.store.DB().Query(`SELECT node_id, MAX(ts) FROM node_samples GROUP BY node_id`); err == nil {
+	if rows, err := s.store.DB().Query(`SELECT node_id, MAX(ts) FROM node_samples WHERE ts >= COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='cascade_health_since_v1'),0) GROUP BY node_id`); err == nil {
 		for rows.Next() {
 			var id string
 			var ts int64
@@ -492,7 +527,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if cap <= 0 {
 			cap = defaultCap
 		}
-		v := nodeView{Billing: n.Billing, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+		v := nodeView{ProbeStatus: s.ctrl.ProbeStatus(n), Billing: billingView{n.Billing, n.Billing.WarningReached(), n.Billing.Limited()}, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
 			Usage:      usage[n.ID],
@@ -625,7 +660,7 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		alive := 0
 		var nvs []nview
 		for _, n := range ns {
-			if n.Enabled && n.Health != "down" {
+			if n.Enabled && n.Health == "alive" && !n.Billing.Limited() {
 				alive++
 			}
 			nvs = append(nvs, nview{n.ID, n.Name, n.Priority, usage[n.ID], n.Health})
@@ -640,10 +675,11 @@ func (s *Server) balancerView(w http.ResponseWriter, r *http.Request) {
 		NodeCountry string `json:"node_country"`
 		Status      string `json:"status"`
 		Variant     bool   `json:"variant"` // явный country-вариант (второе устройство)
+		Enabled     bool   `json:"enabled"`
 	}
 	var av []aview
 	for _, a := range assigns {
-		av = append(av, aview{a.Email, a.Country, a.NodeID, a.NodeName, a.NodeCountry, a.Status, a.Variant})
+		av = append(av, aview{a.Email, a.Country, a.NodeID, a.NodeName, a.NodeCountry, a.Status, a.Variant, a.Enabled})
 	}
 	if av == nil {
 		av = []aview{}
@@ -676,7 +712,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,hwid_limit,
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,hwid_limit,ip_limit,`+store.IPControlSQL+`,
         (SELECT COUNT(*) FROM client_devices d WHERE d.email=clients.email)
         FROM clients ORDER BY email`)
 	if err != nil {
@@ -698,6 +734,8 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Note            string                `json:"note"`
 		DeviceCount     int                   `json:"device_count"`
 		HWIDLimit       int                   `json:"hwid_limit"`
+		IPLimit         int                   `json:"ip_limit"`
+		IPControl       bool                  `json:"ip_control"`
 		TrafficTotal    int64                 `json:"traffic_total_bytes"` // lifetime up+down
 		TrafficUp       int64                 `json:"traffic_up_bytes"`
 		TrafficDown     int64                 `json:"traffic_down_bytes"`
@@ -709,7 +747,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.HWIDLimit, &c.DeviceCount); err != nil {
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.HWIDLimit, &c.IPLimit, &c.IPControl, &c.DeviceCount); err != nil {
 			http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -739,6 +777,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	totals := s.store.AllTrafficTotals("node")
 	periods := s.store.AllTrafficPeriods("node")
 	type nv struct {
+		balancer.ProbeStatus
 		ID              string  `json:"id"`
 		Name            string  `json:"name"`
 		Country         string  `json:"country"`
@@ -763,13 +802,18 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		store.TrafficPeriods
 	}
 	var out []nv
-	awgNodes := s.awgCascadeNodeSet()
+	awgMTUs := s.cascadeMTUs()
 	for _, n := range all {
-		v := nv{ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
-			SiteMigration: !awgNodes[n.ID] && nodesapi.SiteMigrationAvailable(n),
-			SSHPort:       n.SSHPort, MTU: s.store.NodeMTU(n.ID), Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
+		p, awg := awgMTUs[n.ID]
+		mtu := p.MTU
+		if mtu == 0 {
+			mtu = p.effectiveMTU(s.store, n.ID)
+		}
+		v := nv{ProbeStatus: s.ctrl.ProbeStatus(n), ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
+			SiteMigration: !awg && nodesapi.SiteMigrationAvailable(n),
+			SSHPort:       n.SSHPort, MTU: mtu, Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
 			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
-		if awgNodes[n.ID] {
+		if awg {
 			v.Tunnel, v.AWGCascade = "awg", true
 		}
 		if t, ok := totals[n.ID]; ok {

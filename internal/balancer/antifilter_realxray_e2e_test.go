@@ -367,7 +367,7 @@ func TestAntifilterRealXrayE2E(t *testing.T) {
 }
 
 // TestAntifilterAllNodesDownE2E — все ноды down: per-user af-правила не строятся,
-// blocked-трафик деградирует в direct (catch-all), без балансира и без crash.
+// блокируется только требующий ноды трафик, без балансира и без crash.
 func TestAntifilterAllNodesDownE2E(t *testing.T) {
 	writeTestGeoFiles(t)
 	writeTestBlockedFiles(t, os.Getenv("xray.location.asset"))
@@ -397,15 +397,18 @@ func TestAntifilterAllNodesDownE2E(t *testing.T) {
 	t.Cleanup(func() { masterConfigPath = oldPath })
 	c := NewController(s, xc)
 	c.SyncRulesNow(t.Context())
-	// все ноды down → per-user af-правил нет, blocked → direct (деградация)
+	// Все ноды down: IP из списка не должен попасть в общий direct.
 	resp, err := xc.Routing.TestRoute(t.Context(), &routercmd.TestRouteRequest{RoutingContext: &routercmd.RoutingContext{
 		InboundTag: "vless-in", User: "client@example.com", TargetPort: 443, TargetIPs: [][]byte{[]byte{9, 9, 9, 9}},
 	}})
 	if err != nil {
 		t.Fatalf("TestRoute: %v", err)
 	}
-	if got := resp.GetOutboundTag(); got != "direct" {
-		t.Fatalf("all-down blocked → %q, want direct (деградация)", got)
+	if got := resp.GetOutboundTag(); got != "blackhole" {
+		t.Fatalf("all-down blocked → %q, want blackhole", got)
+	}
+	if got := baseRoute(t, xc, "client@example.com"); got != "direct" {
+		t.Fatalf("antifilter default → %q, want direct", got)
 	}
 	data, _ := os.ReadFile(cfgPath)
 	if strings.Contains(string(data), afBalancerTag) {

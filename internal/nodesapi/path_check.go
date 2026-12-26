@@ -13,74 +13,58 @@ import (
 	"net/netip"
 	"os/exec"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
-// Xray decodes JSON fields case-insensitively. A second spelling must not
-// override the checked protocol or destination when the map is serialized.
-func pathFields(m map[string]any, names ...string) bool {
-	for key := range m {
-		for _, name := range names {
-			if key != name && strings.EqualFold(key, name) {
-				return false
-			}
-		}
-	}
-	return true
+func validPathOutbound(ob map[string]any) bool {
+	return pathCandidate(tunnel.FlatOutbound(ob))
 }
 
-// Only the single-hop shapes produced by tunnel.Params.MasterOutbound.
-func validPathOutbound(ob map[string]any) bool {
+func pathCandidate(ob map[string]any) bool {
 	st, _ := ob["streamSettings"].(map[string]any)
+	return (ob["protocol"] == "vless" || ob["protocol"] == "hysteria") && st["network"] != "grpc" && validSingleHop(ob, 0)
+}
+
+func validSingleHop(ob map[string]any, expectedPort int) bool {
 	ep, _ := ob["settings"].(map[string]any)
-	sock, _ := st["sockopt"].(map[string]any)
-	if !pathFields(ob, "protocol", "settings", "streamSettings", "proxySettings") ||
-		!pathFields(st, "network", "security", "sockopt") || !pathFields(sock, "dialerProxy") ||
-		ob["proxySettings"] != nil || sock["dialerProxy"] != nil {
-		return false
-	}
-	switch ob["protocol"] {
-	case "vless":
-		if !((st["network"] == "tcp" || st["network"] == "xhttp") && st["security"] == "reality" || st["network"] == "ws" && st["security"] == "tls") {
-			return false
-		}
-		next, _ := ep["vnext"].([]any)
-		if len(next) != 1 || len(ep) != 1 {
-			return false
-		}
-		ep, _ = next[0].(map[string]any)
-	case "hysteria":
-		if (ep["version"] != 2 && ep["version"] != float64(2)) || st["network"] != "hysteria" || st["security"] != "tls" {
-			return false
-		}
-	default:
-		return false
-	}
-	if !pathFields(ep, "address", "port") {
+	if expectedPort != 0 && ep["port"] != expectedPort && ep["port"] != float64(expectedPort) {
 		return false
 	}
 	host, _ := ep["address"].(string)
 	ip, err := netip.ParseAddr(host)
-	if err != nil || ip.Zone() != "" || ip.Is4In6() || !(ip.IsGlobalUnicast() || ip.IsLoopback()) {
-		return false
-	}
-	switch port := ep["port"].(type) {
-	case int:
-		return port > 0 && port <= 65535
-	case float64:
-		return port > 0 && port <= 65535 && float64(int(port)) == port
-	}
-	return false
+	return err == nil && ip.Zone() == "" && !ip.Is4In6() && (ip.IsGlobalUnicast() || ip.IsLoopback())
 }
 
 // CheckPathOutbound probes one concrete master outbound without changing it.
 // The duration includes the tunnel and verified HTTPS round trip, not Xray startup.
 func CheckPathOutbound(ctx context.Context, outbound map[string]any) (time.Duration, error) {
-	if !validPathOutbound(outbound) {
+	outbound = tunnel.FlatOutbound(outbound)
+	if !pathCandidate(outbound) {
 		return 0, errors.New("invalid path outbound")
 	}
+	return probeOutbound(ctx, outbound)
+}
+
+// CheckGRPCOutbound is diagnostic only; gRPC is not eligible for path selection.
+func CheckGRPCOutbound(ctx context.Context, ob map[string]any, port int) (time.Duration, error) {
+	ob = tunnel.FlatOutbound(ob)
+	st, _ := ob["streamSettings"].(map[string]any)
+	grpc, _ := st["grpcSettings"].(map[string]any)
+	tlsCfg, _ := st["tlsSettings"].(map[string]any)
+	service, _ := grpc["serviceName"].(string)
+	sni, _ := tlsCfg["serverName"].(string)
+	if ob["protocol"] != "vless" || st["network"] != "grpc" || st["security"] != "tls" ||
+		tlsCfg["allowInsecure"] == true ||
+		service == "" || sni == "" || port <= 0 || !validSingleHop(ob, port) {
+		return 0, errors.New("invalid gRPC outbound")
+	}
+	return probeOutbound(ctx, ob)
+}
+
+func probeOutbound(ctx context.Context, outbound map[string]any) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -135,15 +119,19 @@ func CheckPathOutbound(ctx context.Context, outbound map[string]any) (time.Durat
 const pathCheckHost = "connectivitycheck.gstatic.com"
 
 func pathHTTPS(ctx context.Context, conn net.Conn) error {
+	return targetHTTPS(ctx, conn, pathCheckHost)
+}
+
+func targetHTTPS(ctx context.Context, conn net.Conn, host string) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	secure := tls.Client(conn, &tls.Config{ServerName: pathCheckHost, MinVersion: tls.VersionTLS12})
+	secure := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	if secure.HandshakeContext(ctx) != nil {
 		return errors.New("path TLS failed")
 	}
 	// No cookies, user agent, redirects, proxy environment or response body.
-	if _, err := io.WriteString(secure, "GET /generate_204 HTTP/1.1\r\nHost: "+pathCheckHost+"\r\nConnection: close\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(secure, "GET /generate_204 HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); err != nil {
 		return errors.New("path request failed")
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(secure, 8192)), nil)

@@ -39,6 +39,7 @@ func TestConfigurableQualityGuard(t *testing.T) {
 func TestProbeUsesSelectedWindow(t *testing.T) {
 	s := testStore(t)
 	c := NewController(s, nil)
+	c.SetPathProbe(func(context.Context, store.Node) (bool, bool, float64) { return true, false, 0 })
 	b := s.BalancerSettings()
 	b.QualityWindowHours = 1
 	if err := s.SetBalancerSettings(b); err != nil {

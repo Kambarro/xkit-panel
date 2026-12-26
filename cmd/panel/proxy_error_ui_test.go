@@ -13,6 +13,7 @@ func TestProxyErrorMutationReceipts(t *testing.T) {
  const msg={style:{},value:'g'},document={querySelectorAll:()=>[],getElementById:()=>msg};
  let reply,count=0,success=0,changed=0,error='';
  const askPanel=async()=>true,show=()=>changed++,closeModal=()=>{},loadClientProtocols=()=>changed++;
+ const readClientSettings=()=>[];
  const toast=(s,ok=true)=>{if(ok)success++;else error=s};
  const fetch=async(url,opt)=>{assert.equal(opt.method,'POST');count++;return reply};
  (async()=>{
@@ -23,7 +24,12 @@ func TestProxyErrorMutationReceipts(t *testing.T) {
    [Response.json({ok:false,error:'not applied'}),/not applied/],
    [Response.json({ok:true},{status:504}),/504/],
    [Response.json({ok:true}),null]]){
-    reply=response;error=msg.textContent='';success=count=changed=0;await fn('a','fixture');
+    reply=response;error=msg.textContent='';success=count=changed=0;const receipt=await fn('a','fixture');
+    // The card consumes the receipt in its own per-field status; no extra toast.
+    if(fn!==deleteNodeUI){
+      assert.equal(success,0);assert.equal(error,'');assert.equal(receipt.ok,!want,fn.name);
+      error=receipt.error;success=Number(receipt.ok);
+    }
     assert.equal(count,1);assert.equal(success,want?0:1,fn.name);assert.equal(changed,success);
     if(want){assert.match(error||msg.textContent,want);assert.doesNotMatch(error||msg.textContent,/PRIVATE/)}
    }

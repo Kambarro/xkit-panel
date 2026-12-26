@@ -1,7 +1,5 @@
 package store
 
-import "encoding/json"
-
 // AWGCascade — персист AWG-каскада мастер→нода (переживает рестарт панели).
 type AWGCascade struct {
 	NodeID     string `json:"node_id"`
@@ -48,11 +46,4 @@ func (s *Store) EnabledAWGCascades() []AWGCascade {
 		}
 	}
 	return out
-}
-
-// AWGCascadeParams — распарсить params JSON в map (для восстановления).
-func AWGCascadeParams(raw string) map[string]any {
-	var m map[string]any
-	json.Unmarshal([]byte(raw), &m)
-	return m
 }

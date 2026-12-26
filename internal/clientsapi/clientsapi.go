@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -51,9 +52,6 @@ type API struct {
 	NewUUID             func() string
 	GetNode             func(id string) *store.Node
 }
-
-// New — конструктор без контроллера (хендлеры, которым он не нужен).
-func New(st *store.Store) *API { return &API{Store: st} }
 
 // NewDeps — конструктор с зависимостями.
 func NewDeps(d Deps) *API {
@@ -164,21 +162,27 @@ func (a *API) RemoveDevice(w http.ResponseWriter, r *http.Request) {
 func (a *API) SetIPLimit(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
-		Limit int    `json:"limit"` // 0 = без лимита
+		Limit *int   `json:"limit"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Email == "" {
-		http.Error(w, "email required", 400)
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+	if err != nil || json.Unmarshal(data, &body) != nil || body.Email == "" || body.Limit == nil || *body.Limit < 0 {
+		http.Error(w, "Нужны email и целый limit ≥ 0 (0 — снять лимит IP)", http.StatusBadRequest)
 		return
 	}
-	if body.Limit < 0 {
-		body.Limit = 0
-	}
-	if err := a.Store.SetClientIPLimit(body.Email, body.Limit); err != nil {
-		http.Error(w, err.Error(), 500)
+	saved, err := a.Store.SetClientIPLimitWithReceipt(r.Context(), body.Email, *body.Limit)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrIPControlDisabled):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "Клиент не найден", http.StatusNotFound)
+		default:
+			http.Error(w, "Не удалось сохранить лимит IP", http.StatusInternalServerError)
+		}
 		return
 	}
 	a.Store.AddEvent("client_ip", "ok", "лимит IP "+body.Email, "{}")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "ip_limit": body.Limit})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "ip_limit": saved})
 }
 
 func (a *API) SetAutoRenew(w http.ResponseWriter, r *http.Request) {
@@ -197,12 +201,13 @@ func (a *API) SetAutoRenew(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mode: none/daily/weekly/monthly/days", 400)
 		return
 	}
-	if err := a.Store.SetAutoRenew(body.Email, body.Mode, body.Days, body.ResetTraffic); err != nil {
+	saved, err := a.Store.SetAutoRenewWithReceipt(body.Email, body.Mode, body.Days, body.ResetTraffic)
+	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	a.Store.AddEvent("autorenew_config", "ok", "автопродление "+body.Email+": "+body.Mode, "{}")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "mode": body.Mode})
+	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "mode": saved.Mode, "days": saved.Days, "reset_traffic": saved.ResetTraffic})
 }
 
 func (a *API) GetAutoRenew(w http.ResponseWriter, r *http.Request) {

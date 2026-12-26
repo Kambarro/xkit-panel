@@ -5,13 +5,12 @@ package balancer
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"maps"
-	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,24 +38,30 @@ type Controller struct {
 	xray  *xray.Client
 	bal   *Balancer
 
-	pathProbe func(context.Context, store.Node) (bool, bool, float64) // protected by mu
-	probing   atomic.Bool                                             // skip overlapping full rounds, including failover
-	mu        sync.Mutex
-	loads     map[string]NodeLoad
-	samples   map[string]uint64             // successful quality measurements (under mu)
-	ranking   map[[2]string]rankObservation // observation from previous tick (under LockRules)
-	noTargets bool                          // rules omitted because no eligible node existed on last tick
-	lastFull  map[string]bool               // capacity crossings between reevaluations (under LockRules)
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
-	cancel    context.CancelFunc
+	pathProbe   func(context.Context, store.Node) ProbeObservation // protected by mu
+	probing     atomic.Bool                                        // skip overlapping full rounds, including failover
+	mu          sync.Mutex
+	loads       map[string]NodeLoad
+	oneWay      map[string]uint8              // passive traffic evidence; never a failure by itself
+	retryRoutes bool                          // owned by the single health round
+	checkedDown bool                          // persisted outages need an initial placement pass
+	samples     map[string]uint64             // successful quality measurements (under mu)
+	ranking     map[[2]string]rankObservation // observation from previous tick (under LockRules)
+	noTargets   bool                          // rules omitted because no eligible node existed on last tick
+	budgetGuard bool                          // last published outage policy, protected by LockRules
+	budgetEpoch uint64
+	budgetSent  bool
+	lastFull    map[string]bool // capacity crossings between reevaluations (under LockRules)
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
+	cancel      context.CancelFunc
 
 	timers          [3]*time.Ticker // protected by mu; a running loop owns its ticker
 	ProbeInterval   time.Duration   // health-пробы (default 15s)
 	ReevalInterval  time.Duration   // re-evaluate assignment (default 30s)
 	EnforceInterval time.Duration   // expiry/quota (default 60s)
 	InboundTag      string          // inbound мастера для TestRoute (vless-reality)
-	// ProbeAWG проверяет локальный SOCKS активного каскада; задаётся api.SetController.
+	// Standalone hook must verify the whole AWG path, not a local SOCKS greeting.
 	ProbeAWG func(ctx context.Context, nodeID string) (bool, float64)
 	// RevokeAWGFlows cancels managed AWG streams on account expiry or quota.
 	RevokeAWGFlows func(email string)
@@ -64,12 +69,13 @@ type Controller struct {
 	// NotifyClient — отправка уведомления клиенту в TG (P0 #3). Задаётся из main.go
 	// (botMgr.SendText). nil = уведомления выключены (бот не настроен).
 	NotifyClient func(ctx context.Context, chatID int64, text string) error
-	// NotifyAdmin — уведомление админу (биллинг-алерты нод P1 #5). Задаётся из main.go.
+	// NotifyAdmin — уведомление админу о нодах. Задаётся из main.go.
 	NotifyAdmin func(ctx context.Context, text string) error
 
 	// дедуп уведомлений (IP-лимит P1 #11 и пр.)
-	notifyMu   sync.Mutex
-	lastNotify map[string]time.Time
+	notifyMu     sync.Mutex
+	lastNotify   map[string]time.Time
+	overCapacity map[string]*capacityEpisode // under LockRules
 }
 
 func NewController(s *store.Store, x *xray.Client) *Controller {
@@ -116,11 +122,14 @@ func (c *Controller) setPolicyLocked(bs store.BalancerSettings) {
 }
 func (c *Controller) Start(ctx context.Context) {
 	StripLegacyCountryRules()
+	if err := c.store.StartCascadeHistory(time.Now().Unix()); err != nil {
+		logf("не удалось установить границу истории проверок: %v", err)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
 	c.cancel = cancel
 	c.mu.Unlock()
-	bs := c.startLoops(ctx, [3]func(context.Context){c.probeAllNodes, c.reevaluate, c.enforce})
+	bs := c.startLoops(ctx, [3]func(context.Context){c.monitorCascades, c.reevaluate, c.enforce})
 	c.wg.Go(func() { c.syncAllRules(ctx) })
 	logf("balancer controller запущен: probe=%ds reeval=%ds enforce=%ds", bs.ProbeSec, bs.ReevalSec, bs.EnforceSec)
 }
@@ -164,32 +173,135 @@ func (c *Controller) Stop() {
 	c.wg.Wait()
 }
 
-// probeAllNodes — TCP+TLS проба каждой ноды (host:port). N=3 подряд неудач → down → failover.
-func (c *Controller) probeAllNodes(ctx context.Context) {
+// Confirm an isolated failure a little sooner when a reserve really worked.
+// A cluster-wide loss (including a provider outage) retains the ordinary cadence.
+// The two confirmation slots never resample healthy nodes or overlap a tick.
+func (c *Controller) monitorCascades(ctx context.Context) { c.runProbes(ctx, 2) }
+
+// A manual single round does not schedule background confirmations.
+func (c *Controller) probeAllNodes(ctx context.Context) { c.runProbes(ctx, 0) }
+func (c *Controller) runProbes(ctx context.Context, confirmations int) {
 	if ctx.Err() != nil || !c.probing.CompareAndSwap(false, true) {
 		return
 	}
 	defer c.probing.Store(false)
-	nodes := c.allNodes()
+	c.mu.Lock()
+	next := time.Now().Add(c.ProbeInterval)
+	c.mu.Unlock()
+	round := new(cascadeRound)
+	c.probeRound(ctx, round)
+	for i := 0; i < confirmations && round.reserve && len(round.retry) > 0 && time.Until(next) > time.Second; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		c.probeRound(ctx, round)
+	}
+}
+
+type cascadeRound struct {
+	retry   map[string]bool
+	reserve bool
+}
+
+// Only authenticated end-to-end results participate in placement.
+func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
+	nodes, err := c.store.AllNodesFullContext(ctx)
+	if err != nil {
+		round.retry = nil
+		return
+	}
+	only := round.retry
+	if only == nil {
+		c.bal.pruneRuns(nodes)
+	}
+	round.retry = make(map[string]bool)
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
+	oneWay := maps.Clone(c.oneWay)
 	c.mu.Unlock()
 
 	failed := map[string]bool{}
+	for _, n := range nodes {
+		if n.Enabled && n.Health == "down" {
+			failed[n.ID] = true
+		}
+	}
+	reconcile := c.retryRoutes
+	newReserve := false
+	nodes = slices.DeleteFunc(nodes, func(n store.Node) bool {
+		return !n.Enabled || n.Health == "provisioning" || n.Billing.Limited() || only != nil && (!only[n.ID] || n.Health != "degraded")
+	})
+
 	bs, err := c.store.BalancerSettingsChecked()
 	if err != nil {
 		logf("probe settings: %v", err)
 		return
 	}
-	awgNodes := map[string]bool{}
-	for _, cascade := range c.store.EnabledAWGCascades() {
-		awgNodes[cascade.NodeID] = true
+	// The API resolves the live peer itself. A stand-alone controller using
+	// only the AWG hook needs IDs, never the peers' private keys.
+	var awgNodes map[string]bool
+	c.mu.Lock()
+	standalone := c.pathProbe == nil && c.ProbeAWG != nil
+	c.mu.Unlock()
+	if standalone {
+		rows, e := c.store.DB().QueryContext(ctx, `SELECT node_id FROM awg_cascades WHERE enabled=1`)
+		if e != nil {
+			return
+		}
+		awgNodes = map[string]bool{}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) != nil {
+				rows.Close()
+				return
+			}
+			awgNodes[id] = true
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			return
+		}
 	}
 	for result := range c.probeResults(ctx, nodes, awgNodes, bs.ProbeTimeoutSec) {
 		if ctx.Err() != nil {
+			// Wait for cancelled workers to reset their own recovery runs.
 			continue
 		}
 		n, ok, latencyMs := result.node, result.ok, result.latency
+		stalled := oneWay[n.ID] >= 3 && loads[n.ID].Clients > 0
+		state, err := c.bal.recordProbe(ctx, result, stalled, time.Duration(3*bs.ProbeSec+bs.ProbeTimeoutSec)*time.Second)
+		if err != nil {
+			logf("probe %s: результат не сохранён", n.ID)
+			continue
+		}
+		if !result.known {
+			continue
+		}
+		if state == "alive" && ok {
+			round.reserve = true
+			newReserve = newReserve || n.Health != "alive"
+		}
+		if state == "degraded" && !ok {
+			round.retry[n.ID] = true
+		}
+		if state == "down" {
+			failed[n.ID] = true
+		} else {
+			delete(failed, n.ID)
+		}
+		if (state == "down") != (n.Health == "down") {
+			reconcile = true
+		}
+		if stalled && ok {
+			// A successful independent connection does not clear a stalled live path.
+			if n.Health == "alive" {
+				_ = c.store.AddEvent("cascade_degraded", "warn", fmt.Sprintf("Нода %s: нет ответного трафика рабочих сессий", n.ID), "{}")
+			}
+			_ = c.store.SetNodeQuality(n.ID, 0, n.UptimePct, 0)
+			continue
+		}
 		// запишем сэмпл качества ноды (история) + текущие метрики
 		loadPct := 0.0
 		clients := 0
@@ -201,7 +313,7 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 		sample := store.NodeSample{Ts: time.Now().Unix(), NodeID: n.ID, OK: ok, LatencyMs: latencyMs, LoadPct: loadPct, Clients: clients}
 		uptime, err := c.store.RecordNodeUptime(sample, bs.QualityWindowHours)
 		if err == nil {
-			err = c.store.SetNodeQuality(n.ID, latencyMs, uptime, nodeQualityScore(ok, latencyMs, uptime, loadPct))
+			err = c.store.SetNodeQuality(n.ID, latencyMs, uptime, nodeQualityScore(state == "alive", latencyMs, uptime, loadPct))
 		}
 		if err != nil {
 			logf("node quality %s: %v", n.ID, err)
@@ -210,123 +322,78 @@ func (c *Controller) probeAllNodes(ctx context.Context) {
 			c.samples[n.ID]++
 			c.mu.Unlock()
 		}
-		becameDown, err := c.bal.RecordProbe(ctx, n.ID, ok)
-		if err != nil {
-			logf("probe %s: %v", n.ID, err)
-			continue
-		}
-		if becameDown {
-			failed[n.ID] = true
-		}
+
 	}
-	if len(failed) > 0 && ctx.Err() == nil {
-		moved, err := c.bal.failoverNodes(ctx, failed, loads)
+	// A guarded client can still be stranded when only the reserve recovers.
+	if reconcile || len(failed) != 0 && (newReserve || !c.checkedDown) {
+		wasPending := c.retryRoutes
+		c.retryRoutes = true
+		if ctx.Err() != nil {
+			return
+		}
+		// Read back runtime even if the on-disk snapshot was already up to date.
+		apply, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		moved, err := c.bal.failoverNodes(apply, failed, loads)
+		if err == nil {
+			err = c.confirmCascadeRoutes(apply)
+		}
 		if err != nil {
-			_ = c.store.AddEvent("failover_error", "error", err.Error(), "{}")
+			if !wasPending {
+				_ = c.store.AddEvent("failover_error", "error", "Не удалось подтвердить маршруты Xray. Проверка повторится.", "{}")
+			}
 			logf("failover: %v", err)
-		} else {
+			return
+		}
+		c.retryRoutes = false
+		c.checkedDown = len(failed) != 0
+		if moved > 0 {
 			_ = c.store.AddEvent("failover", "warn", fmt.Sprintf("перенесено клиентов: %d", moved), "{}")
 		}
 	}
 }
 
-// probeNodeTransport — выбор пробы по транспорту ноды. hysteria2/QUIC слушает UDP,
-// поэтому TCP/TLS-проба всегда падает и даёт ЛОЖНЫЙ health=down (реальный баг:
-// нода жива, xray слушает UDP:443, но балансир считал её мёртвой и уводил клиентов).
-func probeNodeTransport(n store.Node, timeoutSec int) (bool, float64) {
-	return probeNodeTransportContext(context.Background(), n, timeoutSec)
-}
-
-func probeNodeTransportContext(ctx context.Context, n store.Node, timeoutSec int) (bool, float64) {
-	if strings.EqualFold(n.Tunnel, "hysteria2") || strings.EqualFold(n.Tunnel, "hysteria") {
-		return probeNodeUDP(ctx, n.Host, n.Port, timeoutSec)
+func (c *Controller) confirmCascadeRoutes(ctx context.Context) error {
+	missing, err := c.RulesMissingChecked(ctx)
+	if err != nil || !missing {
+		return err
 	}
-	return probeNode(ctx, n.Host, n.Port, timeoutSec)
-}
-
-// probeNodeUDP — лёгкая проба UDP-транспорта (hysteria2/QUIC):
-// шлём датаграм; ICMP port-unreachable ("connection refused") = порт закрыт → down;
-// молчание до таймаута = UDP-порт открыт (сервис не отвечает на мусор) → alive.
-func probeNodeUDP(ctx context.Context, host string, port, timeoutSec int) (bool, float64) {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	start := time.Now()
-	dialer := net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
-	conn, err := dialer.DialContext(ctx, "udp", addr)
-	if err != nil {
-		return false, 0
+	if err = c.SyncRulesChecked(ctx); err != nil {
+		return err
 	}
-	defer conn.Close()
-	// DialContext no longer watches ctx once the socket is connected.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	conn.SetDeadline(time.Now().Add(time.Duration(timeoutSec) * time.Second))
-	conn.Write([]byte{0})
-	buf := make([]byte, 1)
-	_, rerr := conn.Read(buf)
-	lat := float64(time.Since(start).Microseconds()) / 1000.0
-	if rerr == nil {
-		return true, lat
+	if missing, err = c.RulesMissingChecked(ctx); err != nil {
+		return err
 	}
-	if strings.Contains(strings.ToLower(rerr.Error()), "refused") {
-		return false, 0
+	if missing {
+		return fmt.Errorf("routing: изменения маршрутов не подтверждены")
 	}
-	if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
-		// молчание UDP-порта до таймаута = порт открыт (сервис не отвечает на мусор)
-		return true, lat
-	}
-	// L-5 (аудит): прочие ошибки чтения — это не «здоров», а сбой пробы.
-	// Раньше они маскировались как alive; теперь честный down.
-	return false, 0
-}
-
-// probeNode — реальная health-проба ноды: TCP dial + TLS handshake на REALITY порту.
-// УРОК XKIT: «нода жива, но VPN не работает» — TCP-dial ловит только открытый порт,
-// TLS handshake проверяет что REALITY/TLS слой реально отвечает. Нода с закрытым
-// портом ИЛИ битым TLS = down → failover. InsecureSkipVerify: REALITY серт не
-// публичный (маскировка), проверяем сам факт handshake, не доверие.
-func probeNode(ctx context.Context, host string, port int, timeoutSec int) (bool, float64) {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	dialer := &net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
-	start := time.Now()
-	// TLS handshake с таймаутом (REALITY отвечает как TLS сервер)
-	tlsDialer := tls.Dialer{NetDialer: dialer, Config: &tls.Config{
-		InsecureSkipVerify: true, // REALITY cert самоподписанный/маскировка — проверяем handshake
-		ServerName:         host,
-		MinVersion:         tls.VersionTLS12,
-	}}
-	conn, err := tlsDialer.DialContext(ctx, "tcp", addr)
-	latency := float64(time.Since(start).Microseconds()) / 1000.0
-	if err != nil {
-		if ctx.Err() != nil {
-			return false, 0
-		}
-		// TLS не прошёл — возможно нода отдаёт не-TLS (REALITY fallback). Пробуем TCP
-		// как запасной сигнал жизни (порт открыт = процесс жив), но помечаем degraded.
-		tcpStart := time.Now()
-		fallback := net.Dialer{Timeout: 3 * time.Second}
-		tcpConn, terr := fallback.DialContext(ctx, "tcp", addr)
-		if terr != nil {
-			return false, 0 // порт закрыт — нода точно down
-		}
-		tcpConn.Close()
-		// порт открыт но TLS не ответил — считаем живой (REALITY может не слать TLS ClientHello ответ без правильного SNI)
-		return true, float64(time.Since(tcpStart).Microseconds()) / 1000.0
-	}
-	conn.Close()
-	return true, latency
+	return nil
 }
 
 // Reevaluate from one checked snapshot; a second fresh online sample can veto a move.
 func (c *Controller) reevaluate(ctx context.Context) {
-	if c.xray == nil {
-		return
-	}
-	c.xray.LockRules()
-	defer c.xray.UnlockRules()
-	if err := c.reevaluateLocked(ctx); err != nil {
+	if err := c.ReconcileBilling(ctx); err != nil {
 		logf("reevaluate: %v", err)
 		_ = c.store.AddEvent("routing", "error", err.Error(), "{}")
 	}
+}
+
+// ReconcileBilling also runs on a provider threshold transition, without
+// waiting for the next periodic reevaluation. Never notify under LockRules.
+func (c *Controller) ReconcileBilling(ctx context.Context) error {
+	if c.xray == nil {
+		return fmt.Errorf("routing: Xray недоступен")
+	}
+	c.xray.LockRules()
+	alerts, err := c.reevaluateLocked(ctx)
+	c.xray.UnlockRules()
+	if err == nil {
+		c.notifyBudgetGuard(ctx)
+	}
+	for _, a := range alerts {
+		c.notifyCapacity(ctx, a)
+	}
+	return err
 }
 
 type rankObservation struct {
@@ -336,10 +403,15 @@ type rankObservation struct {
 	policy [3]int
 }
 
-func (c *Controller) reevaluateLocked(ctx context.Context) error {
-	in, err := loadRoutingInputs(c.store)
+func (c *Controller) reevaluateLocked(ctx context.Context) ([]capacityNotice, error) {
+	in, err := c.bal.routingInputs(ctx)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if in.budgetBlocked() {
+		// Point assignments can supersede the last tick, and a failed sync
+		// can leave only the file updated. Require Xray to acknowledge the deny.
+		return nil, c.publishRoutingInputs(ctx, in)
 	}
 	bs := in.policy
 	online, _ := ReadOnline(ctx, c.xray)
@@ -373,6 +445,7 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 	}
 	// Eligibility can change routing even when the sticky row itself stays unchanged.
 	noTargets := len(in.assignments) > 0 && pick(in.nodes, "", nil, bs, false) == nil
+	blocked := in.budgetBlocked()
 	frozen := make(map[string]bool)
 	_, err = c.bal.applyFresh(ctx, in, online, func(fresh map[string]bool) []store.Assignment {
 		online = fresh
@@ -387,9 +460,10 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 			maps.Copy(frozen, online)
 		}
 		return p.plan(nil, frozen, promote)
-	}, noTargets != c.noTargets)
+	}, in.recovering || noTargets != c.noTargets || blocked != c.budgetGuard)
 	if err == nil {
 		c.noTargets = noTargets
+		c.setBudgetGuard(blocked)
 	}
 	if online != nil {
 		c.mu.Lock()
@@ -404,7 +478,10 @@ func (c *Controller) reevaluateLocked(ctx context.Context) error {
 		c.lastFull = nil
 	}
 	c.ranking = next
-	return err
+	if online == nil {
+		return nil, err
+	}
+	return c.capacityAlertsLocked(in, measured), err
 }
 
 // A failed online or SQL read must never publish an empty/free pool.
@@ -587,112 +664,128 @@ func (c *Controller) disableClient(ctx context.Context, cl store.Client, cutoff 
 // Ловит катастрофический дрейф «после рестарта ядра все ушли в catch-all».
 // false также означает «проверка не удалась»; это НЕ подтверждение здоровья routing.
 func (c *Controller) RulesMissing(ctx context.Context) bool {
-	if c.xray == nil {
-		return false
+	missing, _ := c.RulesMissingChecked(ctx)
+	return missing
+}
+
+// RulesMissingChecked отличает отсутствие дрейфа от неудачной проверки.
+func (c *Controller) RulesMissingChecked(ctx context.Context) (bool, error) {
+	if c == nil || c.xray == nil || c.store == nil {
+		return false, fmt.Errorf("routing: проверка недоступна")
 	}
 	c.xray.LockRules()
 	defer c.xray.UnlockRules()
 	in, err := loadRoutingInputs(c.store)
 	if err != nil {
-		return false
+		return false, err
 	}
-	expected, _, err := in.userRules(nil)
+	expected, raw, err := in.userRules(nil)
 	if err != nil {
-		return false
+		return false, err
 	}
 	expected = c.xray.ExpectedPathRules(expected)
 	live, err := c.xray.ListRules(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
-	wantedBlocks := map[string]bool{}
-	for _, r := range ownerBlocks(in.always) {
+	wanted := make(map[string]string, len(expected))
+	for _, r := range expected {
+		wanted[r.GetRuleTag()] = r.GetTag()
+	}
+	guarded := hasRoutingGuard(expected)
+	for _, r := range directPolicy(in.mode, in.hasNodes, in.datFile, in.always, false) {
 		tag := r["ruleTag"].(string)
-		wantedBlocks[tag] = true
-		if in.managedAWG {
-			wantedBlocks[xray.ManagedAWGRulePrefix+tag] = true
+		if policyRank(tag) == -1 || guarded {
+			wanted[tag] = r["outboundTag"].(string)
 		}
 	}
-	for _, r := range live {
-		tag := r.GetRuleTag()
-		if policyRank(tag) == -1 {
-			if !wantedBlocks[tag] || r.GetTag() != "blackhole" {
-				return true
-			}
-			delete(wantedBlocks, tag)
-		}
-	}
-	if len(wantedBlocks) > 0 {
-		return true
-	}
-	// Inspect stale groups even if the last filtered user switched off.
-	wantedAds := map[string]bool{}
-	for _, rule := range expected {
-		if policyRank(rule.GetRuleTag()) == 2 {
-			wantedAds[rule.GetRuleTag()] = true
-		}
-	}
-	for _, rule := range live {
-		if policyRank(rule.GetRuleTag()) == 2 && !wantedAds[rule.GetRuleTag()] {
-			return true
-		}
-	}
-	if len(expected) == 0 {
-		return false
-	}
-	targets := make(map[string]string, len(live))
-	lastRank := -1
+	// Check both directions: an empty plan must also retire stale assignments.
+	seen := make(map[string]bool, len(live))
+	lastRank, lastGuard := -1, -2
 	for _, r := range live {
 		tag := r.GetRuleTag()
 		if !isUserRuleTag(tag) && !isManagedRuleTag(tag) && !isManagedAWGRule(tag) {
+			if guarded && r.GetTag() == "direct" && len(wanted) != 0 {
+				return true, nil
+			}
 			continue
-		}
-		if _, duplicate := targets[tag]; duplicate {
-			return true
 		}
 		rank := policyRank(tag)
 		if !isManagedAWGRule(tag) {
 			rank += 7
 		}
-		if rank < lastRank {
-			return true
+		if isRoutingGuard(strings.TrimPrefix(tag, xray.ManagedAWGRulePrefix)) {
+			lastGuard = rank
+		} else if lastGuard == rank {
+			return true, nil // a fallback must never precede a valid sticky rule
 		}
+		if seen[tag] || rank < lastRank {
+			return true, nil
+		}
+		seen[tag] = true
 		lastRank = rank
-		targets[tag] = r.GetTag()
-	}
-	for _, r := range expected {
-		if target, ok := targets[r.GetRuleTag()]; !ok || target != r.GetTag() {
-			return true
-		}
-		// ListRule exposes ordered tags and targets, not user conditions.
-		// Probe the base route too, so a wrong user or an earlier catch-all cannot hide drift.
-		if strings.HasPrefix(r.GetRuleTag(), "c:") {
-			route, err := c.xray.TestRoute(ctx, c.InboundTag, r.UserEmail[0])
-			if err != nil {
-				return false
+		if target, ok := wanted[tag]; ok {
+			if r.GetTag() != target {
+				return true, nil
 			}
-			if route.GetOutboundTag() != r.GetTag() {
-				return true
-			}
+			delete(wanted, tag)
+		} else if isUserRuleTag(tag) || isManagedAWGRule(tag) || isRoutingGuard(tag) || policyRank(tag) == -1 {
+			return true, nil
 		}
 	}
-	return false
+	if len(wanted) != 0 {
+		return true, nil
+	}
+	if guarded {
+		// Resolve overlaps against the desired policy, not stale conditions on disk.
+		data, err := os.ReadFile(masterConfigPath)
+		if err != nil {
+			return false, err
+		}
+		data, err = renderRoutingConfig(data, in.mode, in.hasNodes, in.datFile, in.always, raw)
+		if err != nil {
+			return false, err
+		}
+		plan, err := parseRoutingSnapshot(data)
+		if err != nil {
+			return false, err
+		}
+		expected = c.xray.ExpectedPathRules(plan.Rule)
+	}
+	return baseRouteDrift(ctx, c.xray, c.InboundTag, expected)
 }
 
 // SetPathOutbound changes only live rule targets. Keep the same lock order as applyBatch.
 func (c *Controller) SetPathOutbound(ctx context.Context, nodeID string, outbound map[string]any) error {
+	return c.setPathOutbound(ctx, nodeID, outbound, false)
+}
+
+// SetProbePathOutbound keeps manual changes and rollback independent of the short probe budget.
+func (c *Controller) SetProbePathOutbound(ctx context.Context, nodeID string, outbound map[string]any) error {
+	return c.setPathOutbound(ctx, nodeID, outbound, true)
+}
+
+func (c *Controller) setPathOutbound(ctx context.Context, nodeID string, outbound map[string]any, probe bool) error {
 	if c == nil || c.xray == nil {
 		if outbound == nil {
 			return nil
 		}
 		return fmt.Errorf("routing: Xray недоступен")
 	}
-	c.xray.LockRules()
+	if !probe {
+		c.xray.LockRules()
+	} else if !c.xray.LockProbeRules(ctx) {
+		return xray.ErrRulesBusy
+	}
 	defer c.xray.UnlockRules()
 	if outbound == nil && !c.xray.HasPath(nodeID) {
 		return nil
 	}
-	masterConfigMu.Lock()
+	if !probe {
+		masterConfigMu.Lock()
+	} else if !LockProbeConfig(ctx) {
+		return xray.ErrRulesBusy
+	}
 	defer masterConfigMu.Unlock()
 	snapshot, err := readRoutingSnapshot()
 	if err != nil {
@@ -724,19 +817,46 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 
 // SyncRulesChecked confirms both disk and runtime routing before a managed inbound is admitted.
 func (c *Controller) SyncRulesChecked(ctx context.Context) error {
-	if c == nil || c.xray == nil {
-		return fmt.Errorf("routing: Xray недоступен")
-	}
-	c.xray.LockRules()
-	defer c.xray.UnlockRules()
-	return c.syncAllRulesInner(ctx)
+	_, err := c.syncRulesChecked(ctx)
+	return err
 }
 
-func (c *Controller) syncAllRulesInner(ctx context.Context) error {
-	in, err := loadRoutingInputs(c.store)
+// SyncAdsBlockChecked confirms the requested preset against the published inputs, not a later DB read.
+func (c *Controller) SyncAdsBlockChecked(ctx context.Context, email string, level int) (bool, error) {
+	in, err := c.syncRulesChecked(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if published, ok := in.levels[email]; !ok || published != level {
+		return false, nil
+	}
+	for _, cl := range in.clients {
+		if cl.Email == email {
+			return cl.Enabled, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *Controller) syncRulesChecked(ctx context.Context) (*routingInputs, error) {
+	if c == nil || c.xray == nil {
+		return nil, fmt.Errorf("routing: Xray недоступен")
+	}
+	c.xray.LockRules()
+	in, err := c.bal.routingInputs(ctx)
+	if err == nil {
+		err = c.publishRoutingInputs(ctx, in)
+	}
+	c.xray.UnlockRules()
+	if err != nil {
+		return nil, err
+	}
+	c.notifyBudgetGuard(ctx)
+	return in, nil
+}
+
+func (c *Controller) publishRoutingInputs(ctx context.Context, in *routingInputs) error {
+	c.bal.checkGuard = true
 	userPB, userJSON, err := in.userRules(nil)
 	if err != nil {
 		return err
@@ -762,6 +882,11 @@ func (c *Controller) syncAllRulesInner(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := confirmPublication(ctx, c.xray, snapshot, newRules, c.InboundTag, hasRoutingGuard(userPB)); err != nil {
+		return err
+	}
+	c.bal.checkGuard = hasRoutingGuard(userPB)
+	c.setBudgetGuard(in.budgetBlocked())
 	logf("syncAllRules: %d правил панели применено", len(userPB))
 	return nil
 }
@@ -867,6 +992,9 @@ var masterConfigMu sync.Mutex
 func LockMasterConfig()   { masterConfigMu.Lock() }
 func UnlockMasterConfig() { masterConfigMu.Unlock() }
 
+// LockProbeConfig bounds background reads without changing the write protocol.
+func LockProbeConfig(ctx context.Context) bool { return util.LockProbe(ctx, &masterConfigMu) }
+
 // WriteConfigAtomic — ЕДИНСТВЕННАЯ атомарная запись config.json мастера
 // (temp в том же каталоге → fsync → rename). Экспортирована, чтобы пакет api
 // (rewriteMasterOutbound, ensureMasterIPv4DNS, masking, откат транспорта) не
@@ -953,7 +1081,15 @@ func (c *Controller) PushAssignment(ctx context.Context, email, country string) 
 	c.mu.Lock()
 	loads := copyLoads(c.loads)
 	c.mu.Unlock()
-	return c.bal.assignLocked(ctx, email, country, loads, online)
+	a, err := c.bal.assignLocked(ctx, email, country, loads, online)
+	if err != nil {
+		return nil, c.bal.protectUnassigned(ctx, err)
+	}
+	if a != nil {
+		c.noTargets = false
+		c.setBudgetGuard(false)
+	}
+	return a, err
 }
 
 // SyncRulesNow — публичная принудительная синхронизация правил (для API).
@@ -987,7 +1123,7 @@ func copyLoads(m map[string]NodeLoad) map[string]NodeLoad {
 
 // managedRuleTags — префиксы ruleTag, которыми владеет ensure-механика режимов.
 func isManagedRuleTag(tag string) bool {
-	return strings.HasPrefix(tag, "ru-") || strings.HasPrefix(tag, "af-") || strings.HasPrefix(tag, "always-")
+	return strings.HasPrefix(tag, "ru-") || strings.HasPrefix(tag, "af-") || strings.HasPrefix(tag, "always-") || isRoutingGuard(tag)
 }
 
 // applyRoutingRules — единая точка персистентных правил мастера в config.json.
@@ -1028,9 +1164,8 @@ func renderRoutingConfig(data []byte, mode string, hasNodes bool, datFile string
 		return nil, fmt.Errorf("master config без routing-секции")
 	}
 	rules, _ := r["rules"].([]any)
-	// вырезаем managed + запоминаем api-позицию
-	var kept []any
-	apiIdx := -1
+	// Keep targeted foreign denies ahead of managed exceptions, never a fallback.
+	var kept, priority []any
 	for _, rl := range rules {
 		rm, ok := rl.(map[string]any)
 		if !ok {
@@ -1041,16 +1176,26 @@ func renderRoutingConfig(data []byte, mode string, hasNodes bool, datFile string
 		if isManagedRuleTag(tag) || isUserRuleTag(tag) || isManagedAWGRule(tag) {
 			continue
 		}
-		if tag == "api" {
-			apiIdx = len(kept)
+		if rm["outboundTag"] == "blackhole" {
+			raw, err := json.Marshal(map[string]any{"rules": []any{rl}})
+			if err != nil {
+				return nil, err
+			}
+			parsed, err := xray.ParseRoutingConfig(string(raw))
+			if err != nil {
+				return nil, err
+			}
+			if len(parsed.Rule) == 1 && !isCatchAllRule(parsed.Rule[0]) {
+				priority = append(priority, rl)
+				continue
+			}
+		}
+		if tag == "api" && rm["outboundTag"] == "api" {
+			priority = append(priority, rl)
+			continue
 		}
 		kept = append(kept, rl)
 	}
-	if apiIdx < 0 {
-		apiIdx = 0
-	} else {
-		apiIdx++
-	} // вставляем ПОСЛЕ api
 
 	// Both regular routing and managed AWG use the same direct policy.
 	var managed []any
@@ -1074,11 +1219,11 @@ func renderRoutingConfig(data []byte, mode string, hasNodes bool, datFile string
 		managed = append(managed, map[string]any{"type": "field", "ruleTag": "af-private", "outboundTag": "direct", "ip": []string{"geoip:private"}})
 	}
 	orderPolicy(managed)
-	newRules := make([]any, 0, len(kept)+len(managed)+len(awgPolicy))
+	newRules := make([]any, 0, len(kept)+len(priority)+len(managed)+len(awgPolicy))
+	newRules = append(newRules, priority...)
 	newRules = append(newRules, awgPolicy...)
-	newRules = append(newRules, kept[:apiIdx]...)
 	newRules = append(newRules, managed...)
-	newRules = append(newRules, kept[apiIdx:]...)
+	newRules = append(newRules, kept...)
 	r["rules"] = newRules
 	if len(managed) > 0 {
 		r["domainStrategy"] = "IPIfNonMatch"

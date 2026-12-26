@@ -227,6 +227,3 @@ func buildStdArchive(t *testing.T, deps Deps, dbData []byte, withXrayTunnel bool
 	buildArchive(t, archive, entries)
 	return archive
 }
-
-// stdLayout — Layout для тестовых deps (для прямых PreflightExtract-вызовов).
-func stdLayout(deps Deps) Layout { return LayoutOf(deps.DBPath, deps.DataDir) }

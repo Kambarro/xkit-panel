@@ -88,6 +88,9 @@ func TestAWGCascadeProbeChecksSOCKS(t *testing.T) {
 		t.Fatal("SetController не подключил AWG SOCKS-пробу")
 	}
 
+	if ok, d := ctrl.ProbeAWG(t.Context(), nodeID); ok || d != 0 {
+		t.Fatal("local-only SOCKS must not be a healthy AWG path")
+	}
 	started := time.Now()
 	ok, _ := srv.probeAWGCascade(t.Context(), nodeID)
 	if !ok {

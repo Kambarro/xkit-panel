@@ -299,6 +299,7 @@ func rescueRestore(dbPath string) {
 		DBPath:         dbPath,
 		DataDir:        parentDir(dbPath),
 		XrayConfigPath: "/usr/local/etc/xray/config.json",
+		XrayBinary:     "/usr/local/bin/xray",
 		CamoDir:        "/var/www/camo-custom",
 		Services:       systemdRunner{},
 		Status:         restore.FileStatusWriter{Path: statusPath, Unit: os.Getenv("XKIT_RESTORE_UNIT")},

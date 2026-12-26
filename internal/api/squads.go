@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -89,68 +90,97 @@ func (s *Server) assignSquad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
-	cl, _ := s.store.GetClient(body.Email)
-	if cl == nil {
-		http.Error(w, "client not found", 404)
+	if status, err := s.assignClientSquad(r, body.Email, body.SquadID, true); err != nil {
+		http.Error(w, err.Error(), status)
 		return
-	}
-	var oldSquadID string
-	if err := s.store.DB().QueryRow(`SELECT squad_id FROM clients WHERE email=?`, body.Email).Scan(&oldSquadID); err != nil {
-		http.Error(w, "не удалось определить текущую группу: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := s.store.AssignSquad(body.Email, body.SquadID); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	if err := s.syncClientInboundAccess(r, body.Email, cl.UUID); err != nil {
-		rollbackErr := s.store.AssignSquad(body.Email, oldSquadID)
-		if rollbackErr == nil {
-			rollbackErr = s.syncClientInboundAccess(r, body.Email, cl.UUID)
-		}
-		msg := "не удалось применить права доступа группы: " + err.Error()
-		if rollbackErr != nil {
-			msg += "; откат выполнен не полностью: " + rollbackErr.Error()
-		}
-		status := http.StatusBadGateway
-		if s.xray == nil {
-			status = http.StatusServiceUnavailable
-		}
-		http.Error(w, msg, status)
-		return
-	}
-	// применим дефолты группы
-	if body.SquadID != "" {
-		sq, _ := s.store.GetSquad(body.SquadID)
-		if sq != nil {
-			s.store.SetClientHWIDLimit(body.Email, sq.HWIDLimit)
-			var quota int64
-			if sq.QuotaGB > 0 {
-				quota = int64(sq.QuotaGB) * 1024 * 1024 * 1024
-			}
-			var expiry int64
-			if sq.ExpiryDays > 0 {
-				expiry = time.Now().AddDate(0, 0, sq.ExpiryDays).Unix()
-			}
-			// дефолты группы — часть ответа API: если квота/срок не записались,
-			// клиент в группе, но без её лимитов. Возвращаем ошибку, не молчим.
-			if err := s.execLogged(`UPDATE clients SET quota_bytes=?, expiry=? WHERE email=?`, quota, expiry, body.Email); err != nil {
-				http.Error(w, "apply squad defaults: "+err.Error(), 500)
-				return
-			}
-			s.store.SetAutoRenew(body.Email, sq.Autorenew, 30, false)
-			if sq.Country != "" {
-				// канон country_codes (QA BUG-1/7)
-				code, _ := s.store.LookupCountryCode(sq.Country)
-				if err := s.execLogged(`UPDATE clients SET country=?, country_code=? WHERE email=?`, sq.Country, code, body.Email); err != nil {
-					http.Error(w, "apply squad country: "+err.Error(), 500)
-					return
-				}
-			}
-		}
 	}
 	s.store.AddEvent("squad", "ok", fmt.Sprintf("клиент %s → группа %s", body.Email, body.SquadID), "{}")
 	writeJSON(w, map[string]any{"ok": true, "email": body.Email, "squad_id": body.SquadID})
+}
+
+func (s *Server) assignClientSquad(r *http.Request, email, id string, applyDefaults bool) (int, error) {
+	unlock, err := s.store.LockClientAccess(r.Context(), email)
+	if err != nil {
+		return 503, fmt.Errorf("client unavailable")
+	}
+	defer unlock()
+	var sq *store.Squad
+	if applyDefaults && id != "" {
+		sq, err = s.store.GetSquad(id)
+		if err != nil || sq == nil {
+			return 409, fmt.Errorf("Группа недоступна")
+		}
+	}
+	var uuid, oldID string
+	err = s.store.DB().QueryRow(`SELECT uuid,squad_id FROM clients WHERE email=?`, email).Scan(&uuid, &oldID)
+	if err == sql.ErrNoRows {
+		return 404, fmt.Errorf("client not found")
+	}
+	if err != nil {
+		return 500, fmt.Errorf("не удалось определить текущую группу: %w", err)
+	}
+	if err := s.store.CompareAndSetClientSquad(email, uuid, oldID, id); err != nil {
+		return 500, err
+	}
+	err = s.syncClientInboundAccess(r, email, uuid)
+	if err == nil && sq != nil {
+		err = s.applyClientGroupDefaults(email, uuid, sq)
+	} else if err == nil {
+		// При массовом назначении и отвязке подтверждаем только членство, без смены лимитов.
+		var ok bool
+		err = s.store.DB().QueryRow(`SELECT EXISTS(SELECT 1 FROM clients WHERE email=? AND uuid=? AND squad_id=?
+			AND (squad_id='' OR EXISTS(SELECT 1 FROM squads WHERE id=clients.squad_id)))`, email, uuid, id).Scan(&ok)
+		if err == nil && !ok {
+			err = fmt.Errorf("клиент или группа изменились")
+		}
+	}
+	if err == nil {
+		return 200, nil
+	}
+	rollbackErr := s.store.CompareAndSetClientSquad(email, uuid, id, oldID)
+	if rollbackErr == nil {
+		rollbackErr = s.syncClientInboundAccess(r, email, uuid)
+	}
+	if rollbackErr != nil {
+		err = fmt.Errorf("%w; откат выполнен не полностью: %v", err, rollbackErr)
+	}
+	if applyDefaults {
+		err = fmt.Errorf("не удалось применить права доступа группы: %w", err)
+	}
+	if s.xray == nil {
+		return http.StatusServiceUnavailable, err
+	}
+	return http.StatusBadGateway, err
+}
+
+// A single write prevents a partially applied tariff if one limit is rejected.
+// Keep the old country when the group has no country preference.
+func (s *Server) applyClientGroupDefaults(email, uuid string, sq *store.Squad) error {
+	var quota, expiry int64
+	if sq.QuotaGB > 0 {
+		quota = int64(sq.QuotaGB) << 30
+	}
+	if sq.ExpiryDays > 0 {
+		expiry = time.Now().AddDate(0, 0, sq.ExpiryDays).Unix()
+	}
+	code, _ := s.store.LookupCountryCode(sq.Country)
+	inbounds, _ := json.Marshal(sq.Inbounds)
+	res, err := s.store.DB().Exec(`UPDATE clients SET hwid_limit=?,quota_bytes=?,expiry=?,
+  autorenew_mode=?,autorenew_days=30,autorenew_reset_traffic=0,
+  country=CASE WHEN ?='' THEN country ELSE ? END,
+  country_code=CASE WHEN ?='' THEN country_code ELSE ? END,updated_at=unixepoch()
+  WHERE email=? AND uuid=? AND squad_id=? AND EXISTS(
+    SELECT 1 FROM squads WHERE id=clients.squad_id AND hwid_limit=? AND quota_gb=?
+      AND expiry_days=? AND autorenew_mode=? AND country=? AND inbounds=?)`,
+		sq.HWIDLimit, quota, expiry, sq.Autorenew, sq.Country, sq.Country, sq.Country, code, email, uuid, sq.ID,
+		sq.HWIDLimit, sq.QuotaGB, sq.ExpiryDays, sq.Autorenew, sq.Country, string(inbounds))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("клиент или группа изменились")
+	}
+	return nil
 }
 
 // bulkAssignSquad — POST /api/squads/bulk {squad_id, emails[]}: массовое назначение.
@@ -166,28 +196,10 @@ func (s *Server) bulkAssignSquad(w http.ResponseWriter, r *http.Request) {
 	n := 0
 	var syncFailures []string
 	for _, email := range body.Emails {
-		cl, _ := s.store.GetClient(email)
-		if cl == nil {
-			continue
-		}
-		var oldSquadID string
-		if err := s.store.DB().QueryRow(`SELECT squad_id FROM clients WHERE email=?`, email).Scan(&oldSquadID); err != nil {
-			syncFailures = append(syncFailures, email+": не удалось определить текущую группу: "+err.Error())
-			continue
-		}
-		if err := s.store.AssignSquad(email, body.SquadID); err != nil {
-			continue
-		}
-		if err := s.syncClientInboundAccess(r, email, cl.UUID); err != nil {
-			rollbackErr := s.store.AssignSquad(email, oldSquadID)
-			if rollbackErr == nil {
-				rollbackErr = s.syncClientInboundAccess(r, email, cl.UUID)
+		if status, err := s.assignClientSquad(r, email, body.SquadID, false); err != nil {
+			if status != http.StatusNotFound {
+				syncFailures = append(syncFailures, email+": "+err.Error())
 			}
-			msg := email + ": " + err.Error()
-			if rollbackErr != nil {
-				msg += "; откат выполнен не полностью: " + rollbackErr.Error()
-			}
-			syncFailures = append(syncFailures, msg)
 			continue
 		}
 		n++
