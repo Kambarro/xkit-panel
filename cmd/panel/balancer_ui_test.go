@@ -38,7 +38,7 @@ func TestBalancerMenu(t *testing.T) {
 }
 
 func TestBalancerAssignments(t *testing.T) {
-	runUIJavaScript(t, uiEscapingFunction(t)+"\n"+uiFunctionBetween(t, "function assignedNodeLink(", "let balMenuRevision=")+uiFunctionBetween(t, "async function loadScreen(", "window.__provisionWatch=")+`
+	runUIJavaScript(t, uiEscapingFunction(t)+"\n"+uiFunctionBetween(t, "function assignedNodeLink(", "let balMenuRevision=")+uiFunctionBetween(t, "function nodeHealthLabel(", "function latencyLabel(")+uiFunctionBetween(t, "async function loadScreen(", "window.__provisionWatch=")+`
  const assert=require('node:assert/strict'),noop=()=>{},flag=()=>'',displayEmail=v=>v,checkText=v=>v,applyExpert=noop,setPlacement=noop,loadBalancerSettings=noop,refreshBalancerMenu=noop;
  let locale='ru',tr=(ru,en)=>locale==='en'?en:ru;
  const ids={},document={getElementById:id=>ids[id]??={value:''}};
@@ -51,7 +51,7 @@ func TestBalancerAssignments(t *testing.T) {
  let readPlacement=async()=>d;
  (async()=>{
    await loadScreen('bal');const groups=ids['country-groups'].innerHTML;
-   assert.match(groups,/23/);assert.match(groups,/12/);assert.match(groups,/120%/);assert.doesNotMatch(groups,/<one>|null%|0 онлайн/);
+   assert.match(groups,/VPN: Недоступен/);assert.match(groups,/23/);assert.match(groups,/12/);assert.match(groups,/120%/);assert.doesNotMatch(groups,/<one>|null%|0 онлайн/);
    for(const id of ['assign-cards','assign-table']){
      assert.match(ids[id].innerHTML,/Резерв/);assert.match(ids[id].innerHTML,/Привязка/);assert.doesNotMatch(ids[id].innerHTML,/<1>/);
    }

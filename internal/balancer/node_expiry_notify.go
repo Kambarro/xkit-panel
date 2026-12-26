@@ -1,77 +1,82 @@
 package balancer
 
-// Напоминания админу об истечении аренды нод (7/3/1 день) + уведомление об отключении.
-// УРОК XKIT (expiry set/list/check): напоминания раз в сутки на окно, не спам.
-// Идемпотентность через client_notifications (email="node:<id>", kind, ref).
-
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"html"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
-// processNodeExpiryNotifications — вызывается в enforce (раз в минуту).
-// Окна: 7д (168ч), 3д (72ч), 1д (24ч) — шлём раз на окно; истечение аренды не отключает ноду.
-func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int64) {
-	if c.NotifyAdmin == nil {
-		return // бот не настроен
+// A restart can skip the exact threshold. Only the nearest remaining window matters.
+func reminderWindow(seconds int64, hours ...int) int {
+	for _, h := range hours {
+		if seconds <= int64(h)*secPerHour {
+			return h
+		}
 	}
-	nodes, err := c.store.AllNodes()
+	return -1
+}
+
+func (c *Controller) processNodeExpiryNotifications(ctx context.Context, now int64) {
+	if c.NotifyAdmin != nil {
+		c.rentReminder(ctx, "master", "master_rent", "мастера", c.store.MasterExpiry(), now)
+	}
+	nodes, err := c.store.AllNodesFullContext(ctx)
 	if err != nil {
 		return
 	}
+	if c.NotifyAdmin != nil {
+		c.notifyPool(ctx, nodes)
+	}
 	for _, n := range nodes {
-		if n.Expiry <= 0 || !n.Enabled {
-			continue // бессрочная или уже отключена (отключение уведомит disableNode)
+		if !n.Enabled || n.Expiry <= 0 {
+			continue
 		}
 		key := "node:" + n.ID
-		hoursLeft := float64(n.Expiry-now) / secPerHour
-		name := n.Name
-		if name == "" {
-			name = n.ID
-		}
-		date := time.Unix(n.Expiry, 0).UTC().Format("02.01.2006")
-		for _, win := range []struct {
-			h     int
-			label string
-		}{{168, "7 дней"}, {72, "3 дня"}, {24, "1 день"}} {
-			// окно: hoursLeft в (win-1, win] — раз на окно (ref фиксирует expiry)
-			if hoursLeft <= float64(win.h) && hoursLeft > float64(win.h)-1 {
-				ref := fmt.Sprintf("rent_%d_%d", win.h, n.Expiry)
-				if !c.store.NodeNotificationSent(key, "node_rent", ref) {
-					msg := fmt.Sprintf("⏰ <b>Аренда ноды %s (%s)</b> истекает через %s (%s).\nПосле оплаты у хостера обновите дату аренды в панели или боте.", name, n.Country, win.label, date)
-					if c.NotifyAdmin(ctx, msg) == nil {
-						c.store.MarkNodeNotification(key, "node_rent", ref)
-					}
+		name := fmt.Sprintf("ноды %s (%s)", cmp.Or(n.Name, n.ID), n.Country)
+		if n.Expiry < now {
+			ref := fmt.Sprint(n.Expiry)
+			if !c.store.NodeNotificationSent(key, "rent_event", ref) {
+				if c.store.AddEvent("node_expiry", "warn", "Истёк срок аренды "+name+" — продлите или отключите вручную", fmt.Sprintf(`{"node":%q}`, n.ID)) == nil {
+					c.markNodeNotice(key, "rent_event", ref)
 				}
 			}
+		}
+		if c.NotifyAdmin != nil {
+			c.rentReminder(ctx, key, "node_rent", name, n.Expiry, now)
 		}
 	}
-	// мастер-сервер: та же схема 7/3/1 (settings master_expiry — единый источник,
-	// пишет веб-панель и бот; напоминание здесь — раз на окно).
-	if raw := c.store.GetSetting("master_expiry", ""); raw != "" {
-		var exp int64
-		fmt.Sscanf(raw, "%d", &exp)
-		if exp > 0 {
-			hoursLeft := float64(exp-now) / secPerHour
-			date := time.Unix(exp, 0).UTC().Format("02.01.2006")
-			for _, win := range []struct {
-				h     int
-				label string
-			}{{168, "7 дней"}, {72, "3 дня"}, {24, "1 день"}} {
-				if hoursLeft <= float64(win.h) && hoursLeft > float64(win.h)-1 {
-					ref := fmt.Sprintf("rent_%d_%d", win.h, exp)
-					if !c.store.NodeNotificationSent("master", "master_rent", ref) {
-						msg := fmt.Sprintf("⏰ <b>Аренда МАСТЕРА</b> истекает через %s (%s).\nПродлите у хостера — иначе остановится вся панель.", win.label, date)
-						if c.NotifyAdmin(ctx, msg) == nil {
-							c.store.MarkNodeNotification("master", "master_rent", ref)
-						}
-					}
-				}
-			}
-		}
+}
+
+func (c *Controller) markNodeNotice(key, kind, ref string) {
+	if err := c.store.MarkNodeNotification(key, kind, ref); err != nil {
+		logf("mark %s: %v", kind, err)
+	}
+}
+
+func (c *Controller) rentReminder(ctx context.Context, key, kind, name string, expiry, now int64) {
+	if expiry <= 0 {
+		return
+	}
+	win := reminderWindow(expiry-now, 0, 24, 72, 168)
+	if win < 0 {
+		return
+	}
+	ref := fmt.Sprintf("rent_%d_%d", win, expiry)
+	if c.store.NodeNotificationSent(key, kind, ref) {
+		return
+	}
+	date := time.Unix(expiry, 0).UTC().Format("02.01.2006 15:04 UTC")
+	status := "истекает"
+	if win == 0 {
+		status = "истекла"
+	}
+	msg := fmt.Sprintf("⏰ Аренда <b>%s</b> %s %s. После оплаты у хостера обновите срок аренды.", html.EscapeString(name), status, date)
+	if c.NotifyAdmin(ctx, msg) == nil {
+		c.markNodeNotice(key, kind, ref)
 	}
 }
 

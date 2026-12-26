@@ -21,6 +21,7 @@ import (
 func (s *Server) nodesAPI() *nodesapi.API {
 	return nodesapi.NewDeps(nodesapi.Deps{
 		Store:         s.store,
+		SSHHistory:    &s.sshHistory,
 		InstalledPath: s.installedPath,
 		ReadOnline:    s.onlineSample,
 		Ctrl:          func() *balancer.Controller { return s.ctrl },

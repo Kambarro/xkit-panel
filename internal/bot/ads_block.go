@@ -6,7 +6,7 @@ import (
 )
 
 // SetRulesSync — горячая пересборка per-user правил после смены пресета.
-func (b *Bot) SetRulesSync(fn func(ctx context.Context, email string) error) {
+func (b *Bot) SetRulesSync(fn func(ctx context.Context, email string, level int) error) {
 	b.rulesSync = fn
 }
 
@@ -51,7 +51,7 @@ func (b *Bot) clientAdsBlockMenu(ctx context.Context, chat int64) {
 }
 
 func (b *Bot) clientAdsBlockSet(ctx context.Context, chat int64, level int) {
-	email, _, _, ok := b.clientByChat(chat)
+	email, _, sub, ok := b.clientByChat(chat)
 	if !ok {
 		return
 	}
@@ -59,15 +59,24 @@ func (b *Bot) clientAdsBlockSet(ctx context.Context, chat int64, level int) {
 		b.sendMessage(ctx, chat, "⚠️ Неизвестный пресет блокировки.", clientMenuKB())
 		return
 	}
-	if err := b.store.SetAdsBlock(email, level); err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Не удалось сохранить настройку.", clientMenuKB())
+	cur, err := b.store.AdsBlockChecked(ctx, email)
+	if err != nil {
+		b.sendMessage(ctx, chat, "Не удалось прочитать настройку.", clientMenuKB())
 		return
 	}
-	if b.rulesSync != nil {
-		if err := b.rulesSync(ctx, email); err != nil {
-			b.store.AddEvent("ads_block", "warn", fmt.Sprintf("%s: sync: %v", email, err), "{}")
-		}
+	if cur == level {
+		b.clientStatus(ctx, chat)
+		return
+	}
+	if saved, err := b.store.SetLinkedAdsBlock(email, sub, cur, level, chat); err != nil || !saved {
+		b.sendMessage(ctx, chat, "Не сохранено. Проверьте текущее значение и повторите через 10 секунд.", clientMenuKB())
+		return
+	}
+	if b.rulesSync == nil || b.rulesSync(ctx, email, level) != nil {
+		b.store.AddEvent("ads_block", "warn", email+": применение не подтверждено (бот)", "{}")
+		b.sendMessage(ctx, chat, "Сохранено, но применение не подтверждено. Проверьте страницу подписки.", clientMenuKB())
+		return
 	}
 	b.store.AddEvent("ads_block", "ok", fmt.Sprintf("%s (бот): пресет %d", email, level), "{}")
-	b.sendMessage(ctx, chat, "✅ 🛡 Реклама: <b>"+adsBlockLabel(level)+"</b>. Обновите подписку в приложении.", clientMenuKB())
+	b.sendMessage(ctx, chat, "✅ Блокировка: <b>"+adsBlockLabel(level)+"</b>. Обновите подписку в приложении.", clientMenuKB())
 }

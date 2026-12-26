@@ -10,15 +10,16 @@ import (
 	"os/exec"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
 func TestCascadeDial(t *testing.T) {
-	for i, host := range []string{"connectivitycheck.gstatic.com:443", "cp.cloudflare.com:443"} {
+	for i, host := range []string{"connectivitycheck.gstatic.com:443", "cp.cloudflare.com:443", "detectportal.firefox.com:443"} {
 		var calls int
-		elapsed, err := CheckCascadeHTTPS(t.Context(), i, func(ctx context.Context, addr string) (net.Conn, error) {
+		elapsed, err := CheckCascadeHTTPS(t.Context(), CascadeAttempt{Target: i}, func(ctx context.Context, addr string) (net.Conn, error) {
 			calls++
 			if addr != host {
 				t.Errorf("destination %q, want %q", addr, host)
@@ -29,8 +30,8 @@ func TestCascadeDial(t *testing.T) {
 			t.Fatalf("target %d: calls=%d, duration=%v, error=%v", i, calls, elapsed, err)
 		}
 	}
-	for _, i := range []int{-1, 2} {
-		if _, err := CheckCascadeHTTPS(t.Context(), i, func(context.Context, string) (net.Conn, error) { t.Fatal("invalid target dialed"); return nil, nil }); !errors.Is(err, ErrProbeUnavailable) {
+	for _, i := range []int{-1, 3} {
+		if _, err := CheckCascadeHTTPS(t.Context(), CascadeAttempt{Target: i}, func(context.Context, string) (net.Conn, error) { t.Fatal("invalid target dialed"); return nil, nil }); !errors.Is(err, ErrProbeUnavailable) {
 			t.Fatal(err)
 		}
 	}
@@ -38,7 +39,7 @@ func TestCascadeDial(t *testing.T) {
 	defer cancel()
 	c, p := net.Pipe()
 	defer p.Close()
-	if elapsed, err := CheckCascadeHTTPS(ctx, 1, func(context.Context, string) (net.Conn, error) { return c, nil }); elapsed != 0 || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrProbeUnavailable) {
+	if elapsed, err := CheckCascadeHTTPS(ctx, CascadeAttempt{Target: 1}, func(context.Context, string) (net.Conn, error) { return c, nil }); elapsed != 0 || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrProbeUnavailable) {
 		t.Fatal(elapsed, err)
 	}
 }
@@ -96,12 +97,12 @@ func TestCascadeInvalid(t *testing.T) {
 }
 func TestCascadeLocalErrors(t *testing.T) {
 	for _, e := range []error{ErrProbeUnavailable, syscall.EMFILE, syscall.ENFILE, syscall.ENOMEM, syscall.ENOBUFS, context.Canceled} {
-		_, err := CheckCascadeHTTPS(t.Context(), 0, func(context.Context, string) (net.Conn, error) { return nil, e })
+		_, err := CheckCascadeHTTPS(t.Context(), CascadeAttempt{Target: 0}, func(context.Context, string) (net.Conn, error) { return nil, e })
 		if !errors.Is(err, ErrProbeUnavailable) {
 			t.Errorf("local error %v became a network failure", e)
 		}
 	}
-	if _, err := CheckCascade(t.Context(), nil, 443, 0, false); !errors.Is(err, ErrProbeUnavailable) {
+	if _, err := CheckCascade(t.Context(), nil, 443, CascadeAttempt{Target: 0}, false); !errors.Is(err, ErrProbeUnavailable) {
 		t.Error("invalid data")
 	}
 }
@@ -114,7 +115,7 @@ func TestCascadePoolBound(t *testing.T) {
 	if wa == nil || wb == nil || p.acquire(ctx, a, true) != nil || p.acquire(ctx, c, false) != nil {
 		t.Fatal("busy worker evicted")
 	}
-	if _, err := p.probe(t.Context(), []byte("unused"), 0, false); !errors.Is(err, ErrProbeUnavailable) {
+	if _, err := p.probe(t.Context(), []byte("unused"), CascadeAttempt{Target: 0}, false); !errors.Is(err, ErrProbeUnavailable) {
 		t.Error("overload")
 	}
 	p.release(b, wb, false)
@@ -167,10 +168,60 @@ func TestCascadePoolDelayedWait(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := p.probe(ctx, raw, 0, true); !errors.Is(err, ErrProbeUnavailable) || time.Since(start) > 80*time.Millisecond {
+	if _, err := p.probe(ctx, raw, CascadeAttempt{Target: 0}, true); !errors.Is(err, ErrProbeUnavailable) || time.Since(start) > 80*time.Millisecond {
 		t.Error("stalled replacement ignored probe deadline")
 	}
 	if p.acquire(t.Context(), a, true) != nil || p.acquire(t.Context(), [32]byte{3}, false) != nil {
 		t.Fatal("worker slot reused before Wait")
+	}
+}
+
+func TestCascadeFallback(t *testing.T) {
+	for _, kind := range []string{"ordinaryWins", "thirdWins", "localThenSuccess", "localThenTimeout", "twoTimeouts", "cancel", "late"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, stop := context.WithTimeout(t.Context(), time.Second)
+				defer stop()
+				var done [3]bool
+				stage := CascadeAttempt{Target: 1, Fallback: true}
+				d, e := stage.run(ctx, func(c context.Context, i int) (time.Duration, error) {
+					defer func() { done[i] = true }()
+					if i == 1 && (kind == "localThenTimeout" || kind == "localThenSuccess") {
+						return 0, ErrProbeUnavailable
+					}
+					if kind == "cancel" {
+						stop()
+					}
+					if i == 2 && kind == "late" {
+						<-c.Done()
+						return time.Millisecond, nil
+					}
+					if i == 1 && kind == "ordinaryWins" || i == 2 && (kind == "thirdWins" || kind == "localThenSuccess") {
+						time.Sleep(time.Second / 4)
+						return time.Second / 4, nil
+					}
+					<-c.Done()
+					return 0, c.Err()
+				})
+				if done != [3]bool{false, true, true} {
+					t.Fatal("wrong pair or outstanding worker", done)
+				}
+				switch kind {
+				case "ordinaryWins", "thirdWins", "localThenSuccess":
+					if e != nil || d != time.Second/4 || time.Since(start) != d {
+						t.Fatal("did not cancel slow sibling", d, e, time.Since(start))
+					}
+				case "twoTimeouts":
+					if e == nil || errors.Is(e, ErrProbeUnavailable) || d != 0 || time.Since(start) != time.Second {
+						t.Fatal("not a single confirmed network failure", d, e)
+					}
+				default:
+					if d != 0 || !errors.Is(e, ErrProbeUnavailable) {
+						t.Fatal("inconclusive fallback counted", d, e)
+					}
+				}
+			})
+		})
 	}
 }

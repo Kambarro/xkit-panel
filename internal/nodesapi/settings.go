@@ -5,6 +5,7 @@ package nodesapi
 // удаление истёкших. Мастер-конфиг и контроллер балансировщика — через Deps.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -133,19 +134,69 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 // Отключение во время установки отзывает разрешение на автовключение.
 // Ни одиночное, ни массовое включение не должно открыть ноду без outbound.
 func (a *API) setNodeEnabled(id string, enabled bool) (bool, error) {
-	res, err := a.Store.DB().Exec(`UPDATE nodes SET enabled=?,
+	return a.changeEnabled(context.Background(), id, enabled, nil)
+}
+
+func (a *API) changeEnabled(ctx context.Context, id string, enabled bool, original *store.Node) (bool, error) {
+	query := `UPDATE nodes SET enabled=?,
 		health=CASE WHEN health='provisioning' THEN 'down' ELSE health END
-		WHERE id=? AND (?=0 OR (health!='provisioning' AND NOT (health='down' AND tunnel_cfg='')))`, enabled, id, enabled)
+		WHERE id=? AND (?=0 OR (health!='provisioning' AND NOT (health='down' AND tunnel_cfg='')))`
+	args := []any{enabled, id, enabled}
+	if n := original; n != nil {
+		// Recheck the confirmed endpoint and the reserve in the same write, not a prior COUNT.
+		query += ` AND enabled=? AND name=? AND host=? AND ssh_port=? AND tunnel=? AND port=? AND tunnel_cfg=? AND expiry=?
+ AND health!='provisioning' AND tunnel_cfg!='' AND NOT EXISTS (SELECT 1 FROM awg_cascades WHERE node_id=nodes.id AND enabled=1)
+ AND (?=0 OR ((expiry=0 OR expiry>unixepoch()) AND (traffic_limit_gb=0 OR traffic_used_bytes*100.0 < traffic_limit_gb*1073741824.0*billing_threshold)))
+ AND (?=1 OR EXISTS(SELECT 1 FROM nodes r WHERE r.id<>nodes.id AND r.enabled=1 AND r.health='alive' AND r.tunnel_cfg!='' AND (r.expiry=0 OR r.expiry>unixepoch())
+ AND (r.traffic_limit_gb=0 OR r.traffic_used_bytes*100.0 < r.traffic_limit_gb*1073741824.0*r.billing_threshold)))`
+		args = append(args, n.Enabled, n.Name, n.Host, n.SSHPort, n.Tunnel, n.Port, n.TunnelCfg, n.Expiry, enabled, enabled)
+	}
+	res, err := a.Store.DB().ExecContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n == 1 && !enabled {
+		a.Store.RevokeNodeTraffic(id)
 		if ctrl := a.ctrlC(); ctrl != nil {
 			ctrl.InvalidateProbe(id)
 		}
 	}
 	return n == 1, err
+}
+
+func (a *API) afterToggle(ctx context.Context, id string, enabled, check bool) error {
+	state := "выключена"
+	if enabled {
+		state = "включена"
+	}
+	a.Store.AddEvent("node_toggle", "ok", fmt.Sprintf("нода %s %s", id, state), "{}")
+	if ctrl := a.ctrlC(); ctrl != nil {
+		if check {
+			return ctrl.SyncRulesChecked(ctx)
+		}
+		ctrl.SyncRulesNow(ctx)
+	}
+	return nil
+}
+
+func (a *API) ToggleConfirmed(ctx context.Context, n store.Node) bool {
+	unlock, err := a.LockNodeChange(n.ID)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if n.Tunnel == "awg" || a.CheckTransportChange(n.ID) != nil || !nodeInstallationReady(n.Health, n.TunnelCfg) {
+		return false
+	}
+	if ok, err := a.changeEnabled(ctx, n.ID, !n.Enabled, &n); err != nil || !ok {
+		return false
+	}
+	if a.afterToggle(ctx, n.ID, !n.Enabled, true) != nil {
+		return false
+	}
+	var enabled bool
+	return a.Store.DB().QueryRowContext(ctx, `SELECT enabled FROM nodes WHERE id=? AND host=? AND ssh_port=?`, n.ID, n.Host, n.SSHPort).Scan(&enabled) == nil && enabled != n.Enabled
 }
 
 func (a *API) Toggle(w http.ResponseWriter, r *http.Request) {
@@ -169,14 +220,7 @@ func (a *API) Toggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нода ещё не подключена к мастеру", http.StatusConflict)
 		return
 	}
-	state := "выключена"
-	if body.Enabled {
-		state = "включена"
-	}
-	a.Store.AddEvent("node_toggle", "ok", fmt.Sprintf("нода %s %s", body.ID, state), "{}")
-	if a.ctrlC() != nil {
-		a.ctrlC().SyncRulesNow(r.Context())
-	}
+	a.afterToggle(r.Context(), body.ID, body.Enabled, false)
 	httpx.WriteJSON(w, map[string]any{"ok": true, "id": body.ID, "enabled": body.Enabled})
 }
 

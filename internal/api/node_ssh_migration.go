@@ -20,7 +20,7 @@ func (s *Server) completedSSHPort(id string) (int, error) {
 }
 
 func confirmedApply(kind string) bool {
-	return kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b"
+	return kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b" || kind == "doctor" || kind == "node_toggle"
 }
 
 func migrationJobStatus(id, jobID string) map[string]any {
@@ -115,6 +115,9 @@ func (s *Server) requireOwnerJSON(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Требуется application/json", http.StatusUnsupportedMediaType)
 		return false
 	}
+	return samePanelOrigin(w, r)
+}
+func samePanelOrigin(w http.ResponseWriter, r *http.Request) bool {
 	if origins := r.Header.Values("Origin"); len(origins) > 0 {
 		scheme := "http://"
 		proxyHTTPS := r.Header.Get("X-Forwarded-Proto") == "https"

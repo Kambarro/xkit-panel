@@ -36,10 +36,14 @@ func TestNodeHubSections(t *testing.T) {
 }
 
 func TestNodeHubResults(t *testing.T) {
-	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "const checkLabels=", "async function nodeVersions(")+`
- const assert=require('node:assert/strict'),BASE='/lab',locale='ru',tr=(a,b)=>a;
+	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+uiFunctionBetween(t, "const checkLabels=", "async function nodeVersions(")+`
+ const assert=require('node:assert/strict'),BASE='/lab',tr=(a,b)=>locale==='en'?b:a;
+ let locale='en';assert.equal(checkText('Lab: агент'),'Lab: agent');assert.equal(checkText('Lab: SSH'),'Lab: SSH');
+ assert.equal(checkText('Не удалось разобрать ответ'),'Could not parse the response');
+ locale='ru';assert.equal(checkText('Lab: агент'),'Lab: агент');
  const result={isConnected:true,dataset:{},innerHTML:''},button={disabled:false};
- const document={getElementById:k=>k==='nm-body'?result:button};
+ const badge={},page={dataset:{id:'a/b'},querySelector:()=>badge};
+ const document={getElementById:k=>k==='nm-body'?result:k==='node-page'?page:button};
  let response,urls=[];
  async function fetch(url){urls.push(url);return response}
  (async()=>{
@@ -49,6 +53,10 @@ func TestNodeHubResults(t *testing.T) {
   response=Response.json(body);await nodeCheck('a/b');assert.equal(urls.at(-1),'/lab/api/nodes/check?id=a%2Fb&full=1');
   assert.equal(result.dataset.state,body.healthy?'ok':'warning');assert(!result.innerHTML.includes('<bad>'));assert.equal(button.disabled,false);
  }
+ const checked={...good,healthy:false,passed:1,checks:[ssh,{...tunnel,ok:false}],ssh_status:'available',ssh_checked_at:Math.floor(Date.now()/1000)};
+ response=Response.json(checked);await nodeCheck('a/b');assert.match(badge.outerHTML,/Сервер \(SSH\): Доступен/);
+ page.dataset.id='b';badge.outerHTML='other';response=Response.json(checked);await nodeCheck('a/b');
+ assert.equal(badge.outerHTML,'other');page.dataset.id='a/b';assert.equal(urls.length,4);
  const old={...good,full:undefined,checks:[ssh,{...tunnel,name:'Туннель отвечает (проба)'}]};
  for(const r of [Response.json(old),Response.json({...good,full:undefined}),Response.json({...old,full:true}),Response.json({...good,checks:[tunnel,tunnel]}),
    new Response('<html>PRIVATE</html>'),Response.json({...good,id:'b'}),Response.json({...good,checks:[]}),Response.json({...good,passed:0}),Response.json(good,{status:500})]){

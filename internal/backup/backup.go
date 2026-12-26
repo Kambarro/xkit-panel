@@ -8,51 +8,31 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/store"
 )
 
-const restoreDoc = `XKIT Panel — восстановление из бэкапа
-================================================================
-
-Способ 1 — новый сервер (чистая установка):
-  bash install.sh --restore /path/to/xkit-panel-backup-*.tar.gz
-  Установщик поставит панель, восстановит данные, выпустит TLS.
-  SSH-порт и адрес панели покажутся в терминале.
-
-Способ 2 — панель уже установлена (через SSH):
-  xkit-panel restore /path/to/xkit-panel-backup-*.tar.gz
-  Текущий пароль, секретный путь и SSH-порт СОХРАНЯЮТСЯ.
-  Auth из архива НЕ применяется.
-
-Что восстанавливается:
-  - Клиенты, ноды, сквады, протоколы, настройки (panel.db)
-  - Xray config (REALITY ключи, outbounds)
-  - tunnel.env (uuid каскада)
-  - node_key + known_hosts (SSH к нодам — если есть в архиве)
-  - camo-custom (сайт-прикрытие — если есть)
-
-Что НЕ восстанавливается:
-  - TLS сертификаты (выпускаются заново)
-  - SSH-порт (текущий сохраняется)
-  - Пароль и секретный путь (текущие сохраняются)
-
-UUID/subId клиентов сохранены — подписки работают без перенастройки.
-Если домен сменился — старые ссылки подписок ломаются, нужны новые.
-`
+//go:embed RESTORE.txt
+var restoreDoc string
 
 // Manager — планировщик бэкапов + создание/retention.
 type Manager struct {
+	mu                          sync.Mutex
+	receipts                    receipts
+	verify                      func(string) error
 	version, domain, configPath string
 	store                       *store.Store
 	dir                         string // каталог бэкапов
@@ -90,11 +70,11 @@ func (m *Manager) Settings() Settings {
 	}
 	last, _ := strconv.ParseInt(m.store.GetSetting("backup_last", "0"), 10, 64)
 	return Settings{
-		Enabled:    m.store.GetSetting("backup_enabled", "1") == "1",
+		Enabled:    strings.TrimPrefix(m.store.GetSetting("backup_enabled", "0"), locked) == "1",
 		IntervalH:  gi("backup_interval_h", 24),
 		KeepDays:   gi("backup_keep_days", 14),
 		KeepMin:    gi("backup_keep_min", 3),
-		TGSend:     m.store.GetSetting("backup_tg_send", "1") == "1",
+		TGSend:     strings.TrimPrefix(m.store.GetSetting("backup_tg_send", "0"), locked) == "1",
 		LastBackup: last,
 	}
 }
@@ -102,6 +82,12 @@ func (m *Manager) Settings() Settings {
 // Create — создать бэкап сейчас (кнопка/API/тикер). Возвращает путь к архиву.
 // Состав: panel.db (WAL checkpoint!), TLS серты, REALITY/tunnel env, xray config.
 func (m *Manager) Create(ctx context.Context) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	policy, _, send, err := protection(m.store.DB())
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return "", fmt.Errorf("backup dir: %w", err)
 	}
@@ -116,11 +102,25 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	defer os.Remove(snapPath)
 	// A-32/A-02: имя с наносекундами + эксклюзивное создание — быстрые повторные
 	// бэкапы не перетирают друг друга и concurrent writers не портят архив.
-	name := fmt.Sprintf("xkit-panel-backup-%s.tar.gz", time.Now().Format("20060102-150405.000"))
+	name := fmt.Sprintf("xkit-panel-backup-%s.tar.gz", time.Now().Format("20060102-150405.000000000"))
+	if policy != "" {
+		name = strings.TrimSuffix(name, ".tar.gz") + ".locked.tar.gz"
+	}
 	path := filepath.Join(m.dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	f, err := os.CreateTemp(m.dir, ".pending-*")
 	if err != nil {
 		return "", fmt.Errorf("backup file (конфликт имён?): %w", err)
+	}
+	defer os.Remove(f.Name())
+	plain := f.Name()
+	if policy != "" {
+		// A process exit must not leave an unencrypted backup in the backup directory.
+		if err = os.Remove(plain); err != nil {
+			f.Close()
+			return "", err
+		}
+		defer f.Close()
+		plain = fmt.Sprintf("/proc/self/fd/%d", f.Fd())
 	}
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
@@ -221,15 +221,25 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 			}
 		}
 		// camo-custom (загруженный пользователем сайт-прикрытие)
-		filepath.WalkDir("/var/www/camo-custom", func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		const site = "/var/www/camo-custom"
+		// An absent optional site is fine. A partial site must not displace a complete copy.
+		if err := filepath.WalkDir(site, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				if p == site && os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if d.IsDir() {
 				return nil
 			}
-			if aerr := addFile(p, strings.TrimPrefix(p, "/")); aerr != nil {
-				missing = append(missing, p)
+			if p == site || !d.Type().IsRegular() {
+				return fmt.Errorf("необычный файл в каталоге сайта")
 			}
-			return nil
-		})
+			return addFile(p, strings.TrimPrefix(p, "/"))
+		}); err != nil {
+			return fmt.Errorf("не удалось сохранить пользовательский сайт: %w", err)
+		}
 		// MANIFEST + RESTORE
 		version := m.store.GetSetting("version", "unknown")
 		domain := m.store.GetSetting("domain", "")
@@ -237,6 +247,10 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 			version, domain = m.version, m.domain
 		}
 		manifest := fmt.Sprintf("XKIT Panel backup\ncreated: %s\nversion: %s\ndomain: %s\ndb: %s\nсостав: panel.db, xray config, tunnel.env, node_key, camo-custom\n", time.Now().UTC().Format(time.RFC3339), version, domain, m.dbPath)
+		if m.configPath != "" {
+			ips := systemapi.BackupAddresses()
+			manifest += fmt.Sprintf("ipv4: %s\nipv6: %s\n", ips.V4.IP, ips.V6.IP)
+		}
 		for name, content := range map[string]string{"MANIFEST.txt": manifest, "RESTORE.txt": restoreDoc} {
 			hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content)), ModTime: time.Now()}
 			if werr := tw.WriteHeader(hdr); werr != nil {
@@ -255,8 +269,10 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		if err := gz.Close(); err != nil {
 			return fmt.Errorf("gzip close: %w", err)
 		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("file close: %w", err)
+		if policy == "" {
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("file close: %w", err)
+			}
 		}
 		// missing-файлы — не фатальны для целостности архива (архив валиден).
 		if len(missing) > 0 {
@@ -270,18 +286,49 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 		tw.Close()
 		gz.Close()
 		f.Close()
-		os.Remove(path)
 		return "", err
 	}
-	// архив финализирован — теперь безопасно success/retention/TG.
+	if m.verify != nil {
+		if info, err := os.Stat(plain); err != nil || info.Size() > maxArchive {
+			return "", fmt.Errorf("архив недоступен или больше 128 МБ")
+		}
+		if err := m.verify(plain); err != nil {
+			return "", fmt.Errorf("проверка архива: %w", err)
+		}
+	}
+	if policy != "" {
+		sealed, e := os.CreateTemp(m.dir, ".sealed-*")
+		if e != nil {
+			return "", e
+		}
+		defer os.Remove(sealed.Name())
+		if e = seal(f, sealed, policy); e != nil {
+			sealed.Close()
+			return "", e
+		}
+		if e = sealed.Close(); e != nil {
+			return "", e
+		}
+		plain = sealed.Name()
+	}
+	if err := m.publish(plain, name); err != nil {
+		return "", err
+	}
+	// Only complete, validated archives can replace the last known good copy.
 	m.store.SetSetting("backup_last", strconv.FormatInt(time.Now().Unix(), 10))
 	m.store.AddEvent("backup", "ok", "бэкап создан: "+name, "{}")
 	m.retention()
 	// отправка в TG (если включена и бот подключён) — только валидный архив.
-	if m.Settings().TGSend && m.tgSend != nil {
-		if err := m.tgSend(ctx, path); err != nil {
-			m.store.AddEvent("backup", "warn", "бэкап создан, но отправка в TG не удалась: "+err.Error(), "{}")
+	if strings.TrimPrefix(send, locked) == "1" && m.tgSend != nil {
+		if _, confirmed := m.store.BackupRecipient(); !confirmed {
+			m.store.SetSetting("backup_tg_failed", "1")
+			m.store.AddEvent("backup", "warn", "Отправка копий приостановлена: подтвердите нового получателя Telegram", "{}")
+		} else if err := m.tgSend(ctx, path); err != nil {
+			m.store.SetSetting("backup_tg_failed", "1")
+			m.store.AddEvent("backup", "warn", "Бэкап создан, но отправка в Telegram не подтверждена", "{}")
 		} else {
+			m.store.SetSetting("backup_tg_failed", "0")
+			m.store.SetSetting("backup_tg_last", strconv.FormatInt(time.Now().Unix(), 10))
 			m.store.AddEvent("backup", "ok", "бэкап отправлен в Telegram", "{}")
 		}
 	}
@@ -303,31 +350,24 @@ func (m *Manager) snapshotDB() (string, error) {
 // retention — удалить старые бэкапы: старше KeepDays, но оставить минимум KeepMin.
 func (m *Manager) retention() {
 	s := m.Settings()
-	entries, err := os.ReadDir(m.dir)
-	if err != nil {
-		return
-	}
-	type bf struct {
-		name string
-		mod  time.Time
-	}
-	var files []bf
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "xkit-panel-backup-") && strings.HasSuffix(e.Name(), ".tar.gz") {
-			info, err := e.Info()
-			if err == nil {
-				files = append(files, bf{e.Name(), info.ModTime()})
+	cutoff := time.Now().AddDate(0, 0, -s.KeepDays).Unix()
+	good := 0
+	for i, item := range m.List() {
+		if item["verified"] == true {
+			good++
+			if good <= max(1, s.KeepMin) {
+				continue
 			}
 		}
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) }) // новые первые
-	cutoff := time.Now().AddDate(0, 0, -s.KeepDays)
-	for i, f := range files {
-		if i < s.KeepMin {
-			continue // минимум копий всегда храним
+		if i < s.KeepMin || item["time"].(int64) >= cutoff {
+			continue
 		}
-		if f.mod.Before(cutoff) {
-			os.Remove(filepath.Join(m.dir, f.name))
+		name := item["name"].(string)
+		if os.Remove(filepath.Join(m.dir, name)) == nil {
+			os.Remove(m.receipt(name))
+			m.receipts.Lock()
+			delete(m.receipts.cache, name)
+			m.receipts.Unlock()
 		}
 	}
 }
@@ -345,10 +385,19 @@ func (m *Manager) List() []map[string]any {
 			if err != nil {
 				continue
 			}
-			out = append(out, map[string]any{"name": e.Name(), "size": info.Size(), "time": info.ModTime().Unix()})
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			checked, encrypted := m.inspect(e.Name(), info)
+			out = append(out, map[string]any{"verified": checked, "encrypted": encrypted, "name": e.Name(), "size": info.Size(), "time": info.ModTime().Unix()})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["time"].(int64) > out[j]["time"].(int64) })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i]["time"] == out[j]["time"] {
+			return out[i]["name"].(string) > out[j]["name"].(string)
+		}
+		return out[i]["time"].(int64) > out[j]["time"].(int64)
+	})
 	return out
 }
 

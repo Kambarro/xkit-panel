@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -67,9 +68,15 @@ func testCascadeLive(t *testing.T, recovery bool) {
 		bs.ProbeSec, bs.ReevalSec, bs.EnforceSec, bs.ProbeTimeoutSec = 15, 30, 60, 5
 	}
 	must(st.SetBalancerSettings(bs))
+	var primarySitesDown atomic.Bool
+	primarySitesDown.Store(!recovery)
 	var outs = []any{obj{"protocol": "freedom", "tag": "direct"}, obj{"protocol": "blackhole", "tag": "blackhole"}}
 	for i, id := range []string{"node-primary", "node-backup"} {
 		control := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host == "detectportal.firefox.com" && r.TLS.ServerName == r.Host && r.Method == "GET" && r.RequestURI == "/success.txt" {
+				fmt.Fprint(w, "success\n")
+				return
+			}
 			if r.TLS.ServerName != r.Host || r.URL.Path != "/generate_204" {
 				t.Error("invalid control request")
 				http.Error(w, "denied", 400)
@@ -79,6 +86,10 @@ func testCascadeLive(t *testing.T, recovery bool) {
 			case "connectivitycheck.gstatic.com":
 				w.WriteHeader(503)
 			case "cp.cloudflare.com":
+				if primarySitesDown.Load() {
+					w.WriteHeader(503)
+					return
+				}
 				w.WriteHeader(204)
 			default:
 				t.Error("unexpected destination")
@@ -191,6 +202,27 @@ func testCascadeLive(t *testing.T, recovery bool) {
 		}
 		return
 	}
+	// Both primary sites fail for the full DOWN threshold. Require fresh client
+	// connections through the actual master, not merely a successful test dial.
+	for tick := 1; tick <= bs.FailsToDown; tick++ {
+		for _, name := range []string{"node-primary", "node-backup"} {
+			wait("control outage", func() bool {
+				var total int
+				must(st.DB().QueryRow(`SELECT COUNT(*) FROM node_samples WHERE node_id=?`, name).Scan(&total))
+				return total >= tick
+			})
+			if n := s.getNode(name); n == nil || n.Health != "alive" || n.HealthFails != 0 {
+				t.Fatalf("healthy %s penalized during two-site outage at round %d", name, tick)
+			}
+		}
+		route, err := xc.TestRoute(ctx, "vless-in", email)
+		must(err)
+		if route.GetOutboundTag() != "node-primary" || fetch() != "node-primary" {
+			t.Fatal("false DOWN blocked client")
+		}
+	}
+	t.Log("both control sites unavailable; third verified, real client stayed on primary")
+	primarySitesDown.Store(false)
 	wait("authenticated baseline on both nodes", func() bool {
 		var count int
 		must(st.DB().QueryRow(`SELECT COUNT(DISTINCT node_id) FROM node_samples WHERE ok=1 AND latency_ms>0`).Scan(&count))

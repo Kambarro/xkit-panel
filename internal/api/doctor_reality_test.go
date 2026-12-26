@@ -32,7 +32,7 @@ func TestDoctorFixRealityCreatesAndStartsInbound(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	defer ln.Close()
 	cfg := fmt.Sprintf(`{"inbounds":[{
 		"tag":"vless-reality","listen":"127.0.0.1","port":%d,"protocol":"vless",
 		"settings":{"clients":[],"decryption":"none"},
@@ -50,6 +50,23 @@ func TestDoctorFixRealityCreatesAndStartsInbound(t *testing.T) {
 	t.Setenv("XKIT_REALITY_PUB", "mQghxPkdBvn4HPFr34mUhw0UcQG-t1kbuUZ8Fx1kUxU")
 	t.Setenv("XKIT_REALITY_SID", "ab12")
 
+	// Keep the configured port busy on the first attempt. Loading an anchor
+	// from config.json must not advertise it until the live add succeeds.
+	if err := srv.fixReality(httptest.NewRequest(http.MethodPost, "/api/doctor/fix", nil)); err == nil {
+		t.Fatal("busy port accepted")
+	}
+	if got, e := s.GetInbound(realityAnchorTag); e != nil || (got != nil && got.Enabled) {
+		t.Fatal("failed REALITY listener left enabled")
+	}
+	links := func() []string {
+		return srv.SubscriptionLinks("b831381d-6324-4d53-ad4f-8cda48b30811", "client@example.com", "fixture", "0123456789abcdef")
+	}
+	if len(links()) != 0 || s.ProtocolAllowed("client@example.com", realityAnchorTag) || srv.xrayInboundExists(t.Context(), realityAnchorTag) {
+		t.Fatal("failed REALITY listener published")
+	}
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/api/doctor/fix", strings.NewReader(`{"id":"reality"}`))
 	rec := httptest.NewRecorder()
 	srv.doctorFix(rec, req)
@@ -77,5 +94,8 @@ func TestDoctorFixRealityCreatesAndStartsInbound(t *testing.T) {
 	}
 	if users.Count != 1 {
 		t.Fatalf("live users=%d, want 1", users.Count)
+	}
+	if got := links(); len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf(":%d?", port)) {
+		t.Fatal("recovered listener missing from subscription")
 	}
 }

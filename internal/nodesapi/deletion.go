@@ -63,6 +63,7 @@ func (a *API) DeleteNode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "не удалось отключить ноду: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	a.Store.RevokeNodeTraffic(nodeID)
 	directFallbacks := make([]store.Assignment, 0)
 	rollbackDelete := func() error {
 		var rollbackErrs []error

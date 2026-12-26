@@ -212,7 +212,7 @@ func (a *API) FailoverNode(w http.ResponseWriter, r *http.Request) {
 	}
 	// пометить ноду down
 	a.Store.SetNodeHealth(body.NodeID, "down", 3)
-	a.Store.AddEvent("node_down", "error", fmt.Sprintf("нода %s вручную помечена как недоступная", body.NodeID), "{}")
+	a.Store.AddEvent("node_down", "error", fmt.Sprintf("VPN через ноду %s вручную помечен как недоступный", body.NodeID), "{}")
 	// failover клиентов (базовое per-user правило, без cs-слоя)
 	moved, err := a.failover(r.Context(), body.NodeID)
 	// УРОК XKIT (никаких молчаливых ошибок): фиксируем результат failover в events,
@@ -220,7 +220,7 @@ func (a *API) FailoverNode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.Store.AddEvent("failover_error", "error", fmt.Sprintf("не удалось перенести клиентов с ноды %s: %v", body.NodeID, err), "{}")
 	} else {
-		a.Store.AddEvent("failover", "ok", fmt.Sprintf("нода %s недоступна, перенесено клиентов: %d", body.NodeID, moved), "{}")
+		a.Store.AddEvent("failover", "ok", fmt.Sprintf("VPN через ноду %s недоступен, перенесено клиентов: %d", body.NodeID, moved), "{}")
 	}
 	// sync rules через controller
 	a.ctrlC().SyncRulesNow(r.Context())

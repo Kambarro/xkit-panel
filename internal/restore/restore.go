@@ -34,7 +34,6 @@ import (
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
-	"github.com/kambarro/xkit-panel/internal/xrayupdate"
 )
 
 // Deps — внешние зависимости restore. Все пути указывают на ФС назначения.
@@ -158,11 +157,7 @@ func Apply(archivePath string, deps Deps) error {
 	}
 	verifier, fullServer := deps.Services.(serverVerifier)
 	if fullServer {
-		if err := ValidateServerFiles(staging, lay); err != nil {
-			write("error", err.Error())
-			return err
-		}
-		if err := xrayupdate.PrepareRestore(filepath.Join(staging, lay.Xray), deps.XrayBinary); err != nil {
+		if err := CheckServer(staging, lay, deps.XrayBinary); err != nil {
 			write("error", err.Error())
 			return err
 		}
@@ -572,6 +567,24 @@ func readIdentity(dbPath string) (map[string]string, error) {
 	for _, k := range identityKeys {
 		out[k] = st.GetSetting(k, "")
 	}
+	// Protection belongs to the installation. Do not silently downgrade it
+	// by importing a snapshot from before encryption was enabled.
+	admin, pinned, err := store.BackupRecipient(st.DB())
+	if err != nil {
+		return nil, err
+	}
+	out["backup_recipient"] = pinned
+	var key, enabled, send string
+	if err := st.DB().QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key='backup_protection'),''),COALESCE((SELECT value FROM settings WHERE key='backup_enabled'),'0'),COALESCE((SELECT value FROM settings WHERE key='backup_tg_send'),'0')`).Scan(&key, &enabled, &send); err != nil {
+		return nil, err
+	}
+	if key != "" || strings.HasPrefix(enabled, "protected:") || strings.HasPrefix(send, "protected:") {
+		out["backup_protection"] = key
+		out["backup_enabled"] = enabled
+		out["backup_tg_send"] = send
+	}
+	out["previous_admin"] = admin
+	out["previous_send"] = send
 	return out, nil
 }
 
@@ -591,6 +604,29 @@ func restoreAuth(dbPath, safety string, identity map[string]string) error {
 	// identity настройки — текущие (всегда, даже пустые → затирают архивные).
 	for _, k := range identityKeys {
 		if err := st.SetSetting(k, identity[k]); err != nil {
+			return err
+		}
+	}
+	for _, k := range []string{"backup_enabled", "backup_tg_send", "backup_protection", "backup_recipient"} {
+		if v, ok := identity[k]; ok {
+			if err = st.SetSetting(k, v); err != nil {
+				return err
+			}
+		}
+	}
+	// Do not attribute another machine's delivery or verification to this host.
+	admin, confirmed := st.BackupRecipient()
+	if !confirmed || admin != identity["previous_admin"] || strings.TrimPrefix(identity["previous_send"], "protected:") != "1" {
+		flag := "0"
+		if st.GetSetting("backup_protection", "") != "" {
+			flag = "protected:0"
+		}
+		if err = st.SetSetting("backup_tg_send", flag); err != nil {
+			return err
+		}
+	}
+	for _, k := range []string{"backup_last", "backup_tg_last", "backup_tg_failed"} {
+		if err = st.SetSetting(k, "0"); err != nil {
 			return err
 		}
 	}

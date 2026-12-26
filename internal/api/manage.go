@@ -381,6 +381,9 @@ func (s *Server) wizardChecklist(w http.ResponseWriter, r *http.Request) {
 	checks = append(checks, check{"protocols", pr, "Протоколы выбраны", "Protocols selected"})
 	// бэкап настроен?
 	bk := s.store.GetSetting("backup_enabled", "1") == "1"
+	if s.backupMgr != nil {
+		bk = s.backupMgr.Settings().Enabled
+	}
 	checks = append(checks, check{"backup", bk, "Авто-бэкапы включены", "Auto-backups enabled"})
 	// бот настроен?
 	bot := s.store.GetSetting("tg_token", "") != ""

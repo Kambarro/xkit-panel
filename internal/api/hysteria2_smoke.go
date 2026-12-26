@@ -22,7 +22,11 @@ import (
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/finalmask/salamander"
 
-	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/xray"
+	proxycmd "github.com/xtls/xray-core/app/proxyman/command"
+	"google.golang.org/protobuf/proto"
+	"maps"
+	"slices"
 )
 
 // hy2AuthProbe — реальная auth-проба hy2-inbound. Возвращает HTTP-код ответа
@@ -91,7 +95,10 @@ func hy2AuthProbe(ctx context.Context, host string, port int, sni, auth, obfsPas
 // auth-проба с auth первого разрешённого клиента. 233 = OK; 404 = inbound мёртв.
 func (s *Server) doctorHy2Smoke() []DoctorCheck {
 	var checks []DoctorCheck
-	ibs, _ := s.store.AllInbounds()
+	ibs, err := s.store.AllInbounds()
+	if err != nil {
+		return []DoctorCheck{{ID: "hy2", Name: "Hysteria2", Status: "unknown", Detail: "Не удалось прочитать список входов"}}
+	}
 	for _, ib := range ibs {
 		if !ib.Enabled || (ib.Protocol != "hysteria2" && ib.Protocol != "hysteria") {
 			continue
@@ -101,38 +108,19 @@ func (s *Server) doctorHy2Smoke() []DoctorCheck {
 		var settings, stream map[string]any
 		unmarshalJSONLogged([]byte(ib.Settings), &settings)
 		unmarshalJSONLogged([]byte(ib.Stream), &stream)
-		// version=2 обязателен в settings И stream.hysteriaSettings (аудит #2)
-		if v, _ := settings["version"].(float64); v != 2 {
-			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "error",
-				Detail: "settings.version != 2 — inbound без валидатора (auth 404)", Fixable: true, FixLabel: "Починить"})
+		users := map[string]map[string]string{ib.Tag: {}}
+		if !s.fleetReadAccess(context.Background(), users) {
+			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "unknown", Detail: "Не удалось прочитать доступ клиентов"})
 			continue
 		}
-		// auth первого разрешённого клиента
-		auth, email := "", ""
-		if cls, ok := settings["clients"].([]any); ok {
-			for _, c := range cls {
-				if cm, ok := c.(map[string]any); ok {
-					if a, _ := cm["auth"].(string); a != "" {
-						auth = a
-						email, _ = cm["email"].(string)
-						break
-					}
-				}
-			}
+		if len(users[ib.Tag]) == 0 {
+			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "info", Detail: "Нет клиентов с доступом"})
+			continue
 		}
-		if auth == "" {
-			// clients[] пуст — возьмём из effective set (мог не синхронизироваться)
-			clients, _ := s.store.EnabledClients()
-			for _, cl := range clients {
-				if s.store.ProtocolAllowed(cl.Email, ib.Tag) {
-					auth, email = cl.UUID, cl.Email
-					break
-				}
-			}
-		}
-		if auth == "" {
-			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "warn",
-				Detail: "нет клиентов с доступом — auth не проверить", Fixable: false})
+		email := slices.Sorted(maps.Keys(users[ib.Tag]))[0]
+		auth := users[ib.Tag][email]
+		if settings["version"] != float64(2) || !fleetHy2AuthReady(ib.Settings, users[ib.Tag]) {
+			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "error", Detail: "Проверьте настройки и доступ клиентов", Fixable: true, FixLabel: "Восстановить"})
 			continue
 		}
 		sni := ""
@@ -149,7 +137,7 @@ func (s *Server) doctorHy2Smoke() []DoctorCheck {
 				Detail: "проба не прошла: " + err.Error(), Fixable: true, FixLabel: "Починить"})
 		case code == 233:
 			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "ok",
-				Detail: fmt.Sprintf("auth OK (233), клиент %s", email), Fixable: false})
+				Detail: "Доступ подтверждён (233)", Fixable: false})
 		case code == 404:
 			checks = append(checks, DoctorCheck{ID: id, Name: name, Status: "error",
 				Detail: "auth 404 — в inbound нет users (мёртвый inbound)", Fixable: true, FixLabel: "Починить"})
@@ -187,23 +175,133 @@ func hy2ObfsPassword(stream map[string]any) string {
 	return ""
 }
 
-// fixHysteria2 — doctorFix: нормализация + пересоздание inbound с clients[].
-func (s *Server) fixHysteria2(tag string) error {
-	ib, _ := s.store.GetInbound(tag)
-	if ib == nil {
-		return fmt.Errorf("inbound %s не найден", tag)
+// Keep the exact live handler until authentication and the saved policy agree.
+func (s *Server) fixHysteria2(tag string) (result error) {
+	// Never queue a writer: toggle and restore can call the shared sync path.
+	if !s.inboundRepair.TryLock() {
+		return fmt.Errorf("уже идёт изменение протоколов")
 	}
-	if ib.Protocol != "hysteria2" && ib.Protocol != "hysteria" {
-		return fmt.Errorf("%s не hysteria2", tag)
-	}
-	normalizeHysteria2(ib, s.domain)
-	if s.xray == nil {
-		return s.store.UpsertInbound(*ib)
+	defer s.inboundRepair.Unlock()
+	fail := fmt.Errorf("доступ Hysteria2 не подтверждён")
+	ib, err := s.store.GetInbound(tag)
+	if err != nil || ib == nil || !ib.Enabled || s.xray == nil || (ib.Protocol != "hysteria2" && ib.Protocol != "hysteria") {
+		return fail
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, _, err := s.syncHysteria2Access(ctx, ib)
-	return err
+	users := map[string]map[string]string{tag: {}}
+	if !s.fleetReadAccess(ctx, users) || len(users[tag]) == 0 {
+		return fail
+	}
+	next := *ib
+	var cfg, stream map[string]any
+	if unmarshalJSONLogged([]byte(next.Settings), &cfg) != nil || cfg == nil || unmarshalJSONLogged([]byte(next.Stream), &stream) != nil || stream == nil || stream["security"] != "tls" {
+		return fail
+	}
+	// Match syncHysteria2Access order: repeated protobuf clients are order-sensitive.
+	enabled, err := s.store.EnabledClients()
+	if err != nil {
+		return fail
+	}
+	var clients []hy2User
+	for _, cl := range enabled {
+		if uuid, ok := users[tag][cl.Email]; ok && uuid == cl.UUID {
+			clients = append(clients, hy2User{cl.Email, uuid})
+		}
+	}
+	if len(clients) != len(users[tag]) {
+		return fail
+	}
+	cfg["clients"] = hysteria2Clients(clients)
+	next.Settings = string(marshalJSONLogged(cfg))
+	normalizeHysteria2(&next, s.domain)
+	data := buildInboundJSONProto(next, "hysteria")
+	conn, err := xray.Dial(s.xray.Addr())
+	if err != nil {
+		return fail
+	}
+	defer conn.Close()
+	h := conn.Handler
+	live := firstLiveInbounds(ctx, h)
+	if live == nil {
+		return fail
+	}
+	old := live[tag]
+	// A previous apply may have succeeded in Xray but failed to save settings.
+	current := xray.InboundMatches(old, []byte(data))
+	if old != nil && !current && !xray.InboundMatches(old, []byte(buildInboundJSONProto(*ib, "hysteria"))) {
+		return fail
+	}
+	if !current || !conn.HasInboundAccounts(ctx, tag, ib.Protocol, "", users[tag]) {
+		// Validate before touching a working listener.
+		if _, err := xray.LoadInboundConfigForTest(data); err != nil {
+			return fail
+		}
+		if fresh, e := s.store.GetInbound(tag); e != nil || fresh == nil || *fresh != *ib {
+			return fail
+		}
+		defer func() {
+			if result == nil {
+				return
+			}
+			undo, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			defer stop()
+			now := firstLiveInbounds(undo, h)
+			if now == nil {
+				result = fmt.Errorf("откат Hysteria2 не подтверждён")
+				return
+			}
+			// A deleted or disabled row supersedes both our new and old handler.
+			fresh, readErr := s.store.GetInbound(tag)
+			if readErr != nil {
+				result = fmt.Errorf("не удалось подтвердить состояние входа Hysteria2")
+				return
+			}
+			if fresh == nil || !fresh.Enabled {
+				if now[tag] != nil && (proto.Equal(now[tag], old) || xray.InboundMatches(now[tag], []byte(data))) {
+					if err := conn.RemoveInbound(undo, tag); err != nil {
+						result = fmt.Errorf("закрытие Hysteria2 не подтверждено")
+					}
+				}
+				return
+			}
+			if *fresh != *ib || proto.Equal(now[tag], old) {
+				return
+			}
+			if now[tag] != nil && (!xray.InboundMatches(now[tag], []byte(data)) || conn.RemoveInbound(undo, tag) != nil) {
+				result = fmt.Errorf("откат Hysteria2 не подтверждён")
+				return
+			}
+			if old != nil {
+				if _, e := h.AddInbound(undo, &proxycmd.AddInboundRequest{Inbound: old}); e != nil || !proto.Equal(firstLiveInbounds(undo, h)[tag], old) {
+					result = fmt.Errorf("откат Hysteria2 не подтверждён")
+				}
+			}
+		}()
+		if old != nil && conn.RemoveInbound(ctx, tag) != nil {
+			return fail
+		}
+		if conn.AddInbound(ctx, data) != nil {
+			return fail
+		}
+	}
+	tls, _ := stream["tlsSettings"].(map[string]any)
+	sni, _ := tls["serverName"].(string)
+	code, e := hy2AuthProbe(ctx, "127.0.0.1", ib.Port, sni, clients[0].UUID, hy2ObfsPassword(stream))
+	if e != nil || code != 233 || !conn.HasInboundAccounts(ctx, tag, ib.Protocol, "", users[tag]) {
+		return fail
+	}
+	freshUsers := map[string]map[string]string{tag: {}}
+	if !s.fleetReadAccess(ctx, freshUsers) || !maps.Equal(users[tag], freshUsers[tag]) {
+		return fail
+	}
+	res, e := s.store.DB().ExecContext(ctx, `UPDATE inbounds SET settings=?,stream=? WHERE tag=? AND enabled=1 AND settings=? AND stream=? AND port=? AND protocol=? AND listen=?`, next.Settings, next.Stream, tag, ib.Settings, ib.Stream, ib.Port, ib.Protocol, ib.Listen)
+	if e != nil {
+		return fail
+	}
+	n, e := res.RowsAffected()
+	if e != nil || n != 1 {
+		return fail
+	}
+	return nil
 }
-
-var _ = store.Inbound{}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
@@ -61,6 +62,11 @@ type surveyTarget struct {
 	enabled                     bool
 }
 
+// Only a confirmed installation may be managed during a VPN outage.
+func nodeInstallationReady(health, config string) bool {
+	return health != "provisioning" && (health != "down" || strings.HasPrefix(strings.TrimSpace(config), "{") && json.Valid([]byte(config)))
+}
+
 func readSurveyTarget(ctx context.Context, db sshPortDB, id string) (surveyTarget, error) {
 	n := surveyTarget{id: id}
 	var health string
@@ -76,7 +82,7 @@ func readSurveyTarget(ctx context.Context, db sshPortDB, id string) (surveyTarge
 		return n, errors.New("неоднозначный адрес управления или неверный порт SSH")
 	}
 	// The installer saves tunnel_cfg only after attaching the master outbound.
-	if health == "provisioning" || health == "down" && (!strings.HasPrefix(strings.TrimSpace(n.config), "{") || !json.Valid([]byte(n.config))) {
+	if !nodeInstallationReady(health, n.config) {
 		return n, errors.New("установка ноды не подтверждена")
 	}
 	return n, nil
@@ -178,10 +184,32 @@ func (a *API) SurveyStartGuarded(w http.ResponseWriter, r *http.Request, reserve
 		http.Error(w, "Неизвестное семейство адресов", 400)
 		return
 	}
-	releaseNode, err := a.LockNodeChange(req.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+	run, limit, status, msg := a.prepareSurvey(r.Context(), req.ID, req.Family, reserve, nil)
+	if run == nil {
+		http.Error(w, msg, status)
 		return
+	}
+	go run(context.Background())
+	httpx.WriteJSON(w, map[string]any{"started": true, "id": req.ID, "total": limit})
+}
+
+func (n surveyTarget) matches(want store.Node) bool {
+	return n.id == want.ID && n.host == want.Host && n.ssh == want.SSHPort && n.transport == want.Tunnel && n.config == want.TunnelCfg && n.port == want.Port && n.enabled == want.Enabled
+}
+
+// Return only the report of this invocation, never an old persisted result.
+func (a *API) Compare(ctx context.Context, n store.Node, reserve func(string) func()) SurveyReport {
+	run, _, _, msg := a.prepareSurvey(ctx, n.ID, "both", reserve, &n)
+	if run == nil {
+		return SurveyReport{Error: msg}
+	}
+	return run(ctx)
+}
+
+func (a *API) prepareSurvey(ctx context.Context, id, family string, reserve func(string) func(), expected *store.Node) (func(context.Context) SurveyReport, int, int, string) {
+	releaseNode, err := a.LockNodeChange(id)
+	if err != nil {
+		return nil, 0, http.StatusConflict, err.Error()
 	}
 	var releaseApply func()
 	unlock := func() {
@@ -196,24 +224,23 @@ func (a *API) SurveyStartGuarded(w http.ResponseWriter, r *http.Request, reserve
 			unlock()
 		}
 	}()
-	n, err := readSurveyTarget(r.Context(), a.Store.DB(), req.ID)
+	n, err := readSurveyTarget(ctx, a.Store.DB(), id)
 	if err == sql.ErrNoRows {
-		http.Error(w, "нода не найдена", 404)
-		return
+		return nil, 0, 404, "нода не найдена"
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		return nil, 0, http.StatusConflict, err.Error()
+	}
+	if expected != nil && !n.matches(*expected) {
+		return nil, 0, 409, surveyMessages[surveyChanged]
 	}
 	if n.transport == "" || n.port < 1 || n.port > 65535 {
-		http.Error(w, "для сравнения необходим настроенный туннель", 400)
-		return
+		return nil, 0, 400, "для сравнения необходим настроенный туннель"
 	}
 	if reserve != nil {
-		releaseApply = reserve(req.ID)
+		releaseApply = reserve(id)
 		if releaseApply == nil {
-			http.Error(w, "применение для этой ноды уже идёт — дождитесь завершения", http.StatusConflict)
-			return
+			return nil, 0, http.StatusConflict, "применение для этой ноды уже идёт — дождитесь завершения"
 		}
 	}
 	surveyMu.Lock()
@@ -221,22 +248,23 @@ func (a *API) SurveyStartGuarded(w http.ResponseWriter, r *http.Request, reserve
 	for _, j := range surveyJobs {
 		if j.Running {
 			surveyMu.Unlock()
-			http.Error(w, "уже идёт сравнение транспортов", http.StatusConflict)
-			return
+			return nil, 0, http.StatusConflict, "уже идёт сравнение транспортов"
 		}
 	}
 	limit := len(SurveyCandidates)
-	if req.Family == "both" {
+	if family == "both" {
 		limit *= 2
 	}
-	report := &SurveyReport{NodeID: req.ID, Isolated: true, StartedAt: time.Now().Unix(), Running: true,
+	report := &SurveyReport{NodeID: id, Isolated: true, StartedAt: time.Now().Unix(), Running: true,
 		Progress: "0/" + strconv.Itoa(limit), Original: n.transport, Results: []SurveyResult{}}
-	surveyJobs[req.ID] = report
+	surveyJobs[id] = report
 	surveyMu.Unlock()
-	a.Store.AddEvent("node_survey", "info", fmt.Sprintf("нода %s: начато сравнение транспортов (до %d вариантов, текущий: %s)", req.ID, limit, n.transport), fmt.Sprintf(`{"node":%q}`, req.ID))
+	a.Store.AddEvent("node_survey", "info", fmt.Sprintf("нода %s: начато сравнение транспортов (до %d вариантов, текущий: %s)", id, limit, n.transport), fmt.Sprintf(`{"node":%q}`, id))
 	started = true
-	go a.runSurvey(n, req.Family, report, unlock)
-	httpx.WriteJSON(w, map[string]any{"started": true, "id": req.ID, "total": limit})
+	return func(parent context.Context) SurveyReport {
+		a.runSurvey(parent, n, family, report, unlock)
+		return *report
+	}, limit, 0, ""
 }
 
 func (a *API) SurveyStatus(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +341,7 @@ func selectedFamilies(family string, paths NodePaths) []string {
 	return families
 }
 
-func (a *API) runSurvey(n surveyTarget, family string, report *SurveyReport, unlock func()) {
+func (a *API) runSurvey(parent context.Context, n surveyTarget, family string, report *SurveyReport, unlock func()) {
 	id := n.id
 	defer func() {
 		failed := recover() != nil
@@ -323,7 +351,7 @@ func (a *API) runSurvey(n surveyTarget, family string, report *SurveyReport, unl
 		surveyMu.Unlock()
 		final.FinishedAt = time.Now().Unix()
 		final.Done, final.Running = true, false
-		if failed {
+		if failed || parent.Err() != nil {
 			final.Error = "Проверка прервана"
 		}
 		defer func() {
@@ -350,7 +378,7 @@ func (a *API) runSurvey(n surveyTarget, family string, report *SurveyReport, unl
 		}
 		a.Store.AddEvent("node_survey", status, fmt.Sprintf("нода %s: сравнение завершено, %s", id, msg), fmt.Sprintf(`{"node":%q}`, id))
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Minute)
 	defer cancel()
 	paths, code := a.surveyPaths(ctx, n)
 	families := selectedFamilies(family, paths)

@@ -20,7 +20,7 @@ func TestClientAdsBlockButton(t *testing.T) {
 	st.DB().Exec(`UPDATE clients SET tg_chat_id=555 WHERE email='client@example.com'`)
 	b := New("faketoken", 999, st, "vpn.example.com")
 	var synced string
-	b.SetRulesSync(func(ctx context.Context, email string) error { synced = email; return nil })
+	b.SetRulesSync(func(ctx context.Context, email string, level int) error { synced = email; return nil })
 	if !strings.Contains(clientMenuKB(), "cl:ads") || !strings.Contains(clientMenuKB(), "🛡") {
 		t.Fatal("ad-block button missing from client menu")
 	}

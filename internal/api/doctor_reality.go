@@ -36,7 +36,7 @@ func (s *Server) realityAnchorAPI() *realityanchor.API {
 		BuildInboundJSON: buildInboundJSON,
 		AddClients:       s.addClientsToInbound,
 		SyncFirewall:     s.syncFirewall,
-		GenKeys:          genRealityKeys,
+		RestoreOnly:      true,
 	})
 }
 
@@ -45,7 +45,19 @@ func (s *Server) fixReality(r *http.Request) error {
 	if s.xray == nil {
 		return errNoXray
 	}
-	return s.realityAnchorAPI().Fix(r)
+	if _, err := s.xray.HasInboundTag(r.Context(), realityAnchorTag); err != nil {
+		return err
+	}
+	if s.doctorRealityReady(r.Context()) {
+		return nil
+	}
+	if err := s.realityAnchorAPI().Fix(r); err != nil {
+		return err
+	}
+	if !s.doctorRealityReady(r.Context()) {
+		return errors.New("Доступ через REALITY не подтверждён")
+	}
+	return nil
 }
 
 var _ = store.Inbound{}

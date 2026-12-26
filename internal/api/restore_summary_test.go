@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kambarro/xkit-panel/internal/store"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 )
 
 func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
@@ -26,7 +27,7 @@ func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
 	if _, err := st.DB().Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		t.Fatal(err)
 	}
-	rec, got := postAnalyze(t, srv, buildRestoreArchiveBytes(t, db, "1", "archive.example"), "backup.tar.gz")
+	rec, got := postAnalyze(t, srv, buildRestoreFixture(t, db, "1", "archive.example", false), "backup.tar.gz")
 	if rec.Code != 200 {
 		t.Fatal(rec.Body.String())
 	}
@@ -34,6 +35,12 @@ func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
 		if got[k] != want {
 			t.Errorf("%s=%v, want %v", k, got[k], want)
 		}
+	}
+	if got["archive_path"] != nil || got["ready"] != false {
+		t.Fatal("incomplete backup allowed to proceed")
+	}
+	if got["destination_domain"] != "live.example" || got["address_change"] != "unknown" || got["domain_match"] != false {
+		t.Fatal("missing move summary")
 	}
 	if got["nodes"] != float64(0) {
 		t.Fatalf("expected a solo archive, got nodes=%v", got["nodes"])
@@ -47,5 +54,11 @@ func TestRestoreAnalyzeArchiveSummary(t *testing.T) {
 		if !strings.Contains(fmt.Sprint(got["warnings"]), file) {
 			t.Errorf("no warning for %s", file)
 		}
+	}
+}
+func TestAddressChangeSummary(t *testing.T) {
+	ips := systemapi.PublicIPs{V4: systemapi.PublicAddress{IP: "192.0.2.1"}, V6: systemapi.PublicAddress{IP: "2001:db8::1"}}
+	if compareBackupAddresses("192.0.2.1", "2001:db8::2", ips) != "changed" || compareBackupAddresses("", "", ips) != "unknown" || compareBackupAddresses("192.0.2.1", "2001:db8::1", ips) != "match" {
+		t.Fatal("wrong IP comparison")
 	}
 }

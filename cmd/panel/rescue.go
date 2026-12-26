@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/auth"
+	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
 	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/store"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // RESCUE-CLI (P1 #7, panels-research Remnawave rescue-cli / Hiddify CLI / 3x-ui меню x-ui).
@@ -305,6 +308,18 @@ func rescueRestore(dbPath string) {
 		Status:         restore.FileStatusWriter{Path: statusPath, Unit: os.Getenv("XKIT_RESTORE_UNIT")},
 	}
 	safetyPath := dbPath + ".restore-safety"
+	// A web job has already been decrypted and pinned by the owner session.
+	if os.Getenv("XKIT_RESTORE_UNIT") == "" {
+		src, plain, err := openRescueArchive(archive, readRescuePassword)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if plain != nil {
+			defer plain.Close()
+		}
+		archive = src
+	}
 	if err := restore.Apply(archive, deps); err != nil {
 		// Честный сбой: конкретный err + safety только если создан. НЕТ гарантии
 		// «данные/сервисы восстановлены» (мог быть rollback/preflight failure).
@@ -319,4 +334,57 @@ func rescueRestore(dbPath string) {
 	fmt.Printf("  Auth: текущий сохранён (пароль/секрет не изменены; все сессии завершены).\n")
 	fmt.Printf("  Страховочный снапшот: %s.restore-safety\n", dbPath)
 	fmt.Println("  Проверьте: xkit-panel status")
+}
+
+// Never take a passphrase in argv or the environment. The installer also
+// enters here; stdin may belong to a shell pipeline rather than the terminal.
+func readRescuePassword() ([]byte, error) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, errors.New("для зашифрованной копии откройте интерактивный терминал или загрузите её в панели")
+	}
+	defer tty.Close()
+	// An immediate paste can arrive before ReadPassword turns off echo.
+	fd := int(tty.Fd())
+	state, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		return nil, err
+	}
+	hidden := *state
+	hidden.Lflag &^= unix.ECHO
+	if err = unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
+		return nil, err
+	}
+	defer unix.IoctlSetTermios(fd, unix.TCSETS, state)
+	if _, err = fmt.Fprint(tty, "Пароль резервной копии: "); err != nil {
+		return nil, err
+	}
+	pw, err := term.ReadPassword(fd)
+	fmt.Fprintln(tty)
+	return pw, err
+}
+func openRescueArchive(path string, read func() ([]byte, error)) (string, *os.File, error) {
+	_, err := backup.Unlock(path, "")
+	if !errors.Is(err, backup.ErrPassword) {
+		return path, nil, err
+	}
+	for range 3 {
+		pass, e := read()
+		if e != nil {
+			return "", nil, e
+		}
+		f, e := backup.Unlock(path, string(pass))
+		clear(pass)
+		if e == nil && f != nil {
+			return backup.UnlockedPath(f), f, nil
+		}
+		if e == nil {
+			return "", nil, errors.New("архив изменился во время ввода пароля")
+		}
+		if !errors.Is(e, backup.ErrPassword) && !errors.Is(e, backup.ErrUnlock) {
+			return "", nil, e
+		}
+		fmt.Fprintln(os.Stderr, backup.ErrUnlock)
+	}
+	return "", nil, backup.ErrUnlock
 }

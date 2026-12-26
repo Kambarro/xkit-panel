@@ -33,6 +33,38 @@ func TestTransportHistoryRTT(t *testing.T) {
  }).catch(e=>{console.error(e);process.exitCode=1});`)
 }
 
+func TestNodeSSHAndVPN(t *testing.T) {
+	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+uiFunctionBetween(t, "function renderDashNodes(", "function updateActivityCount(")+`
+ const assert=require('node:assert/strict'),tr=(ru,en)=>locale==='en'?en:ru,window={},now=1750000000;
+ let locale='ru';Date.now=()=>now*1000;
+ const dash={querySelectorAll:()=>[]},document={getElementById:k=>k==='dash-nodes'?dash:null},providerBudget=()=>'',nodeSettingsButton=()=>'';
+ const n={id:'a',enabled:true,health:'down',ssh_status:'available',ssh_checked_at:now-3599,probe_recovery:2,probe_skip:'path_changed'};
+ const text=x=>nodeStatusBadge(x).replace(/<[^>]*>/g,' ');
+ for(locale of ['ru','en']){
+   const en=locale==='en',status=text(n);
+   assert.match(status,en?/Server \(SSH\):\s*Available/:/Сервер \(SSH\):\s*Доступен/);
+   assert.match(status,en?/VPN:\s*Unavailable.*2\/3.*route changed/:/VPN:\s*Недоступен.*2\/3.*маршрут изменился/);
+   assert(status.includes(new Date(n.ssh_checked_at*1000).toLocaleString(en?'en-US':'ru-RU')));
+   renderDashNodes([n]);assert(dash.innerHTML.includes(nodeStatusBadge(n)));
+   const inverse=text({...n,health:'alive',ssh_status:'unavailable'});
+   assert.match(inverse,en?/Server \(SSH\):\s*Unavailable/:/Сервер \(SSH\):\s*Недоступен/);
+   assert.match(inverse,en?/VPN:\s*Available/:/VPN:\s*Доступен/);
+   for(const bad of [{ssh_status:'unknown'},{ssh_status:'<img>'},{ssh_status:['available']},{ssh_status:undefined},
+     ...[undefined,null,now+1,now-3600,now-3601,now-0.1,now*1000,String(now)].map(ssh_checked_at=>({ssh_checked_at}))]){
+     const x=text({...n,...bad});assert.match(x,en?/Server \(SSH\):\s*Unknown/:/Сервер \(SSH\):\s*Неизвестно/);
+     assert.doesNotMatch(x,/Invalid Date|undefined|NaN/);
+   }
+   const disabled=text({...n,enabled:false});assert.match(disabled,en?/Node disabled/:/Нода отключена/);
+   assert.match(disabled,en?/Server \(SSH\):\s*Available/:/Сервер \(SSH\):\s*Доступен/);
+   assert.doesNotMatch(disabled,/Unavailable|Недоступен|2\/3/);
+   for(const enabled of [false,true]){
+     const setup=text({...n,health:'provisioning',enabled});assert.match(setup,en?/Installing/:/Установка/);
+     assert.doesNotMatch(setup,/VPN|Disabled|отключена|2\/3/i);
+   }
+ }
+`)
+}
+
 func TestNodeProbeStatus(t *testing.T) {
 	runUIJavaScript(t, uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(")+`
  const assert=require('node:assert/strict'),tr=(ru,en)=>english?en:ru;
@@ -41,7 +73,7 @@ func TestNodeProbeStatus(t *testing.T) {
    english=englishMode;
    for(const probe_recovery of [0,1,2]){
      const text=nodeStatusBadge({...n,probe_recovery});
-     assert.match(text,english?/Unavailable.*Recovery/s:/Недоступна.*Восстановление/s);
+     assert.match(text,english?/Unavailable.*Recovery/s:/Недоступен.*Восстановление/s);
      assert(text.includes(probe_recovery+'/3'));
    }
    const reasons=new Set();
@@ -52,7 +84,7 @@ func TestNodeProbeStatus(t *testing.T) {
    }
    assert.equal(reasons.size,6);
    const disabled=nodeStatusBadge({...n,enabled:false});
-   assert.match(disabled,english?/Disabled/:/Отключена/);
+   assert.match(disabled,english?/Node disabled/:/Нода отключена/);
    assert.doesNotMatch(disabled,/пропущена|skipped|\/3/i);
    assert.doesNotMatch(nodeStatusBadge({...n,probe_skip:'<img>',probe_recovery:3}),/img|\/3/);
    assert.doesNotMatch(nodeStatusBadge({enabled:true,health:'down'}),/\/3/);

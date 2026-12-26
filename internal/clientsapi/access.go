@@ -33,6 +33,18 @@ func (a *API) removeAWGPeer(email string) error {
 }
 
 func (a *API) ProvisionClientAccess(ctx context.Context, email string) error {
+	return a.provision(ctx, email, nil)
+}
+
+// Separate a partial runtime change from a preflight error. After an attempted
+// live write the caller must keep the database row available for revocation.
+func (a *API) ProvisionWithReceipt(ctx context.Context, email string) (bool, error) {
+	var applied bool
+	err := a.provision(ctx, email, &applied)
+	return applied, err
+}
+
+func (a *API) provision(ctx context.Context, email string, receipt *bool) error {
 	cl, _ := a.Store.GetClient(email)
 	if cl == nil {
 		return fmt.Errorf("клиент %s не найден — provisioning невозможен", email)
@@ -43,7 +55,9 @@ func (a *API) ProvisionClientAccess(ctx context.Context, email string) error {
 	// "any" = пользователь явно выбрал Any — balancer сам выбирает лучшую ноду,
 	// НЕ перезаписываем на default country.
 	var nodeCount int
-	a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount)
+	if err := a.Store.DB().QueryRow(`SELECT COUNT(*) FROM nodes WHERE enabled=1`).Scan(&nodeCount); err != nil {
+		return err
+	}
 	if nodeCount > 0 && cl.Country == "" {
 		country, err := a.defaultCascadeCountry()
 		if err != nil {
@@ -61,15 +75,19 @@ func (a *API) ProvisionClientAccess(ctx context.Context, email string) error {
 			fmt.Sprintf(`{"email":%q,"country":%q}`, email, country))
 	}
 	// AddUser во ВСЕ включённые inbound (горячо).
-	a.syncInboundUsersCtx(ctx, email, cl.UUID)
+	applied := a.syncInboundUsersCtx(ctx, email, cl.UUID)
 	// AWG: пир автоматически (если сервер включён).
 	a.ensureAWGPeer(email)
 	// Assign на лучшую ноду страны + push rules (только каскад).
 	if a.ctrlC() != nil && nodeCount > 0 && cl.Country != "" {
 		if _, err := a.ctrlC().PushAssignment(ctx, email, cl.Country); err != nil {
+			applied = false
 			a.Store.AddEvent("assign_error", "warn",
 				fmt.Sprintf("клиент %s: назначение не удалось (доступ выдан): %v", email, err), "{}")
 		}
+	}
+	if receipt != nil {
+		*receipt = applied && ctx.Err() == nil && (nodeCount == 0 || a.ctrlC() != nil) && a.HasProfileLinks(cl.UUID, cl.Email, cl.Name, cl.SubID)
 	}
 	return nil
 }
@@ -149,11 +167,15 @@ func (a *API) defaultCascadeCountry() (string, error) {
 	return country, nil
 }
 
-func (a *API) syncInboundUsersCtx(ctx context.Context, email, uuid string) {
+func (a *API) syncInboundUsersCtx(ctx context.Context, email, uuid string) bool {
 	if !a.XrayAvailable() {
-		return
+		return false
 	}
-	ibs, _ := a.Store.AllInbounds()
+	ibs, err := a.Store.AllInbounds()
+	if err != nil {
+		return false
+	}
+	applied := true
 	for _, ib := range ibs {
 		if !ib.Enabled || !a.userProto(ib.Protocol) {
 			continue
@@ -163,6 +185,7 @@ func (a *API) syncInboundUsersCtx(ctx context.Context, email, uuid string) {
 		}
 		if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
 			if _, _, err := a.syncHy2(ctx, &ib); err != nil {
+				applied = false
 				a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("hy2 sync %s: %v", ib.Tag, err), "{}")
 			}
 			continue
@@ -174,8 +197,13 @@ func (a *API) syncInboundUsersCtx(ctx context.Context, email, uuid string) {
 		if (ib.Network == "tcp" || ib.Network == "") && (ib.Security == "reality" || ib.Security == "tls") {
 			flow = "xtls-rprx-vision"
 		}
-		if err := a.XrayAddUserProto(ctx, ib.Tag, email, uuid, flow, ib.Protocol); err != nil && !strings.Contains(err.Error(), "already") {
+		if err := a.XrayAddUserProto(ctx, ib.Tag, email, uuid, flow, ib.Protocol); err != nil {
+			applied = false
+			if strings.Contains(err.Error(), "already") {
+				continue
+			}
 			a.Store.AddEvent("client_sync", "warn", fmt.Sprintf("AddUser %s в %s: %v", email, ib.Tag, err), "{}")
 		}
 	}
+	return applied
 }

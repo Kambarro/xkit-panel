@@ -25,6 +25,7 @@ import (
 
 // API — обработчики домена нод.
 type API struct {
+	SSHHistory *SSHHistory
 	readOnline func(context.Context) map[string]bool
 	Store      *store.Store
 
@@ -83,6 +84,7 @@ func New(st *store.Store) *API { return &API{Store: st} }
 
 // Deps — зависимости домена.
 type Deps struct {
+	SSHHistory      *SSHHistory
 	ReadOnline      func(context.Context) map[string]bool
 	Store           *store.Store
 	Ctrl            func() *balancer.Controller
@@ -130,7 +132,7 @@ type Deps struct {
 
 // NewDeps — конструктор с зависимостями.
 func NewDeps(d Deps) *API {
-	return &API{Store: d.Store, readOnline: d.ReadOnline, ctrl: d.Ctrl, pushAssignmentFn: d.PushAssignment, execFn: d.Exec, getNodeFn: d.GetNode,
+	return &API{SSHHistory: d.SSHHistory, Store: d.Store, readOnline: d.ReadOnline, ctrl: d.Ctrl, pushAssignmentFn: d.PushAssignment, execFn: d.Exec, getNodeFn: d.GetNode,
 		removeOutbFn: d.RemoveMasterOut, restartFn: d.RestartXray,
 		XrayPinned: d.XrayPinned, ValidVersion: d.ValidVersion, Releases: d.Releases,
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,

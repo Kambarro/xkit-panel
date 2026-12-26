@@ -127,10 +127,17 @@ func (n camoTarget) pin(ctx context.Context) (netip.Addr, string, error) {
 type camoResolver func(context.Context, string, string) ([]netip.Addr, error)
 
 func (n camoTarget) pinResolved(ctx context.Context, resolve camoResolver, match func(netip.Addr) bool) (netip.Addr, string, error) {
+	return n.pinObserved(ctx, resolve, match, nil)
+}
+
+func (n camoTarget) pinObserved(ctx context.Context, resolve camoResolver, match func(netip.Addr) bool, history *SSHHistory) (netip.Addr, string, error) {
 	ips, err := resolve(ctx, "ip", n.host)
 	if err != nil || len(ips) == 0 {
 		return netip.Addr{}, "", errors.New("не удалось определить адрес ноды")
 	}
+	started := time.Now()
+	endpoint := sshEndpoint{n.id, n.host, n.ssh}
+	attempted, refused := false, true
 	for _, ip := range ips {
 		ip = ip.Unmap()
 		if !ip.IsGlobalUnicast() || ip.Zone() != "" || match != nil && !match(ip) {
@@ -138,11 +145,18 @@ func (n camoTarget) pinResolved(ctx context.Context, resolve camoResolver, match
 		}
 		out, e := n.command(ctx, ip, `printf '%s\n' "$SSH_CONNECTION"`).Output()
 		if _, _, ok := sshEndpoints(string(out), n.ssh); ok && e == nil {
+			// SSH is established before site publication or the external HTTPS check.
+			history.record(endpoint, started, "available")
 			return ip, string(out), nil
 		}
+		attempted = true
+		refused = refused && sshOutcome(ctx, e) == "unavailable"
 		if match != nil || ctx.Err() != nil {
 			break
 		}
+	}
+	if attempted && refused {
+		history.record(endpoint, started, "unavailable")
 	}
 	return netip.Addr{}, "", fmt.Errorf("вход SSH на порту %d не подтверждён: проверьте доступ и сохранённый ключ", n.ssh)
 }
@@ -281,7 +295,7 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 	if err = n.eligible(); err != nil {
 		return "warn", err
 	}
-	ip, _, err := n.pin(ctx)
+	ip, _, err := n.pinObserved(ctx, net.DefaultResolver.LookupNetIP, nil, a.SSHHistory)
 	if err != nil {
 		return "warn", err
 	}

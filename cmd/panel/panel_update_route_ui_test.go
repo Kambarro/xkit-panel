@@ -42,7 +42,7 @@ func TestPanelRouteOneConfirmationAcrossCheckpoints(t *testing.T) {
  reply=(path,query)=>{
    calls.push(query?path+'?'+query:path);
    if(path==='download')return {ok:true,...step(++i)};
-   if(path==='/status')return {status:'ready',...step(i)};
+   if(path==='/status')return {status:'ready',backup_encrypted:true,...step(i)};
    if(path==='/install')return {ok:true,...job(i)};
    if(path==='/result')return {status:'applied',...job(i)};
    if(path==='health')return {panel:'ok',...job(i)};
@@ -50,6 +50,7 @@ func TestPanelRouteOneConfirmationAcrossCheckpoints(t *testing.T) {
  await start();
  assert.equal(posts.length,1);assert.equal(clicks,0);
  assert.ok(progress.textContent.includes(versions.join(' → ')),progress.textContent);
+ assert.match(progress.textContent,/Recovery/); assert.match(progress.textContent,/парол|password/i);
  await confirmInstall();
  assert.equal(clicks,1);assert.equal(reloads,1,progress.textContent);
  assert.deepEqual(calls,versions.flatMap((v,k)=>['download','/status','/install',

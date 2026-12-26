@@ -39,6 +39,8 @@ func (s *Server) getInbound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	var body struct {
 		Tag         string `json:"tag"`
 		Port        int    `json:"port"`

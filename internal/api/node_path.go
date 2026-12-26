@@ -26,6 +26,7 @@ type pathPreference struct {
 	Port                          int
 }
 type pathSlot struct {
+	agentMu    sync.Mutex // AWG start and agent replacement must not overlap
 	history    *pathHistory
 	mu         sync.Mutex
 	policy     pathpolicy.State
@@ -341,17 +342,23 @@ func (s *Server) guardPathChange(next http.HandlerFunc, reconcileSite bool) http
 			}
 		}
 		for _, id := range body.IDs {
-			if !reconcileSite && nodesapi.SiteMigrationPending(s.store, id) {
-				http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
-				return
-			}
-			p, e := s.preference(id)
-			status, _, _, _ := applyJobStatus(id)
-			if e != nil || p.Mode != "legacy" || status == "pending" {
-				http.Error(w, "Сначала завершите операцию и верните исходный маршрут ноды", 409)
+			if message := s.pathChangeBlock(id, reconcileSite); message != "" {
+				http.Error(w, message, 409)
 				return
 			}
 		}
 		next(w, r)
 	}
+}
+
+func (s *Server) pathChangeBlock(id string, reconcileSite bool) string {
+	if !reconcileSite && nodesapi.SiteMigrationPending(s.store, id) {
+		return "Сначала подтвердите результат миграции сайта ноды"
+	}
+	p, e := s.preference(id)
+	status, _, _, _ := applyJobStatus(id)
+	if e != nil || p.Mode != "legacy" || status == "pending" {
+		return "Сначала завершите операцию и верните исходный маршрут ноды"
+	}
+	return ""
 }

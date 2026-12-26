@@ -7,6 +7,7 @@ package nodesapi
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 	"github.com/kambarro/xkit-panel/internal/xrayupdate"
 )
@@ -177,6 +179,41 @@ nginx -v 2>&1 | sed 's|.*/||'`
 	}
 }
 
+func (a *API) diagnosticTarget(ctx context.Context, id string) (camoTarget, sql.NullInt64, error) {
+	n := camoTarget{id: id}
+	var awg sql.NullInt64
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT host,port,ssh_port,tunnel,tunnel_cfg,
+ (SELECT port FROM awg_cascades WHERE node_id=nodes.id AND enabled=1) FROM nodes WHERE id=?`, id).Scan(&n.host, &n.port, &n.ssh, &n.transport, &n.config, &awg)
+	return n, awg, err
+}
+
+// CheckAccess uses the same SSH and HTTPS probes as the full node check.
+func (a *API) CheckAccess(parent context.Context, want store.Node) (SSHState, time.Duration, bool, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	n, awg, err := a.diagnosticTarget(ctx, want.ID)
+	changed := fmt.Errorf("параметры ноды изменились")
+	if err != nil || n.host != want.Host || n.ssh != want.SSHPort || n.transport != want.Tunnel || n.port != want.Port || n.config != want.TunnelCfg || a.CheckRoute == nil {
+		return SSHState{}, 0, false, changed
+	}
+	target := n.ufwNode()
+	if awg.Valid {
+		target.Tunnel, target.Port = "awg", int(awg.Int64)
+	}
+	started := time.Now()
+	ip, _, status := n.diagnosticSSH(ctx, target.Tunnel, target.Port, true, false, net.DefaultResolver.LookupNetIP)
+	ssh := a.SSHHistory.record(sshEndpoint{n.id, n.host, n.ssh}, started, status)
+	address := ""
+	if ip.IsValid() {
+		address = ip.String()
+	}
+	d, ok := a.CheckRoute(ctx, target, address)
+	if current, port, e := a.diagnosticTarget(ctx, n.id); e != nil || current != n || port != awg {
+		return SSHState{}, 0, false, changed
+	}
+	return ssh, d, ok, nil
+}
+
 // Check shares the server snapshot with the legacy POST /nodes/test-tunnel.
 func (a *API) Check(w http.ResponseWriter, r *http.Request) {
 	a.checkNode(w, r, net.DefaultResolver.LookupNetIP)
@@ -198,24 +235,25 @@ func (a *API) checkNode(w http.ResponseWriter, r *http.Request, resolve camoReso
 		http.Error(w, "id обязателен", 400)
 		return
 	}
-	n := camoTarget{id: id}
-	var awgPort *int
-	if err := a.Store.DB().QueryRowContext(r.Context(), `SELECT host,port,ssh_port,tunnel,tunnel_cfg,
- (SELECT port FROM awg_cascades WHERE node_id=nodes.id AND enabled=1) FROM nodes WHERE id=?`, id).Scan(&n.host, &n.port, &n.ssh, &n.transport, &n.config, &awgPort); err != nil {
+	readTarget := func() (camoTarget, sql.NullInt64, error) { return a.diagnosticTarget(r.Context(), id) }
+	n, awgPort, err := readTarget()
+	if err != nil {
 		http.Error(w, "нода не найдена", 404)
 		return
 	}
 	full := !tunnelOnly && r.URL.Query().Get("full") == "1"
 	tr, port := n.transport, n.port
-	if awgPort != nil {
-		tr, port = "awg", *awgPort
+	if awgPort.Valid {
+		tr, port = "awg", int(awgPort.Int64)
 	}
 	if tunnelOnly && port == 0 && !usesUDP(tr) {
 		port = 443
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	ip, report := n.diagnosticSSH(ctx, tr, port, tunnelOnly, full, resolve)
+	started := time.Now()
+	ip, report, outcome := n.diagnosticSSH(ctx, tr, port, tunnelOnly, full, resolve)
+	ssh := a.SSHHistory.record(sshEndpoint{n.id, n.host, n.ssh}, started, outcome)
 	has := func(key string) bool { return strings.Contains(report, "\n"+key+"\n") }
 	site := !tunnelOnly && camoDomainOK(n.host) && (has("site") || inheritSite(&tunnel.Params{Host: n.host}, n.config))
 	var checks []map[string]any
@@ -236,7 +274,10 @@ func (a *API) checkNode(w http.ResponseWriter, r *http.Request, resolve camoReso
 			checks = append(checks, map[string]any{"name": name, "ok": ok, "detail": detail})
 		}
 	}
-	add("SSH доступ", "ssh", report != "", "")
+	add("SSH доступ", "ssh", outcome == "available", "")
+	if outcome == "available" && report == "" {
+		add("Диагностика ноды", "diagnostics", false, "Не удалось получить результаты проверки")
+	}
 	if report != "" {
 		add("Xray сервис", "xray", has("xray"), "")
 		proto := "TCP"
@@ -329,7 +370,16 @@ func (a *API) checkNode(w http.ResponseWriter, r *http.Request, resolve camoReso
 	}
 	result := map[string]any{"id": id, "checks": checks, "passed": passed, "total": len(checks), "healthy": healthy}
 	if full {
+		// Do not return old SSH or VPN results for a changed node identity.
+		if current, awg, e := readTarget(); e != nil || current != n || awg != awgPort {
+			http.Error(w, "Параметры ноды изменились. Повторите проверку.", http.StatusConflict)
+			return
+		}
 		result["full"] = true
+		result["ssh_status"] = ssh.Status
+		if ssh.CheckedAt > 0 {
+			result["ssh_checked_at"] = ssh.CheckedAt
+		}
 	}
 	httpx.WriteJSON(w, result)
 }
@@ -342,12 +392,12 @@ func needsNodeCert(tr string) bool {
 	return false
 }
 
-// One strict SSH session. Return markers, never command output or configuration.
-func (n camoTarget) diagnosticSSH(parent context.Context, tr string, port int, tunnelOnly, full bool, resolve camoResolver) (netip.Addr, string) {
+// One strict SSH session per address until the diagnostic command succeeds.
+func (n camoTarget) diagnosticSSH(parent context.Context, tr string, port int, tunnelOnly, full bool, resolve camoResolver) (netip.Addr, string, string) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	if n.ssh < 1 || n.ssh > 65535 || (!camoDomainOK(n.host) && net.ParseIP(n.host) == nil) {
-		return netip.Addr{}, ""
+		return netip.Addr{}, "", "unknown"
 	}
 	flag := "-t"
 	if usesUDP(tr) {
@@ -390,6 +440,7 @@ if [ -e /etc/nginx/conf.d/xkit-node-camo.conf ]; then
 		}
 		remote += "fi\n"
 	}
+	status := "unknown"
 	ips, _ := resolve(ctx, "ip", n.host)
 	for _, ip := range ips {
 		ip = ip.Unmap()
@@ -399,11 +450,16 @@ if [ -e /etc/nginx/conf.d/xkit-node-camo.conf ]; then
 		cmd := n.command(ctx, ip, remote+"exit 0")
 		var out securityOutput
 		cmd.Stdout = &out
-		if cmd.Run() == nil {
-			return ip, "\n" + out.data.String() + "\n"
+		err := cmd.Run()
+		// A failed remote command proves login, but its report may be incomplete.
+		if status != "available" {
+			status = sshOutcome(ctx, err)
+		}
+		if err == nil {
+			return ip, "\n" + out.data.String() + "\n", status
 		}
 	}
-	return netip.Addr{}, ""
+	return netip.Addr{}, "", status
 }
 
 // ProbeNodePub checks only a TLS handshake, not authenticated tunnel traffic.

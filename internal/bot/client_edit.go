@@ -2,7 +2,7 @@ package bot
 
 // client_edit.go — редактирование клиента в боте по единому принципу панели:
 // «показываем текущее значение → ставим своё число → Применить».
-// Срок: осталось дней (0 = бессрочно). Трафик: ГБ (0 = безлимит).
+// Срок: добавить дни (0 = бессрочно). Трафик: ГБ (0 = безлимит).
 // Устройства: лимит (0 = безлимит). Плюс страна выхода и комментарий.
 
 import (
@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 // parseIntStrict — только цифры, без знаков/пробелов.
@@ -53,19 +55,39 @@ func (b *Bot) clientNote(email string) string {
 	return note
 }
 
-// clientExpiryMenu — экран срока: текущее значение + «Изменить» + «Бессрочно».
+func (b *Bot) renewalClient(ctx context.Context, chat int64, email string) *store.Client {
+	cl := b.menuClient(ctx, email)
+	if ref, bound := ctx.Value(clientTarget{}).(clientRef); bound && (cl == nil || ref.expiry != cl.Expiry || !b.owner(chat)) {
+		return nil
+	}
+	return cl
+}
+
+func (b *Bot) staleRenewal(ctx context.Context, chat int64) {
+	b.clearQuickInput(chat)
+	b.sendMessage(ctx, chat, "Карточка устарела. Откройте её заново.", kb([][][2]string{{{"⬅️ Пользователи", "m:users"}}}))
+}
+
+// clientExpiryMenu — продление не меняет трафик и не включает доступ.
 func (b *Bot) clientExpiryMenu(ctx context.Context, chat int64, email string) {
-	var exp int64
-	if err := b.store.DB().QueryRow(`SELECT expiry FROM clients WHERE email=?`, email).Scan(&exp); err != nil {
-		b.sendMessage(ctx, chat, "Пользователь не найден.", mainMenu())
+	cl := b.renewalClient(ctx, chat, email)
+	if cl == nil {
+		b.staleRenewal(ctx, chat)
 		return
 	}
-	cur, _ := daysLeftStr(exp)
-	b.sendMessage(ctx, chat, fmt.Sprintf("📅 <b>%s</b>\nСрок: %s\n\nПоставьте, сколько дней осталось, и нажмите «Применить» (0 — бессрочно).", esc(b.displayNameByEmail(email)), esc(cur)),
-		kb([][][2]string{
-			{{"✏️ Изменить", "ei:" + email}, {"♾ Бессрочно", "ed:" + email + ":0"}},
-			{{"⬅️ Карточка", "u:" + email}},
-		}))
+	cur, _ := daysLeftStr(cl.Expiry)
+	prompt := "Сколько дней добавить к оставшемуся сроку? Если срок истёк, отсчёт начнётся сегодня."
+	if cl.Expiry == 0 {
+		prompt = "Сейчас срок не ограничен. Если выберете число дней, новый срок начнётся сегодня."
+	}
+	if !cl.Enabled {
+		prompt += "\nДоступ останется приостановленным."
+	}
+	b.sendMessage(ctx, chat, fmt.Sprintf("📅 <b>%s</b>\nСрок: %s\n\n%s", esc(clientDisplayName(*cl)), esc(cur), prompt), kb([][][2]string{
+		{{"+30 дней", "ed:" + email + ":30"}, {"+90 дней", "ed:" + email + ":90"}},
+		{{"Своё число дней", "ei:" + email}, {"♾ Бессрочно", "ed:" + email + ":0"}},
+		{{"⬅️ Карточка", "u:" + email}},
+	}), *cl)
 }
 
 // clientQuotaMenu — экран лимита трафика: текущее/использовано + «Изменить».
@@ -138,8 +160,15 @@ func (b *Bot) adminCountrySet(ctx context.Context, chat int64, rest string) {
 
 // Промпты ручного ввода (шаг = client_*).
 func (b *Bot) clientExpiryPrompt(ctx context.Context, chat int64, email string) {
-	b.setEditState(chat, "client_expiry", email)
-	b.sendMessage(ctx, chat, "Введите, сколько дней осталось (0 — бессрочно, максимум 3650):", "")
+	cl := b.renewalClient(ctx, chat, email)
+	if cl == nil {
+		b.staleRenewal(ctx, chat)
+		return
+	}
+	b.mu.Lock()
+	b.states[chat] = &addState{Step: "client_expiry", Email: email, renewal: refFor(*cl)}
+	b.mu.Unlock()
+	b.sendMessage(ctx, chat, "Сколько дней добавить? Введите от 1 до 3650 или 0 для бессрочного доступа.", quickBack(email), *cl)
 }
 
 func (b *Bot) clientQuotaPrompt(ctx context.Context, chat int64, email string) {
@@ -163,27 +192,9 @@ func (b *Bot) setEditState(chat int64, step, email string) {
 	b.mu.Unlock()
 }
 
-// applyClientExpiry — «сколько дней осталось» → expiry = сегодня + N (0 = бессрочно).
+// Ручной ввод и кнопки продлевают на одинаковых условиях.
 func (b *Bot) applyClientExpiry(ctx context.Context, chat int64, email, text string) {
-	n, err := parseIntStrict(text)
-	if err != nil || n < 0 || n > 3650 {
-		b.sendMessage(ctx, chat, "⚠️ Введите число от 0 до 3650 (0 — бессрочно).", "")
-		return
-	}
-	var exp int64
-	if n > 0 {
-		exp = time.Now().AddDate(0, 0, n).Unix()
-	}
-	if _, err := b.store.DB().Exec(`UPDATE clients SET expiry=?, updated_at=strftime('%s','now') WHERE email=?`, exp, email); err != nil {
-		b.sendMessage(ctx, chat, "⚠️ Ошибка записи: "+esc(err.Error()), "")
-		return
-	}
-	label := fmt.Sprintf("%d дней", n)
-	if n == 0 {
-		label = "бессрочно"
-	}
-	b.store.AddEvent("client_expiry", "ok", "срок "+email+" → "+label+" (бот)", "{}")
-	b.finishEdit(ctx, chat, email)
+	b.clientExpirySet(ctx, chat, email, text)
 }
 
 // applyClientQuota — лимит в ГБ (0 = безлимит), счётчик использованного не трогаем.
@@ -243,8 +254,5 @@ func (b *Bot) applyClientNote(ctx context.Context, chat int64, email, text strin
 
 // finishEdit — очистить состояние и вернуть карточку клиента.
 func (b *Bot) finishEdit(ctx context.Context, chat int64, email string) {
-	b.mu.Lock()
-	delete(b.states, chat)
-	b.mu.Unlock()
 	b.userCard(ctx, chat, email)
 }

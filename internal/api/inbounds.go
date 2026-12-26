@@ -65,6 +65,8 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 // Тело: {protocol, port, network, security, reality:{dest,sni,...} или tls:{...}}.
 // Ключи REALITY генерируются автоматически если не заданы.
 func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	var body struct {
 		Protocol string `json:"protocol"`
 		Port     int    `json:"port"`
@@ -230,6 +232,8 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 
 // deleteInbound — POST /api/inbounds/delete: удалить протокол (горячо).
 func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	var body struct {
 		Tag string `json:"tag"`
 	}

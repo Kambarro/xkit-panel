@@ -119,22 +119,32 @@ func (b *Bot) usersList(ctx context.Context, chat int64) {
 
 // usersListPage — список клиентов постранично (page с 0).
 func (b *Bot) usersListPage(ctx context.Context, chat int64, page int) {
-	clients, err := b.store.EnabledClients()
-	if err != nil || len(clients) == 0 {
-		b.sendMessage(ctx, chat, "Пользователей нет. Создайте первого:", kb([][][2]string{
-			{{"➕ Создать пользователя", "au:start"}},
-			{{"🏠 Меню", "m:main"}},
-		}))
+	b.quickList(ctx, chat, page, "")
+}
+
+func (b *Bot) quickList(ctx context.Context, chat int64, page int, query string) {
+	b.clearQuickInput(chat)
+	clients, err := b.store.AllClientsContext(ctx)
+	if err != nil {
+		b.sendMessage(ctx, chat, "Не удалось загрузить пользователей.", kb([][][2]string{{{"Повторить", "m:users"}, {"Меню", "m:main"}}}))
 		return
+	}
+	if query != "" {
+		filtered := clients[:0]
+		for _, cl := range clients {
+			if strings.Contains(strings.ToLower(clientDisplayName(cl)), query) {
+				filtered = append(filtered, cl)
+			}
+		}
+		clients = filtered
+		if len(clients) == 0 {
+			b.sendMessage(ctx, chat, "Никого не нашли. Попробуйте другую часть имени.", kb([][][2]string{{{"🔎 Найти", "quick:search"}, {"⬅️ Пользователи", "m:users"}}}))
+			return
+		}
 	}
 	total := len(clients)
 	totalPages := (total + usersPerPage - 1) / usersPerPage
-	if page < 0 {
-		page = 0
-	}
-	if page >= totalPages {
-		page = totalPages - 1
-	}
+	page = max(0, min(page, totalPages-1))
 	start := page * usersPerPage
 	end := start + usersPerPage
 	if end > total {
@@ -142,26 +152,42 @@ func (b *Bot) usersListPage(ctx context.Context, chat int64, page int) {
 	}
 	var rows [][][2]string
 	for _, cl := range clients[start:end] {
-		rows = append(rows, [][2]string{{"👤 " + clientDisplayName(cl), "u:" + cl.Email}})
+		icon := "👤 "
+		if !cl.Enabled {
+			icon = "⏸ "
+		}
+		rows = append(rows, [][2]string{{icon + clientDisplayName(cl), "u:" + cl.Email}})
 	}
-	// навигация
+	pageButton := func(n int) string {
+		if query != "" {
+			return fmt.Sprintf("quick:page:%d:%s", n, query)
+		}
+		return fmt.Sprintf("ul:%d", n)
+	}
 	var navRow [][2]string
 	if page > 0 {
-		navRow = append(navRow, [2]string{"← Назад", fmt.Sprintf("ul:%d", page-1)})
+		navRow = append(navRow, [2]string{"← Назад", pageButton(page - 1)})
 	}
 	if page+1 < totalPages {
-		navRow = append(navRow, [2]string{"Вперёд →", fmt.Sprintf("ul:%d", page+1)})
+		navRow = append(navRow, [2]string{"Вперёд →", pageButton(page + 1)})
 	}
 	if len(navRow) > 0 {
 		rows = append(rows, navRow)
 	}
-	rows = append(rows, [][2]string{{"➕ Создать", "au:start"}})
-	rows = append(rows, [][2]string{{"🏠 Меню", "m:main"}})
-	title := "👥 <b>Пользователи</b> (нажмите для карточки):"
-	if totalPages > 1 {
-		title = fmt.Sprintf("👥 <b>Пользователи</b> (стр. %d/%d):", page+1, totalPages)
+	rows = append(rows, [][2]string{{"➕ Создать", "au:start"}, {"🔎 Найти", "quick:search"}})
+	title := "👥 <b>Пользователи</b>"
+	if query != "" {
+		title = "🔎 <b>Результаты поиска</b>"
+		rows = append(rows, [][2]string{{"⬅️ Пользователи", "m:users"}})
+	} else {
+		rows = append(rows, [][2]string{{"🏠 Меню", "m:main"}})
 	}
-	b.sendMessage(ctx, chat, title, kb(rows))
+	if totalPages > 1 {
+		title += fmt.Sprintf(" (стр. %d/%d)", page+1, totalPages)
+	} else if total == 0 {
+		title = "Пользователей пока нет."
+	}
+	b.sendMessage(ctx, chat, title, kb(rows), clients[start:end]...)
 }
 
 func (b *Bot) nodesList(ctx context.Context, chat int64) {
@@ -201,29 +227,39 @@ func (b *Bot) nodesListView(ctx context.Context, chat int64, title string) {
 	b.sendMessage(ctx, chat, sb.String(), mainMenu())
 }
 
+func (b *Bot) clearQuickInput(chat int64) {
+	b.mu.Lock()
+	delete(b.states, chat)
+	b.mu.Unlock()
+}
+
 func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
-	cl, err := b.store.GetClient(email)
-	if err != nil || cl == nil {
+	b.clearQuickInput(chat)
+	cl := b.menuClient(ctx, email)
+	if cl == nil {
 		b.sendMessage(ctx, chat, "Пользователь не найден.", mainMenu())
 		return
 	}
-	status := "🟢 активен"
-	toggleLabel := "⏸ Отключить"
+	status := "🟢 включён"
+	toggleLabel, action := "⏸ Приостановить", "pause"
 	if !cl.Enabled {
-		status = "🔴 отключён"
-		toggleLabel = "▶️ Включить"
+		status = "⏸ приостановлен"
+		toggleLabel, action = "▶️ Включить", "enable"
+	}
+	if limit := quickLimit(*cl); limit != "" {
+		status += "\n⚠️ " + limit
 	}
 	used := humanBytes(cl.UsedBytes)
 	quota := "безлимит"
 	if cl.QuotaBytes > 0 {
 		quota = humanBytes(cl.QuotaBytes)
 	}
-	expiry := "бессрочно"
-	if cl.Expiry > 0 {
-		expiry = time.Unix(cl.Expiry, 0).Format("02.01.2006")
-	}
+	expiry, _ := daysLeftStr(cl.Expiry)
 	var tgChat int64
-	b.store.DB().QueryRow(`SELECT tg_chat_id FROM clients WHERE email=?`, email).Scan(&tgChat)
+	if err := b.store.DB().QueryRowContext(ctx, `SELECT tg_chat_id FROM clients WHERE email=?`, email).Scan(&tgChat); err != nil {
+		b.sendMessage(ctx, chat, "Не удалось загрузить карточку.", quickBack(email))
+		return
+	}
 	tgState := "— не привязан"
 	if tgChat != 0 {
 		tgState = "✅ привязан"
@@ -239,37 +275,33 @@ func (b *Bot) userCard(ctx context.Context, chat int64, email string) {
 	if note := strings.TrimSpace(b.clientNote(email)); note != "" {
 		msg += "\n📝 " + esc(note)
 	}
-	rows := [][][2]string{
-		{{"🔗 Подписка", "sub:" + cl.Email}},
-		{{toggleLabel, "t:" + cl.Email}, {"📅 Срок", "e:" + cl.Email}},
-		{{"📊 Лимит", "q:" + cl.Email}, {"📱 Устройства", "dvc:" + cl.Email}},
-		{{"🌍 Страна", "cs:" + cl.Email}, {"📝 Заметка", "nt:" + cl.Email}},
-		{{"🗑 Удалить", "del:" + cl.Email}},
+	var rows [][][2]string
+	if cl.Enabled && quickLimit(*cl) == "" {
+		rows = append(rows, [][2]string{{"🔗 Ссылка", "sub:" + email}, {"QR-код", "qr:" + email}})
+		if tgChat == 0 {
+			rows = append(rows, [][2]string{{"📲 Пригласить в бот", "i:" + email}})
+		}
 	}
-	if tgChat == 0 {
-		rows = append(rows, [][2]string{{"📲 Пригласить в бот", "i:" + cl.Email}})
-	} else {
-		rows = append(rows, [][2]string{{"🔓 Отвязать TG", "un:" + cl.Email}})
-	}
-	rows = append(rows, [][2]string{{"⬅️ Пользователи", "m:users"}, {"🏠 Меню", "m:main"}})
-	b.sendMessage(ctx, chat, msg, kb(rows))
+	rows = append(rows, [][2]string{{toggleLabel, "quick:" + action + ":" + email}, {"📅 Продлить", "e:" + email}}, [][2]string{{"⬅️ Пользователи", "m:users"}, {"🏠 Меню", "m:main"}})
+	b.sendMessage(ctx, chat, msg, kb(rows), *cl)
 }
 
 // userSubscription — УРОК XKIT: ОДНО HTML-сообщение, ссылки в <pre> блоках
 // (Telegram даёт кнопку «копировать» на каждый блок — чистый URL, не куча сообщений).
 func (b *Bot) userSubscription(ctx context.Context, chat int64, email string) {
-	cl, err := b.store.GetClient(email)
-	if err != nil || cl == nil {
+	cl := b.menuClient(ctx, email)
+	if cl == nil {
 		b.sendMessage(ctx, chat, "Пользователь не найден.", mainMenu())
 		return
 	}
-	subURL := fmt.Sprintf("https://%s/%s/%s", b.domain, b.store.SubPrefix(), cl.SubID)
-	msg := fmt.Sprintf("🔗 <b>Подписка %s</b>\n\n📲 Импорт в приложение (INCY/Happ, iOS — Streisand):\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\n💡 Нажмите на ссылку → скопируйте → вставьте в приложение.",
-		esc(clientDisplayName(*cl)), esc(subURL))
-	b.sendMessage(ctx, chat, msg, kb([][][2]string{
-		{{"👤 Карточка", "u:" + cl.Email}},
-		{{"🏠 Меню", "m:main"}},
-	}))
+	delivery := adminDelivery(ctx, chat, *cl)
+	subURL := b.quickSubscriptionURL(delivery, *cl)
+	if subURL == "" {
+		b.sendMessage(ctx, chat, "⚠️ Ссылка недоступна. Проверьте состояние подписки.", quickBack(email))
+		return
+	}
+	msg := fmt.Sprintf("🔗 <b>Подписка %s</b>\n\n<pre>%s</pre>\nСкопируйте ссылку в INCY или Happ.", esc(clientDisplayName(*cl)), esc(subURL))
+	b.sendMessage(delivery, chat, msg, kb([][][2]string{{{"QR-код", "qr:" + email}}, {{"⬅️ Карточка", "u:" + email}}}), *cl)
 }
 
 // --- пошаговый мастер создания (УРОК: для не-технарей, без точных команд) ---
@@ -305,21 +337,43 @@ func (b *Bot) handleAddUser(ctx context.Context, chat int64, rest string) {
 }
 
 func (b *Bot) addUserStart(ctx context.Context, chat int64) {
-	b.mu.Lock()
-	b.states[chat] = &addState{Step: "email"}
-	b.mu.Unlock()
-	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nВведите имя клиента, например <code>ion</code> или <code>alex</code>\n(только латиница, цифры и . _ @ + -)",
-		kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
+	b.setEditState(chat, "email", "")
+	b.sendMessage(ctx, chat, "👤 <b>Создание пользователя</b>\n\nВведите имя, например <code>alex</code>. Сразу создам подписку без ограничений срока, трафика и устройств.", kb([][][2]string{{{"Отмена", "au:cancel"}}}))
 }
 
 func (b *Bot) addUserEmail(ctx context.Context, chat int64, text string) {
-	email := strings.TrimSpace(text)
-	if !validEmail(email) {
-		b.sendMessage(ctx, chat, "⚠️ Имя содержит недопустимые символы. Только латиница, цифры и . _ @ + -\nВведите ещё раз (например ion):",
-			kb([][][2]string{{{"❌ Отмена", "au:cancel"}}}))
+	name := strings.TrimSpace(text)
+	email := name
+	if !strings.Contains(email, "@") {
+		email += "@xkit.local"
+	}
+	if name == "" || !validEmail(email) {
+		b.sendMessage(ctx, chat, "Введите имя латиницей: до 53 символов, можно цифры и . _ + - или адрес с @ до 64 символов.", kb([][][2]string{{{"Отмена", "au:cancel"}}}))
 		return
 	}
-	b.askUserCountryOrDays(ctx, chat, email)
+	b.mu.Lock()
+	st := b.states[chat]
+	if st == nil || st.Step != "email" {
+		b.mu.Unlock()
+		return
+	}
+	delete(b.states, chat)
+	b.mu.Unlock()
+	cl := store.Client{Email: email, Name: name, Country: "any", Enabled: true, UUID: newUUID(), SubID: randHex(8)}
+	if err := b.quickCreate(ctx, cl); err != nil {
+		b.sendMessage(ctx, chat, "⚠️ "+esc(err.Error()), kb([][][2]string{{{"⬅️ Пользователи", "m:users"}}}))
+		return
+	}
+	delivery := adminDelivery(ctx, chat, cl)
+	link := b.quickSubscriptionURL(delivery, cl)
+	if link == "" {
+		b.sendMessage(ctx, chat, "⚠️ Пользователь сохранён, но не удалось проверить подписку. Проверьте её в панели.", quickBack(email), cl)
+		return
+	}
+	b.sendMessage(delivery, chat, "👤 <b>"+esc(clientDisplayName(cl))+"</b> · бессрочно · без лимитов\n\nПодписка:\n<pre>"+esc(link)+"</pre>", kb([][][2]string{
+		{{"QR-код", "qr:" + email}, {"Пригласить в бот", "i:" + email}},
+		{{"Карточка", "u:" + email}, {"⬅️ Пользователи", "m:users"}},
+	}), cl)
 }
 
 // nodeCountries — живые страны (включённые ноды) для выбора при создании.
@@ -594,7 +648,8 @@ func (b *Bot) finishCreateUser(ctx context.Context, chat int64) {
 	hwid := st.Hwid
 	gb := atoiSafe(st.RentTarget) // слот, куда addUserGB положил ГБ
 	b.sendMessage(ctx, chat, fmt.Sprintf("⏳ Создаю %s…", esc(st.Email)), "")
-	if err := b.createClient(st.Email, st.Days, gb, hwid, st.Country, st.Note); err != nil {
+	cl, err := b.createClientRecord(st.Email, st.Days, gb, hwid, st.Country, st.Note)
+	if err != nil {
 		b.sendMessage(ctx, chat, fmt.Sprintf("⚠️ Не удалось создать %s.\nПричина: <pre>%s</pre>\nПопробуйте снова: 👥 Пользователи → Создать.", esc(st.Email), esc(err.Error())), mainMenu())
 		return
 	}
@@ -610,16 +665,11 @@ func (b *Bot) finishCreateUser(ctx context.Context, chat int64) {
 	if hwid == 0 {
 		hlabel = "∞"
 	}
-	// Полный email (с @xkit.local если не содержит @) — для callback-кнопок.
-	fullEmail := st.Email
-	if !strings.Contains(st.Email, "@") {
-		fullEmail = st.Email + "@xkit.local"
-	}
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Пользователь <b>%s</b> создан.\nСрок: %s · Трафик: %s · Устройств: %s\nПодписка и QR — в карточке.", esc(st.Email), dlabel, glabel, hlabel),
 		kb([][][2]string{
-			{{"🔗 Подписка", "sub:" + fullEmail}},
+			{{"🔗 Подписка", "sub:" + cl.Email}},
 			{{"🏠 Меню", "m:main"}},
-		}))
+		}), cl)
 }
 
 // createClient — создаёт клиента в SQLite (UUID/subId/expiry/quota) + выдаёт
@@ -627,8 +677,13 @@ func (b *Bot) finishCreateUser(ctx context.Context, chat int64) {
 // УРОК: валидация на границе доверия, ошибка возвращается (не глотается).
 // A-03: раньше только UpsertClient — подписка не работала до постороннего restart.
 func (b *Bot) createClient(email string, days, gb, hwidLimit int, country, note string) error {
+	_, err := b.createClientRecord(email, days, gb, hwidLimit, country, note)
+	return err
+}
+
+func (b *Bot) createClientRecord(email string, days, gb, hwidLimit int, country, note string) (store.Client, error) {
 	if !validEmail(email) {
-		return fmt.Errorf("недопустимое имя")
+		return store.Client{}, fmt.Errorf("недопустимое имя")
 	}
 	// Имя — не email: как веб-панель, добавляем технический суффикс @xkit.local
 	// (Xray user требует email-формат). Отображаемое имя остаётся исходным.
@@ -666,31 +721,27 @@ func (b *Bot) createClient(email string, days, gb, hwidLimit int, country, note 
 		QuotaBytes:  quota,
 		Enabled:     true,
 	}
-	created, err := b.store.InsertClientIfAbsent(cl)
+	return cl, b.saveClient(context.Background(), cl, hwidLimit, strings.TrimSpace(note))
+}
+
+func (b *Bot) saveClient(ctx context.Context, cl store.Client, hwidLimit int, note string) error {
+	created, err := b.store.InsertClientWithSettings(cl, hwidLimit, note)
 	if err != nil {
 		return err
 	}
 	if !created {
-		return fmt.Errorf("пользователь уже существует")
+		return errClientExists
 	}
-	// лимит устройств (0 = безлимит)
-	if hwidLimit > 0 {
-		if err := b.store.SetClientHWIDLimit(email, hwidLimit); err != nil {
-			return err
-		}
-	}
-	// комментарий (note) — пустая строка = без комментария
-	if note = strings.TrimSpace(note); note != "" {
-		if _, err := b.store.DB().Exec(`UPDATE clients SET note=? WHERE email=?`, note, email); err != nil {
-			return err
-		}
-	}
-	// A-03: выдаём live-доступ (AddUser во все inbound + AWG peer + assignment).
 	if b.provisionCreate != nil {
-		if err := b.provisionCreate(context.Background(), email); err != nil {
+		if err := b.provisionCreate(ctx, cl.Email); err != nil {
+			if err == ErrAccessUnconfirmed {
+				return err
+			}
 			// Откат не должен удалять строку, созданную после этого запроса.
-			if _, cleanupErr := b.store.DeleteClientIfCredentials(email, cl.UUID, cl.SubID); cleanupErr != nil {
+			if deleted, cleanupErr := b.store.DeleteClientIfCredentials(cl.Email, cl.UUID, cl.SubID); cleanupErr != nil {
 				return fmt.Errorf("доступ не выдан: %w; не удалось удалить созданную запись: %v", err, cleanupErr)
+			} else if !deleted {
+				return fmt.Errorf("доступ не выдан: %w; запись изменилась", err)
 			}
 			return fmt.Errorf("доступ не выдан: %w", err)
 		}

@@ -90,7 +90,7 @@ func TestNodeSSHCommandStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := New(st)
-	cmd := a.nodeSSHCommand(t.Context(), host, "true")
+	cmd, _ := a.nodeSSHCommand(t.Context(), host, "true")
 	checkPanelSSH(t, strings.Join(cmd.Args, " "), "-p 24222", "[node.example.org]:24222")
 	// -G prints the effective OpenSSH config without connecting or reading the panel key.
 	idx := slices.Index(cmd.Args, nodeSSHKey())
@@ -263,4 +263,24 @@ echo stdout; echo stderr >&2; exit 7`)
 		t.Fatalf("wrong SSH target: %s, %v", args, err)
 	}
 	checkPanelSSH(t, strings.TrimSpace(string(args)), "-p 24222", "[node.example.org]:24222")
+}
+func TestDoctorAgentUsesStdin(t *testing.T) {
+	st := provisionFixture(t, `case "$*" in *fixture-value*) exit 12;; esac
+ case "$*" in *'sh -s'*) body=$(/bin/cat);case "$body" in *fixture-value*) echo active;; *) exit 13;;esac;;esac`)
+	old := localAgentBin
+	t.Cleanup(func() { localAgentBin = old })
+	localAgentBin = filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(localAgentBin, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertNode(store.Node{ID: "edge", Host: "127.0.0.1", Enabled: true, SSHPort: 31234}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE nodes SET agent_token='fixture-value' WHERE id='edge'`); err != nil {
+		t.Fatal(err)
+	}
+	a := NewDeps(Deps{Store: st, Exec: func(q string, args ...any) error { _, e := st.DB().Exec(q, args...); return e }})
+	if err := a.InstallAgent("edge", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
 }

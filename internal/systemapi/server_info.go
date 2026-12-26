@@ -190,3 +190,38 @@ func detectAddress(flag string, probe ipProbe, local localAddresses) PublicAddre
 	}
 	return PublicAddress{Status: "absent"}
 }
+
+// BackupAddresses must not contact a third party to create or preview a copy.
+// A fresh observation takes precedence. Ambiguous local addresses stay unknown.
+func BackupAddresses() PublicIPs {
+	cached := func(c *familyCache) PublicAddress {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if time.Now().Before(c.until) && c.result.Status == "ok" {
+			return c.result
+		}
+		return PublicAddress{}
+	}
+	ips := PublicIPs{cached(&serverIPs.v4), cached(&serverIPs.v6)}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ips
+	}
+	for _, family := range []*PublicAddress{&ips.V4, &ips.V6} {
+		if family.IP != "" {
+			continue
+		}
+		for _, a := range addrs {
+			n, ok := a.(*net.IPNet)
+			if !ok || !n.IP.IsGlobalUnicast() || n.IP.IsPrivate() || (n.IP.To4() != nil) != (family == &ips.V4) {
+				continue
+			}
+			if family.IP != "" && family.IP != n.IP.String() {
+				*family = PublicAddress{}
+				break
+			}
+			*family = PublicAddress{IP: n.IP.String(), Status: "local"}
+		}
+	}
+	return ips
+}

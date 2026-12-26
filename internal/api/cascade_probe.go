@@ -21,11 +21,11 @@ var errHealthUnknown = nodesapi.ErrProbeUnavailable
 var errHealthFailed = errors.New("нет подтверждённого HTTPS-ответа через туннель")
 var errVerifiedFailure = fmt.Errorf("маршрут проверен повторно: %w", errHealthFailed)
 
-// Keep one total budget and one result. In particular a timeout on the first
-// provider cannot exhaust the second provider's share. Never average in a timeout.
-func probeTargets(ctx context.Context, first int, check func(context.Context, int) (time.Duration, error)) (time.Duration, error) {
+// Keep the first provider's original budget. The other two share the
+// remaining wall time, not two sequential timeouts or two failure votes.
+func probeTargets(ctx context.Context, first int, check func(context.Context, nodesapi.CascadeAttempt) (time.Duration, error)) (time.Duration, error) {
 	deadline, bounded := ctx.Deadline()
-	if !bounded || ctx.Err() != nil {
+	if !bounded || ctx.Err() != nil || first < 0 || first > 1 {
 		return 0, errHealthUnknown
 	}
 	for i := range 2 {
@@ -37,7 +37,7 @@ func probeTargets(ctx context.Context, first int, check func(context.Context, in
 			return 0, errHealthUnknown
 		}
 		attempt, stop := context.WithTimeout(ctx, budget)
-		d, err := check(attempt, (first+i)%2)
+		d, err := check(attempt, nodesapi.CascadeAttempt{Target: (first + i) % 2, Fallback: i == 1})
 		end, _ := attempt.Deadline()
 		within := attempt.Err() == nil && time.Now().Before(end)
 		stop()
@@ -69,8 +69,8 @@ func cascadeOutbound(raw []byte, n store.Node) (map[string]any, error) {
 type cascadeChecks struct {
 	snapshot func(context.Context) ([]byte, error)
 	matches  func(context.Context, string, map[string]any, bool) (bool, error)
-	check    func(context.Context, map[string]any, int, int, bool) (time.Duration, error)
-	https    func(context.Context, int, func(context.Context, string) (net.Conn, error)) (time.Duration, error)
+	check    func(context.Context, map[string]any, int, nodesapi.CascadeAttempt, bool) (time.Duration, error)
+	https    func(context.Context, nodesapi.CascadeAttempt, func(context.Context, string) (net.Conn, error)) (time.Duration, error)
 }
 
 var errPathBusy = errors.New("cascade path busy")
@@ -102,9 +102,9 @@ func (h *cascadeChecks) outbound(ctx context.Context, n store.Node, ob map[strin
 	if !matchesTransport(ob, n) {
 		return 0, errHealthUnknown
 	}
-	return probeTargets(ctx, first, func(attempt context.Context, target int) (time.Duration, error) {
-		fresh := target != first || n.Health != "alive"
-		return h.check(attempt, ob, n.Port, target, fresh)
+	return probeTargets(ctx, first, func(attempt context.Context, stage nodesapi.CascadeAttempt) (time.Duration, error) {
+		fresh := stage.Fallback || n.Health != "alive"
+		return h.check(attempt, ob, n.Port, stage, fresh)
 	})
 }
 
@@ -113,7 +113,7 @@ func (h *cascadeChecks) probeRunning(ctx context.Context, id string, ob map[stri
 	if !bounded || ctx.Err() != nil || !time.Now().Before(deadline) {
 		return 0, errHealthUnknown
 	}
-	// Leave 5% for verifying the same outbound even after two network timeouts.
+	// Leave 5% for verifying the same outbound even after both stages time out.
 	reserve := time.Until(deadline) / 20
 	if err := h.running(ctx, id, ob, false); err != nil {
 		return 0, err
@@ -198,8 +198,8 @@ func (s *Server) probeLockedAWG(ctx context.Context, c *awgCascade, first int) (
 		return dialer.DialContext(ctx, "tcp", addr)
 	}
 	d, err := h.probeRunning(ctx, c.nodeID, ob, func(network context.Context) (time.Duration, error) {
-		return probeTargets(network, first, func(attempt context.Context, target int) (time.Duration, error) {
-			return h.https(attempt, target, dial)
+		return probeTargets(network, first, func(attempt context.Context, stage nodesapi.CascadeAttempt) (time.Duration, error) {
+			return h.https(attempt, stage, dial)
 		})
 	})
 	cascadesMu.Lock()

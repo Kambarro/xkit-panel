@@ -37,20 +37,20 @@ type cascadeWorker struct {
 	retired chan struct{}
 }
 
-// CheckCascade measures one target through exactly the supplied outbound.
+// CheckCascade runs one stage through exactly the supplied outbound.
 // fresh replaces any cached transport session, not the live master Xray.
-func CheckCascade(ctx context.Context, ob map[string]any, port int, target int, fresh bool) (time.Duration, error) {
-	if target < 0 || target >= len(cascadeHosts) || ctx.Err() != nil {
+func CheckCascade(ctx context.Context, ob map[string]any, port int, attempt CascadeAttempt, fresh bool) (time.Duration, error) {
+	if attempt.Target < 0 || attempt.Target >= len(cascadeHosts) || ctx.Err() != nil {
 		return 0, ErrProbeUnavailable
 	}
 	raw := cascadeOutbound(ob, port)
 	if raw == nil {
 		return 0, ErrProbeUnavailable
 	}
-	return cascadeWorkers.probe(ctx, raw, target, fresh)
+	return cascadeWorkers.probe(ctx, raw, attempt, fresh)
 }
 
-func (p *cascadePool) probe(ctx context.Context, raw []byte, target int, fresh bool) (time.Duration, error) {
+func (p *cascadePool) probe(ctx context.Context, raw []byte, attempt CascadeAttempt, fresh bool) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	key := sha256.Sum256(raw)
@@ -62,23 +62,26 @@ func (p *cascadePool) probe(ctx context.Context, raw []byte, target int, fresh b
 		p.release(key, w, true)
 		return 0, ErrProbeUnavailable
 	}
-	conn := w.connect(ctx, target)
-	if conn == nil {
-		p.release(key, w, true)
-		return 0, ErrProbeUnavailable
-	}
-	start := time.Now()
-	err := targetHTTPS(ctx, conn, cascadeHosts[target])
-	elapsed := time.Since(start)
+	elapsed, err := attempt.run(ctx, func(c context.Context, target int) (time.Duration, error) {
+		conn := w.connect(c, target)
+		if conn == nil {
+			return 0, ErrProbeUnavailable
+		}
+		start := time.Now()
+		if e := targetHTTPS(c, conn, cascadeHosts[target]); e != nil {
+			return 0, e
+		}
+		return time.Since(start), nil
+	})
 	// The kernel closes the socket before Wait observes a crashing child.
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, ErrProbeUnavailable) && ctx.Err() == nil {
 		select {
 		case <-w.done:
 		case <-time.After(20 * time.Millisecond):
 		case <-ctx.Done():
 		}
 	}
-	if w.exited() || ctx.Err() == context.Canceled {
+	if w.exited() || ctx.Err() == context.Canceled || errors.Is(err, ErrProbeUnavailable) {
 		err = ErrProbeUnavailable
 	} else if ctx.Err() != nil {
 		err = ctx.Err()

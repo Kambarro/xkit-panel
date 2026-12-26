@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
 )
 
 // Создание через бот: имя без '@' + лимит устройств.
@@ -71,10 +70,10 @@ func TestClientDeviceUnlinkDaily(t *testing.T) {
 	}
 }
 
-// Клиентское меню содержит устройства; реклама помечена как «на сайтах».
+// Самообслуживание в чате не шире публичной страницы подписки.
 func TestClientMenuDevicesAndAdsNote(t *testing.T) {
-	if !strings.Contains(clientMenuKB(), "cl:dev") {
-		t.Fatal("нет кнопки устройств")
+	if strings.Contains(clientMenuKB(), "cl:dev") || !strings.Contains(clientMenuKB(), "cl:qr") {
+		t.Fatal("в меню нужен QR подписки, но не операции с устройствами")
 	}
 	if !strings.Contains(clientMenuKB(), "cl:ads") {
 		t.Fatal("нет кнопки рекламы")
