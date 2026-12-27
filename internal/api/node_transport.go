@@ -130,20 +130,22 @@ func (s *Server) changeNodeTransport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Подтвердите проверенный транспорт и порт", 400)
 		return
 	}
-	s.confirmedMaintenance(w, req.ID, "transport", "Транспорт ноды "+req.ID, func() error {
-		change := nodesapi.TransportPlan{ID: req.ID, Transport: tr, Port: req.Port, Shared443: req.Shared, Revision: req.Revision}
-		err := s.transportSwitch().ApplyTransportPlan(change, s.rewriteOutboundIf, func() error {
-			cfg := panelupdate.RecoveryConfig{DB: restoreDBPath(), HealthURL: s.HealthURL(), Result: s.resultPath()}
-			return panelupdate.CheckSiteBaseline(cfg, s.store.DB())
-		})
-		if err == nil {
-			j := lookupApplyJob(req.ID)
-			j.mu.Lock()
-			j.transport, j.port = string(tr), req.Port
-			j.mu.Unlock()
-		}
-		return err
+	change := nodesapi.TransportPlan{ID: req.ID, Transport: tr, Port: req.Port, Shared443: req.Shared, Revision: req.Revision}
+	s.confirmedMaintenance(w, req.ID, "transport", "Транспорт ноды "+req.ID, func() error { return s.applyNodeTransportPlan(change) })
+}
+
+func (s *Server) applyNodeTransportPlan(change nodesapi.TransportPlan) error {
+	err := s.transportSwitch().ApplyTransportPlan(change, s.rewriteOutboundIf, func() error {
+		cfg := panelupdate.RecoveryConfig{DB: restoreDBPath(), HealthURL: s.HealthURL(), Result: s.resultPath()}
+		return panelupdate.CheckSiteBaseline(cfg, s.store.DB())
 	})
+	if err == nil {
+		j := lookupApplyJob(change.ID)
+		j.mu.Lock()
+		j.transport, j.port = string(change.Transport), change.Port
+		j.mu.Unlock()
+	}
+	return err
 }
 
 func validSwitch(tr tunnel.Transport, port int) bool {

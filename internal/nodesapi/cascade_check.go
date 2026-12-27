@@ -16,11 +16,73 @@ import (
 // ErrProbeUnavailable marks an inconclusive local failure, not a failed route.
 var ErrProbeUnavailable = errors.New("cascade probe unavailable")
 
-var cascadeHosts = [...]string{pathCheckHost, "cp.cloudflare.com"}
+const fallbackHost = "detectportal.firefox.com"
 
-// CheckCascadeHTTPS makes a single verified request. The caller must dial the
-// supplied host:port through the active tunnel, including its DNS resolution.
-func CheckCascadeHTTPS(ctx context.Context, target int, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
+var cascadeHosts = [...]string{pathCheckHost, "cp.cloudflare.com", fallbackHost}
+
+// CascadeAttempt is either a primary request or the parallel fallback stage.
+// A single lease covers the entire stage; never acquire the same worker twice.
+type CascadeAttempt struct {
+	Target   int
+	Fallback bool
+}
+
+func (a CascadeAttempt) run(ctx context.Context, check func(context.Context, int) (time.Duration, error)) (time.Duration, error) {
+	if ctx.Err() != nil {
+		return 0, ErrProbeUnavailable
+	}
+	if !a.Fallback {
+		return check(ctx, a.Target)
+	}
+	if a.Target != 0 && a.Target != 1 {
+		return 0, ErrProbeUnavailable
+	}
+	type result struct {
+		rtt time.Duration
+		err error
+	}
+	pair, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan result, 2)
+	for _, target := range []int{a.Target, 2} {
+		go func() {
+			d, e := check(pair, target)
+			results <- result{d, e}
+		}()
+	}
+	var winner time.Duration
+	var unknown bool
+	for range 2 {
+		r := <-results
+		if r.err == nil && r.rtt > 0 && winner == 0 {
+			winner = r.rtt
+			// Join the cancelled sibling before releasing the worker or AWG path.
+			cancel()
+		} else if r.err == nil || errors.Is(r.err, ErrProbeUnavailable) || errors.Is(r.err, context.Canceled) {
+			unknown = true
+		}
+	}
+	if ctx.Err() == context.Canceled {
+		return 0, ErrProbeUnavailable
+	}
+	if winner > 0 {
+		if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+			return 0, ErrProbeUnavailable
+		}
+		return winner, nil
+	}
+	if unknown {
+		return 0, ErrProbeUnavailable
+	}
+	return 0, errors.New("cascade fallback failed")
+}
+
+// CheckCascadeHTTPS resolves and dials every destination through the active AWG peer.
+func CheckCascadeHTTPS(ctx context.Context, a CascadeAttempt, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
+	return a.run(ctx, func(c context.Context, target int) (time.Duration, error) { return checkCascadeHTTPS(c, target, dial) })
+}
+
+func checkCascadeHTTPS(ctx context.Context, target int, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
 	if target < 0 || target >= len(cascadeHosts) || dial == nil || ctx.Err() != nil {
 		return 0, ErrProbeUnavailable
 	}

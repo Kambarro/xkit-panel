@@ -33,6 +33,7 @@ type API struct {
 	AddClients       func(r *http.Request, ib store.Inbound)
 	SyncFirewall     func()
 	GenKeys          func() (priv, pub string, err error)
+	RestoreOnly      bool // Doctor must not generate a replacement identity.
 }
 
 // Deps — зависимости домена.
@@ -60,7 +61,7 @@ func (a *API) configPath() string {
 // ДО RestoreInbounds: установочный vless-reality из config.json подхватывается в
 // БД, а обычный цикл восстановления добавляет его в живой Xray только при
 // отсутствии (без дублирующего порта). Если якоря в конфиге нет — НЕ фабрикует
-// новый (это задача доктора/Fix); возвращает nil.
+// новый; возвращает nil.
 func (a *API) EnsureAnchorDB() error {
 	ib, err := a.Store.GetInbound(a.Tag)
 	if err != nil {
@@ -74,7 +75,7 @@ func (a *API) EnsureAnchorDB() error {
 		return err
 	}
 	if ib == nil {
-		return nil // нет якоря в config.json — не создаём (doctor/Fix займётся)
+		return nil // нет якоря в config.json — не создаём
 	}
 	ib.Enabled = true
 	return a.Store.UpsertInbound(*ib)
@@ -89,22 +90,34 @@ func (a *API) Fix(r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Keep a disabled row so legacy subscription fallback cannot advertise a failed add.
+	missing := ib == nil
 	if ib == nil {
 		ib, err = a.anchorFromMaster()
 		if err != nil {
 			return err
 		}
+		ib.Enabled = false
 	}
-	ib.Enabled = true
-	// enabled должен быть записан до AddClients: EffectiveProtocols читает БД.
-	if err := a.Store.UpsertInbound(*ib); err != nil {
-		return err
+	if a.RestoreOnly && (ib.Protocol != "vless" || ib.Security != "reality") {
+		return fmt.Errorf("не подтверждены настройки REALITY")
+	}
+	if missing {
+		if err := a.Store.UpsertInbound(*ib); err != nil {
+			return err
+		}
 	}
 	if !a.InboundExists(r.Context(), a.Tag) {
 		if err := a.AddInbound(r.Context(), a.BuildInboundJSON(*ib)); err != nil {
-			_ = a.Store.SetInboundEnabled(a.Tag, false)
 			return fmt.Errorf("поднять %s: %w", a.Tag, err)
 		}
+	}
+	// EffectiveProtocols reads enabled when AddClients runs.
+	if !ib.Enabled {
+		if err := a.Store.SetInboundEnabled(a.Tag, true); err != nil {
+			return err
+		}
+		ib.Enabled = true
 	}
 	if a.AddClients != nil {
 		a.AddClients(r, *ib)
@@ -116,7 +129,7 @@ func (a *API) Fix(r *http.Request) error {
 }
 
 // anchorFromMaster восстанавливает запись БД из постоянного config.json.
-// Если конфига нет, создаёт эквивалент установочного vless-reality:443.
+// Создание нового якоря разрешено только вне режима RestoreOnly.
 func (a *API) anchorFromMaster() (*store.Inbound, error) {
 	ib, err := a.anchorFromConfig()
 	if err != nil {
@@ -124,6 +137,9 @@ func (a *API) anchorFromMaster() (*store.Inbound, error) {
 	}
 	if ib != nil {
 		return ib, nil
+	}
+	if a.RestoreOnly {
+		return nil, fmt.Errorf("нет сохранённого входа REALITY. Восстановите резервную копию")
 	}
 	return a.newAnchor()
 }

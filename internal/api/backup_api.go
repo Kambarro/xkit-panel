@@ -28,17 +28,29 @@ func (s *Server) backupAPI() *backupapi.API {
 }
 
 func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && !s.requireOwnerSession(w, r) {
+		return
+	}
 	s.backupAPI().BackupStatus(w, r)
 }
 
 func (s *Server) backupConfigure(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && !s.requireOwnerJSON(w, r) {
+		return
+	}
 	s.backupAPI().BackupConfigure(w, r)
 }
 
 func (s *Server) backupCreate(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && (!s.requireOwnerSession(w, r) || !samePanelOrigin(w, r)) {
+		return
+	}
 	s.backupAPI().BackupCreate(w, r)
 }
 
 func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && !s.requireOwnerSession(w, r) {
+		return
+	}
 	s.backupAPI().BackupDownload(w, r)
 }

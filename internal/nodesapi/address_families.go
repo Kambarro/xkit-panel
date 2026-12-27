@@ -113,7 +113,7 @@ func makePath(node netip.Addr, known, hasLocal bool, source func(netip.Addr) (ne
 func (a *API) discoverPaths(ctx context.Context, host string) NodePaths {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	raw, err := a.nodeSSHCommand(ctx, host, nodeInventory).Output()
+	raw, err := a.runNodeSSH(ctx, host, nodeInventory, false)
 	v4, v6, known := nodeIPs(string(raw))
 	return inventoryPaths(ctx, host, v4, v6, known && err == nil)
 }

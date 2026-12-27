@@ -23,6 +23,9 @@ import (
 
 // buildRestoreArchiveBytes — валидный tar.gz: panel DB + MANIFEST + RESTORE.
 func buildRestoreArchiveBytes(t *testing.T, dbPath string, version, domain string) []byte {
+	return buildRestoreFixture(t, dbPath, version, domain, true)
+}
+func buildRestoreFixture(t *testing.T, dbPath string, version, domain string, complete bool) []byte {
 	t.Helper()
 	dbData, err := os.ReadFile(dbPath)
 	if err != nil {
@@ -40,6 +43,10 @@ func buildRestoreArchiveBytes(t *testing.T, dbPath string, version, domain strin
 		}
 	}
 	add("var/lib/xkit-panel/panel.db", dbData)
+	if complete {
+		add("var/lib/xkit-panel/tunnel.env", []byte("TUNNEL_UUID=test"))
+		add("usr/local/etc/xray/config.json", []byte(`{"inbounds":[],"outbounds":[]}`))
+	}
 	add("MANIFEST.txt", []byte(fmt.Sprintf("XKIT Panel backup\nversion: %s\ndomain: %s\ncreated: 2026-12-01T00:00:00Z\n", version, domain)))
 	add("RESTORE.txt", []byte("doc\n"))
 	tw.Close()

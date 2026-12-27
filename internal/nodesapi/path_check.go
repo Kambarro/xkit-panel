@@ -130,12 +130,31 @@ func targetHTTPS(ctx context.Context, conn net.Conn, host string) error {
 	if secure.HandshakeContext(ctx) != nil {
 		return errors.New("path TLS failed")
 	}
-	// No cookies, user agent, redirects, proxy environment or response body.
-	if _, err := io.WriteString(secure, "GET /generate_204 HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); err != nil {
+	// Do not follow redirects or send cookies, credentials or a user agent.
+	path := "/generate_204"
+	if host == fallbackHost {
+		path = "/success.txt"
+	}
+	if _, err := io.WriteString(secure, "GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); err != nil {
 		return errors.New("path request failed")
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(secure, 8192)), nil)
-	if err != nil || resp.StatusCode != http.StatusNoContent {
+	limited := &io.LimitedReader{R: secure, N: 8192}
+	resp, err := http.ReadResponse(bufio.NewReader(limited), nil)
+	if err != nil {
+		return errors.New("unexpected path response")
+	}
+	if host == fallbackHost {
+		// A generic HTTP 200 (including a captive portal) is not proof.
+		const want = "success\n"
+		if resp.StatusCode == http.StatusOK {
+			body, e := io.ReadAll(io.LimitReader(resp.Body, int64(len(want)+1)))
+			if e == nil && limited.N > 0 && string(body) == want {
+				return nil
+			}
+		}
+		return errors.New("unexpected path response")
+	}
+	if resp.StatusCode != http.StatusNoContent {
 		return errors.New("unexpected path response")
 	}
 	return nil

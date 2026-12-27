@@ -34,6 +34,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
+	"github.com/kambarro/xkit-panel/internal/restore"
 	"github.com/kambarro/xkit-panel/internal/routing"
 	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"github.com/kambarro/xkit-panel/internal/store"
@@ -45,7 +46,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.2"
+var Version = "2.1.3"
 var BuildChannel = "main"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -189,6 +190,7 @@ func main() {
 	}()
 
 	// BALANCER CONTROLLER: панель сама управляет Xray routing через gRPC.
+	botMgr := api.NewBotManager(st, *domain)
 	var ctrl *balancer.Controller
 	if xc != nil {
 		ctrl = balancer.NewController(st, xc)
@@ -196,6 +198,8 @@ func main() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		srv.SetController(ctrl)
+		ctrl.NotifyClient = botMgr.SendText
+		ctrl.NotifyAdmin = botMgr.SendAdmin
 		ctrl.Start(ctx)
 		ctrl.StartMetrics(ctx, ctrl.DefaultSampler())
 		defer ctrl.Stop()
@@ -222,33 +226,33 @@ func main() {
 	// УРОКИ main XKIT перенесены: recover от panic кнопок, пошаговый мастер создания,
 	// подписка одним сообщением, ошибки не глушатся. Меню добавления бота в UI (настройки).
 	// BotManager: токен из settings (форма в UI) или env при первом старте, перезапуск без рестарта панели.
-	botMgr := api.NewBotManager(st, *domain)
 	botMgr.SetVersion(Version)
 	srv.SetBotManager(botMgr)
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
-	botMgr.Start(botCtx, env("XKIT_TG_TOKEN", ""), env("XKIT_TG_ADMIN", "0"))
 
 	// Уведомления клиентам (P0 #3): контроллер шлёт через бота (истечение/квота).
 	// nil-safe: если бот не настроен — SendText вернёт ошибку, уведомления не отправятся.
 	if ctrl != nil {
-		ctrl.NotifyClient = botMgr.SendText
-		ctrl.NotifyAdmin = botMgr.SendAdmin
 		// 🌍 Страна в клиентском меню бота: смена clients.country → горячий PushAssignment
 		botMgr.SetCountryChange(func(ctx context.Context, email, country string) error {
 			_, err := ctrl.PushAssignment(ctx, email, country)
 			return err
 		})
-		botMgr.SetRulesSync(func(ctx context.Context, email string) error {
-			ctrl.SyncRulesNow(ctx)
+		botMgr.SetRulesSync(func(ctx context.Context, email string, level int) error {
+			applied, err := ctrl.SyncAdsBlockChecked(ctx, email, level)
+			if err != nil {
+				return err
+			}
+			if !applied {
+				return fmt.Errorf("не подтверждено применение правил")
+			}
 			return nil
 		})
 		// A-03/A-04: бот создаёт/удаляет клиента через общий application-service
 		// панели — runtime-доступ (inbound users + AWG peer + assignment) выдаётся
 		// и отзывается так же, как через API.
-		botMgr.SetProvisionCreate(func(ctx context.Context, email string) error {
-			return srv.ProvisionClientAccess(ctx, email)
-		})
+		botMgr.SetProvisionCreate(srv.ProvisionBotClientAccess)
 		botMgr.SetProvisionDelete(func(ctx context.Context, email string) error {
 			return srv.RevokeClientAccess(ctx, email)
 		})
@@ -266,9 +270,14 @@ func main() {
 	backupDir := env("XKIT_BACKUP_DIR", parentDir(*dbPath)+"/backups")
 	bkMgr := backup.NewManager(st, backupDir, *dbPath)
 	bkMgr.SetRuntime(Version, *domain, "/usr/local/etc/xray/config.json")
+	bkMgr.SetVerifier(func(path string) error {
+		return restore.CheckBackup(path, *dbPath, "/usr/local/bin/xray")
+	})
 	bkMgr.SetTGSend(botMgr.SendFile)
-	bkMgr.Start(botCtx)
 	srv.SetBackupManager(bkMgr, backupDir)
+	// Publish all hooks before handling the first Telegram update.
+	botMgr.Start(botCtx, env("XKIT_TG_TOKEN", ""), env("XKIT_TG_ADMIN", "0"))
+	bkMgr.Start(botCtx)
 
 	// AMNEZIAWG сервер в процессе (amneziawg-go библиотека): восстановление из БД.
 	// SQLite = источник правды: если enabled — поднимаем TUN+NAT+пиры при старте.

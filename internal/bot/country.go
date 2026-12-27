@@ -59,7 +59,7 @@ func (b *Bot) clientCountryMenu(ctx context.Context, chat int64) {
 		kbRows = append(kbRows, row)
 	}
 	kbRows = append(kbRows, [][2]string{{"⬅️ Меню", "cl:menu"}})
-	msg := fmt.Sprintf("🌍 Страна выхода: <b>%s</b>\n\nВыберите страну — соединение переключится автоматически (не чаще раза в 10 секунд). «Авто» = лучшая нода среди всех.", country)
+	msg := fmt.Sprintf("🌍 Страна выхода: <b>%s</b>\n\nВыберите страну — соединение переключится автоматически (не чаще раза в 10 секунд). «Авто» = лучшая нода среди всех.", esc(country))
 	b.sendMessage(ctx, chat, msg, kb(kbRows))
 }
 
@@ -77,32 +77,44 @@ func labelCountry(c, current string) string {
 // clientCountrySet — выбор страны кнопкой (cl:cc:<COUNTRY>): единая точка смены
 // (валидация/rate-limit/аудит) + горячее переназначение + ответ клиенту.
 func (b *Bot) clientCountrySet(ctx context.Context, chat int64, country string) {
-	email, _, _, ok := b.clientByChat(chat)
+	email, _, sub, ok := b.clientByChat(chat)
 	if !ok {
-		b.sendMessage(ctx, chat, "Подписка не найдена.", "")
+		b.sendMessage(ctx, chat, "Подписка не найдена.", clientMenuKB())
 		return
 	}
 	country = strings.TrimSpace(country)
 	if country == "" || strings.EqualFold(country, "any") {
 		country = "any"
 	}
-	if _, err := b.store.ChangeClientCountry(email, country, 10, "bot"); err != nil {
+	previous, err := b.store.GetClient(email)
+	if err != nil || previous == nil || previous.SubID != sub || !previous.Enabled || chat <= 0 {
+		return
+	}
+	change, err := b.store.ChangeSubscriptionCountry(ctx, *previous, country, chat)
+	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrCountryRateLimit):
-			b.sendMessage(ctx, chat, "⏳ Страну можно менять не чаще раза в 10 секунд. Подождите немного.", "")
+			b.sendMessage(ctx, chat, "⏳ Страну можно менять не чаще раза в 10 секунд. Подождите немного.", clientMenuKB())
 		case errors.Is(err, store.ErrCountryUnavailable):
-			b.sendMessage(ctx, chat, "❌ Эта страна сейчас недоступна. Нажмите «🌍 Страна» — там список живых.", "")
+			b.sendMessage(ctx, chat, "❌ Эта страна сейчас недоступна. Нажмите «🌍 Страна» — там список живых.", clientMenuKB())
 		default:
-			b.sendMessage(ctx, chat, "⚠️ Не удалось сменить страну. Попробуйте позже.", "")
+			b.sendMessage(ctx, chat, "⚠️ Не удалось сменить страну. Попробуйте позже.", clientMenuKB())
 		}
 		return
 	}
-	// горячо: базовое per-user правило на лучшую ноду выбранной страны
-	if b.countryChange != nil {
-		if err := b.countryChange(ctx, email, country); err != nil {
-			// страна записана — балансир дочинит на следующем reeval-тике
-			b.store.AddEvent("country_change", "warn", fmt.Sprintf("%s → %s (бот): назначение не удалось: %v", email, country, err), "{}")
+	if b.countryChange == nil || b.countryChange(ctx, email, country) != nil {
+		msg := "Сменить страну не удалось. Возвращена предыдущая настройка."
+		if change.Rollback() != nil {
+			msg = "Смена страны не подтверждена. Проверьте настройку заново."
 		}
+		b.store.AddEvent("country_change", "warn", "Назначение не подтверждено (бот): "+email, "{}")
+		b.sendMessage(ctx, chat, msg, clientMenuKB())
+		return
 	}
-	b.sendMessage(ctx, chat, fmt.Sprintf("✅ Страна выхода: <b>%s</b>. Переподключите VPN, если приложение не переключилось само.", country), clientMenuKB())
+	change.Done()
+	label := country
+	if label == "any" {
+		label = "Автоматически"
+	}
+	b.sendMessage(ctx, chat, "✅ Страна выхода: <b>"+esc(label)+"</b>. Обновите подписку в приложении.", clientMenuKB())
 }

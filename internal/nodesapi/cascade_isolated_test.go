@@ -24,7 +24,7 @@ import (
 )
 
 // The path-check runner trusts just the first host. Give a separate test
-// process both SANs without changing system trust or the other tests' roots.
+// process all three SANs without changing system trust or the other tests' roots.
 func TestPathCheckCascade(t *testing.T) {
 	if os.Getenv("XKIT_PATH_NETNS") != "yes" {
 		t.Skip("run scripts/test-path-check.sh")
@@ -35,7 +35,7 @@ func TestPathCheckCascade(t *testing.T) {
 	}
 	if os.Getenv("XKIT_CASCADE_CHILD") == "" {
 		dir := t.TempDir()
-		if err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", dir+"/key", "-out", dir+"/cert", "-subj", "/CN=fixture", "-addext", "subjectAltName=DNS:connectivitycheck.gstatic.com,DNS:cp.cloudflare.com").Run(); err != nil {
+		if err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", dir+"/key", "-out", dir+"/cert", "-subj", "/CN=fixture", "-addext", "subjectAltName=DNS:connectivitycheck.gstatic.com,DNS:cp.cloudflare.com,DNS:detectportal.firefox.com").Run(); err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(os.Args[0], "-test.v", "-test.run", "^TestPathCheckCascade$", "-test.timeout=45s")
@@ -52,14 +52,24 @@ func TestPathCheckCascade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var hits [2]atomic.Int32
-	var targets [2]string
-	for i, host := range []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com"} {
+	var hits [3]atomic.Int32
+	var firefoxBody atomic.Value
+	firefoxBody.Store("success\n")
+	var targets [3]string
+	for i, host := range []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com", "detectportal.firefox.com"} {
 		target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != host || r.TLS.ServerName != host || r.RequestURI != "/generate_204" || r.Method != "GET" || r.UserAgent() != "" {
+			path := "/generate_204"
+			if i == 2 {
+				path = "/success.txt"
+			}
+			if r.Host != host || r.TLS.ServerName != host || r.RequestURI != path || r.Method != "GET" || r.UserAgent() != "" {
 				t.Error("unexpected probe request")
 			}
 			hits[i].Add(1)
+			if i == 2 {
+				fmt.Fprint(w, firefoxBody.Load().(string))
+				return
+			}
 			if i == 0 {
 				http.Redirect(w, r, "https://cp.cloudflare.com/generate_204", 302)
 				return
@@ -70,16 +80,26 @@ func TestPathCheckCascade(t *testing.T) {
 		target.StartTLS()
 		defer target.Close()
 		targets[i] = target.Listener.Addr().String()
-		elapsed, err := CheckCascadeHTTPS(t.Context(), i, func(ctx context.Context, addr string) (net.Conn, error) {
+		elapsed, err := CheckCascadeHTTPS(t.Context(), CascadeAttempt{Target: i}, func(ctx context.Context, addr string) (net.Conn, error) {
 			if addr != host+":443" {
 				t.Fatal("wrong host")
 			}
 			return (&net.Dialer{}).DialContext(ctx, "tcp", targets[i])
 		})
-		if (err == nil) != (i == 1) || (elapsed > 0) != (i == 1) || hits[i].Load() != 1 {
+		if (err == nil) != (i != 0) || (elapsed > 0) != (i != 0) || hits[i].Load() != 1 {
 			t.Fatal("HTTPS dial contract", i, elapsed, err)
 		}
 	}
+	for _, bad := range []string{"", "success", "success\nmore", "<html>login</html>"} {
+		firefoxBody.Store(bad)
+		d, err := CheckCascadeHTTPS(t.Context(), CascadeAttempt{Target: 2}, func(ctx context.Context, addr string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", targets[2])
+		})
+		if err == nil || d != 0 || errors.Is(err, ErrProbeUnavailable) {
+			t.Fatal("wrong fallback content accepted", d, err)
+		}
+	}
+	firefoxBody.Store("success\n")
 	t.Run("udp", func(t *testing.T) { cascadeLoss(t, targets) })
 	for _, kind := range []tunnel.Transport{tunnel.Hysteria2, tunnel.WSTLS, tunnel.GRPCTLS, tunnel.TCPReality, tunnel.XHTTPReality} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -89,29 +109,33 @@ func TestPathCheckCascade(t *testing.T) {
 			a, b := hits[0].Load(), hits[1].Load()
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			if d, e := CheckCascade(ctx, ob, port, 0, false); d != 0 || e == nil || errors.Is(e, ErrProbeUnavailable) || hits[0].Load() != a+1 || hits[1].Load() != b {
+			if d, e := CheckCascade(ctx, ob, port, CascadeAttempt{Target: 0}, false); d != 0 || e == nil || errors.Is(e, ErrProbeUnavailable) || hits[0].Load() != a+1 || hits[1].Load() != b {
 				t.Fatal("first target must fail without redirect", d, e)
 			}
 			first := cascadeWorkers.get(t, key)
-			if d, e := CheckCascade(ctx, ob, port, 1, false); d <= 0 || e != nil || hits[0].Load() != a+1 || hits[1].Load() != b+1 {
+			if d, e := CheckCascade(ctx, ob, port, CascadeAttempt{Target: 1}, false); d <= 0 || e != nil || hits[0].Load() != a+1 || hits[1].Load() != b+1 {
 				t.Fatal("second target must succeed independently", d, e)
 			}
 			if next := cascadeWorkers.get(t, key); next != first || first.exited() {
 				t.Fatal("worker was not reused")
 			}
 			if kind == tunnel.Hysteria2 {
-				if _, e := CheckCascade(ctx, ob, port, 1, true); e != nil || !first.exited() {
+				if _, e := CheckCascade(ctx, ob, port, CascadeAttempt{Target: 1}, true); e != nil || !first.exited() {
 					t.Fatal("fresh transport not established", e)
 				}
 				if _, e := os.Stat(first.dir); !errors.Is(e, os.ErrNotExist) {
 					t.Fatal("socket left behind")
 				}
 			}
+			before := hits[2].Load()
+			if d, e := CheckCascade(ctx, ob, port, CascadeAttempt{Target: 0, Fallback: true}, true); d <= 0 || e != nil || hits[2].Load() != before+1 {
+				t.Fatal("third target through same outbound", d, e)
+			}
 		})
 	}
 }
 
-func cascadeNode(t *testing.T, kind tunnel.Transport, targets [2]string) (map[string]any, int) {
+func cascadeNode(t *testing.T, kind tunnel.Transport, targets [3]string) (map[string]any, int) {
 	t.Helper()
 	port, err := FreeTCPPort()
 	if err != nil {
@@ -143,7 +167,7 @@ func cascadeNode(t *testing.T, kind tunnel.Transport, targets [2]string) (map[st
 	// TLS server, so changing only the Host header cannot fake the second path.
 	out := []any{map[string]any{"protocol": "blackhole"}}
 	var rules []any
-	for i, host := range []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com"} {
+	for i, host := range []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com", "detectportal.firefox.com"} {
 		rules = append(rules, map[string]any{"type": "field", "domain": []string{"full:" + host}, "port": "443", "outboundTag": host})
 		out = append(out, map[string]any{"tag": host, "protocol": "freedom", "settings": map[string]any{"redirect": targets[i], "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}})
 	}
@@ -191,7 +215,7 @@ func (p *cascadePool) get(t *testing.T, key [32]byte) *cascadeWorker {
 
 // A real QUIC exchange, with a transparent packet relay in front of Xray.
 // Count both directions once each (UDP payload, not IP or loopback framing).
-func cascadeLoss(t *testing.T, targets [2]string) {
+func cascadeLoss(t *testing.T, targets [3]string) {
 	ob, port := cascadeNode(t, tunnel.Hysteria2, targets)
 	node := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), uint16(port))
 	relay, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -249,7 +273,7 @@ func cascadeLoss(t *testing.T, targets [2]string) {
 		start := time.Now()
 		const runs = 12
 		for range runs {
-			if _, err := p.probe(t.Context(), raw, 1, fresh); err != nil {
+			if _, err := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, fresh); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -268,19 +292,19 @@ func cascadeLoss(t *testing.T, targets [2]string) {
 		t.Logf("fresh=%v n=%d wall/op=%v Xray CPU/op=%v UDP bytes/op=%d %v", fresh, runs, wall/runs, (childCPU(t)-cpu)/runs, (traffic.Load()-before)/runs, ram)
 	}
 	mode.Store(partial)
-	if _, err := p.probe(t.Context(), raw, 1, false); err != nil || lostUp.Load()+lostDown.Load() == 0 {
+	if _, err := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, false); err != nil || lostUp.Load()+lostDown.Load() == 0 {
 		t.Fatal("partial loss", err)
 	}
 	t.Logf("every seventh packet lost: up=%d down=%d", lostUp.Load(), lostDown.Load())
 	for _, m := range []int32{up, down, up | down} {
 		mode.Store(0)
-		if _, err := p.probe(t.Context(), raw, 1, true); err != nil {
+		if _, err := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, true); err != nil {
 			t.Fatal("recovery", err)
 		}
 		a, b := lostUp.Load(), lostDown.Load()
 		mode.Store(m)
 		ctx, cancel := context.WithTimeout(t.Context(), 650*time.Millisecond)
-		elapsed, err := p.probe(ctx, raw, 1, false)
+		elapsed, err := p.probe(ctx, raw, CascadeAttempt{Target: 1}, false)
 		cancel()
 		if elapsed != 0 || err == nil || errors.Is(err, ErrProbeUnavailable) {
 			t.Fatal("missed UDP outage", m, elapsed, err)
@@ -291,13 +315,13 @@ func cascadeLoss(t *testing.T, targets [2]string) {
 		}
 	}
 	mode.Store(0)
-	if _, err := p.probe(t.Context(), raw, 1, false); err != nil {
+	if _, err := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	local := p.get(t, key)
 	mode.Store(up | down)
 	done := make(chan error, 1)
-	go func() { _, e := p.probe(t.Context(), raw, 1, false); done <- e }()
+	go func() { _, e := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, false); done <- e }()
 	time.Sleep(80 * time.Millisecond)
 	if err := local.process.Kill(); err != nil {
 		t.Fatal(err)
@@ -307,7 +331,7 @@ func cascadeLoss(t *testing.T, targets [2]string) {
 	}
 	mode.Store(0)
 	p.ttl = 400 * time.Millisecond
-	if _, err := p.probe(t.Context(), raw, 1, false); err != nil {
+	if _, err := p.probe(t.Context(), raw, CascadeAttempt{Target: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	w := p.get(t, key)

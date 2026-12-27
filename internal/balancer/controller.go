@@ -532,16 +532,13 @@ func (c *Controller) enforce(ctx context.Context) {
 			c.disableClient(ctx, cl, 0)
 		}
 	}
-	// аренда нод: истёк срок → ТОЛЬКО уведомление (не отключаем).
-	// УРОК (владелец): дата аренды нужна для напоминаний, не для авто-отключения.
-	expNodes, _ := c.store.ExpiredNodes(now)
-	for _, n := range expNodes {
-		c.store.AddEvent("node_expiry", "warn", fmt.Sprintf("нода %s (%s): истёк срок аренды — продлите или отключите вручную", n.Name, n.Country), fmt.Sprintf(`{"node":%q}`, n.ID))
-	}
 	// проактивные уведомления клиентам (P0 #3): истечение/квота — retention.
 	c.processNotifications(ctx, now)
-	// напоминания админу об аренде нод (7/3/1 день) — до отключения.
+	// Аренда — только напоминание, не отключение.
 	c.processNodeExpiryNotifications(ctx, now)
+	if c.NotifyAdmin != nil {
+		c.notifyMasterFailures(ctx, now)
+	}
 	// трафик-бюджет нод (P1 #5): дельта outbound stats + сброс периода + алерт 90%.
 	c.collectNodeTraffic(ctx, now)
 	// retention почасовых бакетов трафика (~90 дней); lifetime не трогаем
@@ -655,6 +652,12 @@ func (c *Controller) disableClient(ctx context.Context, cl store.Client, cutoff 
 	c.syncAllRules(ctx)
 	c.store.AddEvent("expiry", "warn", fmt.Sprintf("клиент %s отключён: %s", email, reason), fmt.Sprintf(`{"email":%q}`, email))
 	logf("enforce: %s отключён (%s)", email, reason)
+	// Leave a retryable receipt only for a real transition. Send outside the access lock.
+	if c.NotifyClient != nil {
+		c.store.ExecLogged(`INSERT OR REPLACE INTO client_notifications(email,kind,ref,sent_at)
+			SELECT email,'disable_pending','',updated_at FROM clients
+			WHERE email=? AND uuid=? AND sub_id=? AND enabled=0 AND tg_chat_id>0`, email, cl.UUID, cl.SubID)
+	}
 }
 
 // SyncRules — публичная пересборка routing rules (после рестарта xray / restore inbound).

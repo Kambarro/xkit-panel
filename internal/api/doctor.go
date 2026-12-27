@@ -45,12 +45,15 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		Hy2Smoke:          s.doctorHy2Smoke,
 		BackupMgr:         func() *backup.Manager { return s.backupMgr },
 		AgentToken:        s.agentToken,
-		SSH:               s.sshToNode,
+		SSHNode:           nodes.DoctorSSH,
+		InstallAgent:      nodes.RepairAgent,
+		NodeCommand:       nodes.DoctorCommand,
 		NodePaths: func(id, host string) (string, string) {
 			return s.nodesAPI().CurrentPaths(context.Background(), id, host).DoctorSummary()
 		},
-		Congestion: currentCongestionControl,
-		ApplyBBR:   applyBBR,
+		Congestion:   currentCongestionControl,
+		RestoreXray:  s.restoreDoctorXray,
+		RealityReady: s.doctorRealityReady,
 	})
 }
 
@@ -70,6 +73,7 @@ func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Проверка уже идёт", http.StatusConflict)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Doctor-Time", strconv.FormatInt(report.TS, 10))
 	writeJSON(w, report.Checks)
 }
@@ -86,6 +90,19 @@ func (s *Server) checkOnce(run func() []DoctorCheck) *doctorSnapshot {
 	}
 	defer s.doctorBusy.Store(false)
 	checks := run()
+	if checks == nil {
+		return nil
+	}
+	for i := range checks {
+		c := &checks[i]
+		if c.Code == "agent" && c.Fixable && !s.agentRepairSafe(c.NodeID) {
+			c.Fixable, c.FixLabel, c.Key = false, "", ""
+			c.Detail += ". Переустановка может прервать AWG. Проверьте каскад в настройках ноды."
+		}
+		if checks[i].Fixable && !checks[i].Repairable && (checks[i].Status == "warn" || checks[i].Status == "error") {
+			checks[i].Key = newUUID()
+		}
+	}
 	r := &doctorSnapshot{TS: time.Now().Unix(), Checks: checks}
 	s.doctorLast.Store(r)
 	return r

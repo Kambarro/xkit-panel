@@ -49,9 +49,12 @@ func MarshalIndentLogged(v any) []byte {
 	return data
 }
 
+// QRPNG renders the same subscription locally for web and Telegram.
+func QRPNG(data string) ([]byte, error) { return qrcode.Encode(data, qrcode.Medium, 256) }
+
 // QRDataURL keeps the subscription credential out of request URLs and access logs.
 func QRDataURL(data string) (string, error) {
-	png, err := qrcode.Encode(data, qrcode.Medium, 256)
+	png, err := QRPNG(data)
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +69,7 @@ func QRCode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data required", 400)
 		return
 	}
-	png, err := qrcode.Encode(data, qrcode.Medium, 256)
+	png, err := QRPNG(data)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return

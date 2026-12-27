@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 const agentPort = 9101
@@ -47,23 +48,45 @@ func (a *API) SSH(host, remote string) (string, error) {
 }
 
 func (a *API) SSHContext(ctx context.Context, host, remote string) (string, error) {
-	out, err := a.nodeSSHCommand(ctx, host, remote).CombinedOutput()
+	out, err := a.runNodeSSH(ctx, host, remote, true)
 	return string(out), err
 }
 
 // SSHEnabledTarget pins a queued update to the exact endpoint confirmed by the owner.
 // Never resolve the port a second time by host alone after the queue has started.
 func (a *API) SSHEnabledTarget(ctx context.Context, id, host string, port int, remote string) (string, error) {
+	return a.runEnabledSSH(ctx, id, host, port, remote, nil)
+}
+
+// DoctorSSH keeps the agent header out of both local and remote command lines.
+func (a *API) DoctorSSH(n store.Node, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return a.DoctorCommand(ctx, n, script)
+}
+
+func (a *API) DoctorCommand(ctx context.Context, n store.Node, script string) (string, error) {
+	return a.runEnabledSSH(ctx, n.ID, n.Host, n.SSHPort, "sh -s", strings.NewReader(script+"\n"))
+}
+
+func (a *API) runEnabledSSH(ctx context.Context, id, host string, port int, remote string, input *strings.Reader) (string, error) {
 	if port < 1 || port > 65535 || (!camoDomainOK(host) && net.ParseIP(host) == nil) {
 		return "", fmt.Errorf("изменился адрес ноды")
 	}
 	cmd := nodeCommand(ctx, host, port, "", remote)
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdout = &out
+	if input != nil {
+		cmd.Stdin = input
+	} else {
+		cmd.Stderr = &out
+	}
+	started := time.Now()
 	if err := a.startEnabledTarget(ctx, id, host, port, cmd.Start); err != nil {
 		return "", err
 	}
 	err := cmd.Wait()
+	a.SSHHistory.record(sshEndpoint{id, host, port}, started, sshOutcome(ctx, err))
 	return out.String(), err
 }
 
@@ -90,14 +113,26 @@ func (a *API) startEnabledTarget(ctx context.Context, id, host string, port int,
 	return start()
 }
 
-func (a *API) nodeSSHCommand(ctx context.Context, host, remote string) *exec.Cmd {
-	var port int
-	// Не подставлять 22 или порт соседней ноды при неоднозначном адресе.
-	const query = `SELECT min(ssh_port) FROM nodes WHERE host=? COLLATE NOCASE HAVING count(*)=1`
-	if a.Store == nil || host == "" || a.Store.DB().QueryRowContext(ctx, query, host).Scan(&port) != nil || port < 1 || port > 65535 {
-		return &exec.Cmd{Err: fmt.Errorf("не подтверждены адрес и SSH-порт ноды")}
+func (a *API) runNodeSSH(ctx context.Context, host, remote string, combined bool) ([]byte, error) {
+	cmd, endpoint := a.nodeSSHCommand(ctx, host, remote)
+	started := time.Now()
+	run := cmd.Output
+	if combined {
+		run = cmd.CombinedOutput
 	}
-	return nodeCommand(ctx, host, port, "", remote)
+	out, err := run()
+	a.SSHHistory.record(endpoint, started, sshOutcome(ctx, err))
+	return out, err
+}
+
+func (a *API) nodeSSHCommand(ctx context.Context, host, remote string) (*exec.Cmd, sshEndpoint) {
+	var endpoint sshEndpoint
+	// Не подставлять 22 или порт соседней ноды при неоднозначном адресе.
+	const query = `SELECT min(id),min(host),min(ssh_port) FROM nodes WHERE host=? COLLATE NOCASE HAVING count(*)=1`
+	if a.Store == nil || host == "" || a.Store.DB().QueryRowContext(ctx, query, host).Scan(&endpoint.id, &endpoint.host, &endpoint.port) != nil || endpoint.port < 1 || endpoint.port > 65535 {
+		return &exec.Cmd{Err: fmt.Errorf("не подтверждены адрес и SSH-порт ноды")}, sshEndpoint{}
+	}
+	return nodeCommand(ctx, host, endpoint.port, "", remote), endpoint
 }
 
 func panelSSHArgs(flag string, port int, alias string) []string {
@@ -118,11 +153,20 @@ func nodeCommand(ctx context.Context, host string, port int, alias, remote strin
 
 // installAgent — залить бинарь агента на ноду + токен + systemd unit (идемпотентно).
 // Вызывается при provision и по кнопке «Установить агент».
-func (a *API) InstallAgent(nodeID, host string) error {
+func (a *API) InstallAgent(nodeID, host string) error { return a.installAgent(nodeID, host, 0) }
+
+// A repair must not follow a port change after the owner confirmed the node.
+func (a *API) RepairAgent(n store.Node) error {
+	if !n.Enabled || n.SSHPort < 1 {
+		return fmt.Errorf("нода недоступна")
+	}
+	return a.installAgent(n.ID, n.Host, n.SSHPort)
+}
+func (a *API) installAgent(nodeID, host string, expected int) error {
 	// При первой установке нода ещё выключена, но её SSH-порт уже сохранён.
 	var port int
 	var tok string
-	err := a.Store.DB().QueryRow(`SELECT ssh_port,agent_token FROM nodes WHERE id=? AND host=?`, nodeID, host).Scan(&port, &tok)
+	err := a.Store.DB().QueryRow(`SELECT ssh_port,agent_token FROM nodes WHERE id=? AND host=? AND (?=0 OR (enabled=1 AND ssh_port=?))`, nodeID, host, expected, expected).Scan(&port, &tok)
 	if err != nil || host == "" || port < 1 || port > 65535 {
 		return fmt.Errorf("не подтверждены адрес и SSH-порт ноды")
 	}
@@ -142,17 +186,37 @@ func (a *API) InstallAgent(nodeID, host string) error {
 	}
 	// scp бинарь во временный путь (запущенный бинарь нельзя перезаписать — text file busy)
 	tmpBin := "/tmp/xkit-agent-new"
+	if expected != 0 {
+		tmpBin = "/root/.xkit-agent-" + rand.Text()
+	}
 	scpArgs := panelSSHArgs("-P", port, nodeHostAlias(host, port))
 	scpArgs = append(scpArgs, localAgentBin, scpTarget("root", host, tmpBin))
-	if out, err := exec.Command("scp", scpArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("scp agent: %v: %s", err, out)
+	if strings.ContainsAny(tok, "'\r\n\x00") {
+		return fmt.Errorf("неверный формат токена агента")
+	}
+	upload, stop := context.WithTimeout(context.Background(), 90*time.Second)
+	defer stop()
+	run := func(cmdContext context.Context, cmd *exec.Cmd) error {
+		if expected == 0 {
+			return cmd.Run()
+		}
+		if err := a.startEnabledTarget(cmdContext, nodeID, host, port, cmd.Start); err != nil {
+			return err
+		}
+		return cmd.Wait()
+	}
+	if err := run(upload, exec.CommandContext(upload, "scp", scpArgs...)); err != nil {
+		return fmt.Errorf("scp agent: %w", err)
 	}
 	// токен + unit + запуск (остановить старый → заменить бинарь → запустить)
-	setup := fmt.Sprintf(`mkdir -p /etc/xkit-agent
+	setup := fmt.Sprintf(`set -e
+umask 077
+mkdir -p /etc/xkit-agent
 echo '%s' > /etc/xkit-agent/token
 chmod 600 /etc/xkit-agent/token
-systemctl stop xkit-agent 2>/dev/null
-install -m755 %s %s
+umask 022
+install -m755 %s %s.next
+mv -f %s.next %s
 rm -f %s
 cat > /etc/systemd/system/xkit-agent.service << 'XEOF'
 [Unit]
@@ -171,15 +235,18 @@ systemctl daemon-reload
 systemctl enable --now xkit-agent >/dev/null 2>&1
 systemctl restart xkit-agent
 sleep 1
-systemctl is-active xkit-agent`, tok, tmpBin, agentBinPath, tmpBin, agentBinPath, agentPort)
+systemctl is-active xkit-agent`, tok, tmpBin, agentBinPath, agentBinPath, agentBinPath, tmpBin, agentBinPath, agentPort)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := nodeCommand(ctx, host, port, "", setup).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("agent setup: %v: %s", err, out)
+	cmd := nodeCommand(ctx, host, port, "", "sh -s")
+	cmd.Stdin = strings.NewReader(setup + "\n")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := run(ctx, cmd); err != nil {
+		return fmt.Errorf("agent setup: %w", err)
 	}
-	if strings.TrimSpace(string(out)) != "active" {
-		return fmt.Errorf("agent не запустился: %s", out)
+	if strings.TrimSpace(out.String()) != "active" {
+		return fmt.Errorf("agent не запустился")
 	}
 	// установка фактически завершена и проверена (is-active=active выше):
 	// флаг agent_installed — статусный, ошибка его записи не отменяет успех.

@@ -17,16 +17,18 @@ import (
 // УРОК XKIT (для не-технарей): бот добавляется через форму в настройках (токен+admin),
 // без терминала. Токен хранится в settings, бот перезапускается при смене без рестарта панели.
 type BotManager struct {
-	mu      sync.Mutex
-	bot     *bot.Bot
-	cancel  context.CancelFunc
-	store   *store.Store
-	domain  string
-	version string
+	control  *bot.Control
+	configMu sync.Mutex
+	mu       sync.Mutex
+	bot      *bot.Bot
+	cancel   context.CancelFunc
+	store    *store.Store
+	domain   string
+	version  string
 	// countryChange — горячее переназначение после смены страны кнопкой бота
 	// (ctrl.PushAssignment из main.go). Пробрасывается в каждый новый bot.Bot.
 	countryChange   func(ctx context.Context, email, country string) error
-	rulesSync       func(ctx context.Context, email string) error
+	rulesSync       func(ctx context.Context, email string, level int) error
 	provisionCreate func(ctx context.Context, email string) error
 	provisionDelete func(ctx context.Context, email string) error
 }
@@ -58,7 +60,7 @@ func (m *BotManager) SetCountryChange(fn func(ctx context.Context, email, countr
 }
 
 // SetRulesSync — пересборка per-user правил после смены ad-block кнопкой бота.
-func (m *BotManager) SetRulesSync(fn func(ctx context.Context, email string) error) {
+func (m *BotManager) SetRulesSync(fn func(ctx context.Context, email string, level int) error) {
 	m.mu.Lock()
 	m.rulesSync = fn
 	b := m.bot
@@ -116,6 +118,7 @@ func (m *BotManager) Restart(ctx context.Context, token, admin string) {
 	adminID, _ := strconv.ParseInt(admin, 10, 64)
 	b := bot.New(token, adminID, m.store, m.domain)
 	b.SetVersion(m.version)
+	b.SetControl(m.control)
 	if m.countryChange != nil {
 		b.SetCountryChange(m.countryChange)
 	}
@@ -188,7 +191,7 @@ func (m *BotManager) SendText(ctx context.Context, chat int64, text string) erro
 func (m *BotManager) SendAdmin(ctx context.Context, text string) error {
 	adminStr := m.store.GetSetting("tg_admin", "0")
 	adminID, _ := strconv.ParseInt(adminStr, 10, 64)
-	if adminID == 0 {
+	if adminID <= 0 {
 		return fmt.Errorf("admin не настроен")
 	}
 	return m.SendText(ctx, adminID, text)
@@ -224,10 +227,15 @@ func (s *Server) botStatus(w http.ResponseWriter, r *http.Request) {
 
 // botRestart — POST /api/bot/restart: перезапустить бота с текущими настройками.
 func (s *Server) botRestart(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwnerSession(w, r) || !samePanelOrigin(w, r) {
+		return
+	}
 	if s.botMgr == nil {
 		http.Error(w, "бот не настроен", 400)
 		return
 	}
+	s.botMgr.configMu.Lock()
+	defer s.botMgr.configMu.Unlock()
 	token := s.store.GetSetting("tg_token", "")
 	admin := s.store.GetSetting("tg_admin", "0")
 	if token == "" {
@@ -242,6 +250,9 @@ func (s *Server) botRestart(w http.ResponseWriter, r *http.Request) {
 // botConfigure — POST /api/bot: сохранить токен+admin, перезапустить бота.
 // УРОК: валидация на границе доверия, ошибки не глушим.
 func (s *Server) botConfigure(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwnerJSON(w, r) {
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 		Admin string `json:"admin"`
@@ -252,35 +263,37 @@ func (s *Server) botConfigure(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Token = strings.TrimSpace(body.Token)
 	body.Admin = strings.TrimSpace(body.Admin)
-	// пустой токен = отключить бота
 	if body.Token == "" {
-		s.store.SetSetting("tg_token", "")
-		s.store.SetSetting("tg_admin", "")
-		if s.botMgr != nil {
-			s.botMgr.Restart(r.Context(), "", "")
-		}
-		s.store.AddEvent("bot", "info", "Telegram-бот отключён", "{}")
-		writeJSON(w, map[string]any{"ok": true, "running": false})
-		return
-	}
-	// валидация токена: формат 123456:ABC-DEF... (digits:alnum)
-	if !validBotToken(body.Token) {
-		http.Error(w, "неверный формат токена (ожидается 123456789:AA... от @BotFather)", 400)
-		return
-	}
-	// admin должен быть числом (chat id)
-	if body.Admin != "" {
-		if _, err := strconv.ParseInt(body.Admin, 10, 64); err != nil {
-			http.Error(w, "admin должен быть числом (ваш Telegram chat id, узнать у @userinfobot)", 400)
+		body.Admin = ""
+	} else {
+		if !validBotToken(body.Token) {
+			http.Error(w, "Неверный формат токена Telegram", 400)
 			return
 		}
+		if body.Admin != "" {
+			id, err := strconv.ParseInt(body.Admin, 10, 64)
+			if err != nil || id <= 0 || strconv.FormatInt(id, 10) != body.Admin {
+				http.Error(w, "Укажите числовой Telegram ID владельца, не группы", 400)
+				return
+			}
+		}
 	}
-	s.store.SetSetting("tg_token", body.Token)
-	s.store.SetSetting("tg_admin", body.Admin)
+	if s.botMgr != nil {
+		s.botMgr.configMu.Lock()
+		defer s.botMgr.configMu.Unlock()
+	}
+	if err := s.store.SaveTelegramSettings(body.Token, body.Admin); err != nil {
+		http.Error(w, "Настройки Telegram не сохранены", 500)
+		return
+	}
 	if s.botMgr != nil {
 		s.botMgr.Restart(s.botCtx(), body.Token, body.Admin)
 	}
-	s.store.AddEvent("bot", "ok", "Telegram-бот настроен и запущен", "{}")
+	msg := "Настройки Telegram сохранены"
+	if body.Token == "" {
+		msg = "Telegram-бот отключён"
+	}
+	s.store.AddEvent("bot", "info", msg, "{}")
 	writeJSON(w, map[string]any{"ok": true, "running": s.botMgr != nil && s.botMgr.Running()})
 }
 

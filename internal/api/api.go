@@ -38,12 +38,14 @@ import (
 type Server struct {
 	fleet         fleetTracker
 	nodePaths     sync.Map
+	sshHistory    nodesapi.SSHHistory
 	pathGuard     sync.Mutex
 	pathOps       *pathOperations
 	cascadeChecks *cascadeChecks
 	storageMu     sync.Mutex
 	storageJob    storageTracker
 	doctorBusy    atomic.Bool
+	inboundRepair sync.RWMutex // Doctor owns the gate exclusively through rollback.
 	doctorLast    atomic.Pointer[doctorSnapshot]
 	store         *store.Store
 	xray          *xray.Client
@@ -122,9 +124,14 @@ func (s *Server) SetController(c *balancer.Controller) {
 	c.RevokeAWGFlows = s.revokeAWGFlows
 }
 func (s *Server) SetMaster(m subscription.MasterParams) { s.master = m }
-func (s *Server) SetBotManager(m *BotManager)           { s.botMgr = m }
-func (s *Server) SetAuth(a *auth.Auth)                  { s.auth = a }
-func (s *Server) SetWebhook(w *notify.Webhook)          { s.webhook = w }
+func (s *Server) SetBotManager(m *BotManager) {
+	s.botMgr = m
+	if m != nil {
+		m.control = s.botControl()
+	}
+}
+func (s *Server) SetAuth(a *auth.Auth)         { s.auth = a }
+func (s *Server) SetWebhook(w *notify.Webhook) { s.webhook = w }
 
 // SetHealthURL задаёт URL локального health для rollback watchdog (RB-01).
 // Вычисляется из --listen в main.go: "http://<listen>/api/health".
@@ -201,7 +208,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/clients/activity", s.clientsActivity)
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
-	r.Post("/api/doctor/fix", s.doctorFix)
+	r.Post("/api/doctor/fix", s.doctorRepair)
 	r.Post("/api/doctor/repair-ssh", s.repairMasterSSHProtection)
 	r.Get("/api/doctor/report", s.doctorReport)
 	r.Get("/api/settings", s.getSettings)
@@ -463,6 +470,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	type nodeView struct {
 		balancer.ProbeStatus
+		nodesapi.SSHState
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Country  string `json:"country"`
@@ -527,7 +535,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if cap <= 0 {
 			cap = defaultCap
 		}
-		v := nodeView{ProbeStatus: s.ctrl.ProbeStatus(n), Billing: billingView{n.Billing, n.Billing.WarningReached(), n.Billing.Limited()}, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
+		v := nodeView{ProbeStatus: s.ctrl.ProbeStatus(n), SSHState: s.sshHistory.For(n), Billing: billingView{n.Billing, n.Billing.WarningReached(), n.Billing.Limited()}, ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Host: n.Host,
 			Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health, ClientsNA: assignsNA,
 			LatencyMs: n.LatencyMs, UptimePct: n.UptimePct, Quality: n.QualityScore, QualityAt: qualityAt[n.ID],
 			Usage:      usage[n.ID],
@@ -586,7 +594,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	backupLast := int64(0)
 	if s.backupMgr != nil {
-		backupLast = s.backupMgr.Settings().LastBackup
+		backupLast = s.backupMgr.LastVerified()
 	}
 	writeJSON(w, map[string]any{
 		"cpu": cpu, "ram": hw.RAMUsedMB, "clients_online": online, "traffic_today": trafficToday,
@@ -778,6 +786,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	periods := s.store.AllTrafficPeriods("node")
 	type nv struct {
 		balancer.ProbeStatus
+		nodesapi.SSHState
 		ID              string  `json:"id"`
 		Name            string  `json:"name"`
 		Country         string  `json:"country"`
@@ -809,7 +818,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		if mtu == 0 {
 			mtu = p.effectiveMTU(s.store, n.ID)
 		}
-		v := nv{ProbeStatus: s.ctrl.ProbeStatus(n), ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
+		v := nv{ProbeStatus: s.ctrl.ProbeStatus(n), SSHState: s.sshHistory.For(n), ID: n.ID, Name: n.Name, Country: n.Country, Priority: n.Priority, Price: n.Price, Host: n.Host,
 			SiteMigration: !awg && nodesapi.SiteMigrationAvailable(n),
 			SSHPort:       n.SSHPort, MTU: mtu, Tunnel: n.Tunnel, XrayTunnel: n.Tunnel, Health: n.Health,
 			Capacity: n.Capacity, Enabled: n.Enabled, Expiry: n.Expiry, Note: n.Note}
@@ -901,7 +910,10 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 			} else {
 				continue // locale/theme — только строки
 			}
-			s.store.SetSetting(k, val)
+			if err := s.store.SetSetting(k, val); err != nil {
+				http.Error(w, "settings not saved", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 	writeJSON(w, map[string]string{"ok": "true"})
@@ -913,7 +925,15 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	val := s.store.GetSetting(key, "")
+	if key == "backup_protection" || key == "tg_token" {
+		http.NotFound(w, r)
+		return
+	}
+	val, err := s.store.GetSettingChecked(key, "")
+	if err != nil {
+		http.Error(w, "settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	// RB-07: normalize auto_rollback_enabled — default ON when unset ("").
 	// Backend rollbackSettings() treats unset as ON; GET must return the same
 	// effective value so the UI toggle matches the backend.

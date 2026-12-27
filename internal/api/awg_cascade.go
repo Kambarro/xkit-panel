@@ -275,6 +275,9 @@ func (s *Server) restartMTUCascade(c *awgCascade, endpoint netip.AddrPort, targe
 }
 
 func (s *Server) startCascade(nodeID string, target nodesapi.AWGTarget, addr netip.AddrPort, saved cascadeParams, changingMTU bool, expected *awgCascade) (*awgCascade, error) {
+	gate := &s.pathSlot(nodeID).agentMu
+	gate.Lock()
+	defer gate.Unlock()
 	endpoint, awgPort := addr.String(), int(addr.Port())
 	// ключи мастера-клиента
 	mPriv, mPub, err := amnezia.GenKeyPair()

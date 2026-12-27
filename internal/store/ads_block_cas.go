@@ -15,11 +15,20 @@ import "time"
 // чтению ads_changed_at (429) против прочего (409). minIntervalSec<=0 — без
 // cooldown, но CAS на ads_block=cur сохранён (ловит конкурирующую смену).
 func (s *Store) SetAdsBlockCAS(email, subID string, cur, level, minIntervalSec int) (bool, error) {
+	return s.setAdsCAS(email, subID, cur, level, minIntervalSec, 0)
+}
+func (s *Store) SetLinkedAdsBlock(email, subID string, cur, level int, chat int64) (bool, error) {
+	if chat <= 0 || subID == "" || level < 0 || level > 2 {
+		return false, nil
+	}
+	return s.setAdsCAS(email, subID, cur, level, 10, chat)
+}
+func (s *Store) setAdsCAS(email, subID string, cur, level, minIntervalSec int, chat int64) (bool, error) {
 	now := time.Now().Unix()
 	cutoff := now - int64(minIntervalSec)
 	res, err := s.db.Exec(`UPDATE clients SET ads_block=?, ads_changed_at=?, updated_at=strftime('%s','now')
-		WHERE email=? AND sub_id=? AND enabled=1 AND ads_block=? AND (ads_changed_at=0 OR ads_changed_at<=?)`,
-		level, now, email, subID, cur, cutoff)
+		WHERE email=? AND sub_id=? AND enabled=1 AND ads_block=? AND (?=0 OR tg_chat_id=?) AND (ads_changed_at=0 OR ads_changed_at<=?)`,
+		level, now, email, subID, cur, chat, chat, cutoff)
 	if err != nil {
 		return false, err
 	}

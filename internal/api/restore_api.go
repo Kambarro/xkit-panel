@@ -13,19 +13,24 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/backup"
+	"github.com/kambarro/xkit-panel/internal/systemapi"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/httpx"
@@ -40,10 +45,11 @@ const restoreMaxSize = 128 << 20 // 128 МБ сжатого
 // analyze складирует preflight-проверенный архив и выдаёт opaque token; apply
 // принимает ТОЛЬКО token (не произвольный путь) и сверяет hash staged-файла.
 type pendingArchive struct {
-	unit    string
-	path    string
-	hash    string
-	created time.Time
+	unlocked *os.File
+	unit     string
+	path     string
+	hash     string
+	created  time.Time
 }
 
 var (
@@ -145,14 +151,35 @@ var restoreJobLauncher = func(stagedArchive string) error {
 // Безопасный preflight (allowlist, integrity, schema) ДО любого применения;
 // has_db=true только если БД валидна и совместима (не мусор/не новее).
 func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, restoreMaxSize)
-	if err := r.ParseMultipartForm(restoreMaxSize); err != nil {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.auth != nil && (!s.requireOwnerSession(w, r) || !samePanelOrigin(w, r)) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, restoreMaxSize+(1<<20))
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		http.Error(w, "архив слишком большой (лимит 128 МБ)", 413)
 		return
 	}
-	file, header, err := r.FormFile("archive")
+	defer r.MultipartForm.RemoveAll()
+	var file io.ReadCloser
+	var err error
+	local := r.PostForm.Get("local")
+	name := local
+	if local != "" {
+		if s.backupMgr == nil || s.backupDir == "" || len(r.MultipartForm.File) != 0 {
+			http.Error(w, "источник недоступен", 400)
+			return
+		}
+		file, err = backup.OpenArchive(s.backupDir, local)
+	} else {
+		var header *multipart.FileHeader
+		file, header, err = r.FormFile("archive")
+		if err == nil {
+			name = header.Filename
+		}
+	}
 	if err != nil {
-		http.Error(w, "файл не загружен (поле archive)", 400)
+		http.Error(w, "копия недоступна", 400)
 		return
 	}
 	defer file.Close()
@@ -161,10 +188,10 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "tmp: "+err.Error(), 500)
 		return
 	}
-	if _, err := io.Copy(tmpArchive, file); err != nil {
+	if n, err := io.Copy(tmpArchive, io.LimitReader(file, restoreMaxSize+1)); err != nil || n > restoreMaxSize {
 		tmpArchive.Close()
 		os.Remove(tmpArchive.Name())
-		http.Error(w, "чтение архива: "+err.Error(), 500)
+		http.Error(w, "не удалось прочитать архив до 128 МБ", 400)
 		return
 	}
 	if err := tmpArchive.Close(); err != nil {
@@ -173,8 +200,12 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	staged := false
+	var unlocked *os.File
 	defer func() {
 		if !staged {
+			if unlocked != nil {
+				unlocked.Close()
+			}
 			os.Remove(tmpArchive.Name())
 		}
 	}()
@@ -193,7 +224,36 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(staging)
-	if err := restore.PreflightExtract(tmpArchive.Name(), staging, lay); err != nil {
+	archivePath := tmpArchive.Name()
+	unlocked, err = backup.Unlock(archivePath, r.PostForm.Get("password"))
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		http.Error(w, "Недостаточно места для распаковки архива", http.StatusInsufficientStorage)
+		return
+	}
+	if errors.Is(err, backup.ErrPassword) || errors.Is(err, backup.ErrUnlock) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(422)
+		json.NewEncoder(w).Encode(map[string]bool{"password_required": true})
+		return
+	}
+	if err != nil {
+		http.Error(w, "не удалось прочитать архив", 400)
+		return
+	}
+	if unlocked != nil {
+		archivePath = backup.UnlockedPath(unlocked)
+	}
+	// Only invalidate a matching receipt after unlocking. A missing or wrong
+	// password does not mean that a known-good file is incompatible.
+	var localHash string
+	if local != "" {
+		localHash, err = backup.FileDigest(tmpArchive.Name())
+		if err != nil || s.backupMgr.RevokeCheck(local, localHash) != nil {
+			http.Error(w, "не удалось обновить отметку проверки", 500)
+			return
+		}
+	}
+	if err := restore.PreflightExtract(archivePath, staging, lay); err != nil {
 		http.Error(w, "архив невалиден: "+err.Error(), 400)
 		return
 	}
@@ -207,17 +267,54 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := buildRestoreReport(staging, s, lay)
-
-	// Оставляем проверенный файл под случайным именем, не связанным с токеном.
-	data, err := os.ReadFile(tmpArchive.Name())
-	if err != nil {
-		http.Error(w, "read archive: "+err.Error(), 500)
+	report["archive_name"] = name
+	report["encrypted"] = unlocked != nil
+	binary := ""
+	if s.backupMgr != nil && s.backupMgr.HasVerifier() {
+		binary = "/usr/local/bin/xray"
+	}
+	if err := restore.CheckServer(staging, lay, binary); err != nil {
+		report["ready"] = false
+		report["reason"] = err.Error()
+		httpx.WriteJSON(w, report)
 		return
 	}
-	sum := sha256.Sum256(data)
+	report["ready"] = true
+
+	if local != "" {
+		if s.backupMgr.RecordCheck(local, localHash) != nil {
+			http.Error(w, "копия изменилась во время проверки", 409)
+			return
+		}
+	}
+	if r.PostForm.Get("verify") == "1" {
+		httpx.WriteJSON(w, report)
+		return
+	}
+	// Hold a private descriptor through confirmation. A crash or restart must
+	// not leave a named copy in the temporary directory.
+	if unlocked == nil {
+		unlocked, err = os.Open(tmpArchive.Name())
+		if err != nil {
+			http.Error(w, "временный архив недоступен", 500)
+			return
+		}
+		archivePath = backup.UnlockedPath(unlocked)
+	}
+	if err = os.Remove(tmpArchive.Name()); err != nil {
+		http.Error(w, "ошибка защиты временного архива", 500)
+		return
+	}
+	hash, err := backup.FileDigest(archivePath)
+	if err != nil {
+		http.Error(w, "ошибка проверки файла", 500)
+		return
+	}
 	token := newToken()
 	// Клиент знает ожидаемый unit до apply, даже если ответ потеряется.
 	unit := newRestoreUnit()
+	runMu.Lock()
+	defer runMu.Unlock()
 	pendingMu.Lock()
 	// capacity: слишком много staged архивов — evict oldest (защита /tmp).
 	if len(pending) >= maxPending {
@@ -229,16 +326,26 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if oldestTok != "" {
-			os.Remove(pending[oldestTok].path)
+			pending[oldestTok].release()
 			delete(pending, oldestTok)
 		}
 	}
 	staged = true
-	pending[token] = pendingArchive{unit: unit, path: tmpArchive.Name(), hash: hex.EncodeToString(sum[:]), created: time.Now()}
+	pending[token] = pendingArchive{unit: unit, path: archivePath, unlocked: unlocked, hash: hash, created: time.Now()}
+	time.AfterFunc(tokenTTL, func() {
+		runMu.Lock()
+		defer runMu.Unlock()
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		if p, ok := pending[token]; ok {
+			p.release()
+			delete(pending, token)
+		}
+	})
 	// cleanup expired staged archives (deferred GC).
 	for t, p := range pending {
 		if time.Since(p.created) > tokenTTL {
-			os.Remove(p.path)
+			p.release()
 			delete(pending, t)
 		}
 	}
@@ -248,7 +355,6 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 	// не filesystem path: apply не принимает произвольный путь.
 	report["archive_path"] = token
 	report["unit"] = unit
-	report["archive_name"] = header.Filename
 	httpx.WriteJSON(w, report)
 }
 
@@ -256,6 +362,9 @@ func (s *Server) restoreAnalyze(w http.ResponseWriter, r *http.Request) {
 // Token → staged+проверенный архив; hash binding; concurrent guard; запуск через
 // systemd-run (своя cgroup). Успех запуска проверяется ДО HTTP ok.
 func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && !s.requireOwnerJSON(w, r) {
+		return
+	}
 	var body struct {
 		ArchivePath string `json:"archive_path"`
 		Unit        string `json:"unit"`
@@ -275,7 +384,7 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 	pa, ok := pending[body.ArchivePath]
 	if !ok || time.Since(pa.created) > tokenTTL {
 		if ok {
-			os.Remove(pa.path)
+			pa.release()
 			delete(pending, body.ArchivePath)
 		}
 		pendingMu.Unlock()
@@ -289,13 +398,12 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// hash binding: staged файл не подменён.
-	data, err := os.ReadFile(pa.path)
+	hash, err := backup.FileDigest(pa.path)
 	if err != nil {
 		http.Error(w, "staged архив не найден — загрузите заново", 410)
 		return
 	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != pa.hash {
+	if hash != pa.hash {
 		http.Error(w, "staged архив изменён — загрузите заново", 410)
 		return
 	}
@@ -355,6 +463,7 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 	pendingMu.Lock()
 	delete(pending, body.ArchivePath)
 	pendingMu.Unlock()
+	time.AfterFunc(tokenTTL, pa.release)
 	// running сбросится когда панель перезапустится (процесс умирает); status file
 	// покажет done/error после завершения transient job. При job-failure без stop
 	// status=error снимет stale running при следующем apply.
@@ -428,8 +537,15 @@ func (s *Server) restoreStatus(w http.ResponseWriter, r *http.Request) {
 func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[string]any {
 	report := map[string]any{"archive_domain": "", "created": ""}
 	var warnings []string
+	var ipv4, ipv6 string
 	if data, err := os.ReadFile(filepath.Join(staging, lay.Manifest)); err == nil {
 		for _, l := range strings.Split(string(data), "\n") {
+			if v, ok := strings.CutPrefix(l, "ipv4: "); ok {
+				ipv4 = v
+			}
+			if v, ok := strings.CutPrefix(l, "ipv6: "); ok {
+				ipv6 = v
+			}
 			if strings.HasPrefix(l, "version:") {
 				report["archive_version"] = strings.TrimSpace(strings.TrimPrefix(l, "version:"))
 			}
@@ -452,6 +568,16 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 	db, err := sql.Open("sqlite", "file:"+archDB+"?mode=ro&immutable=1")
 	if err == nil {
 		defer db.Close()
+		var admin, secret string
+		if db.QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key='tg_admin'),''),COALESCE((SELECT value FROM settings WHERE key='secret_path'),'')`).Scan(&admin, &secret) == nil {
+			current := s.store.GetSetting("secret_path", "")
+			if current != "" && secret != "" {
+				report["different_installation"] = secret != current
+			}
+			if admin != "" && admin != "0" {
+				warnings = append(warnings, "Telegram: не запускайте один бот на двух серверах. При смене получателя включите отправку копий заново после проверки адресата.")
+			}
+		}
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM inbounds WHERE tag != ?`, dispatcherTag).Scan(&n); err == nil {
 			report["protocols"] = n
@@ -473,6 +599,8 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 		}
 	}
 	currentDomain := s.domain
+	report["destination_domain"] = currentDomain
+	report["address_change"] = compareBackupAddresses(ipv4, ipv6, systemapi.BackupAddresses())
 	archiveDomain, _ := report["archive_domain"].(string)
 	if archiveDomain != "" && currentDomain != "" {
 		report["domain_match"] = archiveDomain == currentDomain
@@ -497,12 +625,12 @@ func buildRestoreReport(staging string, s *Server, lay restore.Layout) map[strin
 	}
 	report["has_xray_config"] = hasFile(lay.Xray)
 	if match, ok := report["domain_match"].(bool); ok && !match {
-		warnings = append(warnings, "домен в архиве не совпадает с текущим — старые ссылки подписок перестанут работать")
+		warnings = append(warnings, "домен в архиве отличается — для старых ссылок нужен прежний домен, иначе выдайте новые ссылки")
 	}
 	if nodes > 0 {
 		warnings = append(warnings, "При смене IP мастера разрешите новый IP на нодах. После переноса проверьте SSH-доступ к каждой ноде.")
 	}
-	warnings = append(warnings, "TLS из архива не используется — сертификат выпущен заново")
+	warnings = append(warnings, "TLS из архива не переносится. Проверьте сертификат и DNS текущего сервера.")
 	warnings = append(warnings, "пароль и секретный путь текущей панели НЕ меняются; все сессии завершаются")
 	warnings = append(warnings, "SSH-порт текущий сохраняется (не из архива)")
 	report["warnings"] = warnings
@@ -649,7 +777,7 @@ func pastGrace(status map[string]any) bool {
 func resetRestoreState() {
 	pendingMu.Lock()
 	for _, p := range pending {
-		os.Remove(p.path)
+		p.release()
 	}
 	pending = map[string]pendingArchive{}
 	pendingMu.Unlock()
@@ -657,4 +785,26 @@ func resetRestoreState() {
 	running = false
 	launchUnit = ""
 	runMu.Unlock()
+}
+func (p pendingArchive) release() {
+	if p.unlocked != nil {
+		p.unlocked.Close()
+	} else {
+		os.Remove(p.path)
+	}
+}
+func compareBackupAddresses(v4, v6 string, current systemapi.PublicIPs) string {
+	result := "unknown"
+	for i, p := range [][2]string{{v4, current.V4.IP}, {v6, current.V6.IP}} {
+		a, e := netip.ParseAddr(p[0])
+		b, f := netip.ParseAddr(p[1])
+		if e != nil || f != nil || a.Is4() != (i == 0) || a.Is4() != b.Is4() {
+			continue
+		}
+		if a != b {
+			return "changed"
+		}
+		result = "match"
+	}
+	return result
 }

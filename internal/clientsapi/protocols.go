@@ -170,6 +170,16 @@ func (a *API) SyncClientInboundAccess(r *http.Request, email, uuid string) error
 // фильтр по эффективному набору клиента, AWG-ссылка и TG-прокси.
 // SubscriptionLinks — единственная сборка ссылок для публичной подписки и админ-превью.
 func (a *API) SubscriptionLinks(uuid, email, name, subID string) []string {
+	return a.subscriptionLinks(uuid, email, name, subID, false)
+}
+
+// Checking a Telegram action must not create peers. A proxy or a legacy
+// fallback URL does not confirm that a VPN profile was provisioned.
+func (a *API) HasProfileLinks(uuid, email, name, subID string) bool {
+	return len(a.subscriptionLinks(uuid, email, name, subID, true)) > 0
+}
+
+func (a *API) subscriptionLinks(uuid, email, name, subID string, checkOnly bool) []string {
 	var specs []subscription.InboundSpec
 	rows, _ := a.Store.DB().Query(`SELECT tag,protocol,port,network,security,settings,stream,hidden,public_port FROM inbounds WHERE enabled=1 AND in_sub=1 AND tag NOT IN ('api-in','api','tls-dispatcher')`)
 	if rows != nil {
@@ -217,18 +227,22 @@ func (a *API) SubscriptionLinks(uuid, email, name, subID string) []string {
 			}
 		}
 		links = subscription.LinksFromInboundsHosts(specs, uuid, email, name, hosts, a.domain())
-	} else if a.needsLegacyProfile() {
+	} else if !checkOnly && a.needsLegacyProfile() {
 		// Только установки без строк inbounds: скрытый REALITY не возвращаем через fallback.
 		master := a.masterParams()
 		master.Address, master.Port, master.SNI = a.domain(), 443, a.domain()
 		links = subscription.ClientLinks(uuid, email, name, master)
 	}
 
-	a.ensureAWGPeerForSub(email)
+	if !checkOnly {
+		a.ensureAWGPeerForSub(email)
+	}
 	if link := a.awgPeerLink(subID); link != "" {
 		links = append(links, link)
 	}
-	links = append(links, a.tgProxyLinks()...)
+	if !checkOnly {
+		links = append(links, a.tgProxyLinks()...)
+	}
 	return links
 }
 

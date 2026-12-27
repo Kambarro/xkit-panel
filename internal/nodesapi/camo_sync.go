@@ -36,13 +36,12 @@ func camoSourceDir() string {
 // noop (ноды используют собственный sitegen с вариацией бренда).
 // Возвращает per-node результат для отчёта в UI.
 func (a *API) SyncCamoToNodes() (synced bool, results []CamoSyncResult) {
-	src := camoSourceDir()
-	custom := src == camoCustomDirSync
-	if !custom {
+	if camoCustomSource() == "" {
 		return false, nil
 	}
+
 	for _, n := range a.allNodes() {
-		if n.Host == "" || !n.Enabled || n.Health == "down" {
+		if n.Host == "" || !n.Enabled || !nodeInstallationReady(n.Health, n.TunnelCfg) {
 			continue
 		}
 		res := CamoSyncResult{Node: n.Name, Host: n.Host}
@@ -88,7 +87,7 @@ func (a *API) SyncCamoNodesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(results) == 0 {
-		httpx.WriteJSON(w, map[string]any{"ok": false, "reason": "нет доступных нод для синхронизации (выключены или down)"})
+		httpx.WriteJSON(w, map[string]any{"ok": false, "reason": "нет включённых установленных нод для синхронизации"})
 		return
 	}
 	ok, done, skipped := camoSyncSummary(results)

@@ -27,7 +27,11 @@ import (
 var reconnectXray = func(c *xray.Client) error { return c.Reconnect() }
 
 func (s *Server) restartXrayAndSync() error {
-	if err := exec.Command("systemctl", "restart", "xray").Run(); err != nil {
+	return s.runXrayAndSync(context.Background(), "restart")
+}
+
+func (s *Server) runXrayAndSync(ctx context.Context, action string) error {
+	if err := exec.CommandContext(ctx, "systemctl", action, "xray").Run(); err != nil {
 		log.Printf("restart xray: %v", err)
 		s.store.AddEvent("xray_restart", "error", "рестарт xray: "+err.Error(), "{}")
 		return fmt.Errorf("рестарт xray: %w", err)
@@ -36,7 +40,7 @@ func (s *Server) restartXrayAndSync() error {
 	active := false
 	for i := 0; i < 34; i++ {
 		time.Sleep(300 * time.Millisecond)
-		if out, err := exec.Command("systemctl", "is-active", "xray").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
+		if out, err := exec.CommandContext(ctx, "systemctl", "is-active", "xray").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
 			active = true
 			break
 		}
@@ -63,6 +67,19 @@ func (s *Server) restartXrayAndSync() error {
 			s.store.AddEvent("xray_restart", "error",
 				fmt.Sprintf("xray запущен, но gRPC не подключился за 5 попыток: %v", lastErr), "{}")
 			return fmt.Errorf("xray: gRPC подключение не восстановлено после рестарта: %w", lastErr)
+		}
+		if action == "start" {
+			if s.ctrl == nil {
+				return fmt.Errorf("Нет подтверждения маршрутов")
+			}
+			if err := s.ctrl.SyncRulesChecked(ctx); err != nil {
+				return err
+			}
+			s.RestoreInbounds()
+			if !s.fleetMasterReady(ctx) {
+				return fmt.Errorf("Проверьте клиентов и маршруты Xray")
+			}
+			return nil
 		}
 		if s.ctrl != nil {
 			s.ctrl.SyncRulesNow(context.Background())

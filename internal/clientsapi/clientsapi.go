@@ -331,7 +331,8 @@ func (a *API) PublicClientCountry(w http.ResponseWriter, r *http.Request, subID 
 		if newCountry == "" || strings.EqualFold(newCountry, "any") {
 			newCountry = "any"
 		}
-		newCode, err := a.Store.ChangeClientCountry(email, newCountry, 10, "subscription")
+		previous := store.Client{Email: email, SubID: subID, Country: country, CountryCode: code}
+		change, err := a.Store.ChangeSubscriptionCountry(r.Context(), previous, newCountry, 0)
 		if errors.Is(err, store.ErrCountryRateLimit) {
 			http.Error(w, err.Error(), http.StatusTooManyRequests)
 			return
@@ -344,6 +345,8 @@ func (a *API) PublicClientCountry(w http.ResponseWriter, r *http.Request, subID 
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		defer change.Done()
+		newCode := change.Code
 		// A-28: при провале PushAssignment откатываем страну к прежней и
 		// возвращаем ok:false/degraded. Прежде country уже была записана и
 		// event создан до PushAssignment; при ошибке назначения handler лишь
@@ -363,7 +366,7 @@ func (a *API) PublicClientCountry(w http.ResponseWriter, r *http.Request, subID 
 					prev = "any"
 					prevCode = 0
 				}
-				if rerr := a.Store.RestoreClientCountry(email, prev, prevCode, "subscription-rollback"); rerr != nil {
+				if rerr := change.Rollback(); rerr != nil {
 					a.Store.AddEvent("country_change", "error",
 						fmt.Sprintf("%s: откат страны на %s не выполнен: %v", email, prev, rerr),
 						fmt.Sprintf(`{"email":%q}`, email))

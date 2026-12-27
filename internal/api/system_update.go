@@ -342,8 +342,14 @@ func (s *Server) panelUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	} else if !p.lastByte.IsZero() {
 		idle = int64(time.Since(p.lastByte) / time.Second)
 	}
+	var encrypted bool
+	if state.Status == "ready" && s.backupMgr != nil {
+		protected, err := s.backupMgr.Encrypted()
+		encrypted = protected || err != nil
+	}
 	writeJSON(w, map[string]any{
-		"status": state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err,
+		"backup_encrypted": encrypted,
+		"status":           state.Status, "version": state.Version, "channel": state.Channel, "job_id": state.JobID, "error": state.Err,
 		"route": state.Route,
 		"phase": p.phase, "downloaded_bytes": p.size, "total_bytes": p.total, "bytes_per_sec": p.rate, "idle_seconds": idle,
 	})

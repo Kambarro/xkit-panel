@@ -324,10 +324,10 @@ func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled 
 	}
 	down := state == "down" && n.Health != "down"
 	if down {
-		b.store.AddEvent("node_down", "error", fmt.Sprintf("нода %s недоступна, неудачных проверок подряд: %d", n.ID, fails), fmt.Sprintf(`{"node":%q}`, n.ID))
+		b.store.AddEvent("node_down", "error", fmt.Sprintf("VPN через ноду %s недоступен, неудачных проверок подряд: %d", n.ID, fails), fmt.Sprintf(`{"node":%q}`, n.ID))
 	}
 	if state == "alive" && n.Health == "down" {
-		b.store.AddEvent("node_up", "ok", fmt.Sprintf("нода %s восстановилась", n.ID), fmt.Sprintf(`{"node":%q}`, n.ID))
+		b.store.AddEvent("node_up", "ok", fmt.Sprintf("VPN через ноду %s восстановлен", n.ID), fmt.Sprintf(`{"node":%q}`, n.ID))
 	}
 	return state, nil
 }

@@ -184,7 +184,7 @@ const screenVisit=0,sshMigrations=new Set(),stub=()=>'',nodeTunnelLabel=stub,fla
 const updateRent={},trafficHeaderLabel=stub,nodeBarClass=stub,nodeRentLabel=stub,trafficCell=stub,nodeSettingsButton=stub,trafficPeriodTag=stub,loadNodesQuality=stub,refreshBalancerMenu=stub,applyExpert=stub;
 let badge,note,now=0;Date.now=()=>now;
 function renderBadge(html){
- badge={dataset:{provisionHealth:html.match(/data-provision-health="([^"]+)"/)?.[1]},textContent:html,
+ badge={get firstElementChild(){return this},dataset:{provisionHealth:html.match(/data-provision-health="([^"]+)"/)?.[1]},textContent:html,
   set outerHTML(value){renderBadge(value)},get outerHTML(){return html}};
 }
 function modal(html){
@@ -205,9 +205,9 @@ fetch=async(url,opts)=>{
 (async()=>{
  await openNodeHub(id);assert.match(badge.textContent,/Установка/);note.value='черновик';
  response=Response.json({id,step:7,total:7,name:'Готово',done:true,error:''});await tick();
- assert.equal(refreshes,2);assert.match(badge.textContent,/Не проверена/,'done with failed list GET');
+ assert.equal(refreshes,2);assert.match(badge.textContent,/VPN: Неизвестно/,'done with failed list GET');
  now+=3000;await tick();now+=3000;await tick();
- assert.match(badge.outerHTML,/text-ok.*Доступна/);assert.equal(note.value,'черновик');assert.equal(requests.length,1);
+ assert.match(badge.outerHTML,/text-ok.*Доступен/);assert.equal(note.value,'черновик');assert.equal(requests.length,1);
 })().catch(err=>{console.error(err);process.exitCode=1});`)
 }
 
@@ -215,7 +215,7 @@ func TestAddNodeProvisionRefreshRetry(t *testing.T) {
 	runUIJavaScript(t, provisionUIJS(t)+`
 let now=0,mode='offline',release;Date.now=()=>now;
 const pending=nodeStatusBadge(node);
-const badges=rows.map(()=>({dataset:{provisionHealth:pending.match(/data-provision-health="([^"]+)"/)?.[1]},textContent:'Установка'}));
+const badges=rows.map(()=>({get firstElementChild(){return this},dataset:{provisionHealth:pending.match(/data-provision-health="([^"]+)"/)?.[1]},textContent:'Установка'}));
 document.querySelectorAll=s=>s==='[data-provision-health]'?badges:[];
 const done={step:7,total:7,name:'Готово',done:true,error:''};
 async function loadScreen(screen){
@@ -228,14 +228,14 @@ async function loadScreen(screen){
 (async()=>{
  response=Response.json(done);await tick();await tick();assert.equal(refreshes,1);
  const firstBadges=badges.map(b=>b.textContent);
- assert.doesNotMatch(nodeStatusBadge(node),/Установка|Доступна/,'stale list rendered after done');
+ assert.doesNotMatch(nodeStatusBadge(node),/Установка|Доступен/,'stale list rendered after done');
  hidden=true;now+=10000;await tick();assert.equal(refreshes,1);hidden=false;
  mode='slow';await tick();assert.equal(refreshes,2,'retry the failed list read');
  now+=10000;await tick();assert.equal(refreshes,2,'no overlapping reads');
  mode='ready';release();await new Promise(setImmediate);await tick();
  assert.equal(node.health,'alive');assert.equal(refreshes,2);assert.equal(requests.length,1);
- assert.match(nodeStatusBadge(node),/Доступна/);
- for(const text of firstBadges)assert.doesNotMatch(text,/Установка|Доступна/);
+ assert.match(nodeStatusBadge(node),/Доступен/);
+ for(const text of firstBadges)assert.doesNotMatch(text,/Установка|Доступен/);
  for(const row of rows)assert.match(row.innerHTML,/Установка завершена/);
  mode='stale';node.health='provisioning';refreshes=0;delete window.__provisionWatch[id];
  response=Response.json({...done,error:'failed'});await tick();await tick();assert.equal(refreshes,1,'no recursive refresh');
@@ -249,7 +249,7 @@ func TestAddNodeProvisionProgress(t *testing.T) {
 	runUIJavaScript(t, provisionUIJS(t)+`
 async function loadScreen(screen){assert.equal(screen,'nodes');refreshes++;node.health='alive';node.enabled=true;rows.forEach(row=>row.innerHTML='');pollProvisioningNodes()}
 (async()=>{
- assert.match(nodeStatusBadge(node),/Установка/);assert.match(nodeStatusBadge({...node,health:'down'}),/Отключена/);
+ assert.match(nodeStatusBadge(node),/Установка/);assert.match(nodeStatusBadge({...node,health:'down'}),/Нода отключена/);
  hidden=true;await tick();assert.equal(requests.length,0);hidden=false;
  const live={step:6,total:7,name:'Проверка сайта и агент',done:false,error:''};
  let release;response=new Promise(r=>release=r);await tick();await tick();

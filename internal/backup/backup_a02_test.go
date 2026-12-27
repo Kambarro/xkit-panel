@@ -68,7 +68,10 @@ func TestBackupFinalizedBeforeTGSend(t *testing.T) {
 		return nil
 	})
 	// включаем TG-отправку
-	st.SetSetting("backup_tg_send", "1")
+	st.SetSetting("tg_admin", "111")
+	if err := Configure(m, st, map[string]string{"backup_tg_send": "1", "recipient": "111"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := m.Create(context.Background()); err != nil {
 		t.Fatalf("Create: %v", err)

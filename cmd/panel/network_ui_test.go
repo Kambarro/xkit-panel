@@ -71,7 +71,7 @@ func TestNetworkClientsReopen(t *testing.T) {
 func TestNetworkLive(t *testing.T) {
 	runUIJavaScript(t, uiFunctionBetween(t, "function liveTick(", "function startDashLive(")+`
  const assert=require('node:assert/strict');let reads=[],visible=true,ready=true,dashPeriod='5m',lastFull=0,lastLive=0;
- const fetch={canPoll:()=>ready},dashVisible=()=>visible,refreshSidebar=()=>reads.push('sidebar'),refreshDashTraffic=()=>reads.push('recent'),loadDashTraffic=()=>reads.push('history'),refreshKPI=()=>reads.push('kpi'),loadDash=()=>reads.push('full'),refreshActivity=()=>{},pollProvisioningNodes=()=>{};
+ const fetch={canPoll:()=>ready},dashVisible=()=>visible,refreshSidebar=()=>reads.push('sidebar'),refreshDashTraffic=()=>reads.push('recent'),loadDashTraffic=()=>reads.push('history'),refreshKPI=()=>reads.push('kpi'),loadDash=()=>reads.push('full'),refreshActivity=()=>{},pollProvisioningNodes=()=>{},expireNodeSSH=()=>{};
  for(let t=2000;t<=60000;t+=2000)liveTick(t);
  const count=k=>reads.filter(v=>v===k).length;assert.equal(count('sidebar'),30);assert.equal(count('full'),1);assert.equal(count('recent'),15);assert.equal(count('kpi'),14);assert.equal(count('history'),14);
  reads=[];ready=false;liveTick(62000);assert.deepEqual(reads,[]);ready=true;visible=false;liveTick(64000);assert.deepEqual(reads,['sidebar']);`)

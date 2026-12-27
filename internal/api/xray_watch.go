@@ -52,6 +52,7 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	var lastErr bool
+	var misses int
 	haveLast := false
 	var lastDriftHeal time.Time // backoff для лечения дрейфа правил
 	for {
@@ -64,6 +65,14 @@ func (s *Server) watchXrayRestartEvery(ctx context.Context, interval time.Durati
 		_, err := s.xray.OnlineUsers(pctx)
 		cancel()
 		failed := err != nil
+		if failed && ctx.Err() == nil {
+			misses++
+			if misses == 3 {
+				s.store.AddEvent("xray_watch", "error", "Нет ответа от API Xray при трёх последовательных проверках", "{}")
+			}
+		} else {
+			misses = 0
+		}
 		if !failed {
 			actx, cancel := context.WithTimeout(ctx, managedAWGTimeout)
 			s.restoreAWG(actx, true)

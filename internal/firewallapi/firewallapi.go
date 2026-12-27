@@ -173,14 +173,18 @@ func (a *API) SyncNow(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, errors.New("нужна сессия владельца"))
 		return
 	}
+	prefix := ""
+	if strings.HasSuffix(r.URL.Path, "/doctor/fix") {
+		prefix = "Доктор: "
+	}
 	needed, state, err := a.sync(true, true)
 	if err != nil {
 		if a.Store != nil && a.Store.DB() != nil {
-			a.Store.AddEvent("firewall", "warn", "sync UFW: "+err.Error(), "{}")
+			a.Store.AddEvent("firewall", "warn", prefix+"sync UFW: "+err.Error(), "{}")
 		}
 		failure(w, 503, err)
 		return
 	}
-	a.Store.AddEvent("firewall", "ok", "UFW синхронизирован с активными протоколами", "{}")
+	a.Store.AddEvent("firewall", "ok", prefix+"UFW синхронизирован с активными протоколами", "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true, "needed": needed, "auto_ports": state.AutoPorts(), "output": "UFW синхронизирован"})
 }

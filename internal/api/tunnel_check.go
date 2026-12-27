@@ -47,6 +47,18 @@ func (s *Server) checkNodeRoute(ctx context.Context, n store.Node, ip string) (t
 		}
 		slot.mu.Unlock()
 	}
+	// Legacy tunnels have their own endpoint and DNS. SSH failure must not
+	// suppress their test, nor should an SSH address replace that endpoint.
+	if s.cascadeChecks != nil {
+		pref, err := s.preference(n.ID)
+		if err != nil {
+			return 0, false
+		}
+		if pref.Mode == "legacy" {
+			d, _, err := s.probeLegacy(ctx, n, 0)
+			return d, err == nil
+		}
+	}
 	if ip == "" {
 		return 0, false
 	}

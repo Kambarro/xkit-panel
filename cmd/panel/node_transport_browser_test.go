@@ -30,12 +30,12 @@ func TestTransportBrowser(t *testing.T) {
  (async()=>{
  const browser=await chromium.launch({executablePath:process.env.XKIT_UI_CHROMIUM});
  try{
- const page=await browser.newPage({viewport:{width:320,height:820},serviceWorkers:'block'});
+ const page=await browser.newPage({viewport:{width:320,height:820},serviceWorkers:'block',reducedMotion:'reduce'});
  page.setDefaultTimeout(6500);
- const errors=[],posts=[],plans=[],polls=[];
+ const errors=[],posts=[],plans=[],polls=[],checks=[];
  let release,planReads=0,peak=0,original=443,surveyReply,surveyReads=0;
  page.on('pageerror',e=>errors.push(e.message));
- const node={id:'n/?',name:'Lab',enabled:true,health:'alive',tunnel:'hysteria2',xray_tunnel:'hysteria2',country:'DE',latency_ms:17};
+ const node={id:'n/?',name:'Lab',enabled:true,health:'alive',tunnel:'hysteria2',xray_tunnel:'hysteria2',country:'DE',latency_ms:17,ssh_status:'unavailable',ssh_checked_at:Math.floor(Date.now()/1000)-30};
  const job={id:node.id,job_id:'j/?',kind:'transport'};
  const fixture=k=>({nodes:[node],dashboard:{nodes:[node]},'settings?key=expert_mode':{value:'1'},'setup-status':{complete:true},
    'nodes/path':{mode:'legacy',active:'legacy',transport:node.tunnel},'nodes/awg-cascade':{id:node.id,running:false},
@@ -50,6 +50,14 @@ func TestTransportBrowser(t *testing.T) {
      return send({...job,status:'pending'},202);
    }
    if(k==='panel-snapshot')return send({results:q.getAll('read').map(x=>({status:200,body:fixture(x)}))});
+   if(k==='nodes/check'){
+     checks.push([q.get('id'),q.get('full')]);
+     const ok=node.ssh_status!=='available';
+     const ssh={ssh_status:ok?'available':'unavailable',ssh_checked_at:Math.floor(Date.now()/1000)};
+     Object.assign(node,ssh); // The next list read returns the latest SSH observation, not a new VPN result.
+     return send({id:node.id,full:true,healthy:ok,passed:ok?2:1,total:2,...ssh,
+       checks:[{name:'SSH доступ',ok,detail:ok?'OK':'SSH недоступен'},{name:'Туннель',ok:true,detail:'OK'}]});
+   }
    if(k==='nodes/survey')surveyReads++;
    if(k==='nodes/survey')return send({done:true,isolated:true,best:'tcp-reality',best_family:'ipv4',results:[
       {transport:'tcp-reality',ok:true,rtt_ms:3,family:'ipv4'},{transport:'tcp-reality',ok:true,rtt_ms:2,family:'ipv6'},
@@ -73,8 +81,26 @@ func TestTransportBrowser(t *testing.T) {
    return send(fixture(k==='settings'?k+u.search:k));
  });
  await page.goto('http://127.0.0.1/lab/');await page.waitForFunction(()=>expertMode);
+ const fits=async selector=>assert(await page.evaluate(selector=>{
+   const box=document.querySelector(selector);return document.documentElement.scrollWidth===innerWidth&&box.scrollWidth<=box.clientWidth;
+ },selector),selector);
+ await page.locator('#dash-nodes .dash-node').waitFor();
+ assert.match(await page.locator('#dash-nodes').innerText(),/VPN: Доступен.*Сервер \(SSH\): Недоступен.*Проверка SSH: \d/s);
+ for(const width of [1366,390,320]){await page.setViewportSize({width,height:820});await fits('#dash-nodes .dash-node')}
  await page.evaluate(id=>openNodeHub(id),node.id);
  const el=s=>page.locator(s),click=s=>el(s).click();
+ // Child sheets must restore the live editor and not reconstruct its inputs.
+ await el('#node-page').evaluate(e=>{window.originalPage=e;e.querySelector('[data-node-section=rental]').open=true});
+ const quality='#node-page button[onclick^=openNodeQuality]';
+ for(const action of ['close','escape','history']){
+   await click(quality);await el('#nq-body').waitFor();
+   if(action==='close')await click('#modal .sheet-close');
+   else if(action==='escape')await page.keyboard.press('Escape');
+   else await page.goBack();
+   await el('#node-page [data-node-section=rental][open]').waitFor();
+   assert(await el('#node-page').evaluate(e=>window.originalPage===e));
+   assert(await el(quality).evaluate(e=>document.activeElement===e));
+ }
  await click('[data-node-section=connection]>summary');
  await page.waitForFunction(()=>document.querySelector('#path-mode').disabled===false);
  assert.deepEqual(plans,[]);assert.deepEqual(posts,[]);
@@ -97,10 +123,12 @@ func TestTransportBrowser(t *testing.T) {
  await page.setViewportSize({width:390,height:850});
  original=443;node.health='degraded';node.latency_ms=9999;
  await page.evaluate(id=>{locale='en';document.documentElement.dataset.theme='light';return openNodeHub(id)},node.id);
+ assert.match(await el('.node-heading').innerText(),/VPN: Connection issue.*Server \(SSH\): Unavailable.*SSH check: \d/s);
+ await fits('#modal>.card');
  await click('[data-node-section=connection]>summary');
  await click('button[onclick^=openNodeSurvey]');
  await el('[data-survey-transport=ws-tls]').waitFor();
- assert.match(await el('#modal').innerText(),/connection issue/i);
+ assert.match(await el('#modal').innerText(),/VPN: Connection issue/i);
  assert.doesNotMatch(await el('#sv-body').innerText(),/best|рекомендуется|[а-яё]/i);
  assert.equal(peak,1);assert.deepEqual(plans.slice(2),[[node.id,'tcp-reality',null],[node.id,'ws-tls',null]]);
  await click('[data-survey-transport=tcp-reality]');assert.equal(plans.length,4);
@@ -138,14 +166,47 @@ func TestTransportBrowser(t *testing.T) {
  }
  assert.equal(posts.length,1);
  await page.evaluate(()=>closeModal());
+ await el('#node-page [data-node-section=connection][open]').waitFor();
+ await click('#node-page .back');await el('#modal').waitFor({state:'detached'});
  Object.assign(node,{health:'down',probe_skip:'path_changed',probe_recovery:2});
  await page.evaluate(()=>show('nodes'));await el('#nodes-table .node-link').waitFor();
- assert.match(await el('#nodes-table').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
- await page.setViewportSize({width:320,height:820});
- assert.match(await el('#nodes-cards').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
+ assert.match(await el('#nodes-table').innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился/s);
+ await fits('#nodes-table');
+ assert.match(await el('#nodes-table').innerText(),/Сервер \(SSH\): Недоступен/);
+ for(const width of [390,320]){
+   await page.setViewportSize({width,height:820});await fits('#nodes-cards');
+   assert.match(await el('#nodes-cards').innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился.*Сервер \(SSH\): Недоступен/s);
+ }
+ const expectedChecks=[];
+ for(const [width,list,state,label] of [[1366,'#nodes-table','ok','Доступен'],[320,'#nodes-cards','warning','Недоступен']]){
+   await page.setViewportSize({width,height:820});
+   await click(list+' .node-link');
+   await click('#node-check');await el('#nm-body[data-state='+state+']').waitFor();
+   const status='Сервер (SSH): '+label;
+   assert((await el('.node-heading').innerText()).includes(status));
+   await click('#node-page .back');await el('#modal').waitFor({state:'detached'});
+   await el(list+' [data-node-ssh]').filter({hasText:status}).waitFor();
+   assert.match(await el(list).innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился/s);
+   assert.equal(await el('#nodes-table [data-node-ssh],#nodes-cards [data-node-ssh]').filter({hasText:status}).count(),2);
+   const cached=await page.evaluate(id=>window.__nodesCache.find(n=>n.id===id),node.id);
+   assert.equal(cached.ssh_status,node.ssh_status);assert.equal(cached.ssh_checked_at,node.ssh_checked_at);
+   expectedChecks.push([node.id,'1']);assert.deepEqual(checks,expectedChecks);assert.equal(posts.length,1);
+ }
  await click('#nodes-cards .node-link');
- assert.match(await el('.node-heading').innerText(),/Недоступна.*2\/3.*маршрут изменился/s);
- assert(await page.evaluate(()=>document.querySelector('#modal>.card').scrollWidth<=document.querySelector('#modal>.card').clientWidth));
+ assert.match(await el('.node-heading').innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился.*Сервер \(SSH\): Недоступен/s);
+ await el('#ns-note').evaluate(e=>{e.value='черновик';e.dispatchEvent(new Event('input',{bubbles:true}))});
+ await click('#node-check');await el('#nm-body[data-state=ok]').waitFor();
+ expectedChecks.push([node.id,'1']);assert.deepEqual(checks,expectedChecks);assert.equal(posts.length,1);
+ assert.equal(await el('#ns-note').inputValue(),'черновик');
+ assert.match(await el('.node-heading').innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился.*Сервер \(SSH\): Доступен/s);
+ assert.equal(await el('#nm-body .node-probe').count(),2);
+ for(const width of [1366,390,320]){await page.setViewportSize({width,height:820});await fits('#modal>.card')}
+ await el('#ns-note').evaluate(e=>{e.value='';e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('blur'))});
+ await page.evaluate(()=>{
+   const now=Date.now;Date.now=()=>now()+3601000;
+   try{expireNodeSSH()}finally{Date.now=now}
+ });
+ assert.match(await el('.node-heading').innerText(),/Сервер \(SSH\): Неизвестно.*Проверка SSH: \d/s);
  await click('[data-node-section=connection]>summary');await click('button[onclick^=openNodeSurvey]');
  await el('[data-survey-transport=ws-tls]').waitFor();
  assert.match(await el('#modal').innerText(),/сравнение можно запустить.*SSH/i);

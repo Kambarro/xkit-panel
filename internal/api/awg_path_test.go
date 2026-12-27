@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -230,11 +231,11 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 	if len(links) != 1 || links[0].Name != "lo" {
 		t.Fatal("not in isolated lab")
 	}
-	hosts := []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com"}
+	hosts := []string{"connectivitycheck.gstatic.com", "cp.cloudflare.com", "detectportal.firefox.com"}
 	u, err := stack.ListenUDPAddrPort(netip.MustParseAddrPort("1.1.1.1:53"))
 	must(err)
 	defer u.Close()
-	var resolved [2]atomic.Bool
+	var resolved [3]atomic.Bool
 	go func() {
 		buf := make([]byte, 1500)
 		for {
@@ -258,9 +259,20 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 	}()
 	cert, err := tls.LoadX509KeyPair("/run/cert", "/run/key")
 	must(err)
-	var drift, changed atomic.Bool
+	var drift, changed, outage atomic.Bool
 	hits := make(chan string, 16)
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == hosts[2] {
+			if r.RequestURI != "/success.txt" || r.Method != "GET" || r.TLS.ServerName != r.Host {
+				t.Error("wrong fallback URL or SNI")
+			}
+			if !outage.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			fmt.Fprint(w, "success\n")
+			return
+		}
 		if r.Method != "GET" || r.RequestURI != "/generate_204" || r.TLS.ServerName != r.Host || !slices.Contains(hosts, r.Host) {
 			t.Error("wrong HTTPS request")
 		}
@@ -268,7 +280,7 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 		if drift.Load() {
 			changed.Store(true)
 		}
-		if r.Host == hosts[0] {
+		if r.Host == hosts[0] || outage.Load() {
 			w.WriteHeader(302)
 			return
 		}
@@ -317,7 +329,7 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	reject.Store(true)
-	if known, ok, d := s.probeNodePath(ctx, n); !known || ok || d != 0 || refused.Load() != 2 || len(hits) != 0 {
+	if known, ok, d := s.probeNodePath(ctx, n); !known || ok || d != 0 || refused.Load() != 3 || len(hits) != 0 {
 		t.Errorf("SOCKS CONNECT bypassed: known=%t ok=%t refused=%d hits=%d", known, ok, refused.Load(), len(hits))
 	}
 	reject.Store(false)
@@ -337,6 +349,11 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 	if !resolved[0].Load() || !resolved[1].Load() || len(hits) != 3 || <-hits != hosts[1] || <-hits != hosts[0] || <-hits != hosts[1] {
 		t.Error("wrong target order, DNS or redirect handling")
 	}
+	outage.Store(true)
+	if d, e := s.probeActiveAWG(ctx, n.ID, 1); e != nil || d <= 0 || !resolved[2].Load() {
+		t.Fatal("AWG fallback not verified", d, e)
+	}
+	outage.Store(false)
 	drift.Store(true)
 	if d, e := s.probeActiveAWG(ctx, n.ID, 1); !changed.Load() || !errors.Is(e, errHealthUnknown) || d != 0 {
 		t.Error("changed AWG outbound accepted as proof")
@@ -353,7 +370,7 @@ func testAWGCascadePath(t *testing.T, c *awgCascade, stack *netstack.Net) {
 	if known, ok, d := s.probeNodePath(ctx, n); known || ok || d != 0 || checks != 2 {
 		t.Error("changed AWG outbound retried as a path failure")
 	}
-	s.cascadeChecks.https = func(ctx context.Context, target int, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
+	s.cascadeChecks.https = func(ctx context.Context, target nodesapi.CascadeAttempt, dial func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
 		d, err := nodesapi.CheckCascadeHTTPS(ctx, target, dial)
 		if err == nil {
 			cascadesMu.Lock()

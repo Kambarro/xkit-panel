@@ -22,7 +22,6 @@ import (
 	"github.com/kambarro/xkit-panel/internal/httpx"
 	"github.com/kambarro/xkit-panel/internal/securityapi"
 	"github.com/kambarro/xkit-panel/internal/store"
-	"github.com/kambarro/xkit-panel/internal/util"
 )
 
 // API — обработчики домена диагностики.
@@ -40,9 +39,13 @@ type API struct {
 	BackupMgr    func() *backup.Manager
 	AgentToken   func(nodeID string) string
 	SSH          func(host, script string) (string, error)
+	SSHNode      func(n store.Node, script string) (string, error)
+	InstallAgent func(store.Node) error
+	NodeCommand  func(context.Context, store.Node, string) (string, error)
 	NodePaths    func(id, host string) (status, detail string)
 	Congestion   func() (string, error)
-	ApplyBBR     func(bool) (string, error)
+	RestoreXray  func(context.Context) error
+	RealityReady func(context.Context) bool
 
 	CheckMasterCamo   func(string) (status, detail string)
 	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
@@ -99,13 +102,6 @@ func (a *API) agentToken(id string) string {
 	return a.AgentToken(id)
 }
 
-func (a *API) ssh(host, script string) (string, error) {
-	if a.SSH == nil {
-		return "", fmt.Errorf("ssh недоступен")
-	}
-	return a.SSH(host, script)
-}
-
 func (a *API) congestion() (string, error) {
 	if a.Congestion == nil {
 		return "", fmt.Errorf("недоступно")
@@ -113,14 +109,14 @@ func (a *API) congestion() (string, error) {
 	return a.Congestion()
 }
 
-func (a *API) applyBBR(on bool) (string, error) {
-	if a.ApplyBBR == nil {
-		return "", fmt.Errorf("недоступно")
-	}
-	return a.ApplyBBR(on)
-}
-
 type Check struct {
+	Key      string `json:"key,omitempty"`
+	NodeHost string `json:"-"`
+	NodePort int    `json:"-"`
+
+	NodeID string `json:"node_id,omitempty"`
+	Code   string `json:"code,omitempty"` // assigned by the panel, not by a remote action
+
 	ID         string      `json:"id"`
 	Name       string      `json:"name"`
 	Status     string      `json:"status"` // ok, warn, error, checking
@@ -153,31 +149,61 @@ func masterSecurityCheck(state securityapi.Fail2banState) Check {
 	return c
 }
 
+const (
+	agentCurlError = "XKIT_DOCTOR_CURL_ERROR"
+	agentHTTPError = "XKIT_DOCTOR_HTTP_ERROR"
+)
+
+// Сбой локального запроса не должен менять код завершения SSH или отдавать частичный ответ.
+func agentDoctorScript(token string, port int) string {
+	if strings.ContainsAny(token, "\r\n\x00") {
+		token = ""
+	}
+	return fmt.Sprintf(`if reply=$(curl -q -s --noproxy '*' --max-time 8 -w ':%%{http_code}' -H @- http://127.0.0.1:%d/doctor 2>/dev/null <<'HEADER'
+X-Agent-Token: %s
+HEADER
+); then
+  case "$reply" in
+    *:200) printf '%%s\n' "${reply%%:200}" ;;
+    *) echo %s ;;
+  esac
+else
+  echo %s
+fi`, port, token, agentHTTPError, agentCurlError)
+}
+
+func parseAgentChecks(out, token string) []Check {
+	var checks []Check
+	if json.Unmarshal([]byte(out), &checks) != nil || len(checks) == 0 {
+		return nil
+	}
+	seen := map[string]bool{"ssh": true, "agent": true, "paths": true}
+	for _, c := range checks {
+		if strings.TrimSpace(c.ID) == "" || seen[c.ID] {
+			return nil
+		}
+		switch c.Status {
+		case "ok", "warn", "error", "checking":
+		default:
+			return nil
+		}
+		seen[c.ID] = true
+		for _, field := range []string{c.ID, c.Name, c.Detail} {
+			if (token != "" && strings.Contains(field, token)) || strings.Contains(field, "X-Agent-Token") || strings.Contains(field, "curl ") {
+				return nil
+			}
+		}
+	}
+	return checks
+}
+
 func (a *API) Checks() []Check {
 	var checks []Check
 	add := func(id, name, status, detail string, fixable bool, fixLabel string) {
 		checks = append(checks, Check{ID: id, Name: name, Status: status, Detail: detail, Fixable: fixable, FixLabel: fixLabel})
 	}
 
-	// 1. Certificate expiry
-	certPath := "/etc/letsencrypt/live/" + a.domain() + "/fullchain.pem"
-	if out, err := exec.Command("openssl", "x509", "-enddate", "-noout", "-in", certPath).Output(); err == nil {
-		dateStr := strings.TrimSpace(strings.TrimPrefix(string(out), "notAfter="))
-		if t, err := time.Parse("Jan  2 15:04:05 2006 MST", dateStr); err == nil {
-			days := int(time.Until(t).Hours() / 24)
-			if days > 14 {
-				add("cert", "Сертификат TLS", "ok", fmt.Sprintf("Действителен ещё %d дн.", days), false, "")
-			} else if days > 0 {
-				add("cert", "Сертификат TLS", "warn", fmt.Sprintf("Истекает через %d дн.!", days), true, "Продлить")
-			} else {
-				add("cert", "Сертификат TLS", "error", "ИСТЁК!", true, "Продлить")
-			}
-		} else {
-			add("cert", "Сертификат TLS", "warn", "Не удалось разобрать дату: "+dateStr, true, "Продлить")
-		}
-	} else {
-		add("cert", "Сертификат TLS", "error", "Сертификат не найден: "+certPath, true, "Выпустить")
-	}
+	checks = append(checks, certificateCheck(a.domain()))
 
 	// 2. Camo alive
 	if a.CheckMasterCamo != nil {
@@ -186,13 +212,7 @@ func (a *API) Checks() []Check {
 		add("camo", "Camo-сайт", status, detail, false, "")
 	}
 
-	// 3. Xray alive
-	if out, err := exec.Command("systemctl", "is-active", "xray").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
-		add("xray", "Xray-core", "ok", "Работает", false, "")
-	} else {
-		add("xray", "Xray-core", "error", "Не работает!", true, "Перезапустить")
-	}
-
+	checks = append(checks, serviceCheck("xray", "Xray-core"))
 	// 4. Xray version
 	if out, err := exec.Command("/usr/local/bin/xray", "version").Output(); err == nil {
 		ver := strings.Fields(string(out))
@@ -204,10 +224,15 @@ func (a *API) Checks() []Check {
 	}
 
 	// 5. REALITY anchor
-	if ib, _ := a.Store.GetInbound("vless-reality"); ib != nil && ib.Enabled {
-		add("reality", "REALITY якорь :443", "ok", "Включён", false, "")
+	if ib, err := a.Store.GetInbound("vless-reality"); err != nil {
+		add("reality", "REALITY", "unknown", "Не удалось прочитать настройки", false, "")
+	} else if ib != nil && ib.Enabled {
+		add("reality", "REALITY якорь :443", "ok", "Включён в настройках", false, "")
+		if a.RealityReady != nil && !a.RealityReady(context.Background()) {
+			add("reality_access", "Доступ REALITY", "error", "Доступ клиентов не подтверждён", true, "Восстановить")
+		}
 	} else {
-		add("reality", "REALITY якорь :443", "error", "Выключен или отсутствует!", true, "Включить")
+		add("reality", "REALITY якорь :443", "error", "Вход или доступ клиентов не подтверждён", true, "Восстановить")
 	}
 
 	// 5b. Hysteria2: РЕАЛЬНАЯ auth-проба (аудит #2c) — порт может слушать,
@@ -228,7 +253,7 @@ func (a *API) Checks() []Check {
 	case subPrefix == "":
 		add("sub", "Подписки", "warn", "Префикс не задан", false, "")
 	case subID == "":
-		add("sub", "Подписки", "ok", "Префикс задан; активных клиентов нет — выдача не проверялась", false, "")
+		add("sub", "Подписки", "info", "Префикс задан; активных клиентов нет — выдача не проверялась", false, "")
 	default:
 		testURL := "https://" + a.domain() + "/" + subPrefix + "/" + subID
 		if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", "--max-time", "5", testURL).Output(); err == nil {
@@ -243,18 +268,20 @@ func (a *API) Checks() []Check {
 			if code == "200" && size != "0" {
 				add("sub", "Подписки", "ok", "Выдача подписки OK ("+size+" байт)", false, "")
 			} else {
-				add("sub", "Подписки", "warn", "HTTP "+code+" · "+size+" байт", true, "Перезапустить панель")
+				add("sub", "Подписки", "warn", "HTTP "+code+" · "+size+" байт", false, "")
 			}
 		} else {
-			add("sub", "Подписки", "error", "Не отвечает", true, "Перезапустить панель")
+			add("sub", "Подписки", "error", "Не отвечает", false, "")
 		}
 	}
 
 	// 7. BBR
-	if congestion, err := a.congestion(); err == nil && congestion == "bbr" {
+	if congestion, err := a.congestion(); err != nil {
+		add("bbr", "BBR", "unknown", "Не удалось проверить", false, "")
+	} else if congestion == "bbr" {
 		add("bbr", "BBR", "ok", "Включён", false, "")
 	} else {
-		add("bbr", "BBR", "warn", "Не включён", true, "Включить")
+		add("bbr", "BBR", "warn", "Не включён", false, "")
 	}
 
 	// 8. UFW
@@ -283,75 +310,88 @@ func (a *API) Checks() []Check {
 		}
 	}
 
-	// 11. Geo files
-	if _, err := os.Stat("/usr/local/share/xray/geoip.dat"); err == nil {
-		if _, err2 := os.Stat("/usr/local/share/xray/geosite.dat"); err2 == nil {
-			add("geo", "GeoIP/GeoSite", "ok", "Файлы на месте", false, "")
-		} else {
-			add("geo", "GeoIP/GeoSite", "warn", "geosite.dat отсутствует", true, "Скачать")
+	if checks[len(checks)-1].ID != "disk" {
+		add("disk", "Диск", "unknown", "Не удалось определить свободное место", false, "")
+	}
+	geo := Check{ID: "geo", Name: "GeoIP/GeoSite", Status: "ok", Detail: "Файлы на месте"}
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		fi, err := os.Lstat("/usr/local/share/xray/" + name)
+		if os.IsNotExist(err) {
+			geo.Status, geo.Detail, geo.Fixable, geo.FixLabel = "warn", name+" отсутствует", true, "Скачать"
+			continue
 		}
-	} else {
-		add("geo", "GeoIP/GeoSite", "warn", "geoip.dat отсутствует", true, "Скачать")
-	}
-
-	// 12. nginx
-	if out, err := exec.Command("systemctl", "is-active", "nginx").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
-		add("nginx", "Nginx", "ok", "Работает", false, "")
-	} else {
-		add("nginx", "Nginx", "error", "Не работает!", true, "Перезапустить")
-	}
-
-	// 13. Backup freshness
-	bkDir := "/var/lib/xkit-panel/backups"
-	if entries, err := os.ReadDir(bkDir); err == nil && len(entries) > 0 {
-		latest := entries[len(entries)-1]
-		if info, err := latest.Info(); err == nil {
-			age := time.Since(info.ModTime())
-			if age < 7*24*time.Hour {
-				add("backup", "Бэкап", "ok", fmt.Sprintf("Последний: %d дн. назад", int(age.Hours()/24)), false, "")
-			} else {
-				add("backup", "Бэкап", "warn", fmt.Sprintf("Старый: %d дн.", int(age.Hours()/24)), true, "Создать")
-			}
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			geo.Status, geo.Detail, geo.Fixable, geo.FixLabel = "unknown", "Проверьте файл "+name, false, ""
+			break
 		}
-	} else {
-		add("backup", "Бэкап", "warn", "Бэкапов нет", true, "Создать")
 	}
+	checks = append(checks, geo)
+	checks = append(checks, serviceCheck("nginx", "Nginx"), a.backupCheck())
 
 	// === Ноды (через агент /doctor) ===
 	if nodes, e := a.Store.AllNodes(); e == nil {
+		ssh := a.SSHNode
+		if ssh == nil && a.SSH != nil {
+			ssh = func(n store.Node, script string) (string, error) { return a.SSH(n.Host, script) }
+		}
 		for _, n := range nodes {
-			if !n.Enabled {
+			if !n.Enabled || ssh == nil {
 				continue
 			}
 			prefix := "node_" + n.Name + "_"
-			// SSH + curl агент /doctor
+			nodeCheck := func(code, name, status, detail string) {
+				c := Check{ID: prefix + code, NodeID: n.ID, NodeHost: n.Host, NodePort: n.SSHPort, Code: code, Name: n.Name + ": " + name, Status: status, Detail: detail}
+				if code == "xray" {
+					c.Name = n.Name + ": Xray"
+					if status == "error" {
+						c.Fixable, c.FixLabel = true, "Запустить Xray"
+					}
+				}
+				if code == "agent" && (status == "error" || status == "warn") {
+					c.Fixable, c.FixLabel = true, "Установить агент заново"
+				}
+				checks = append(checks, c)
+			}
 			token := a.agentToken(n.ID)
-			remote := fmt.Sprintf("curl -s --max-time 8 -H 'X-Agent-Token: %s' http://127.0.0.1:%d/doctor", token, a.AgentPort)
-			out, err := a.ssh(n.Host, remote)
+			out, err := ssh(n, agentDoctorScript(token, a.AgentPort))
 			if err != nil {
-				add(prefix+"ssh", n.Name+": SSH/агент", "error", "Недоступен: "+err.Error(), false, "")
+				nodeCheck("ssh", "SSH", "error", "Доступ не подтверждён")
+				continue
+			}
+			nodeCheck("ssh", "SSH", "ok", "Доступен")
+			out = strings.TrimSpace(out)
+			if out == agentCurlError {
+				nodeCheck("agent", "агент", "error", "Не отвечает")
 				continue
 			}
 			if a.NodePaths != nil {
 				status, detail := a.NodePaths(n.ID, n.Host)
-				add(prefix+"paths", n.Name+": мастер → нода", status, detail, false, "")
+				nodeCheck("paths", "мастер → нода", status, detail)
 			}
-			var nodeChecks []Check
-			if httpx.UnmarshalLogged([]byte(strings.TrimSpace(out)), &nodeChecks) != nil {
-				add(prefix+"agent", n.Name+": агент", "warn", "Не удалось разобрать ответ", false, "")
+			if out == agentHTTPError {
+				nodeCheck("agent", "агент", "error", "Ошибка HTTP")
 				continue
 			}
+			nodeChecks := parseAgentChecks(out, token)
+			if nodeChecks == nil {
+				nodeCheck("agent", "агент", "warn", "Не удалось разобрать ответ")
+				continue
+			}
+			nodeCheck("agent", "агент", "ok", "Отвечает")
 			for _, nc := range nodeChecks {
 				// Старый агент подтверждал только активность UFW, а не доступ к портам.
 				if nc.ID == "ufw" || nc.ID == "f2b" || nc.ID == "fail2ban" {
 					continue
 				}
-				add(prefix+nc.ID, n.Name+": "+nc.Name, nc.Status, nc.Detail, nc.Fixable, "")
+				nodeCheck(nc.ID, nc.Name, nc.Status, nc.Detail)
 			}
 		}
 		checks = append(checks, a.nodeSecurityChecks(nodes)...)
 		checks = append(checks, a.nodeCamoChecks(nodes)...)
+	} else {
+		add("nodes", "Ноды", "unknown", "Список нод недоступен", false, "")
 	}
+
 	return checks
 }
 
@@ -364,8 +404,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 	for _, n := range nodes {
 		if n.Enabled {
 			checks = append(checks,
-				Check{ID: "node-f2b:" + n.ID, Name: n.Name + ": Fail2ban", Status: "warn"},
-				Check{ID: "node-ufw:" + n.ID, Name: n.Name + ": UFW", Status: "warn"})
+				Check{NodeID: n.ID, NodeHost: n.Host, NodePort: n.SSHPort, Code: "f2b", ID: "node-f2b:" + n.ID, Name: n.Name + ": Fail2ban", Status: "warn"},
+				Check{NodeID: n.ID, NodeHost: n.Host, NodePort: n.SSHPort, Code: "ufw", ID: "node-ufw:" + n.ID, Name: n.Name + ": UFW", Status: "warn"})
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
@@ -404,6 +444,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 				u.RepairHint = nil
 				if state.Protected {
 					f.Status = "ok"
+				} else if state.SSHPort == f.NodePort && f.NodePort > 0 && state.RepairBlock == "" {
+					f.Fixable, f.FixLabel = true, "Восстановить Fail2ban"
 				}
 				if state.UFW.OK {
 					u.Status = "ok"
@@ -445,7 +487,7 @@ func (a *API) nodeCamoChecks(nodes []store.Node) []Check {
 	var checks []Check
 	for _, n := range nodes {
 		if n.Enabled {
-			checks = append(checks, Check{ID: nodeCamoPrefix + n.ID, Name: n.Name + ": статический сайт"})
+			checks = append(checks, Check{NodeID: n.ID, NodeHost: n.Host, NodePort: n.SSHPort, Code: "camo", ID: nodeCamoPrefix + n.ID, Name: n.Name + ": статический сайт"})
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
@@ -532,98 +574,37 @@ func (a *API) Fix(w http.ResponseWriter, r *http.Request) {
 				}
 				failure["code"] = reason
 				meta, _ := json.Marshal(map[string]string{"node": id, "code": reason})
-				a.Store.AddEvent("node_camo", "error", fmt.Sprintf("CAMO (%s): %s", id, err), string(meta))
+				a.Store.AddEvent("node_camo", "error", fmt.Sprintf("Доктор: CAMO (%s): %s", id, err), string(meta))
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(code)
 			httpx.WriteJSON(w, failure)
 			return
 		}
+		a.Store.AddEvent("node_camo", "ok", "Доктор: сайт восстановлен · "+id, "{}")
 		httpx.WriteJSON(w, map[string]any{"ok": true})
 		return
 	}
 
-	var result string
-	var err error
-	switch body.ID {
-	case "cert":
-		out, e := exec.Command("certbot", "renew", "--quiet").CombinedOutput()
-		result, err = string(out), e
-	case "camo":
-		out, e := exec.Command("python3", "/usr/local/lib/xkit-panel/camo_sitegen.py", "--seed", util.RandomHex(32), "--out", "/var/www/camo", "--domain", a.domain(), "-q").CombinedOutput()
-		result, err = string(out), e
-	case "xray", "nginx", "sub":
-		svc := body.ID
-		if svc == "sub" {
-			svc = "xkit-panel"
-		}
-		out, e := exec.Command("systemctl", "restart", svc).CombinedOutput()
-		result, err = string(out), e
-	case "reality":
-		err = a.fixReality(r)
-		if err != nil {
-			result = err.Error()
-		} else {
-			result = "vless-reality enabled and synced"
-		}
-	case "bbr":
-		out, e := a.applyBBR(true)
-		result, err = out, e
-	case "ufw":
+	if body.ID == "ufw" {
 		if a.SyncFirewall == nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "Сверка UFW недоступна"})
+			http.Error(w, "Сверка UFW недоступна", 503)
 			return
 		}
 		a.SyncFirewall(w, r)
 		return
-	case "f2b":
-		if a.FixFail2ban == nil {
-			http.Error(w, "недоступно", http.StatusForbidden)
-			return
+	}
+	err := a.Restore(r, body.ID)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			w.WriteHeader(403)
+		} else if errors.Is(err, errUnknownCheck) {
+			w.WriteHeader(400)
 		}
-		err = a.FixFail2ban(r)
-		if err == os.ErrPermission {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			httpx.WriteJSON(w, map[string]any{"ok": false, "error": "нужна сессия владельца"})
-			return
-		}
-	case "geo":
-		out, e := exec.Command("bash", "-c", "mkdir -p /usr/local/share/xray; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat -o /usr/local/share/xray/geoip.dat; curl -sL https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat -o /usr/local/share/xray/geosite.dat").CombinedOutput()
-		result, err = string(out), e
-	case "backup":
-		if a.backupMgr() != nil {
-			_, e := a.backupMgr().Create(r.Context())
-			if e != nil {
-				err = e
-				result = e.Error()
-			} else {
-				result = "Backup created"
-			}
-		} else {
-			result = "Backup manager not available"
-			err = fmt.Errorf("no backupMgr")
-		}
-	default:
-		// hy2_<tag>: нормализация version=2 + пересоздание с clients[] (аудит #2)
-		if strings.HasPrefix(body.ID, "hy2_") {
-			if e := a.fixHysteria2(strings.TrimPrefix(body.ID, "hy2_")); e != nil {
-				err, result = e, e.Error()
-			} else {
-				result = "hysteria2 inbound пересоздан с clients[]"
-			}
-			break
-		}
-		http.Error(w, "unknown check id", 400)
+		httpx.WriteJSON(w, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if err != nil {
-		httpx.WriteJSON(w, map[string]any{"ok": false, "error": err.Error(), "output": result})
-	} else {
-		httpx.WriteJSON(w, map[string]any{"ok": true, "output": result})
-	}
+	httpx.WriteJSON(w, map[string]any{"ok": true})
 }
 
 // doctorReport — формирует отчёт для комьюнити (JSON, копируется в issue).
@@ -633,7 +614,7 @@ func (a *API) Report(w http.ResponseWriter, r *http.Request) {
 		"domain":        a.domain(),
 		"time":          time.Now().UTC().Format(time.RFC3339),
 	}
-	if out, e := exec.Command("/usr/local/bin/xray", "version").Output(); e == nil {
+	if out, e := exec.Command("/usr/local/bin/xray", "version").Output(); e == nil && len(strings.Fields(string(out))) > 1 {
 		report["xray_version"] = strings.Fields(string(out))[1]
 	}
 	if out, e := exec.Command("uname", "-r").Output(); e == nil {
@@ -750,6 +731,7 @@ func sanitizeReport(m map[string]any) {
 	// doctor_checks: имена нод в ID/name/detail → обобщить
 	if checks, ok := m["doctor_checks"].([]Check); ok {
 		for i, c := range checks {
+			c.NodeID, c.Code, c.Key = "", "", ""
 			c.ID = reDomainInID.ReplaceAllString(c.ID, "<domain>")
 			c.ID = reIPv6.ReplaceAllString(c.ID, "<ip>")
 			c.ID = reIPv4.ReplaceAllString(c.ID, "<ip>")

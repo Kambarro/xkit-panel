@@ -12,7 +12,7 @@ func runExpertReviewJS(t *testing.T, extra, assertions string) {
 	html := expertHTML(t)
 	modalJS := fnBody(html, "function modal(html){", "function closeModal(){")
 	pre := `const assert=require('node:assert/strict');
- const BASE='';let locale='ru';let answer={value:'0'};let fetchImpl=async()=>({ok:true,status:200,json:async()=>answer});
+ const BASE='';let locale='ru';let answer={value:'0'};let fetchImpl=async(url,opts)=>({ok:true,status:200,json:async()=>opts?.method==='POST'?{ok:"true"}:answer});
  const fetch=(...args)=>fetchImpl(...args);const askPanel=()=>true;const toast=()=>{};const loadAPIKeys=()=>{};
  const tech={style:{display:'none'},value:'1340'};
  const ids={'expert-toggle':{checked:false},'expert-toggle-mob':{checked:false},'modal':{innerHTML:'',style:{},showModal(){this.open=true},firstElementChild:{focus(){}}}};
@@ -32,6 +32,26 @@ func TestExpertModalImmediatelyAppliesVisibility(t *testing.T) {
 func TestExpertToggleSynchronizesBothControls(t *testing.T) {
 	runExpertReviewJS(t, "", `expertMode=false;applyExpert();await toggleExpert(true);assert.equal(ids['expert-toggle'].checked,true,'desktop must reflect selected mode');assert.equal(ids['expert-toggle-mob'].checked,true,'mobile must reflect selected mode');await toggleExpert(false);assert.equal(ids['expert-toggle'].checked,false);assert.equal(ids['expert-toggle-mob'].checked,false);`)
 }
+func TestExpertConfirmsMutationAndDoesNotReplayIt(t *testing.T) {
+	runExpertReviewJS(t, "", `
+ ids['expert-toggle-settings']={checked:false};
+ let saved='',posts=0;
+ fetchImpl=async(url,opts)=>{
+   if(opts?.method!=='POST')return {ok:true,json:async()=>({value:saved})};
+   posts++;
+   if(posts===1)return {ok:false,status:500};
+   if(posts===2){saved='1';throw Error('response lost')}
+   return {ok:true,json:async()=>({ok:false})};
+ };
+ await toggleExpert(true);assert.equal(expertMode,false);
+ await toggleExpert(true);assert.equal(expertMode,true);
+ await toggleExpert(false);assert.equal(expertMode,true);
+ assert.equal(posts,3);
+ for(const id of ['expert-toggle-settings','expert-toggle','expert-toggle-mob']){
+   assert.equal(ids[id].checked,true);assert.equal(ids[id].disabled,false);
+ }`)
+}
+
 func TestExpertDelayedLoadCannotUndoUserSelection(t *testing.T) {
 	runExpertReviewJS(t, "", `let finish;fetchImpl=async(url)=>url.includes('?key=')?new Promise(r=>{finish=r}):({ok:true,status:200,json:async()=>({ok:true})});const pending=initExpertMode();await toggleExpert(true);finish({ok:true,json:async()=>({value:'0'})});await pending;assert.equal(expertMode,true,'stale read must not undo newer selection');`)
 }

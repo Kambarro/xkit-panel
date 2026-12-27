@@ -15,6 +15,8 @@ import (
 // enabled=false → RemoveInbound горячо (порт закрывается, подписка больше не отдаёт протокол).
 // enabled=true → AddInbound горячо + AddUser всех клиентов (чтоб подписка сразу работала).
 func (s *Server) toggleInbound(w http.ResponseWriter, r *http.Request) {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	var body struct {
 		Tag     string `json:"tag"`
 		Enabled bool   `json:"enabled"`

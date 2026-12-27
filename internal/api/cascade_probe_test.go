@@ -28,7 +28,11 @@ func TestCascadeTwoTargets(t *testing.T) {
 				defer cancel()
 				start := time.Now()
 				var seen []int
-				d, e := probeTargets(ctx, 1, func(c context.Context, i int) (time.Duration, error) {
+				d, e := probeTargets(ctx, 1, func(c context.Context, stage nodesapi.CascadeAttempt) (time.Duration, error) {
+					i := stage.Target
+					if stage.Fallback != (len(seen) == 1) {
+						t.Fatal("wrong fallback stage")
+					}
 					seen = append(seen, i)
 					if mode == "cancel" {
 						cancel()
@@ -94,7 +98,8 @@ func TestCascadeLegacyActualDispatch(t *testing.T) {
 	var calls []int
 	s.cascadeChecks = &cascadeChecks{snapshot: func(context.Context) ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
 		return live && !dynamic && id == "a", nil
-	}, check: func(_ context.Context, ob map[string]any, port, target int, fresh bool) (time.Duration, error) {
+	}, check: func(_ context.Context, ob map[string]any, port int, stage nodesapi.CascadeAttempt, fresh bool) (time.Duration, error) {
+		target := stage.Target
 		if port != 443 || ob["settings"].(map[string]any)["address"] != "endpoint.invalid" {
 			t.Fatal("wrong outbound")
 		}
@@ -110,7 +115,7 @@ func TestCascadeLegacyActualDispatch(t *testing.T) {
 	if known, ok, d := s.probeNodePath(ctx, n); !known || !ok || d != 1 || len(calls) != 2 || calls[0] == calls[1] {
 		t.Fatal(known, ok, d, calls)
 	}
-	s.cascadeChecks.check = func(context.Context, map[string]any, int, int, bool) (time.Duration, error) {
+	s.cascadeChecks.check = func(context.Context, map[string]any, int, nodesapi.CascadeAttempt, bool) (time.Duration, error) {
 		live = false
 		return time.Millisecond, nil
 	}
@@ -183,11 +188,11 @@ func testCascadeFailureRecheck(t *testing.T, srv *Server, n store.Node) {
 					}
 					return true, nil
 				}
-				h.check = func(c context.Context, _ map[string]any, _, target int, _ bool) (time.Duration, error) {
-					return fail(c, target)
+				h.check = func(c context.Context, _ map[string]any, _ int, target nodesapi.CascadeAttempt, _ bool) (time.Duration, error) {
+					return fail(c, target.Target)
 				}
-				h.https = func(c context.Context, target int, _ func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
-					return fail(c, target)
+				h.https = func(c context.Context, target nodesapi.CascadeAttempt, _ func(context.Context, string) (net.Conn, error)) (time.Duration, error) {
+					return fail(c, target.Target)
 				}
 				s := &Server{store: srv.store, cascadeChecks: h}
 				if d, _, err := s.probeLegacy(ctx, n, 0); d != 0 || !errors.Is(err, tc.want) || attempts != 2 || matches != tc.wantMatches {
@@ -223,7 +228,8 @@ func TestCascadeSelectedPath(t *testing.T) {
 			}
 			s.cascadeChecks = &cascadeChecks{snapshot: func(context.Context) ([]byte, error) { return cfg, nil }, matches: func(_ context.Context, id string, ob map[string]any, dynamic bool) (bool, error) {
 				return dynamic && id == n.ID, nil
-			}, check: func(_ context.Context, ob map[string]any, port, target int, fresh bool) (time.Duration, error) {
+			}, check: func(_ context.Context, ob map[string]any, port int, stage nodesapi.CascadeAttempt, fresh bool) (time.Duration, error) {
+				target := stage.Target
 				addr := ob["settings"].(map[string]any)["address"]
 				if addr != "192.0.2.1" && addr != "2001:db8::1" {
 					t.Fatal("not a selected IP")

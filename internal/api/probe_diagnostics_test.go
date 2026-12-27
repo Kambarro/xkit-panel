@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/xray"
 )
@@ -80,7 +80,7 @@ func TestProbeReasons(t *testing.T) {
 	calls := 0
 	s.cascadeChecks = &cascadeChecks{snapshot: func(context.Context) ([]byte, error) {
 		return []byte(`{"outbounds":[{"tag":"observe","protocol":"hysteria","settings":{"address":"` + addr + `","port":443,"version":2},"streamSettings":{"network":"hysteria","security":"tls"}}]}`), nil
-	}, matches: func(context.Context, string, map[string]any, bool) (bool, error) { return true, matchErr }, check: func(context.Context, map[string]any, int, int, bool) (time.Duration, error) {
+	}, matches: func(context.Context, string, map[string]any, bool) (bool, error) { return true, matchErr }, check: func(context.Context, map[string]any, int, nodesapi.CascadeAttempt, bool) (time.Duration, error) {
 		calls++
 		return time.Millisecond, nil
 	}}
@@ -113,7 +113,7 @@ func TestProbeVerifiedTimeoutsSurviveLocalDelay(t *testing.T) {
 		snapshot: func(context.Context) ([]byte, error) {
 			return []byte(`{"outbounds":[{"tag":"timeout","protocol":"hysteria","settings":{"address":"node.invalid","port":443,"version":2},"streamSettings":{"network":"hysteria","security":"tls"}}]}`), nil
 		},
-		check: func(ctx context.Context, _ map[string]any, _, _ int, _ bool) (time.Duration, error) {
+		check: func(ctx context.Context, _ map[string]any, _ int, _ nodesapi.CascadeAttempt, _ bool) (time.Duration, error) {
 			attempts++
 			<-ctx.Done()
 			return 0, ctx.Err()

@@ -5,10 +5,12 @@ package backupapi
 
 import (
 	"encoding/json"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/httpx"
@@ -44,33 +46,29 @@ func (a *API) BackupStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "backup manager not available", http.StatusServiceUnavailable)
 		return
 	}
-	st := a.backupMgrOrNil().Settings()
+	m := a.backupMgrOrNil()
+	st := m.Settings()
+	encrypted, err := m.Encrypted()
+	tgTime, _ := strconv.ParseInt(a.Store.GetSetting("backup_tg_last", "0"), 10, 64)
+	admin, confirmed := a.Store.BackupRecipient()
+	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, map[string]any{
 		"enabled": st.Enabled, "interval_h": st.IntervalH, "keep_days": st.KeepDays,
-		"keep_min": st.KeepMin, "tg_send": st.TGSend, "last_backup": st.LastBackup,
-		"backups": a.backupMgrOrNil().List(),
+		"keep_min": st.KeepMin, "tg_send": st.TGSend && confirmed, "tg_confirm": st.TGSend && admin != "" && !confirmed, "last_backup": st.LastBackup,
+		"backups": m.List(), "last_verified": m.LastVerified(), "encrypted": encrypted, "policy_error": err != nil,
+		"tg_last": tgTime, "tg_failed": a.Store.GetSetting("backup_tg_failed", "0") == "1", "tg_admin": admin,
 	})
 }
 
 func (a *API) BackupConfigure(w http.ResponseWriter, r *http.Request) {
 	var body map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), 400)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body); err != nil {
+		http.Error(w, "неверные настройки", 400)
 		return
 	}
-	allowed := map[string]bool{"backup_enabled": true, "backup_interval_h": true, "backup_keep_days": true, "backup_keep_min": true, "backup_tg_send": true}
-	for k, v := range body {
-		if !allowed[k] {
-			continue
-		}
-		// числовые — валидация (урок: не ломать арифметику тикера мусором)
-		if k != "backup_enabled" && k != "backup_tg_send" {
-			if n, err := strconv.Atoi(v); err != nil || n < 0 {
-				http.Error(w, k+" должно быть целым >= 0", 400)
-				return
-			}
-		}
-		a.Store.SetSetting(k, v)
+	if err := backup.Configure(a.backupMgrOrNil(), a.Store, body); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	a.Store.AddEvent("backup", "info", "настройки бэкапа изменены", "{}")
 	httpx.WriteJSON(w, map[string]any{"ok": true})
@@ -99,21 +97,16 @@ func (a *API) BackupDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "backup manager not available", http.StatusServiceUnavailable)
 		return
 	}
-	// проверяем что файл есть в списке (не произвольный путь)
-	found := false
-	for _, b := range a.backupMgrOrNil().List() {
-		if b["name"] == name {
-			found = true
-			break
-		}
-	}
-	if !found {
+	f, err := backup.OpenArchive(a.backupDir(), name)
+	if err != nil {
 		http.Error(w, "backup not found", 404)
 		return
 	}
+	defer f.Close()
 	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	http.ServeFile(w, r, filepath.Join(a.backupDir(), name))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, time.Time{}, f)
 }
 
 // backupDir — каталог бэкапов (пустой, если менеджер не сконфигурирован).

@@ -94,17 +94,18 @@ func (s *Store) SetNodeBilling(id string, limitGB, resetDay int, multiplier floa
 	if multiplier <= 0 {
 		multiplier = 1.0
 	}
-	_, err := s.db.Exec(`UPDATE nodes SET billing_alert_sent=CASE WHEN traffic_limit_gb<>? THEN 0 ELSE billing_alert_sent END, billing_threshold=COALESCE(?,billing_threshold),traffic_limit_gb=?, billing_reset_day=?, consumption_multiplier=?, updated_at=strftime('%s','now') WHERE id=?`,
-		limitGB, pct, limitGB, resetDay, multiplier, id)
+	var limited bool
+	err := s.db.QueryRow(`UPDATE nodes SET billing_alert_sent=CASE WHEN traffic_limit_gb<>? THEN 0 ELSE billing_alert_sent END, billing_threshold=COALESCE(?,billing_threshold),traffic_limit_gb=?, billing_reset_day=?, consumption_multiplier=?, updated_at=strftime('%s','now') WHERE id=? RETURNING (`+providerLimitSQL+`)`,
+		limitGB, pct, limitGB, resetDay, multiplier, id).Scan(&limited)
+	if err == nil && limited {
+		s.RevokeNodeTraffic(id)
+	}
 	return err
 }
 
 // AddNodeTraffic — добавить трафик ноде (дельта из outbound stats).
 func (s *Store) AddNodeTraffic(id string, delta int64) error {
-	if delta <= 0 {
-		return nil
-	}
-	_, err := s.db.Exec(`UPDATE nodes SET traffic_used_bytes=traffic_used_bytes+? WHERE id=?`, delta, id)
+	_, err := s.AddNodeTrafficAndCheckLimit(id, delta)
 	return err
 }
 
@@ -120,6 +121,7 @@ func (s *Store) AddNodeTrafficAndCheckLimit(id string, delta int64) (bool, error
 	if err != nil || !b.Limited() {
 		return false, err
 	}
+	s.RevokeNodeTraffic(id)
 	b.UsedBytes -= delta
 	return !b.Limited(), nil
 }
@@ -131,6 +133,14 @@ func (s *Store) ResetNodeBillingPeriod(id string, now int64) error {
 }
 
 const providerLimitSQL = `traffic_limit_gb>0 AND traffic_used_bytes*100.0 >= traffic_limit_gb*1073741824.0*billing_threshold`
+
+// NodeTrafficAllowed checks an already selected endpoint, including pooled connections.
+// A failed read must never be treated as an unlimited tariff.
+func (s *Store) NodeTrafficAllowed(ctx context.Context, id, host string, port int) bool {
+	const q = `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=? AND host=? AND ssh_port=? AND enabled=1 AND health!='provisioning' AND NOT (` + providerLimitSQL + `))`
+	var ok bool
+	return s.db.QueryRowContext(ctx, q, id, host, port).Scan(&ok) == nil && ok
+}
 
 func (b NodeBilling) Limited() bool {
 	return b.LimitGB > 0 && b.Threshold > 0 && float64(b.UsedBytes)*100 >= float64(b.LimitGB)*(1<<30)*float64(b.Threshold)
@@ -194,4 +204,25 @@ func (b NodeBilling) Pct() float64 {
 	}
 	limitBytes := int64(b.LimitGB) * 1024 * 1024 * 1024
 	return float64(b.UsedBytes) * 100 / float64(limitBytes)
+}
+
+// A revoked connection must not wait for the next network probe, including
+// when the bot is already uploading a file. No database or network polling.
+type trafficUser struct{ id string }
+
+func (s *Store) NodeTrafficContext(parent context.Context, id string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	user := &trafficUser{id}
+	s.trafficUsers.Store(user, cancel)
+	context.AfterFunc(ctx, func() { s.trafficUsers.Delete(user) })
+	return ctx, cancel
+}
+
+func (s *Store) RevokeNodeTraffic(id string) {
+	s.trafficUsers.Range(func(user, stop any) bool {
+		if user.(*trafficUser).id == id {
+			stop.(context.CancelFunc)()
+		}
+		return true
+	})
 }

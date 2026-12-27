@@ -22,10 +22,12 @@ import (
 var migrationsFS embed.FS
 
 type Store struct {
-	accessMu   sync.Mutex
-	accessBusy map[string]chan struct{}
-	db         *sql.DB
-	uptime     nodeUptimeCache
+	accessMu     sync.Mutex
+	accessBusy   map[string]chan struct{}
+	db           *sql.DB
+	uptime       nodeUptimeCache
+	trafficUsers sync.Map // *trafficUser -> context.CancelFunc; active auxiliary connections only
+	countryOps   sync.Map // email -> *CountryChange, only while PushAssignment is pending
 	// EventHook — вызывается на каждое событие (P1 #14 webhook). Ставится из main.go.
 	EventHook func(kind, severity, message, meta string)
 }
@@ -408,12 +410,21 @@ func (s *Store) MasterExpiry() int64 {
 }
 
 func (s *Store) GetSetting(key, def string) string {
-	var v string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	v, err := s.GetSettingChecked(key, def)
 	if err != nil {
 		return def
 	}
 	return v
+}
+
+// GetSettingChecked distinguishes a missing preference from an unavailable database.
+func (s *Store) GetSettingChecked(key, def string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return def, nil
+	}
+	return v, err
 }
 
 func b2i(b bool) int {

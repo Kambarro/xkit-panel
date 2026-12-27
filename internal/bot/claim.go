@@ -1,11 +1,16 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
+	"strings"
+	"time"
 )
 
 // INVITE-LINK самопривязки клиента к TG-боту (P0 #4, panels-research 3x-ui Invite Link).
@@ -34,98 +39,159 @@ func (b *Bot) handleClaim(ctx context.Context, chat int64, token string) {
 	b.sendMessage(ctx, chat, fmt.Sprintf("✅ <b>%s</b>, вы привязаны к подписке XKIT!\n\nТеперь вы можете смотреть трафик, срок и получать ссылку подключения прямо здесь.", esc(name)), clientMenuKB())
 }
 
-// isLinkedClient — привязан ли chat к клиенту.
+// A legacy chat with ambiguous links must not get an arbitrary subscription.
 func (b *Bot) isLinkedClient(chat int64) bool {
-	var n int
-	b.store.DB().QueryRow(`SELECT COUNT(*) FROM clients WHERE tg_chat_id=? AND enabled=1`, chat).Scan(&n)
-	return n > 0
+	return b.linkedClient(chat) != nil
 }
-
-// clientByChat — email/name/sub_id клиента по chat.
 func (b *Bot) clientByChat(chat int64) (email, name, subID string, ok bool) {
-	err := b.store.DB().QueryRow(`SELECT email,name,sub_id FROM clients WHERE tg_chat_id=? AND enabled=1 LIMIT 1`, chat).Scan(&email, &name, &subID)
-	return email, name, subID, err == nil
+	if cl := b.linkedClient(chat); cl != nil {
+		return cl.Email, cl.Name, cl.SubID, true
+	}
+	return
 }
 
-// clientMenuKB — клиентское меню (дублирует карточку подписки: трафик/срок,
-// подписка, страна, реклама на сайтах, устройства, инструкция).
+// Read the binding and the subscription in a single SQLite snapshot.
+func (b *Bot) linkedClient(chat int64) *store.Client {
+	if chat <= 0 {
+		return nil
+	}
+	var cl store.Client
+	err := b.store.DB().QueryRow(`SELECT email,COALESCE(name,''),uuid,sub_id,country,expiry,quota_bytes,used_bytes FROM clients
+ WHERE tg_chat_id=? AND enabled=1 AND (SELECT count(*) FROM clients WHERE tg_chat_id=?)=1`, chat, chat).
+		Scan(&cl.Email, &cl.Name, &cl.UUID, &cl.SubID, &cl.Country, &cl.Expiry, &cl.QuotaBytes, &cl.UsedBytes)
+	if err != nil || cl.SubID == "" {
+		return nil
+	}
+	cl.Enabled = true
+	return &cl
+}
+
 func clientMenuKB() string {
-	return `{"inline_keyboard":[[{"text":"📊 Трафик и срок","callback_data":"cl:status"},{"text":"🔗 Подписка","callback_data":"cl:sub"}],[{"text":"🌍 Страна","callback_data":"cl:country"},{"text":"🛡 Реклама","callback_data":"cl:ads"}],[{"text":"📱 Устройства","callback_data":"cl:dev"},{"text":"📲 Как подключиться","callback_data":"cl:help"}]]}`
+	return kb([][][2]string{
+		{{"🔗 Подписка", "cl:sub"}, {"QR-код", "cl:qr"}},
+		{{"🌍 Страна", "cl:country"}, {"🛡 Реклама", "cl:ads"}},
+		{{"📲 Как подключиться", "cl:help"}, {"↻ Обновить", "cl:status"}},
+	})
 }
-
-// clientMenu — обработка сообщений привязанного клиента.
 func (b *Bot) clientMenu(ctx context.Context, chat int64, text string) {
-	switch {
-	case text == "/start" || text == "/menu" || text == "/help":
-		b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
-	case text == "/status":
-		b.clientStatus(ctx, chat)
-	case text == "/sub":
+	switch text {
+	case "/help":
+		b.clientHelp(ctx, chat)
+	case "/sub":
 		b.clientSub(ctx, chat)
 	default:
-		b.sendMessage(ctx, chat, "🏠 Меню подписки XKIT:", clientMenuKB())
+		b.clientStatus(ctx, chat)
 	}
 }
-
-// clientStatus — трафик/срок клиента (одно сообщение, HTML).
 func (b *Bot) clientStatus(ctx context.Context, chat int64) {
-	email, name, _, ok := b.clientByChat(chat)
-	if !ok {
-		b.sendMessage(ctx, chat, "Подписка не найдена.", "")
+	c := b.linkedClient(chat)
+	if c == nil || !matchesTarget(ctx, *c) {
 		return
 	}
-	var quota, used, expiry int64
-	b.store.DB().QueryRow(`SELECT quota_bytes,used_bytes,expiry FROM clients WHERE email=?`, email).Scan(&quota, &used, &expiry)
+	ctx = context.WithValue(ctx, clientTarget{}, refFor(*c))
+	email, name := c.Email, c.Name
 	if name == "" {
 		name = displayFromEmail(email)
 	}
-	quotaStr := "безлимит"
-	if quota > 0 {
-		quotaStr = humanBytesBot(quota)
+	country := c.Country
+	if country == "" || strings.EqualFold(country, "any") {
+		country = "Автоматически"
 	}
-	expiryStr := "бессрочно"
-	if expiry > 0 {
-		days := int((expiry - nowUnix()) / 86400)
-		if days > 0 {
-			expiryStr = fmt.Sprintf("осталось %d дн.", days)
-		} else {
-			expiryStr = "истёк"
+	state, quota, until := "🟢 Активна", "без ограничений", "бессрочно"
+	if c.QuotaBytes > 0 {
+		quota = humanBytesBot(c.QuotaBytes)
+		if c.UsedBytes >= c.QuotaBytes {
+			state = "🔴 Трафик исчерпан"
 		}
 	}
-	msg := fmt.Sprintf("📊 <b>%s</b>\n\nТрафик: %s / %s\nСрок: %s", name, humanBytesBot(used), quotaStr, expiryStr)
+	if c.Expiry > 0 {
+		until = time.Unix(c.Expiry, 0).UTC().Format("02.01.2006 15:04 UTC")
+		if c.Expiry <= nowUnix() {
+			state = "🔴 Срок истёк"
+		}
+	}
+	ads := "нет данных"
+	if level, err := b.store.AdsBlockChecked(ctx, email); err == nil {
+		ads = adsBlockLabel(level)
+	}
+	msg := fmt.Sprintf("👤 <b>%s</b> · %s\n\nСрок: %s\nТрафик: %s / %s\nСтрана: %s\nБлокировка: %s", esc(name), state, until, humanBytesBot(c.UsedBytes), quota, esc(country), ads)
 	b.sendMessage(ctx, chat, msg, clientMenuKB())
 }
-
-// clientSub — ссылка подписки клиента (одно сообщение с <pre> для копирования).
+func (b *Bot) personalURL(ctx context.Context, chat int64) (context.Context, string) {
+	cl := b.linkedClient(chat)
+	if cl == nil || !matchesTarget(ctx, *cl) {
+		return ctx, ""
+	}
+	ctx = context.WithValue(ctx, clientTarget{}, refFor(*cl))
+	delivery := context.WithValue(ctx, deliveryKey{}, subscriptionDelivery{chat: chat, personal: true})
+	link := b.quickSubscriptionURL(delivery, *cl)
+	if link == "" {
+		b.sendMessage(ctx, chat, "Подписка недоступна. Проверьте срок и лимит или обратитесь к администратору.", clientMenuKB())
+	}
+	return delivery, link
+}
 func (b *Bot) clientSub(ctx context.Context, chat int64) {
-	_, name, subID, ok := b.clientByChat(chat)
-	if !ok {
-		b.sendMessage(ctx, chat, "Подписка не найдена.", "")
+	ctx, link := b.personalURL(ctx, chat)
+	link = esc(link)
+	if link == "" {
 		return
 	}
-	if name == "" {
-		name = "клиент"
+	b.sendMessage(ctx, chat, "🔗 <b>Моя подписка</b>\n\nСкопируйте ссылку в INCY или Happ:\n<pre>"+link+"</pre>\n<a href=\""+link+"\">Открыть страницу подписки</a>\n\nНе передавайте ссылку посторонним.", clientMenuKB())
+}
+func (b *Bot) clientHelp(ctx context.Context, chat int64) {
+	ctx, link := b.personalURL(ctx, chat)
+	link = esc(link)
+	if link == "" {
+		return
 	}
-	subURL := fmt.Sprintf("https://%s/%s/%s", b.domain, b.store.SubPrefix(), subID)
-	msg := fmt.Sprintf("🔗 <b>%s</b>, ваша подписка:\n\nПодписка (все протоколы): <tg-spoiler>%s</tg-spoiler>\n\nНажмите на ссылку → скопируйте → вставьте в приложение (INCY/Happ, iOS — Streisand). Или откройте в браузере — там QR.", name, subURL)
-	b.sendMessage(ctx, chat, msg, clientMenuKB())
+	b.sendMessage(ctx, chat, "📲 <b>Как подключиться</b>\n\n1. Откройте <a href=\""+link+"\">страницу подписки</a> и выберите приложение. Рекомендуем INCY, альтернатива — Happ.\n2. Скопируйте ссылку в приложение или отсканируйте QR-код с другого экрана.\n3. Включите подключение.\n\nДополнительные способы подключения указаны на вашей странице.", clientMenuKB())
 }
 
-// clientHelpCallback — инструкция подключения (callback cl:help).
-// Актуальный набор — как на странице подписки: INCY/Happ (Android), QR на
-// странице, отдельная карточка AmneziaWG если настроена.
-func (b *Bot) clientHelp(ctx context.Context, chat int64) {
-	msg := "📲 <b>Как подключиться:</b>\n\n" +
-		"1. Нажмите «🔗 Подписка» и скопируйте ссылку.\n" +
-		"2. Установите приложение:\n" +
-		"   • Android — <b>INCY</b> или <b>Happ</b>\n" +
-		"   • iOS — <b>Streisand</b> (или другое с поддержкой VLESS и подписок)\n" +
-		"3. В приложении: «Добавить подписку» → вставьте ссылку.\n" +
-		"4. Включите подключение.\n\n" +
-		"🌐 Или откройте ссылку подписки в браузере — там QR-код, кнопки приложений и (если настроено) QR для <b>AmneziaWG</b>."
-	b.sendMessage(ctx, chat, msg, clientMenuKB())
+func (b *Bot) subscriptionQR(ctx context.Context, chat int64, email string, personal bool) {
+	var link string
+	if personal {
+		ctx, link = b.personalURL(ctx, chat)
+		if link == "" {
+			return
+		}
+	} else {
+		if !b.owner(chat) {
+			return
+		}
+		if c := b.menuClient(ctx, email); c != nil {
+			delivery := adminDelivery(ctx, chat, *c)
+			link = b.quickSubscriptionURL(delivery, *c)
+			if link != "" {
+				ctx = delivery
+			}
+		}
+		if link == "" {
+			b.sendMessage(ctx, chat, "Подписка недоступна.", mainMenu())
+			return
+		}
+	}
+	png, err := httpx.QRPNG(link)
+	if err == nil {
+		err = b.sendAttachment(ctx, chat, "photo", "subscription.png", "QR-код подписки. Не передавайте посторонним.", bytes.NewReader(png))
+	}
+	if err != nil {
+		if !b.deliveryAllowed(ctx) {
+			return
+		}
+		if personal {
+			b.clientSub(ctx, chat)
+		} else if b.owner(chat) {
+			b.userSubscription(ctx, chat, email)
+		}
+		return
+	}
+	// A photo is a new message. Keep the menu accessible after its one-shot button.
+	if personal {
+		b.clientStatus(ctx, chat)
+	} else if b.owner(chat) {
+		b.userCard(ctx, chat, email)
+	}
 }
 
 func humanBytesBot(n int64) string { return util.HumanBytes(n) }
-
-func nowUnix() int64 { return util.NowUnix() }
+func nowUnix() int64               { return util.NowUnix() }

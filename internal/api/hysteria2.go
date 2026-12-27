@@ -130,6 +130,8 @@ func (s *Server) syncHysteria2Access(ctx context.Context, ib *store.Inbound) (ad
 // (включение: строка ещё enabled=0) — overrides[email]=true добавляет его.
 // nil = чистое состояние БД.
 func (s *Server) syncHysteria2AccessOverrides(ctx context.Context, ib *store.Inbound, overrides map[string]bool) (added, removed int, err error) {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	if s.xray == nil {
 		return 0, 0, nil
 	}

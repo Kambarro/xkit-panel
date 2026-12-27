@@ -21,7 +21,7 @@ func (a *API) EnsureTunnelAccess(id, host string, port int, tr tunnel.Transport)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	raw, err := a.nodeSSHCommand(ctx, host, nodeInventory).Output()
+	raw, err := a.runNodeSSH(ctx, host, nodeInventory, false)
 	if err == nil {
 		script := installationAccess(string(raw), installationPaths(string(raw), host, routeSource), port, tr)
 		if script != "" {

@@ -140,6 +140,8 @@ func (s *Server) applyRollback(snap RollbackSnapshot) error {
 }
 
 func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
+	s.inboundRepair.RLock()
+	defer s.inboundRepair.RUnlock()
 	b := snap.Before
 	tag, _ := b["tag"].(string)
 	if tag == "" {

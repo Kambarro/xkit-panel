@@ -51,6 +51,11 @@ func (s *Server) serveSnapshot(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unsupported read", 400)
 			return
 		}
+		// Internal reads deliberately carry no cookies. Authorize the outer
+		// session once; an unauthorized item must not block other settings.
+		if read == "backup" && s.ownerSessionStatus(r) == http.StatusOK {
+			h = s.backupAPI().BackupStatus
+		}
 		jobs[i] = snapshotJob{read, h}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout)
