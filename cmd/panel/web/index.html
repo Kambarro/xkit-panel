@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>XKIT Panel</title>
-<link rel="manifest" href="/manifest.json">
+<link rel="manifest" href="{{.Base}}/manifest.json" crossorigin="use-credentials">
 <meta name="theme-color" content="#0a0e1a">
 <!-- Generated: cd tools/panel-css && npm ci --ignore-scripts && npm run build -->
-<style id="panel-utilities">*,::backdrop,:after,:before{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:#3b82f680;--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/*! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com*/*,:after,:before{box-sizing:border-box;border:0 solid #e5e7eb}:after,:before{--tw-content:""}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;-o-tab-size:4;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:initial}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:initial;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:initial}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0}fieldset,legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::-moz-placeholder,textarea::-moz-placeholder{opacity:1;color:#9ca3af}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}.visible{visibility:visible}.collapse{visibility:collapse}.static{position:static}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.bottom-0{bottom:0}.left-0{left:0}.left-0\.5{left:.125rem}.left-1{left:.25rem}.left-5{left:1.25rem}.right-0{right:0}.top-0\.5{top:.125rem}.top-1{top:.25rem}.z-40{z-index:40}.mx-auto{margin-left:auto;margin-right:auto}.my-3{margin-top:.75rem;margin-bottom:.75rem}.mb-1{margin-bottom:.25rem}.mb-1\.5{margin-bottom:.375rem}.mb-2{margin-bottom:.5rem}.mb-3{margin-bottom:.75rem}.mb-4{margin-bottom:1rem}.mb-6{margin-bottom:1.5rem}.ml-1{margin-left:.25rem}.ml-auto{margin-left:auto}.mt-0{margin-top:0}.mt-0\.5{margin-top:.125rem}.mt-1{margin-top:.25rem}.mt-1\.5{margin-top:.375rem}.mt-2{margin-top:.5rem}.mt-3{margin-top:.75rem}.mt-4{margin-top:1rem}.mt-auto{margin-top:auto}.\!block{display:block!important}.block{display:block}.inline-block{display:inline-block}.inline{display:inline}.flex{display:flex}.inline-flex{display:inline-flex}.table{display:table}.grid{display:grid}.contents{display:contents}.hidden{display:none}.h-1\.5{height:.375rem}.h-2{height:.5rem}.h-3{height:.75rem}.h-3\.5{height:.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-6{height:1.5rem}.h-full{height:100%}.max-h-64{max-height:16rem}.max-h-96{max-height:24rem}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-11{width:2.75rem}.w-2{width:.5rem}.w-20{width:5rem}.w-3{width:.75rem}.w-3\.5{width:.875rem}.w-32{width:8rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-52{width:13rem}.w-9{width:2.25rem}.w-full{width:100%}.min-w-0{min-width:0}.min-w-\[100px\]{min-width:100px}.min-w-\[120px\]{min-width:120px}.max-w-\[220px\]{max-width:220px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.cursor-pointer{cursor:pointer}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-between{justify-content:space-between}.gap-0\.5{gap:.125rem}.gap-1{gap:.25rem}.gap-1\.5{gap:.375rem}.gap-2{gap:.5rem}.gap-3{gap:.75rem}.gap-4{gap:1rem}.space-y-1>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.25rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.25rem*var(--tw-space-y-reverse))}.space-y-1\.5>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.375rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.375rem*var(--tw-space-y-reverse))}.space-y-2>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.5rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.5rem*var(--tw-space-y-reverse))}.space-y-3>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.75rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.75rem*var(--tw-space-y-reverse))}.space-y-4>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem*var(--tw-space-y-reverse))}.divide-y>:not([hidden])~:not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px*(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px*var(--tw-divide-y-reverse))}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis}.truncate,.whitespace-nowrap{white-space:nowrap}.break-words{overflow-wrap:break-word}.break-all{word-break:break-all}.rounded{border-radius:.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-bad\/40{border-color:#ff3b6b66}.bg-acc-dim{--tw-bg-opacity:1;background-color:rgb(11 100 120/var(--tw-bg-opacity,1))}.bg-ok{--tw-bg-opacity:1;background-color:rgb(0 255 163/var(--tw-bg-opacity,1))}.bg-ok\/15{background-color:#00ffa326}.bg-warn\/15{background-color:#ffb02026}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255/var(--tw-bg-opacity,1))}.p-0{padding:0}.p-1{padding:.25rem}.p-1\.5{padding:.375rem}.p-2{padding:.5rem}.p-2\.5{padding:.625rem}.p-3{padding:.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1{padding-left:.25rem;padding-right:.25rem}.px-1\.5{padding-left:.375rem;padding-right:.375rem}.px-2{padding-left:.5rem;padding-right:.5rem}.px-2\.5{padding-left:.625rem;padding-right:.625rem}.px-3{padding-left:.75rem;padding-right:.75rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:.125rem;padding-bottom:.125rem}.py-1{padding-top:.25rem;padding-bottom:.25rem}.py-1\.5{padding-top:.375rem;padding-bottom:.375rem}.py-2{padding-top:.5rem;padding-bottom:.5rem}.py-2\.5{padding-top:.625rem;padding-bottom:.625rem}.py-3{padding-top:.75rem;padding-bottom:.75rem}.pb-2{padding-bottom:.5rem}.pb-40{padding-bottom:10rem}.pl-4{padding-left:1rem}.pr-4{padding-right:1rem}.pt-2{padding-top:.5rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-\[13px\]{font-size:13px}.text-\[9px\]{font-size:9px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-xs{font-size:.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-normal{font-weight:400}.font-semibold{font-weight:600}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}.text-acc{--tw-text-opacity:1;color:rgb(0 229 255/var(--tw-text-opacity,1))}.text-bad{--tw-text-opacity:1;color:rgb(255 59 107/var(--tw-text-opacity,1))}.text-ok{--tw-text-opacity:1;color:rgb(0 255 163/var(--tw-text-opacity,1))}.text-warn{--tw-text-opacity:1;color:rgb(255 176 32/var(--tw-text-opacity,1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255/var(--tw-text-opacity,1))}.accent-\[var\(--acc\)\]{accent-color:var(--acc)}.opacity-50{opacity:.5}.opacity-60{opacity:.6}.blur{--tw-blur:blur(8px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.\!filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)!important}.filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.transition-colors{transition-property:color,background-color,border-color,text-decoration-color,fill,stroke;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.hover\:opacity-80:hover{opacity:.8}.disabled\:opacity-50:disabled{opacity:.5}.peer:checked~.peer-checked\:translate-x-4{--tw-translate-x:1rem}.peer:checked~.peer-checked\:translate-x-4,.peer:checked~.peer-checked\:translate-x-5{transform:translate(var(--tw-translate-x),var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.peer:checked~.peer-checked\:translate-x-5{--tw-translate-x:1.25rem}@media (min-width:640px){.sm\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:768px){.md\:ml-52{margin-left:13rem}.md\:block{display:block}.md\:flex{display:flex}.md\:hidden{display:none}.md\:gap-2{gap:.5rem}.md\:p-8{padding:2rem}.md\:px-3{padding-left:.75rem;padding-right:.75rem}.md\:pb-8{padding-bottom:2rem}}@media (min-width:1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}</style>
+<style id="panel-utilities">*,::backdrop,:after,:before{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:#3b82f680;--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/*! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com*/*,:after,:before{box-sizing:border-box;border:0 solid #e5e7eb}:after,:before{--tw-content:""}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;-o-tab-size:4;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:initial}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:initial;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:initial}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0}fieldset,legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::-moz-placeholder,textarea::-moz-placeholder{opacity:1;color:#9ca3af}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}.visible{visibility:visible}.collapse{visibility:collapse}.static{position:static}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.bottom-0{bottom:0}.left-0{left:0}.left-0\.5{left:.125rem}.left-1{left:.25rem}.left-5{left:1.25rem}.right-0{right:0}.top-0\.5{top:.125rem}.top-1{top:.25rem}.z-40{z-index:40}.mx-auto{margin-left:auto;margin-right:auto}.my-3{margin-top:.75rem;margin-bottom:.75rem}.mb-1{margin-bottom:.25rem}.mb-1\.5{margin-bottom:.375rem}.mb-2{margin-bottom:.5rem}.mb-3{margin-bottom:.75rem}.mb-4{margin-bottom:1rem}.mb-6{margin-bottom:1.5rem}.ml-1{margin-left:.25rem}.ml-auto{margin-left:auto}.mt-0{margin-top:0}.mt-0\.5{margin-top:.125rem}.mt-1{margin-top:.25rem}.mt-1\.5{margin-top:.375rem}.mt-2{margin-top:.5rem}.mt-3{margin-top:.75rem}.mt-4{margin-top:1rem}.mt-auto{margin-top:auto}.\!block{display:block!important}.block{display:block}.inline-block{display:inline-block}.inline{display:inline}.flex{display:flex}.inline-flex{display:inline-flex}.table{display:table}.grid{display:grid}.contents{display:contents}.hidden{display:none}.h-1\.5{height:.375rem}.h-2{height:.5rem}.h-3{height:.75rem}.h-3\.5{height:.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-6{height:1.5rem}.h-full{height:100%}.max-h-64{max-height:16rem}.max-h-96{max-height:24rem}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-11{width:2.75rem}.w-2{width:.5rem}.w-3{width:.75rem}.w-3\.5{width:.875rem}.w-32{width:8rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-52{width:13rem}.w-9{width:2.25rem}.w-full{width:100%}.min-w-0{min-width:0}.min-w-\[100px\]{min-width:100px}.min-w-\[120px\]{min-width:120px}.max-w-\[220px\]{max-width:220px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.cursor-pointer{cursor:pointer}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-between{justify-content:space-between}.gap-0\.5{gap:.125rem}.gap-1{gap:.25rem}.gap-1\.5{gap:.375rem}.gap-2{gap:.5rem}.gap-3{gap:.75rem}.gap-4{gap:1rem}.space-y-1>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.25rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.25rem*var(--tw-space-y-reverse))}.space-y-1\.5>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.375rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.375rem*var(--tw-space-y-reverse))}.space-y-2>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.5rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.5rem*var(--tw-space-y-reverse))}.space-y-3>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(.75rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(.75rem*var(--tw-space-y-reverse))}.space-y-4>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem*var(--tw-space-y-reverse))}.divide-y>:not([hidden])~:not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px*(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px*var(--tw-divide-y-reverse))}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis}.truncate,.whitespace-nowrap{white-space:nowrap}.break-words{overflow-wrap:break-word}.break-all{word-break:break-all}.rounded{border-radius:.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-bad\/40{border-color:#ff3b6b66}.bg-acc-dim{--tw-bg-opacity:1;background-color:rgb(11 100 120/var(--tw-bg-opacity,1))}.bg-ok{--tw-bg-opacity:1;background-color:rgb(0 255 163/var(--tw-bg-opacity,1))}.bg-ok\/15{background-color:#00ffa326}.bg-warn\/15{background-color:#ffb02026}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255/var(--tw-bg-opacity,1))}.p-0{padding:0}.p-1{padding:.25rem}.p-1\.5{padding:.375rem}.p-2{padding:.5rem}.p-2\.5{padding:.625rem}.p-3{padding:.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1{padding-left:.25rem;padding-right:.25rem}.px-1\.5{padding-left:.375rem;padding-right:.375rem}.px-2{padding-left:.5rem;padding-right:.5rem}.px-2\.5{padding-left:.625rem;padding-right:.625rem}.px-3{padding-left:.75rem;padding-right:.75rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:.125rem;padding-bottom:.125rem}.py-1{padding-top:.25rem;padding-bottom:.25rem}.py-1\.5{padding-top:.375rem;padding-bottom:.375rem}.py-2{padding-top:.5rem;padding-bottom:.5rem}.py-2\.5{padding-top:.625rem;padding-bottom:.625rem}.py-3{padding-top:.75rem;padding-bottom:.75rem}.pb-2{padding-bottom:.5rem}.pb-40{padding-bottom:10rem}.pl-4{padding-left:1rem}.pr-4{padding-right:1rem}.pt-2{padding-top:.5rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-\[13px\]{font-size:13px}.text-\[9px\]{font-size:9px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-xs{font-size:.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-normal{font-weight:400}.font-semibold{font-weight:600}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}.text-acc{--tw-text-opacity:1;color:rgb(0 229 255/var(--tw-text-opacity,1))}.text-bad{--tw-text-opacity:1;color:rgb(255 59 107/var(--tw-text-opacity,1))}.text-ok{--tw-text-opacity:1;color:rgb(0 255 163/var(--tw-text-opacity,1))}.text-warn{--tw-text-opacity:1;color:rgb(255 176 32/var(--tw-text-opacity,1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255/var(--tw-text-opacity,1))}.accent-\[var\(--acc\)\]{accent-color:var(--acc)}.opacity-50{opacity:.5}.opacity-60{opacity:.6}.blur{--tw-blur:blur(8px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.\!filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)!important}.filter{filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.transition-colors{transition-property:color,background-color,border-color,text-decoration-color,fill,stroke;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.hover\:opacity-80:hover{opacity:.8}.disabled\:opacity-50:disabled{opacity:.5}.peer:checked~.peer-checked\:translate-x-4{--tw-translate-x:1rem}.peer:checked~.peer-checked\:translate-x-4,.peer:checked~.peer-checked\:translate-x-5{transform:translate(var(--tw-translate-x),var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.peer:checked~.peer-checked\:translate-x-5{--tw-translate-x:1.25rem}@media (min-width:640px){.sm\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:768px){.md\:ml-52{margin-left:13rem}.md\:block{display:block}.md\:flex{display:flex}.md\:hidden{display:none}.md\:gap-2{gap:.5rem}.md\:p-8{padding:2rem}.md\:px-3{padding-left:.75rem;padding-right:.75rem}.md\:pb-8{padding-bottom:2rem}}@media (min-width:1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}</style>
 <style>
   #route-guide,#route-options,#route-fields,#route-options select,#route-options input{min-width:0;max-width:100%;overflow-wrap:anywhere}
   #route-fields{border:0;margin:0;padding:0;width:100%}
@@ -146,6 +146,15 @@
   /* подсказка «?» для не-технарей: кружок с вопросом, тап/hover/focus → tooltip */
   .hint-q{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--cell);border:1px solid var(--border);color:var(--muted);font-size:11px;cursor:help;position:relative;vertical-align:middle;margin-left:4px;user-select:none}
   .hint-q:hover,.hint-q:focus{color:var(--acc);border-color:var(--acc);outline:none}
+  .hint-q[role=button]{cursor:pointer;touch-action:manipulation}
+  #guide-open{font-weight:700;font-size:17px;flex-shrink:0}
+  #guide-open:focus-visible,.hint-q:focus-visible,#xkit-guide :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  #xkit-guide{margin:auto;padding:0;width:min(760px,100%);height:min(820px,94dvh);max-width:100%;max-height:100dvh;border:1px solid var(--border);border-radius:18px;background:var(--card);color:var(--text);overflow:hidden}
+  #xkit-guide[open]{display:flex;flex-direction:column}
+  #xkit-guide::backdrop{background:#020617ab}
+  #guide-close{align-self:flex-start;min-height:44px;padding:8px 18px;font-weight:600;color:var(--acc)}
+  #guide-body{flex:1;min-height:0;padding:16px;overflow:auto;overscroll-behavior:contain}
+  @media(max-width:640px){#xkit-guide{height:100dvh;border:none;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}}
   .hint-q::after{content:attr(data-tip);position:fixed;left:16px;right:16px;bottom:80px;width:auto;max-width:none;transform:none;background:var(--card);border:1px solid var(--border);color:var(--text);font-size:13px;line-height:1.45;padding:12px 14px;border-radius:10px;box-shadow:0 4px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .15s;z-index:200;text-align:left;font-weight:400;white-space:normal}
   .hint-q:hover::after,.hint-q:focus::after{opacity:1}
   @media(min-width:768px){.hint-q::after{position:absolute;left:50%;right:auto;bottom:calc(100% + 8px);width:240px;max-width:70vw;transform:translateX(-50%);font-size:12px;padding:8px 10px;border-radius:8px}}
@@ -787,6 +796,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <label class="flex items-center gap-1 cursor-pointer text-[10px] muted md:hidden whitespace-nowrap py-1.5 px-1" title="Экспертный режим"><input type="checkbox" id="expert-toggle-mob" onchange="toggleExpert(this.checked)" class="w-3 h-3 accent-[var(--acc)]"><span data-i18n="ncExpert">Эксперт</span></label>
         <button aria-label="Theme" onclick="toggleTheme()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0"><svg class="icon"><use href="#ic-moon"/></svg></button>
         <button onclick="toggleLang()" class="px-2 py-1.5 md:px-3 rounded-lg card text-sm shrink-0 whitespace-nowrap inline-flex items-center gap-1"><svg class="icon"><use href="#ic-globe"/></svg><span id="locale-tag">{{.Locale}}</span></button>
+        <button id="guide-open" type="button" aria-label="Справка" title="Справка" aria-haspopup="dialog">?</button>
         <button aria-label="Settings" onclick="show('settings')" class="action-tile action-settings" title="Настройки"><svg class="icon"><use href="#ic-settings"/></svg></button>
       </div>
     </div>
@@ -927,28 +937,28 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <fieldset id="bal-fields" disabled class="min-w-0">
           <details class="net-tune bal-group"><summary><span data-bal-en="Load distribution" data-bal-ru="Распределение нагрузки">Распределение нагрузки</span></summary>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div class="min-w-0"><label for="bal-load" class="inline-block text-xs muted mb-1"><span data-bal-en="Load threshold" data-bal-ru="Порог загрузки">Порог загрузки</span></label> <span id="bal-load-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-load-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-ru-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-en-tip="0.9 = 90%. Prefer a less busy node above this threshold. Active clients stay.">?</span><div><input id="bal-load" name="load_threshold" type="number" required step="any" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-defcap" class="inline-block text-xs muted mb-1"><span data-bal-en="Default estimated capacity" data-bal-ru="Расчётная ёмкость по умолчанию">Расчётная ёмкость по умолчанию</span></label> <span id="bal-defcap-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-defcap-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Число клиентов онлайн при 100% загрузки. Превышение не блокирует подключения." data-ru-tip="Число клиентов онлайн при 100% загрузки. Превышение не блокирует подключения." data-en-tip="Online clients at 100% load. Exceeding it does not block connections.">?</span><div><input id="bal-defcap" name="default_capacity" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-reeval" class="inline-block text-xs muted mb-1"><span data-bal-en="Recheck routes, s" data-bal-ru="Переоценка, с">Переоценка, с</span></label> <span id="bal-reeval-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-reeval-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-ru-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-en-tip="How often to review offline routes. Shorter intervals mean more requests.">?</span><div><input id="bal-reeval" name="reeval_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-quality" class="inline-block text-xs muted mb-1"><span data-bal-en="Prefer quality" data-bal-ru="Выбор по качеству">Выбор по качеству</span></label> <span id="bal-quality-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-quality-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Учитывает доступность VPN, задержку и загрузку вместо одного приоритета." data-ru-tip="Учитывает доступность VPN, задержку и загрузку вместо одного приоритета." data-en-tip="Consider VPN uptime, latency and load rather than priority alone.">?</span><div><input id="bal-quality" name="select_by_quality" type="checkbox" class="w-4 h-4"></div></div>
+            <div class="min-w-0"><label for="bal-load" class="inline-block text-xs muted mb-1"><span data-bal-en="Load threshold" data-bal-ru="Порог загрузки">Порог загрузки</span></label> <span id="bal-load-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-load-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-load" data-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-ru-tip="0,9 = 90%. После порога выбирается менее загруженная нода. Активные клиенты остаются." data-en-tip="0.9 = 90%. Prefer a less busy node above this threshold. Active clients stay.">?</span><div><input id="bal-load" name="load_threshold" type="number" required step="any" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-defcap" class="inline-block text-xs muted mb-1"><span data-bal-en="Default estimated capacity" data-bal-ru="Расчётная ёмкость по умолчанию">Расчётная ёмкость по умолчанию</span></label> <span id="bal-defcap-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-defcap-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-defcap" data-tip="Число клиентов онлайн при 100% загрузки. Превышение не блокирует подключения." data-ru-tip="Число клиентов онлайн при 100% загрузки. Превышение не блокирует подключения." data-en-tip="Online clients at 100% load. Exceeding it does not block connections.">?</span><div><input id="bal-defcap" name="default_capacity" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-reeval" class="inline-block text-xs muted mb-1"><span data-bal-en="Recheck routes, s" data-bal-ru="Переоценка, с">Переоценка, с</span></label> <span id="bal-reeval-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-reeval-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-reeval" data-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-ru-tip="Как часто проверять маршруты офлайн-клиентов. Меньше интервал — чаще запросы." data-en-tip="How often to review offline routes. Shorter intervals mean more requests.">?</span><div><input id="bal-reeval" name="reeval_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-quality" class="inline-block text-xs muted mb-1"><span data-bal-en="Prefer quality" data-bal-ru="Выбор по качеству">Выбор по качеству</span></label> <span id="bal-quality-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-quality-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-quality" data-tip="Учитывает доступность VPN, задержку и загрузку вместо одного приоритета." data-ru-tip="Учитывает доступность VPN, задержку и загрузку вместо одного приоритета." data-en-tip="Consider VPN uptime, latency and load rather than priority alone.">?</span><div><input id="bal-quality" name="select_by_quality" type="checkbox" class="w-4 h-4"></div></div>
           </div>
           </details>
           <details class="net-tune bal-group"><summary><span data-bal-en="Connection stability" data-bal-ru="Стабильность соединений">Стабильность соединений</span></summary>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div class="min-w-0"><label for="bal-gap" class="inline-block text-xs muted mb-1"><span data-bal-en="Minimum score gap" data-bal-ru="Разница рейтингов, баллы">Разница рейтингов, баллы</span></label> <span id="bal-gap-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-gap-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Минимальное преимущество другой ноды для смены по качеству." data-ru-tip="Минимальное преимущество другой ноды для смены по качеству." data-en-tip="Minimum advantage required for a quality-only move.">?</span><div><input id="bal-gap" name="quality_gap" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-confirm" class="inline-block text-xs muted mb-1"><span data-bal-en="Confirmations" data-bal-ru="Подтверждения">Подтверждения</span></label> <span id="bal-confirm-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-confirm-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-ru-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-en-tip="Number of fresh observations required. Rechecking an unchanged sample does not count.">?</span><div><input id="bal-confirm" name="quality_confirmations" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-window" class="inline-block text-xs muted mb-1"><span data-bal-en="VPN uptime window, h" data-bal-ru="Окно доступности VPN, ч">Окно доступности VPN, ч</span></label> <span id="bal-window-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-window-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Период для оценки доступности VPN в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-ru-tip="Период для оценки доступности VPN в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-en-tip="VPN uptime period used for scoring. Short windows react faster to outages. History is kept.">?</span><div><input id="bal-window" name="quality_window_hours" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-gap" class="inline-block text-xs muted mb-1"><span data-bal-en="Minimum score gap" data-bal-ru="Разница рейтингов, баллы">Разница рейтингов, баллы</span></label> <span id="bal-gap-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-gap-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-gap" data-tip="Минимальное преимущество другой ноды для смены по качеству." data-ru-tip="Минимальное преимущество другой ноды для смены по качеству." data-en-tip="Minimum advantage required for a quality-only move.">?</span><div><input id="bal-gap" name="quality_gap" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-confirm" class="inline-block text-xs muted mb-1"><span data-bal-en="Confirmations" data-bal-ru="Подтверждения">Подтверждения</span></label> <span id="bal-confirm-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-confirm-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-confirm" data-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-ru-tip="Сколько раз нужно увидеть преимущество по свежим замерам. Повтор одного замера не считается." data-en-tip="Number of fresh observations required. Rechecking an unchanged sample does not count.">?</span><div><input id="bal-confirm" name="quality_confirmations" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-window" class="inline-block text-xs muted mb-1"><span data-bal-en="VPN uptime window, h" data-bal-ru="Окно доступности VPN, ч">Окно доступности VPN, ч</span></label> <span id="bal-window-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-window-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-window" data-tip="Период для оценки доступности VPN в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-ru-tip="Период для оценки доступности VPN в рейтинге. Короткое окно быстрее реагирует на сбои. История сохраняется." data-en-tip="VPN uptime period used for scoring. Short windows react faster to outages. History is kept.">?</span><div><input id="bal-window" name="quality_window_hours" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
           </div>
           </details>
           <details class="net-tune bal-group"><summary><span data-bal-en="VPN health" data-bal-ru="Доступность VPN">Доступность VPN</span></summary>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div class="min-w-0"><label for="bal-probe" class="inline-block text-xs muted mb-1"><span data-bal-en="VPN probe interval, s" data-bal-ru="Проверка VPN, с">Проверка VPN, с</span></label> <span id="bal-probe-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-probe-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-ru-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-en-tip="Short intervals detect outages faster but increase load.">?</span><div><input id="bal-probe" name="probe_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-ptimeout" class="inline-block text-xs muted mb-1"><span data-bal-en="Probe timeout, s" data-bal-ru="Таймаут пробы, с">Таймаут пробы, с</span></label> <span id="bal-ptimeout-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ptimeout-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-ru-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-en-tip="Waiting too little can cause false failures.">?</span><div><input id="bal-ptimeout" name="probe_timeout_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
-            <div class="min-w-0"><label for="bal-fails" class="inline-block text-xs muted mb-1"><span data-bal-en="Consecutive failures" data-bal-ru="Неудач подряд">Неудач подряд</span></label> <span id="bal-fails-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-fails-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" data-tip="После скольких неудачных проб считать VPN недоступным и включить аварийное переключение." data-ru-tip="После скольких неудачных проб считать VPN недоступным и включить аварийное переключение." data-en-tip="Failed probes in a row before marking the VPN down and triggering failover.">?</span><div><input id="bal-fails" name="fails_to_down" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-probe" class="inline-block text-xs muted mb-1"><span data-bal-en="VPN probe interval, s" data-bal-ru="Проверка VPN, с">Проверка VPN, с</span></label> <span id="bal-probe-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-probe-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-probe" data-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-ru-tip="Частые проверки быстрее выявляют сбои, но повышают нагрузку." data-en-tip="Short intervals detect outages faster but increase load.">?</span><div><input id="bal-probe" name="probe_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-ptimeout" class="inline-block text-xs muted mb-1"><span data-bal-en="Probe timeout, s" data-bal-ru="Таймаут пробы, с">Таймаут пробы, с</span></label> <span id="bal-ptimeout-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ptimeout-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-ptimeout" data-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-ru-tip="Сколько ждать ответа. Слишком короткий таймаут даёт ложные отказы." data-en-tip="Waiting too little can cause false failures.">?</span><div><input id="bal-ptimeout" name="probe_timeout_sec" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
+            <div class="min-w-0"><label for="bal-fails" class="inline-block text-xs muted mb-1"><span data-bal-en="Consecutive failures" data-bal-ru="Неудач подряд">Неудач подряд</span></label> <span id="bal-fails-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-fails-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="bal-fails" data-tip="После скольких неудачных проб считать VPN недоступным и включить аварийное переключение." data-ru-tip="После скольких неудачных проб считать VPN недоступным и включить аварийное переключение." data-en-tip="Failed probes in a row before marking the VPN down and triggering failover.">?</span><div><input id="bal-fails" name="fails_to_down" type="number" required step="1" class="w-full px-2 py-1.5 text-sm rounded-lg cell border bd"></div></div>
           </div>
           </details>
           <p class="muted text-xs mt-2"><span data-bal-en="Each field saves separately. Score and load changes do not move active connections." data-bal-ru="Каждое поле сохраняется отдельно. Изменение рейтинга и загрузки не переносит активные соединения.">Каждое поле сохраняется отдельно. Изменение рейтинга и загрузки не переносит активные соединения.</span></p>
-          <button type="button" id="bal-recommend" onclick="recommendBalancerSettings()" class="px-3 py-2 mt-4 text-sm rounded-lg border bd"><span data-bal-en="Apply recommended values" data-bal-ru="Применить рекомендуемые">Применить рекомендуемые</span></button>
+          <button type="button" id="bal-recommend" onclick="recommendBalancerSettings()" class="px-3 py-2 mt-4 text-sm rounded-lg border bd"><span data-bal-en="Apply recommended values" data-bal-ru="Применить рекомендуемые">Применить рекомендуемые</span></button> <span class="hint-q" tabindex="0" role="button" data-guide="recommend" data-ru-tip="Какие настройки будут заменены." data-en-tip="Which settings will be replaced.">?</span>
           <span id="bal-recommend-status" role="status" class="bal-status text-xs"></span>
         </fieldset>
       </div>
@@ -982,12 +992,12 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <summary><span data-bal-en="Advanced" data-bal-ru="Дополнительно">Дополнительно</span></summary>
         <fieldset id="bal-clients-fields" class="min-w-0 space-y-3" disabled>
           <div class="bal-field">
-            <label for="bal-ip-control" class="text-sm"><span data-bal-en="IP monitoring" data-bal-ru="Контроль IP">Контроль IP</span></label> <span id="bal-ip-control-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ip-control-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
+            <label for="bal-ip-control" class="text-sm"><span data-bal-en="IP monitoring" data-bal-ru="Контроль IP">Контроль IP</span> <span class="hint-q" tabindex="0" role="button" data-guide="ip-monitor" data-ru-tip="Контроль разных IP не отключает устройства." data-en-tip="Distinct IP monitoring does not disconnect devices.">?</span></label> <span id="bal-ip-control-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ip-control-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-ip-control" name="ip_control" type="checkbox" class="w-4 h-4">
             <p class="muted text-xs"><span data-bal-en="Applies to all clients with an IP limit. Warnings only, no blocking. A network change does not mean a new device." data-bal-ru="Для всех клиентов с личным лимитом IP. Только предупреждения, без блокировки. Смена сети не означает смену устройства.">Для всех клиентов с личным лимитом IP. Только предупреждения, без блокировки. Смена сети не означает смену устройства.</span></p>
           </div>
           <div class="bal-field" id="bal-ip-window" hidden>
-            <label for="bal-ipwin" class="text-sm"><span data-bal-en="IP counting window, s" data-bal-ru="Окно учёта IP, с">Окно учёта IP, с</span></label> <span id="bal-ipwin-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ipwin-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
+            <label for="bal-ipwin" class="text-sm"><span data-bal-en="IP counting window, s" data-bal-ru="Окно учёта IP, с">Окно учёта IP, с</span> <span class="hint-q" tabindex="0" role="button" data-guide="ip-window" data-ru-tip="За какое время считать разные адреса." data-en-tip="Time span for counting distinct addresses.">?</span></label> <span id="bal-ipwin-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-ipwin-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-ipwin" name="ip_window_sec" type="number" required step="1" class="panel-field">
             <p class="muted text-xs"><span data-bal-en="How long to count distinct IPs towards individual limits across all clients." data-bal-ru="Как долго учитывать уникальные IP-адреса при проверке личных лимитов всех клиентов.">Как долго учитывать уникальные IP-адреса при проверке личных лимитов всех клиентов.</span></p>
           </div>
@@ -999,7 +1009,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
     <!-- PROTOCOLS (переключатели на лету + сканер маскировки) -->
     <section id="protocols" class="hidden">
       <div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
-        <div class="min-w-0"><h1 class="text-2xl font-semibold" data-i18n="protocols_title">Протоколы</h1><p class="muted text-sm" data-i18n="protocols_sub">Переключатели — подписки меняются на лету</p></div>
+        <div class="min-w-0"><h1 class="text-2xl font-semibold"><span data-i18n="protocols_title">Протоколы</span> <span class="hint-q" tabindex="0" role="button" data-guide="protocols" data-ru-tip="Как включить профиль и проверить подписку." data-en-tip="How to enable and verify a profile.">?</span></h1><p class="muted text-sm" data-i18n="protocols_sub">Переключатели — подписки меняются на лету</p></div>
         <button onclick="openAddProtocol()" class="px-4 py-2 rounded-lg bg-acc-dim text-white text-sm font-medium whitespace-nowrap shrink-0" data-i18n="add_protocol">+ Добавить</button>
       </div>
       <div class="card p-5 mb-4"><div id="protocols-list" class="space-y-3"></div></div>
@@ -1018,6 +1028,9 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
     <!-- NODES -->
     <section id="nodes" class="hidden">
       <div class="flex items-center justify-between gap-3 mb-6 flex-wrap"><h1 class="text-2xl font-semibold" data-i18n="nodes_title">Ноды</h1><button onclick="openAddNode()" class="px-4 py-2 rounded-lg bg-acc-dim text-white text-sm font-medium whitespace-nowrap shrink-0" data-i18n="add_node">+ Добавить</button></div>
+      <div id="nodes-stale" class="text-warn text-sm mb-3" role="status" hidden><span></span>
+        <button type="button" class="cell px-3 py-2 rounded-lg" onclick="loadScreen('nodes')"></button>
+      </div>
       <div class="card p-5"><div class="flex justify-end mb-2"><select id="traffic-period-nodes" onchange="setTrafficPeriod(this.value)" class="text-xs px-2 py-1 rounded-lg cell border bd cursor-pointer" title="Период трафика: скользящие 24ч / 7д / 30д (UTC) или всё время"><option value="today">24ч</option><option value="week">7д</option><option value="month">30д</option><option value="all" selected>Всё время</option></select></div><div id="nodes-table" class="overflow-x-auto hidden md:block"></div><div id="nodes-cards" class="md:hidden space-y-3"></div></div>
       <div class="card p-5 mt-4">
         <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-trophy"/></svg> <span data-i18n="quality_rank">Качество нод</span></h2><button onclick="loadNodesQuality()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
@@ -1030,7 +1043,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
     <section id="camo" class="hidden">
       <div class="flex items-center justify-between mb-4"><div><h1 class="text-2xl font-bold" data-i18n="camo_title">Камуфляж</h1><p class="muted text-sm" data-i18n="camo_sub">Сайт-прикрытие: что видят посторонние на вашем домене</p></div></div>
       <div class="card p-5 mb-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-globe"/></svg> <span data-i18n="camo_current">Текущий сайт</span></h2><a id="camo-open-link" href="https://{{.Domain}}/" target="_blank" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" data-i18n="camo_open">Открыть сайт ↗</a></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-globe"/></svg> <span data-i18n="camo_current">Текущий сайт</span> <span class="hint-q" tabindex="0" role="button" data-guide="site" data-ru-tip="Что проверить после замены сайта." data-en-tip="What to check after changing the site.">?</span></h2><a id="camo-open-link" href="https://{{.Domain}}/" target="_blank" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" data-i18n="camo_open">Открыть сайт ↗</a></div>
         <div id="camo-status" class="text-xs muted mb-3"></div>
         <div class="rounded-lg overflow-hidden border bd" style="height:300px"><iframe id="camo-preview" src="about:blank" style="width:100%;height:100%;border:none;background:#fff"></iframe></div>
       </div>
@@ -1039,7 +1052,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
           <button onclick="generateCamo()" class="px-4 py-2 text-sm rounded-lg cell border bd btn-neon" style="color:var(--acc)"><svg class="icon" style="width:14px;height:14px"><use href="#ic-refresh"/></svg> <span data-i18n="camo_generate">Сгенерировать новый сайт</span></button>
           <span class="muted text-xs" data-i18n="camo_gen_hint">Уникальный правдоподобный сайт (SaaS или игровой сервер) — каждый раз новый</span>
         </div>
-        <h2 class="font-semibold mb-2"><svg class="icon"><use href="#ic-up"/></svg> <span data-i18n="camo_upload">Загрузить свой сайт</span></h2>
+        <h2 class="font-semibold mb-2"><svg class="icon"><use href="#ic-up"/></svg> <span data-i18n="camo_upload">Загрузить свой сайт</span> <span class="hint-q" tabindex="0" role="button" data-guide="site-zip" data-ru-tip="Статический сайт: проверьте содержимое ZIP." data-en-tip="Check the ZIP contents for your static site.">?</span></h2>
         <p class="muted text-xs mb-3" data-i18n="camo_upload_desc">ZIP-архив со статическим сайтом (index.html обязателен). До 10 МБ. Только HTML/CSS/JS/картинки — без PHP/скриптов на сервере. Ваш сайт не сбрасывается при обновлении панели.</p>
         <div id="camo-dropzone" class="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors" style="border-color:var(--border)" onclick="document.getElementById('camo-file').click()" ondragover="event.preventDefault();this.style.borderColor='var(--acc)'" ondragleave="this.style.borderColor='var(--border)'" ondrop="event.preventDefault();this.style.borderColor='var(--border)';uploadCamo(event.dataTransfer.files[0])">
           <svg class="icon mx-auto mb-2" style="width:32px;height:32px;color:var(--muted)"><use href="#ic-up"/></svg>
@@ -1071,7 +1084,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <h1 class="text-2xl font-semibold mb-6" data-i18n="settings_title">Настройки</h1>
       <details class="category" data-group="appearance"><summary data-i18n="ncAppearance">Внешний вид</summary>
       <fieldset id="art-picker" class="card">
-        <legend data-i18n="ncArt">Оформление панели</legend>
+        <legend><span data-i18n="ncArt">Оформление панели</span> <span class="hint-q" tabindex="0" role="button" data-guide="appearance" data-ru-tip="Где сохраняется выбор оформления." data-en-tip="Where the appearance is stored.">?</span></legend>
         <p class="muted" data-i18n="ncLocal">Выбор сохраняется в этом браузере</p>
         <div><button type="button" data-look="hologram" onclick="chooseScene(this.dataset.look)" data-i18n="sceneHologram">Голограмма</button><button type="button" data-look="ghost" onclick="chooseScene(this.dataset.look)" data-i18n="sceneGhost">Призрак</button><button type="button" data-look="cinematic" onclick="chooseScene(this.dataset.look)" data-i18n="sceneCinematic">Кино</button><button type="button" data-look="classic" onclick="chooseScene(this.dataset.look)" data-i18n="sceneClassic">Классика</button></div>
       </fieldset>
@@ -1083,7 +1096,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <details class="category" data-group="account" open><summary data-i18n="ncAccess">Аккаунт</summary>
       <div class="card p-5 space-y-4">
         <div class="flex items-center justify-between"><span data-i18n="change_pass">Сменить пароль</span><button onclick="openChangePass()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)"><svg class="icon"><use href="#ic-key"/></svg></button></div>
-        <label class="flex items-center justify-between"><span data-i18n="expert_mode">Экспертный режим</span><input type="checkbox" id="expert-toggle-settings" onchange="toggleExpert(this.checked)"></label>
+        <label class="flex items-center justify-between"><span data-i18n="expert_mode">Экспертный режим</span> <span class="hint-q" tabindex="0" role="button" data-guide="expert" data-ru-tip="Что изменится при выходе из экспертного режима." data-en-tip="What happens when you leave expert mode.">?</span><input type="checkbox" id="expert-toggle-settings" onchange="toggleExpert(this.checked)"></label>
         <div class="flex items-center justify-between"><span data-i18n="logout">Выход</span><form method="POST" action="{{.Base}}/logout" class="inline"><button type="submit" class="px-3 py-1.5 rounded-lg cell text-sm text-bad"><svg class="icon"><use href="#ic-power"/></svg></button></form></div>
         <div class="muted text-sm">xray {{.XrayVersion}}<br>XKIT {{.Version}}</div>
       </div>
@@ -1100,7 +1113,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <summary><span data-bal-en="Advanced" data-bal-ru="Дополнительно">Дополнительно</span></summary>
         <fieldset id="bal-server-fields" class="min-w-0 space-y-3" disabled>
           <div class="bal-field">
-            <label for="bal-enforce" class="text-sm"><span data-bal-en="Background check interval, s" data-bal-ru="Интервал фоновых проверок, с">Интервал фоновых проверок, с</span></label> <span id="bal-enforce-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-enforce-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
+            <label for="bal-enforce" class="text-sm"><span data-bal-en="Background check interval, s" data-bal-ru="Интервал фоновых проверок, с">Интервал фоновых проверок, с</span> <span class="hint-q" tabindex="0" role="button" data-guide="enforce" data-ru-tip="Когда применяются лимиты и продления." data-en-tip="When limits and renewals are checked.">?</span></label> <span id="bal-enforce-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-enforce-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-enforce" name="enforce_sec" type="number" required step="1" class="panel-field">
             <p class="muted text-xs"><span data-bal-en="How often to count traffic, check expiry, quotas and IPs, renew subscriptions and send reminders." data-bal-ru="Как часто учитывать трафик, проверять сроки, квоты и IP, выполнять автопродление и отправлять напоминания.">Как часто учитывать трафик, проверять сроки, квоты и IP, выполнять автопродление и отправлять напоминания.</span></p>
           </div>
@@ -1108,19 +1121,19 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <span id="bal-server-fields-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-server-fields-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
       </details>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW)</h2><button id="fw-sync" disabled onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW) <span class="hint-q" tabindex="0" role="button" data-guide="firewall" data-ru-tip="Как сверить порты и сохранить доступ к серверу." data-en-tip="How to check ports and keep server access.">?</span></h2><button id="fw-sync" disabled onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
         <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Остальные входящие подключения по умолчанию запрещены. SSH/HTTP/HTTPS всегда открыты.</p>
         <div id="fw-ports" class="flex flex-wrap gap-1.5 mb-2"></div>
         <pre id="fw-status" class="text-[10px] muted overflow-x-auto p-2 rounded cell" style="max-height:160px"></pre>
         <p id="fw-msg" class="text-xs mt-1"></p>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Fail2ban</h2><button onclick="loadFail2ban()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Fail2ban <span class="hint-q" tabindex="0" role="button" data-guide="bans" data-ru-tip="Как отличить блокировку IP от сбоя сервиса." data-en-tip="How to distinguish a blocked IP from a service failure.">?</span></h2><button onclick="loadFail2ban()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
         <p class="muted text-xs mb-2" data-i18n="f2b_sub">Защита от брутфорса: 5 попыток → бан 5 мин → 1 час → навсегда. Авто-установка на мастере и нодах.</p>
         <div id="f2b-status" class="text-xs"></div>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <h2 class="font-semibold mb-3"><svg class="icon"><use href="#ic-power"/></svg> Перезапуск сервисов</h2>
+        <h2 class="font-semibold mb-3"><svg class="icon"><use href="#ic-power"/></svg> Перезапуск сервисов <span class="hint-q" tabindex="0" role="button" data-guide="restart" data-ru-tip="Что прервётся при перезапуске." data-en-tip="Which connections could be interrupted.">?</span></h2>
         <div class="flex flex-wrap gap-2">
           <button onclick="restartService('panel')" class="px-3 py-2 rounded-lg cell text-sm"><svg class="icon"><use href="#ic-refresh"/></svg> Панель</button>
           <button onclick="restartService('xray')" class="px-3 py-2 rounded-lg cell text-sm"><svg class="icon"><use href="#ic-refresh"/></svg> Xray</button>
@@ -1141,7 +1154,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       </div>
       <div id="route-editor" class="hidden">
       <div data-expert style="display:none" class="card p-5 mt-4" id="route-options">
-        <h2 class="font-semibold mb-2" data-i18n="routing_mode_title">Режим маршрутизации</h2>
+        <h2 class="font-semibold mb-2"><span data-i18n="routing_mode_title">Режим маршрутизации</span> <span class="hint-q" tabindex="0" role="button" data-guide="routing-modes" data-ru-tip="Когда используется мастер и когда нода." data-en-tip="When traffic uses the master or a node.">?</span></h2>
         <p class="muted text-xs mb-2" data-i18n="routeHelp">Выберите, какой трафик отправлять через ноды. Нажатие меняет режим.</p>
         <fieldset id="route-fields" disabled>
         <div class="flex flex-wrap gap-2 mb-2" id="routing-mode-btns">
@@ -1155,7 +1168,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <div id="af-controls" class="hidden mt-2 space-y-2">
           <div class="flex items-center gap-2 flex-wrap">
             <button onclick="refreshAntifilter()" class="px-3 py-1.5 rounded-lg cell text-xs btn-neon" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="af_refresh">Обновить списки</span></button>
-            <label class="flex items-center gap-1.5 text-xs muted cursor-pointer" title="Добавить allyouneed.lst: /24-суммаризация (шире охват, но ~86% адресов — спекулятивные соседи по подсети)"><input type="checkbox" id="af-margin" onchange="setAfMargin(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="af_margin">Расширить до /24</span></label>
+            <label class="flex items-center gap-1.5 text-xs muted cursor-pointer" title="Добавить allyouneed.lst: /24-суммаризация (шире охват, но ~86% адресов — спекулятивные соседи по подсети)"><input type="checkbox" id="af-margin" onchange="setAfMargin(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="af_margin">Расширить до /24</span> <span class="hint-q" tabindex="0" role="button" data-guide="route-lists" data-ru-tip="Расширение может затронуть соседние адреса." data-en-tip="Expansion can affect neighboring addresses.">?</span></label>
           </div>
           <p id="af-refresh-msg" class="text-xs"></p>
         </div>
@@ -1163,7 +1176,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <details id="route-rules" class="mt-3 text-sm"><summary data-i18n="ruleTitle">Свои правила для сайтов</summary>
           <div class="mt-2 space-y-3">
             <p class="text-xs muted" data-i18n="ruleScope">Для всех клиентов. Вставьте один адрес или список — по одному в строке. Из ссылки берём домен. Правило действует и для поддоменов.</p>
-            <label class="block text-xs"><span data-i18n="ruleTarget">Сайт, IP или сеть</span>
+            <label class="block text-xs"><span data-i18n="ruleTarget">Сайт, IP или сеть</span> <span class="hint-q" tabindex="0" role="button" data-guide="custom-rules" data-ru-tip="Как проверить результат и приоритет правил." data-en-tip="How to check the result and rule priority.">?</span>
               <textarea rows="3" id="rule-entry" autocomplete="off" spellcheck="false" class="w-full mt-1 px-3 py-2 rounded-lg cell text-sm" placeholder="example.com&#10;192.0.2.7&#10;192.0.2.0/24" oninput="ruleHint(true)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();addOwnerEntry()}"></textarea>
             </label>
             <div class="text-xs muted" data-i18n="ruleSample">Примеры: example.com · 192.0.2.7 · 192.0.2.0/24</div>
@@ -1201,7 +1214,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
                 <button type="button" onclick="addAlwaysCategory('block')" class="px-3 py-1.5 rounded-lg cell text-xs" style="color:var(--acc)" data-i18n="ruleCategory">+ категория</button>
               </div>
               <textarea id="always-block-domains" rows="2" class="w-full px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="example.org&#10;192.0.2.0/24"></textarea>
-              <label class="flex items-center gap-2 text-xs mt-2"><input type="checkbox" id="always-block-torrent"><span data-i18n="owner_torrent">Блокировать распознанный BitTorrent для всех клиентов</span></label>
+              <label class="flex items-center gap-2 text-xs mt-2"><input type="checkbox" id="always-block-torrent"><span data-i18n="owner_torrent">Блокировать распознанный BitTorrent для всех клиентов</span> <span class="hint-q" tabindex="0" role="button" data-guide="torrent" data-ru-tip="Действует только на распознанный трафик через мастер." data-en-tip="Applies only to recognized traffic through the master.">?</span></label>
               <p class="muted text-[10px]" data-i18n="owner_torrent_note">Мастер видит только трафик через него. Прямые подключения INCY и нераспознанный трафик под этот флаг не попадают.</p>
             </div>
             <p class="muted text-[10px]" data-i18n="always_priority">Приоритет: блокировка, затем напрямую, затем через ноду. Домен с поддоменами, IP или CIDR — по одному в строке. Например: example.org, 192.0.2.7 или 2001:db8::/64.</p>
@@ -1220,11 +1233,11 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
           <div class="mt-2 space-y-2">
             <label class="flex items-center gap-2 text-xs"><input id="exclude-apps-enabled" type="checkbox"><span data-i18n="exclude_apps_enabled">Выдавать список поддерживаемым клиентам (по умолчанию выключено)</span></label>
             <p class="muted text-xs" data-i18n="exclude_apps_warning">Исключённые приложения выходят через сеть устройства, а не через мастер. Это не скрывает tun-интерфейс и факт VPN. Выключение выдачи не отменяет уже импортированные настройки на устройстве.</p>
-            <label class="block text-xs muted"><span data-i18n="exclude_apps_extra">Дополнительные package names (один на строку)</span> <span class="hint-q" tabindex="0" data-tip="Точный Android package ID, например com.example.App. Регистр сохраняется. Без URL, доменов, масок и запятых. Встроенные пакеты не дублируйте.">?</span>
+            <label class="block text-xs muted"><span data-i18n="exclude_apps_extra">Дополнительные package names (один на строку)</span> <span class="hint-q" tabindex="0" role="button" data-guide="android-apps" data-tip="Точный Android package ID, например com.example.App. Регистр сохраняется. Без URL, доменов, масок и запятых. Встроенные пакеты не дублируйте." data-ru-tip="Точный Android package ID, например com.example.App. Регистр сохраняется. Без URL, доменов, масок и запятых. Встроенные пакеты не дублируйте." data-en-tip="Exact Android package name, one per line. Case matters. Do not enter URLs or wildcards.">?</span>
               <textarea id="exclude-apps-extra" rows="4" spellcheck="false" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="com.example.App"></textarea>
             </label>
             <details><summary class="muted text-xs cursor-pointer" data-i18n="exclude_apps_builtin">Встроенный список (30) и итог выдачи</summary><pre id="exclude-apps-builtin" class="text-xs font-mono mt-1" style="max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
-            <label class="block text-xs muted">Happ ProviderID <span data-i18n="exclude_apps_optional">(необязательно; для INCY не нужен)</span>
+            <label class="block text-xs muted">Happ ProviderID <span data-i18n="exclude_apps_optional">(необязательно; для INCY не нужен)</span> <span class="hint-q" tabindex="0" role="button" data-guide="provider" data-ru-tip="Настройка только для Happ. Для INCY оставьте пустым." data-en-tip="Happ only. Leave blank for INCY.">?</span>
               <input id="exclude-apps-provider" type="text" autocomplete="off" maxlength="128" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono">
             </label>
             <p class="muted text-xs" data-i18n="exclude_apps_happ_warning">Happ требует ProviderID для управления приложениями из подписки. Его использование включает обращения клиента к Happ со сведениями об устройстве. Укажите только свой ID, если согласны; без ID — ручная настройка Happ.</p>
@@ -1233,12 +1246,12 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
           </div>
         </details>
         <details oninput="dirtyRoutes('dns')" data-expert style="display:none" class="mt-3 text-sm">
-          <summary class="muted cursor-pointer text-xs" style="color:var(--muted)"><span data-i18n="routeDNS">DNS подписок</span> <span class="hint-q" tabindex="0" data-tip="Запросы к российским доменам идут напрямую, к остальным — через туннель. Можно указать DoH https://, DoT tls:// или IP.">?</span></summary>
+          <summary class="muted cursor-pointer text-xs" style="color:var(--muted)"><span data-i18n="routeDNS">DNS подписок</span> <span class="hint-q" tabindex="0" role="button" data-guide="dns" data-tip="Запросы к российским доменам идут напрямую, к остальным — через туннель. Можно указать DoH https://, DoT tls:// или IP." data-ru-tip="Запросы к российским доменам идут напрямую, к остальным — через туннель. Можно указать DoH https://, DoT tls:// или IP." data-en-tip="Use direct and tunneled DNS servers for subscription profiles. Supports DoH, DoT or IP.">?</span></summary>
           <div class="mt-2 space-y-2" id="route-dns" inert>
-            <label class="block text-xs muted"><span data-i18n="dns_direct">Напрямую</span>
+            <label class="block text-xs muted"><span data-i18n="dns_direct">Напрямую</span> <span class="hint-q" tabindex="0" role="button" data-guide="dns-direct" data-ru-tip="Как проверить DNS без изменения второго списка." data-en-tip="Check direct DNS without changing the other list.">?</span>
               <input id="dns-domestic" type="text" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://dns.adguard-dns.com/dns-query">
             </label>
-            <label class="block text-xs muted"><span data-i18n="dns_remote">Через туннель</span> <span class="hint-q" tabindex="0" data-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google.">?</span>
+            <label class="block text-xs muted"><span data-i18n="dns_remote">Через туннель</span> <span class="hint-q" tabindex="0" role="button" data-guide="dns-remote" data-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google." data-ru-tip="Один адрес на строку или через запятую. По умолчанию: Cloudflare и Google." data-en-tip="One server per line or comma-separated. Defaults: Cloudflare and Google.">?</span>
               <textarea id="dns-remote" rows="3" class="w-full mt-1 px-3 py-2 rounded-lg cell text-xs font-mono" placeholder="https://one.one.one.one/dns-query&#10;https://dns.google/dns-query"></textarea>
             </label>
             <p class="muted text-[10px]" data-i18n="routeDNSHint">Для другого DNS введите IP, адрес https:// или tls://. По одному адресу в строке.</p>
@@ -1251,7 +1264,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       <div data-expert style="display:none" class="card p-5 mt-4">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки)</h2>
+            <h2 class="font-semibold text-sm"><svg class="icon"><use href="#ic-chart"/></svg> BBR + TCP-буферы 16 МБ (транспортные потоки) <span class="hint-q" tabindex="0" role="button" data-guide="bbr" data-ru-tip="Системная настройка TCP, не лимит пользователя." data-en-tip="A system TCP setting, not a user limit.">?</span></h2>
             <p class="muted text-xs mt-1">Система / сеть · fq, BBR, пересылка IPv4 и буферы rmem/wmem</p>
           </div>
           <label class="relative inline-flex items-center cursor-pointer shrink-0"><input id="bbr-enabled" type="checkbox" onchange="setBBR(this.checked)" class="sr-only peer"><div class="w-10 h-6 rounded-full switch"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div></label>
@@ -1262,10 +1275,10 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-chart"/></svg> MTU <span class="muted text-xs" data-i18n="mtu_hint">туннелей по умолчанию</span></h2></div>
         <p class="muted text-xs mb-2" data-i18n="mtu_desc">Два независимых туннеля — два MTU. Клиент → мастер (мобилка/PPPoE/ТСПУ) и мастер → нода (каскад). Меньше MTU помогает при фрагментации; AWG-padding сверху. Нода/клиент могут переопределить свой.</p>
         <div class="grid gap-2">
-          <label class="text-xs muted">Клиент → мастер
+          <label class="text-xs muted"><span data-i18n="guideClientMaster">Клиент → мастер</span> <span class="hint-q" tabindex="0" role="button" data-guide="mtu-client" data-ru-tip="Первый участок: устройство и мастер." data-en-tip="First leg: device to master.">?</span>
             <input id="mtu-default-client" type="number" min="1000" max="1420" class="w-full mt-1 px-3 py-2 rounded-lg cell text-sm" placeholder="1280">
           </label>
-          <label class="text-xs muted">Мастер → нода
+          <label class="text-xs muted"><span data-i18n="guideMasterNode">Мастер → нода</span> <span class="hint-q" tabindex="0" role="button" data-guide="mtu-node" data-ru-tip="Второй участок: мастер и нода." data-en-tip="Second leg: master to node.">?</span>
             <input id="mtu-default-node" type="number" min="1000" max="1420" class="w-full mt-1 px-3 py-2 rounded-lg cell text-sm" placeholder="1280">
           </label>
           <button onclick="saveMTUDefault()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm" data-i18n="save">Сохранить</button>
@@ -1276,13 +1289,13 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       </details>
       <details class="category" data-group="updates"><summary data-i18n="ncUpdates">Резервирование и обновления</summary>
       <div class="card p-5 space-y-4">
-        <div class="flex items-center justify-between"><span><svg class="icon"><use href="#ic-save"/></svg> <span data-i18n="backups">Резервные копии</span> <span id="backup-status" class="text-xs muted"></span></span><button onclick="openBackupConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div>
-        <details class="text-sm"><summary data-i18n="ncRecovery">Аварийное восстановление</summary>
+        <div class="flex items-center justify-between"><span><svg class="icon"><use href="#ic-save"/></svg> <span data-i18n="backups">Резервные копии</span> <span class="hint-q" tabindex="0" role="button" data-guide="backup" data-ru-tip="Как проверить копию до скачивания." data-en-tip="How to verify a backup before downloading.">?</span> <span id="backup-status" class="text-xs muted"></span></span><button onclick="openBackupConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div>
+        <details class="text-sm"><summary><span data-i18n="ncRecovery">Аварийное восстановление</span> <span class="hint-q" tabindex="0" role="button" data-guide="recovery" data-ru-tip="Когда нужен возврат программы, а не базы." data-en-tip="When to restore the program rather than the database.">?</span></summary>
           <p class="muted mt-2" data-i18n="ncRecoveryHelp">Если панель недоступна, используйте Recovery через SSH для возврата рабочей версии. Для восстановления данных из архива следуйте RESTORE.txt. Замена данных и откат версии — разные действия.</p>
         </details>
       </div>
       <div class="card p-5 mt-4" id="panel-update-card">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="panel_update">Обновление панели</span></h2><button onclick="loadPanelUpdateStatus()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="panel_update">Обновление панели</span> <span class="hint-q" tabindex="0" role="button" data-guide="update" data-ru-tip="Стабильный выпуск или тестовая версия." data-en-tip="Stable release or development version.">?</span></h2><button onclick="loadPanelUpdateStatus()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
         <div id="panel-update-status" class="text-sm space-y-1 muted"></div>
         <div class="flex flex-wrap gap-2 mt-3">
           <button id="panel-update-stable-btn" onclick="quickPanelUpdate()" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-sm" style="display:none"></button>
@@ -1291,18 +1304,15 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <p id="panel-update-msg" class="text-xs mt-2"></p>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="component_versions">Версии компонентов</span></h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-package"/></svg> <span data-i18n="component_versions">Версии компонентов</span> <span class="hint-q" tabindex="0" role="button" data-guide="versions" data-ru-tip="Панель, Xray и агент обновляются отдельно." data-en-tip="The panel, Xray and agent update separately.">?</span></h2><button onclick="loadVersions()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="check">Проверить</span></button></div>
         <button onclick="openXrayVersions()" class="mb-3 px-3 py-2 rounded-lg cell border bd text-sm btn-neon" style="color:var(--acc)">Xray · <span data-i18n="xray_versions">Выбор версии</span></button>
         <div id="versions-list" class="space-y-2 text-sm"></div>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-refresh"/></svg> Авто-откат обновления</h2><button onclick="checkPanelUpdateResult()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" id="rollback-check-btn">Проверить сейчас</button></div>
-        <p class="muted text-xs mb-3">После обновления служба контроля проверяет версию и доступность панели. Если панель не запустилась, служба автоматически восстанавливает предыдущую версию.</p>
-        <div class="flex flex-wrap items-center gap-4 text-sm">
-          <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="auto-rollback-toggle" onchange="saveAutoRollback(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span>Авто-откат включён</span></label>
-          <label class="flex items-center gap-2"><span class="text-xs muted">Таймаут проверки, сек:</span><input id="rollback-timeout" type="number" min="1" max="600" class="w-20 px-2 py-1 rounded-lg cell text-sm" onchange="saveRollbackTimeout(this.value)"></label>
-        </div>
-        <div id="rollback-result" class="mt-3 text-sm"></div>
+        <div class="flex flex-wrap gap-2 items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-refresh"/></svg> <span data-i18n="guideRollback">Защита обновления</span> <span class="hint-q" tabindex="0" role="button" data-guide="rollback" data-ru-tip="Когда срабатывает восстановление версии." data-en-tip="When version rollback occurs.">?</span></h2><button type="button" onclick="checkPanelUpdateResult()" class="text-xs px-3 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)" id="rollback-check-btn"><span data-i18n="guideCheckNow">Проверить результат</span></button></div>
+        <p class="muted text-xs mb-3" data-i18n="guideAutoInfo">Защита работает автоматически. Если новая панель не запустится, служба попытается восстановить прежнюю версию и данные перед установкой.</p>
+        <p class="text-sm"><span data-i18n="guideTimeout">Проверка запуска — до 90 секунд</span> <span class="hint-q" tabindex="0" role="button" data-guide="rollback-time" data-ru-tip="Что входит во время проверки запуска." data-en-tip="What the startup check covers.">?</span></p>
+        <div id="rollback-result" class="mt-3 text-sm" role="status" aria-live="polite"></div>
       </div>
       </details>
       <details class="category" data-group="integrations"><summary data-i18n="ncIntegrations">Интеграции</summary>
@@ -1312,18 +1322,18 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <summary><span data-bal-en="Telegram bot · Notifications" data-bal-ru="Telegram-бот · Уведомления">Telegram-бот · Уведомления</span></summary>
         <fieldset id="bal-bot-fields" class="min-w-0 space-y-3" disabled>
           <div class="bal-field">
-            <label for="bal-cooldown" class="text-sm"><span data-bal-en="Alert cooldown, min" data-bal-ru="Интервал повторных предупреждений, мин">Интервал повторных предупреждений, мин</span></label> <span id="bal-cooldown-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-cooldown-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
+            <label for="bal-cooldown" class="text-sm"><span data-bal-en="Alert cooldown, min" data-bal-ru="Интервал повторных предупреждений, мин">Интервал повторных предупреждений, мин</span> <span class="hint-q" tabindex="0" role="button" data-guide="cooldown" data-ru-tip="Пауза между повторными предупреждениями." data-en-tip="Delay between repeated alerts.">?</span></label> <span id="bal-cooldown-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-cooldown-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-cooldown" name="notify_cooldown_min" type="number" required step="1" class="panel-field">
             <p class="muted text-xs"><span data-bal-en="Limits repeated IP limit events and client warnings, and alerts to the admin when a node switches paths automatically." data-bal-ru="Между повторами события и предупреждения клиенту о превышении лимита IP, а также между сообщениями администратору об автосмене пути ноды.">Между повторами события и предупреждения клиенту о превышении лимита IP, а также между сообщениями администратору об автосмене пути ноды.</span></p>
           </div>
           <div class="bal-field">
-            <label for="bal-nodealert" class="text-sm"><span data-bal-en="Warn admin about node traffic usage, %" data-bal-ru="Предупреждать администратора о расходе трафика ноды, %">Предупреждать администратора о расходе трафика ноды, %</span></label>
+            <label for="bal-nodealert" class="text-sm"><span data-bal-en="Warn admin about node traffic usage, %" data-bal-ru="Предупреждать администратора о расходе трафика ноды, %">Предупреждать администратора о расходе трафика ноды, %</span> <span class="hint-q" tabindex="0" role="button" data-guide="node-alert" data-ru-tip="Процент от лимита ноды. Получатель — администратор." data-en-tip="Percentage of the node allowance. Sent to the administrator.">?</span></label>
             <span id="bal-nodealert-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-nodealert-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-nodealert" name="node_alert_pct" type="number" required step="1" class="panel-field">
             <p class="muted text-xs"><span data-bal-en="For nodes with a traffic limit unless overridden on the node. Does not stop assignments." data-bal-ru="Для всех нод с лимитом трафика, если у ноды не задан свой порог. Не влияет на отключение.">Для всех нод с лимитом трафика, если у ноды не задан свой порог. Не влияет на отключение.</span></p>
           </div>
           <div class="bal-field">
-            <label for="bal-alertpct" class="text-sm"><span data-bal-en="Client quota usage, %" data-bal-ru="Предупреждать клиента при расходе трафика, %">Предупреждать клиента при расходе трафика, %</span></label> <span id="bal-alertpct-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-alertpct-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
+            <label for="bal-alertpct" class="text-sm"><span data-bal-en="Client quota usage, %" data-bal-ru="Предупреждать клиента при расходе трафика, %">Предупреждать клиента при расходе трафика, %</span> <span class="hint-q" tabindex="0" role="button" data-guide="user-alert" data-ru-tip="Процент от квоты подписки. Получатель — пользователь." data-en-tip="Percentage of the subscription quota. Sent to the user.">?</span></label> <span id="bal-alertpct-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-alertpct-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
             <input id="bal-alertpct" name="alert_pct" type="number" required step="1" class="panel-field">
             <p class="muted text-xs"><span data-bal-en="At this threshold the bot warns the client in Telegram. This is not a node traffic limit." data-bal-ru="При достижении этого порога бот предупреждает клиента в Telegram. Это не лимит трафика ноды.">При достижении этого порога бот предупреждает клиента в Telegram. Это не лимит трафика ноды.</span></p>
           </div>
@@ -1333,7 +1343,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <details data-expert style="display:none" class="text-sm"><summary class="muted cursor-pointer text-xs" style="color:var(--muted)" data-i18n="webhook_adv">Для продвинутых: webhook для интеграций</summary><div class="flex items-center justify-between mt-2"><span><svg class="icon"><use href="#ic-globe"/></svg> Webhook <span id="webhook-status" class="text-xs muted"></span></span><button onclick="openWebhookConfig()" class="px-3 py-1.5 rounded-lg cell text-sm" style="color:var(--acc)" data-i18n="bot_configure">Настроить</button></div></details>
       </div>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-key"/></svg> <span data-i18n="apikeys_title">API-ключи</span> <span class="muted text-xs" data-i18n="apikeys_sub">доступ для автоматизации</span></h2><button onclick="loadAPIKeys()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
+        <div class="flex items-center justify-between mb-2"><h2 class="font-semibold"><svg class="icon"><use href="#ic-key"/></svg> <span data-i18n="apikeys_title">API-ключи</span> <span class="muted text-xs" data-i18n="apikeys_sub">доступ для автоматизации</span> <span class="hint-q" tabindex="0" role="button" data-guide="api-key" data-ru-tip="Как выбрать права и отозвать ключ." data-en-tip="Choosing permissions and revoking a key.">?</span></h2><button onclick="loadAPIKeys()" class="text-xs" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button></div>
         <p class="muted text-xs mb-2" data-i18n="apikeys_desc">Read — только GET/HEAD, Full — как админ-сессия. Секрет показывается один раз при создании. Использование: Authorization: Bearer ***
         <div class="flex items-center justify-between mb-3">
           <button onclick="openCreateAPIKey()" class="px-3 py-1.5 rounded-lg bg-acc-dim text-white text-sm" data-i18n="apikeys_create">+ Создать ключ</button>
@@ -1344,7 +1354,7 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
     </section>
     <section id="logs" class="hidden">
       <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h1 class="text-2xl font-semibold" data-i18n="logs_title">Журнал</h1>
+        <h1 class="text-2xl font-semibold"><span data-i18n="logs_title">Журнал</span> <span class="hint-q" tabindex="0" role="button" data-guide="logs" data-ru-tip="Как отфильтровать события и что скрыть перед отправкой." data-en-tip="How to filter logs and redact private information.">?</span></h1>
         <div class="flex items-center gap-2">
           <label class="flex items-center gap-1 text-xs muted cursor-pointer"><input type="checkbox" id="logs-autorefresh" checked onchange="toggleLogsAutorefresh(this.checked)" class="w-3.5 h-3.5 accent-[var(--acc)]"><span data-i18n="autorefresh">Авто</span> <span class="muted">(5с)</span></label>
           <button onclick="loadLogs()" class="text-xs px-2 py-1.5 rounded-lg cell border bd btn-neon" style="color:var(--acc)"><svg class="icon"><use href="#ic-refresh"/></svg></button>
@@ -1388,12 +1398,14 @@ function panelNetwork(base,send,expired,deadline=9000){
   const prefix=base+'/api/';
   const bundle=new Set(['dashboard','sysstats','setup-status','nodes','nodes/quality/all?period=24h',
     'clients','clients/activity','squads','balancer','inbounds','amnezia','mtu',
-    'settings?key=expert_mode','settings?key=auto_rollback_enabled','settings?key=rollback_timeout_sec',
+    'settings?key=expert_mode',
     'firewall','routing/exclude-apps','routing/mode','system/bbr','bot','backup']);
   const single=new Set(['system/panel-update','system/versions','server/info','countries/reference','apikeys','balancer/settings','webhook','tgproxy']);
   const batchable=k=>bundle.has(k)||/^metrics\?(network=recent|(?:network=1&)?period=(?:5m|15m|1h|6h|12h|24h|7d|30d))$/.test(k);
   const managed=k=>batchable(k)||single.has(k)||/^(nodes\/(path|survey|quality|provision-status|apply-status|address-families)|logs|events)\?/.test(k);
   const pending=new Map(), queue=[];
+  const nodeReads=new Set(['nodes','nodes/quality/all?period=24h','dashboard','sysstats']);
+  let nodeEpoch=0;
   const revisions=new Map();
   const scope=key=>key.startsWith('settings?key=')?key:key.split(/[/?]/,1)[0];
   let busy=false,slow=false,scheduled=false,epoch=0,failures=0,resumeAt=0;
@@ -1483,7 +1495,7 @@ function panelNetwork(base,send,expired,deadline=9000){
     const signal=opts.signal;
     if(signal?.aborted)return Promise.reject(signal.reason);
     const revision=revisions.get(scope(key));
-    const id=epoch+':'+key;
+    const id=epoch+':'+(nodeReads.has(key)?nodeEpoch:'')+':'+key;
     let work=pending.get(id);
     if(!work){
       work=new Promise((resolve,reject)=>queue.push({id,key,epoch,resolve,reject}));
@@ -1503,6 +1515,8 @@ function panelNetwork(base,send,expired,deadline=9000){
   }
   // A local or private network can reach the panel while navigator.onLine is false.
   read.canPoll=()=>!document.hidden&&Date.now()>=resumeAt;
+  // A retry after disconnection must not join an old in-flight snapshot.
+  read.restartNodeReads=()=>{nodeEpoch++;};
   return read;
 }
 const fetch=panelNetwork(BASE,window.fetch.bind(window),()=>location.replace(BASE+'/login'));
@@ -1522,6 +1536,14 @@ function toggleSidebar(){
 }
 if(localStorage.getItem('sidebar_collapsed')==='1'&&window.innerWidth>=768)setSidebarCollapsed(true);
 
+Object.assign(I18N.en,{
+  guideClientMaster:"Client → master",
+  guideMasterNode:"Master → node",
+  guideRollback:"Update protection",
+  guideCheckNow:"Check result",
+  guideAutoInfo:"Protection is automatic. If the new panel fails to start, the updater will try to restore the previous version and pre-install data.",
+  guideTimeout:"Startup check: up to 90 seconds"
+});
 function applyLang(){translateBalancer();document.documentElement.lang=locale;document.getElementById('locale-tag').textContent=locale;document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});}
 Object.assign(I18N.en, {
   quality_sub:'Quality score: latency + VPN uptime + load. Best first.',
@@ -1588,6 +1610,7 @@ function show(id){
   if(id==='bal'&&document.querySelector('[data-screen="bal"]')?.hidden)id='dash';
   const previous=document.querySelector("main section:not(.hidden)");
   if(previous)screenOffsets.set(previous.id,scrollY);
+  if(previous?.id!==id&&((id==='nodes'&&loadScreen.nodes)||(id==='dash'&&loadDash.pending)))fetch.restartNodeReads();
   paintScene(id);
   if(id!=='clients')stopClientActivity();document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hidden',s.id!==id));document.querySelectorAll('[data-screen]').forEach(n=>{const on=n.dataset.screen===id;n.setAttribute('aria-current',on?'page':'false');if(n.classList.contains('nav-item')){n.classList.toggle('active',on);}else{n.style.color=on?'var(--acc)':'';n.classList.toggle('muted',!on);}});
   const restore=()=>window.scrollTo(0,screenOffsets.get(id)||0);
@@ -1861,10 +1884,20 @@ function startDashLive(){
   lastFull=lastLive=performance.now();
   refreshDashTraffic();
 }
-function refreshKPI(){
-  fetch(BASE+'/api/dashboard').then(r=>r.ok?r.json():null).then(d=>{
-    if(d&&dashVisible()){window.__dash=d;updateDashKPI(d);}
-  }).catch(()=>{});
+async function refreshKPI(){
+  if(loadDash.pending)return;
+  const request=loadDash.pending={};
+  try{
+    const d=await readDashboard();
+    if(request!==loadDash.pending||!dashVisible())return;
+    const previous=window.__dash?.nodes||[],nodes=d.nodes||[];
+    window.__dash=d;updateDashKPI(d);
+    const changed=previous.length!==nodes.length||nodes.some((n,i)=>n.id!==previous[i].id||n.health!==previous[i].health||n.enabled!==previous[i].enabled);
+    if(changed||document.getElementById('dash-nodes').hasAttribute('data-stale'))refreshDashNodes(nodes);
+    else updateNodeEditorStatus(nodes);
+  }catch{
+    if(request===loadDash.pending)markDashNodesStale();
+  }finally{if(request===loadDash.pending)loadDash.pending=null;}
 }
 let uptimeFocus='',uptimeData={};
 function showUptimes(data){
@@ -1892,8 +1925,18 @@ for(const key of ['host','xray','panel'])document.getElementById('up-'+key).oncl
   uptimeFocus=uptimeFocus===key?'':key;showUptimes(uptimeData);
 };
 function refreshSidebar(){
-    fetch(BASE+'/api/sysstats').then(r=>r.ok?r.json():null).then(d=>{
-      if(!d)return;
+    // The node list is not polled. Use the existing heartbeat, not another timer.
+    const request=refreshSidebar.pending={};
+    return fetch(BASE+'/api/sysstats').then(r=>r.ok?r.json():null).catch(()=>null).then(d=>{
+      if(request!==refreshSidebar.pending)return;
+      if(!d){
+        if(!loadDash.pending&&!loadScreen.nodes)nodeConnectionLost();
+        return;
+      }
+      if(loadScreen.retryNodes){
+        loadScreen.retryNodes=false;
+        if(!document.getElementById('nodes').classList.contains('hidden')||nodeEditorUsesList())loadScreen('nodes');
+      }
       showUptimes(d.uptime);
       const hw2=window.__dash?.hardware||{};
       const fakeDash={cpu:d.cpu,ram:d.ram,hardware:{ram_total_mb:d.ram_total_mb,disk_total_gb:d.disk_total_gb,disk_free_gb:d.disk_free_gb,cpu_cores:hw2.cpu_cores,cpu_model:hw2.cpu_model,cpu_mhz:hw2.cpu_mhz}};
@@ -1949,10 +1992,9 @@ function updateDashKPI(d){
   setText('nav-clients-total',total);
   const nodes=d.nodes||[],alive=nodes.filter(n=>nodeDashState(n)==='alive').length;
   const summary=nodes.length?'VPN '+alive+'/'+nodes.length:tr('Один сервер','Single server');
-  setText('nav-nodes',nodes.length?summary:'');
+  if(dashVisible())nodeNav(nodes);
   setText('dk-nodes',summary);
   setText('dk-node-caption',nodes.length?tr('доступно / всего','available / total'):tr('выход через мастер','via master'));
-  const nb=document.getElementById('nav-nodes');if(nb)nb.className='nav-badge'+(nodes.length&&alive===nodes.length?' ok':'');
   setText('nav-protocols',d.protocols_count||0);
 }
 function renderDashEvents(evs,count24){
@@ -2020,7 +2062,7 @@ function nodeStatusBadge(n){
   const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'muted';
   const pending=installing?` data-provision-health="${escHtml(n.id)}"`:'';
   const enabled=!installing&&n.enabled?`<span class="block muted">${tr('Нода включена','Node enabled')}</span>`:'';
-  return `<span class="block text-xs"${pending}>${enabled}<span class="block ${cls}">${nodeHealthLabel(s)}</span>${nodeProbeDetails(n)}${nodeSSHStatus(n)}</span>`;
+  return `<span class="block text-xs" data-node-status${pending}>${enabled}<span class="block ${cls}">${nodeHealthLabel(s)}</span>${nodeProbeDetails(n)}${nodeSSHStatus(n)}</span>`;
 }
 function nodeBarClass(n){
   const s=nodeDashState(n);
@@ -2258,17 +2300,17 @@ async function loadDash(){
   refreshResources();
   setDashPeriod(dashPeriod);
   startDashLive();
+  const request=loadDash.pending={};
   try{
     const snapshot=updateRent.latest;
-    const response=await fetch(BASE+'/api/dashboard');
-    if(response.ok===false)throw Error();
-    const d=await response.json();
+    const d=await readDashboard();
+    if(request!==loadDash.pending)return;
     const stale=document.getElementById('dash-stale');if(stale)stale.hidden=true;
     window.__dash=d;
     updateDashKPI(d);
     renderDashEvents(d.events||[],d.events_24h||0);
     if(snapshot===updateRent.latest)renderRentals(d.nodes||[],d.master_expiry);
-    renderDashNodes(d.nodes||[]);
+    refreshDashNodes(d.nodes);
     if(doctorRepairs.size||document.getElementById('doctor-btn')?.disabled)return;
     if(!d.doctor){
       lastDoctor=null;
@@ -2281,9 +2323,35 @@ async function loadDash(){
     renderDoctorStrip();
     checkPanelUpdate();
   }catch(e){
+    if(request!==loadDash.pending)return;
+    markDashNodesStale();
     const stale=document.getElementById('dash-stale');
     if(stale){stale.textContent=tr('Не удалось обновить сводку. Данные могут быть устаревшими.','Dashboard unavailable. Data may be stale.');stale.hidden=false;}
-  }
+  }finally{if(request===loadDash.pending)loadDash.pending=null;}
+}
+async function readDashboard(){
+  const response=await fetch(BASE+'/api/dashboard');
+  if(response.status!==200)throw Error();
+  const d=await response.json();
+  // The dashboard sends null for an empty inventory, /nodes sends [].
+  if(!d||d.error||d.ok===false||(d.nodes!==null&&!validNodeList(d.nodes)))throw Error();
+  return d;
+}
+function refreshDashNodes(nodes){
+  renderDashNodes(nodes||[]);
+  if(dashVisible())updateNodeEditorStatus(nodes);
+  document.getElementById('dash-nodes')?.removeAttribute('data-stale');
+}
+function markDashNodesStale(){
+  const root=document.getElementById('dash-nodes');
+  root.setAttribute('data-stale','');
+  staleNodeBadges(root);
+  if(!root.querySelector('[data-node-status]'))root.textContent=tr('Нет свежих данных о нодах.','No fresh node data.');
+  setText('dk-nodes','VPN ?');
+  setText('dk-node-caption',tr('нет свежих данных','no fresh data'));
+  setText('dash-nodes-alive','VPN ?');
+  document.getElementById('dash-nodes-alive').classList.remove('ok');
+  if(dashVisible()){nodeNav(null);updateNodeEditorStatus(null);}
 }
 function assignedNodeLink(a){
   const name=escHtml(a.node_name||a.node||'—');
@@ -2320,7 +2388,7 @@ document.getElementById('bal').addEventListener('click',event=>{
   if(button?.dataset.nodeId)openNodeHub(button.dataset.nodeId,button.dataset.nodeName);
 });
 async function loadScreen(id){
-  if(id==='dash'){refreshBalancerMenu('dashboard');await loadDash();}
+  if(id==='dash'){if(window.__dash)markDashNodesStale();refreshBalancerMenu('dashboard');await loadDash();}
   if(id==='settings')refreshOpenSettings();
   if(id==='camo'){loadCamo();}
   if(id==='bal'){loadBalancerSettings();refreshBalancerMenu('balancer');}
@@ -2368,24 +2436,95 @@ async function loadScreen(id){
   if(id==='nodes'){
     refreshBalancerMenu('nodes/quality/all?period=24h');loadNodesQuality();
     const snapshot=updateRent.latest;
-    const d=await(await fetch(BASE+'/api/nodes')).json();
+    const request=loadScreen.nodes={};
+    loadScreen.retryNodes=false;
+    if(window.__nodesCache)markNodesStale();
+    let d;
+    try{
+      const response=await fetch(BASE+'/api/nodes');
+      if(response.status!==200)throw Error();
+      d=await response.json();
+      if(!validNodeList(d))throw Error();
+    }catch{
+      if(request===loadScreen.nodes){loadScreen.nodes=null;markNodesStale();}
+      return;
+    }
+    if(request!==loadScreen.nodes)return;
+    loadScreen.nodes=null;
     const latest=updateRent.latest;
     if(snapshot!==latest&&latest.target==='node'){
       const node=d.find(n=>n.id===latest.id);if(node)node.expiry=latest.expiry;
     }
-    const badge=document.querySelector('#node-page [data-provision-health]');
-    if(badge){
-      const node=d.find(n=>n.id===badge.dataset.provisionHealth);
-      if(node)badge.outerHTML=nodeStatusBadge(node);
-    }
+    if(nodeEditorUsesList())updateNodeEditorStatus(d);
     document.getElementById('nodes-table').innerHTML=`<table class="w-full text-sm"><thead><tr class="text-left muted text-xs border-b bd"><th class="pb-2 pr-4">${locale==='en'?'Node':'Нода'}</th><th class="pb-2 pr-4">${locale==='en'?'Country':'Страна'}</th><th class="pb-2 pr-4">${tr('Приоритет','Priority')}</th><th class="pb-2 pr-4">${locale==='en'?'Health':'Состояние'}</th><th class="pb-2 pr-4">${trafficHeaderLabel()}</th><th class="pb-2 pr-4">${tr('Адрес','Host')}</th><th class="pb-2"></th></tr></thead><tbody>${d.map(n=>`<tr class="${nodeBarClass(n)}"><td class="py-2.5 pr-4"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button>${nodeRentLabel(n)}<div id="provision-t-${n.id}" data-provision="${n.id}" class="mt-1"></div></td><td class="pr-4">${flag(n.country)} ${n.country}</td><td class="pr-4">${n.priority}</td><td class="pr-4">${nodeStatusBadge(n)}</td><td class="pr-4 text-xs">${trafficCell(n)}</td><td class="pr-4 font-mono text-xs muted">${n.host}${n.ssh_port&&n.ssh_port!==22?(' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(176,38,255,.12);color:var(--acc2)">SSH:'+n.ssh_port+'</span>'):''}${n.tunnel?' <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,229,255,.12);color:var(--ok)">Туннель: '+nodeTunnelLabel(n)+'</span>':''}</td><td><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></td></tr>`).join('')}</tbody></table>`;
-    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div>${nodeRentLabel(n)}<div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></div></div></div>`).join('')||'<div class="muted text-sm">Нод нет</div>';}
+    window.__nodesCache=d;document.getElementById('nodes-cards').innerHTML=d.map(n=>`<div class="p-3 rounded-lg cell border bd ${nodeBarClass(n)}"><div class="flex items-center justify-between mb-1"><span class="font-medium text-sm node-name"><button class="node-link" onclick="openNodeHub(${escHtml(JSON.stringify(n.id))},${escHtml(JSON.stringify(n.name||n.id))})">${escHtml(n.name||n.id)} ›</button></span>${nodeStatusBadge(n)}</div>${nodeRentLabel(n)}<div id="provision-c-${n.id}" data-provision="${n.id}" class="mb-1"></div><div class="flex items-center justify-between"><span class="text-xs muted">${flag(n.country)} ${n.country} · priority ${n.priority} · ${trafficPeriodTag()} ${trafficCell(n)} · ${n.host}${n.ssh_port&&n.ssh_port!==22?(' (SSH '+n.ssh_port+')'):''}</span><div class="flex gap-1.5 items-center">${nodeSettingsButton(n)}</div></div></div></div>`).join('')||'<div class="muted text-sm">'+tr('Нод нет','No nodes')+'</div>';
+    const notice=document.getElementById('nodes-stale');
+    if(notice)notice.hidden=true;
+    if(!document.getElementById('nodes')?.classList.contains('hidden'))nodeNav(d);
+  }
   if(id==='nodes'){pollProvisioningNodes();}
   if(id==='protocols')loadProtocols();
   if(id==='logs'){loadLogs();toggleLogsAutorefresh(document.getElementById('logs-autorefresh')?.checked);}
   if(id==='settings'){initExpertMode();}
   applyExpert();
 
+}
+function validNodeList(nodes){
+  return Array.isArray(nodes)&&nodes.every(n=>typeof n?.id==='string'&&n.id&&typeof n.health==='string'&&typeof n.enabled==='boolean');
+}
+function nodeNav(nodes){
+  const badge=document.getElementById('nav-nodes');if(!badge)return;
+  const alive=nodes?.filter(n=>nodeDashState(n)==='alive').length;
+  badge.textContent=!nodes?'VPN ?':nodes.length?'VPN '+alive+'/'+nodes.length:'';
+  badge.className='nav-badge'+(nodes?.length&&alive===nodes.length?' ok':'');
+}
+function staleNodeBadges(root){
+  for(const badge of root.querySelectorAll('[data-node-status]')){
+    badge.removeAttribute('data-provision-health');
+    badge.className='block text-xs text-warn';
+    badge.textContent=tr('Данные устарели · VPN: Неизвестно','Stale data · VPN: Unknown');
+    badge.closest('.sbar')?.classList.remove('sbar-ok','sbar-bad','sbar-off','sbar-warn');
+  }
+}
+function nodeEditor(){
+  return document.getElementById('node-page')||document.getElementById('modal')?.parentSheet?.querySelector('#node-page');
+}
+function nodeEditorUsesList(){
+  // On the dashboard only its own live reads may change the badge or clear a warning.
+  return nodeEditor()&&!dashVisible();
+}
+function updateNodeEditorStatus(nodes){
+  const page=nodeEditor();
+  const badge=page?.querySelector('[data-node-status]');
+  if(!badge)return;
+  const node=nodes?.find(n=>n.id===page.dataset.id);
+  if(node)badge.outerHTML=nodeStatusBadge(node);
+  else{
+    staleNodeBadges(page);
+    loadNodeFacts.pending=null;
+    for(const fact of page.querySelectorAll('#node-online,#node-latency'))fact.textContent='—';
+  }
+}
+function nodeConnectionLost(){
+  fetch.restartNodeReads();
+  refreshSidebar.pending=null;
+  loadScreen.retryNodes=true;
+  nodeNav(null);
+  openNodeHub.pending=null;
+  loadScreen.nodes=loadNodesQuality.pending=loadDash.pending=null;
+  markDashNodesStale();
+  markNodesStale();
+  markQualityStale();
+}
+function markNodesStale(){
+  const notice=document.getElementById('nodes-stale');if(!notice)return;
+  notice.hidden=false;
+  notice.querySelector('button').textContent=tr('Обновить','Refresh');
+  notice.querySelector('span').textContent=window.__nodesCache?tr('Данные нод устарели. Панель не подтвердила текущее состояние.','Node data is stale. The panel has not confirmed the current status.'):
+    tr('Не удалось получить состояние нод от панели.','Could not get node status from the panel.');
+  staleNodeBadges(document.getElementById('nodes'));
+  if(nodeEditorUsesList())updateNodeEditorStatus(null);
+  if(!document.getElementById('nodes').classList.contains('hidden'))nodeNav(null);
 }
 function balanceNode(n){
   const measured=Number.isFinite(n.online_clients)&&Number.isFinite(n.load);
@@ -2664,7 +2803,7 @@ function readSettingsGroup(group,technicalOnly=false){
       break;
     case 'updates':
       if(!technicalOnly){loadBackupStatus();loadPanelUpdateStatus();}
-      if(expertMode){loadVersions();loadAutoRollbackSettings();}
+      if(expertMode)loadVersions();
       break;
     case 'integrations':
       if(!technicalOnly)loadBotStatus();
@@ -2737,6 +2876,7 @@ function resumeLive(){
 if(!document.hidden)liveClock=setInterval(()=>liveTick(performance.now()),2000);
 document.addEventListener('visibilitychange',resumeLive);
 window.addEventListener('online',resumeLive);
+window.addEventListener('offline',nodeConnectionLost);
 
 // ===== FIRST-RUN WIZARD — clean setup and restore share a visual shell. =====
 let wizStep=0;
@@ -3092,21 +3232,21 @@ function askPanel(message,initial=null){
 
 async function clientFormHTML(){
   const en=locale==='en';
-  const nameField=`<div><label class="block text-sm mb-1">${en?'Name':'Имя'} ${hint(en?'Any name in latin letters/digits, e.g. alex or phone1. No email needed.':'Любое имя латиницей/цифрами, например alex или phone1. Email не нужен.')}</label><input name="name" required class="panel-field" placeholder="alex"></div>`;
+  const nameField=`<div><label class="block text-sm mb-1">${en?'Name':'Имя'} ${hint('user-name',en?'Any name in latin letters/digits, e.g. alex or phone1. No email needed.':'Любое имя латиницей/цифрами, например alex или phone1. Email не нужен.')}</label><input name="name" required class="panel-field" placeholder="alex"></div>`;
   if(!expertMode)return nameField;
   const r=await fetch(BASE+'/api/countries',{signal:AbortSignal.timeout(30000)});
   if(!r.ok)throw Error('countries');
   const countries=await r.json();
   const cList=Array.isArray(countries)?countries:(countries.countries||[]);
-  const countryField=cList.length?`<div><label class="block text-sm mb-1">${en?'Exit country':'Страна выхода'} ${hint(en?'Where the user exits to the internet. The user sees only the master address; the panel routes to this country.':'Откуда пользователь выходит в интернет. Он видит только адрес мастера; панель направит в эту страну.')}</label><select name="country" class="panel-field"><option value="any">🌐 Any — ${en?'best node of all':'лучшая нода из всех'}</option>${cList.map(c=>`<option value="${escHtml(c.country)}">${flag(c.country)} ${escHtml(c.country)}</option>`).join('')}</select></div>`:`<div class="p-2.5 rounded-lg cell text-xs muted">${en?'Solo mode: the user exits from this server. Countries appear when you add nodes.':'Соло-режим: пользователь выходит с этого сервера. Страны появятся, когда добавите ноды.'}</div>`;
+  const countryField=cList.length?`<div><label class="block text-sm mb-1">${en?'Exit country':'Страна выхода'} ${hint('country',en?'Where the user exits to the internet. The user sees only the master address; the panel routes to this country.':'Откуда пользователь выходит в интернет. Он видит только адрес мастера; панель направит в эту страну.')}</label><select name="country" class="panel-field"><option value="any">🌐 Any — ${en?'best node of all':'лучшая нода из всех'}</option>${cList.map(c=>`<option value="${escHtml(c.country)}">${flag(c.country)} ${escHtml(c.country)}</option>`).join('')}</select></div>`:`<div class="p-2.5 rounded-lg cell text-xs muted">${en?'Solo mode: the user exits from this server. Countries appear when you add nodes.':'Соло-режим: пользователь выходит с этого сервера. Страны появятся, когда добавите ноды.'}</div>`;
   // pick: кнопки-пресеты + необязательное поле «своё число» (max>0).
   const pick=(field,vals,def,fmt,max,customPh)=>`<div data-field="${field}"><div class="grid grid-cols-4 gap-2">${vals.map(v=>`<button type="button" onclick="wizPick(this,'${field}')" data-v="${v}" class="wiz-pick py-2 rounded-lg cell text-xs" style="${v===def?'border:1px solid var(--acc);color:var(--acc)':''}">${fmt(v)}</button>`).join('')}</div>${max?`<div class="flex items-center gap-2 mt-2"><input type="number" min="0" max="${max}" oninput="wizCustom(this,'${field}')" class="px-2 py-1.5 rounded-lg text-xs" style="width:7rem;background:var(--bg);border:1px solid var(--border);color:var(--text)" placeholder="${customPh}"><span class="muted text-xs">${customPh}</span></div>`:''}<input type="hidden" name="${field}" value="${def}"></div>`;
   return `${nameField}
   ${countryField}
-  <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint(en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n,100,en?'custom':'своё число')}</div>
-  <div><label class="block text-sm mb-1">${en?'Duration':'Срок'}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'),3650,en?'custom':'своё число')}</div>
-  <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+(en?' GB':' ГБ'))}</div>
-  <div><label class="block text-sm mb-1">${en?'Comment (optional)':'Комментарий (необязательно)'} ${hint(en?'Internal note, client does not see it.':'Внутренняя заметка, клиент её не видит.')}</label><input name="note" maxlength="500" class="panel-field" placeholder="${en?'e.g. pays until March':'например: платит до марта'}"></div>`;
+  <div><label class="block text-sm mb-1">${en?'Devices':'Устройства'} ${hint('devices',en?'How many devices can use this subscription at once. 0 = unlimited.':'Сколько устройств могут пользоваться подпиской одновременно. 0 = безлимит.')}</label>${pick('hwid',[1,2,3,0],2,n=>n===0?'♾':n,100,en?'custom':'своё число')}</div>
+  <div><label class="block text-sm mb-1">${en?'Duration':'Срок'} ${hint('duration',en?'Subscription time is separate from VPS rental.':'Срок подписки не связан с арендой VPS.')}</label>${pick('days',[30,90,365,0],30,d=>d===0?'♾':d+(en?'d':'д'),3650,en?'custom':'своё число')}</div>
+  <div><label class="block text-sm mb-1">${en?'Traffic limit':'Лимит трафика'} ${hint('quota',en?'User allowance and traffic accounting.':'Лимит пользователя и учёт трафика.')}</label>${pick('gb',[50,100,200,0],0,g=>g===0?'♾':g+(en?' GB':' ГБ'))}</div>
+  <div><label class="block text-sm mb-1">${en?'Comment (optional)':'Комментарий (необязательно)'} ${hint('note',en?'Internal note, client does not see it.':'Внутренняя заметка, клиент её не видит.')}</label><input name="note" maxlength="500" class="panel-field" placeholder="${en?'e.g. pays until March':'например: платит до марта'}"></div>`;
 }
 function clientFormBody(f,expert=expertMode){
   const name=f.get('name').trim();
@@ -3241,8 +3381,11 @@ async function doFailover(nodeId){
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
 }
 
-// подсказка «?» рядом с полем (для не-технарей): тап/hover → простое объяснение.
-function hint(text){return `<span class="hint-q" tabindex="0" data-tip="${text.replace(/"/g,'&quot;')}">?</span>`;}
+// Topic IDs are independent of translations and form values.
+function hint(topic,text){
+  const tip=escHtml(text).replace(/"/g,'&quot;');
+  return `<span class="hint-q" tabindex="0" role="button" data-guide="${topic}" aria-label="${tip}" data-tip="${tip}">?</span>`;
+}
 const COUNTRIES=[["DE","🇩🇪","Germany","Германия"],["NL","🇳🇱","Netherlands","Нидерланды"],["US","🇺🇸","USA","США"],["FI","🇫🇮","Finland","Финляндия"],["FR","🇫🇷","France","Франция"],["GB","🇬🇧","UK","Британия"],["PL","🇵🇱","Poland","Польша"],["SE","🇸🇪","Sweden","Швеция"],["TR","🇹🇷","Turkey","Турция"],["KZ","🇰🇿","Kazakhstan","Казахстан"]];
 function rentDate(expiry){
   return expiry?new Date(expiry*1000).toLocaleDateString(locale,{timeZone:'UTC'}):tr('Бессрочно','No expiry');
@@ -3271,7 +3414,7 @@ function openRent(node){
 function rentEditor(){
   const help=tr('Это напоминание. 30 — отсчитать 30 дней с этого момента. +30 — добавить 30 дней к сроку. Если срок истёк или не задан, отсчёт начнётся сейчас. Дата — до конца дня по UTC.','Reminder only. 30 sets 30 days from now. +30 adds 30 days to the term, starting now if expired or unset. Dates include the whole day in UTC.');
   return `<fieldset data-rent class="text-sm">
-    <legend>${tr('Срок аренды','Rental term')} ${hint(help)}</legend>
+    <legend>${tr('Срок аренды','Rental term')} ${hint('rent',help)}</legend>
     <div class="rent-fields">
       <label>${tr('Осталось дней','Days left')}<input data-rent-days type="text" autocomplete="off" placeholder="—" class="panel-field"></label>
       <label>${tr('Аренда до','Rented through')}<input data-rent-date type="date" min="1970-01-01" max="9999-12-31" class="panel-field" aria-label="${tr('До конца дня (UTC)','Through end of day (UTC)')}"></label>
@@ -3421,15 +3564,15 @@ function openAddNode(){
   if(modal(`<h2 class="text-lg font-semibold mb-3">${tr('Добавить ноду','Add node')}</h2>
   <form id="add-node" onsubmit="addNode(event)" class="space-y-3">
     <fieldset class="space-y-3 min-w-0">
-      <div><label for="add-node-host" class="block text-sm mb-1">${tr('IP или домен сервера','Server IP or domain')} ${hint(tr('Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22). Для сайта откройте 80/443, для туннеля с мастера — 8443 (8444, если SSH на 8443).','Add the SSH port after a colon: 1.2.3.4:2222 (default 22). Allow 80/443 for the site and 8443 from the master for the tunnel (8444 if SSH uses 8443).'))}</label>
+      <div><label for="add-node-host" class="block text-sm mb-1">${tr('IP или домен сервера','Server IP or domain')} ${hint('node-host',tr('Можно указать порт SSH через двоеточие: 1.2.3.4:2222 (по умолчанию 22). Для сайта откройте 80/443, для туннеля с мастера — 8443 (8444, если SSH на 8443).','Add the SSH port after a colon: 1.2.3.4:2222 (default 22). Allow 80/443 for the site and 8443 from the master for the tunnel (8444 if SSH uses 8443).'))}</label>
         <input id="add-node-host" name="host" required class="panel-field" placeholder="1.2.3.4" aria-describedby="add-host-help" autocomplete="off" autocapitalize="none" spellcheck="false">
         <p id="add-host-help" class="muted text-xs mt-1">${tr('По IP нода работает без сайта. Для сайта HTTPS укажите домен, который уже направлен на этот сервер.','An IP sets up the node without a site. For an HTTPS site, enter a domain that already points to this server.')}</p>
       </div>
       <div><label for="add-node-password" class="block text-sm mb-1">${tr('Пароль root','Root password')}</label><input id="add-node-password" name="ssh_pass" type="password" autocomplete="new-password" required class="panel-field"></div>
       <div><label for="add-node-country" class="block text-sm mb-1">${tr('Страна','Country')}</label><input name="country" id="add-node-country" required class="panel-field" list="country-list-add" autocomplete="off" placeholder="${tr('DE или Германия','DE or Germany')}"><datalist id="country-list-add"></datalist></div>
       ${expertMode?`<div data-expert style="display:none"><label for="add-node-name" class="block text-sm mb-1">${tr('Имя ноды (необязательно)','Node name (optional)')}</label><input id="add-node-name" name="name" class="panel-field" placeholder="Frankfurt-1"></div>
-      <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint(tr('AmneziaWG доступен в настройках ноды после установки агента.','AmneziaWG is available in node settings after the agent is installed.'))}</label><select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select></div>
-      <div data-expert style="display:none"><label for="add-path-mode" class="block text-sm mb-1">${tr('Маршрут (необязательно)','Route (optional)')}</label>
+      <div data-expert style="display:none"><label class="block text-sm mb-1">${en?'Connection type':'Тип подключения'} ${hint('transport',tr('AmneziaWG доступен в настройках ноды после установки агента.','AmneziaWG is available in node settings after the agent is installed.'))}</label><select name="tunnel" class="panel-field">${nodeTunnelOptions('reality')}</select></div>
+      <div data-expert style="display:none"><label for="add-path-mode" class="block text-sm mb-1">${tr('Маршрут (необязательно)','Route (optional)')} ${hint('path-mode',tr('Как выбрать между IPv4 и IPv6.','How to choose between IPv4 and IPv6.'))}</label>
         <select id="add-path-mode" name="path_mode" class="panel-field" aria-describedby="add-path-help">${pathModeOptions()}</select>
         <div id="add-path-help" class="muted text-xs mt-1">${tr('Выбранный маршрут проверяется после установки. Результат — в настройках ноды. Для IPv6 нужна поддержка на обоих серверах.','The selected route is checked after installation. See node settings for the result. IPv6 requires support on both servers.')}
           <details class="mt-1"><summary class="cursor-pointer" style="color:var(--acc)">${tr('Авто или Оптимальный?','Auto or Optimal?')}</summary>${pathModeHelp()}</details>
@@ -3552,8 +3695,8 @@ function openBotConfig(){
   modal(`<h2 data-panel-page class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-bot"/></svg> ${en?'Telegram bot':'Telegram-бот'}</h2>
   <p class="muted text-xs mb-4">${en?'Manage the panel from Telegram: create users, view status, send subscriptions. No terminal needed.':'Управляйте панелью из Telegram: создавайте пользователей, смотрите статус, отправляйте подписки. Без терминала.'}</p>
   <form onsubmit="saveBotConfig(event)" class="space-y-3">
-    <div><label class="block text-sm mb-1">${en?'Bot token':'Токен бота'} ${hint(en?'Create a bot via @BotFather in Telegram (command /newbot), it gives a token like 123456789:AA... Paste it here.':'Создайте бота через @BotFather в Telegram (команда /newbot), он даст токен вида 123456789:AA... Вставьте его сюда.')}</label><input name="token" type="password" class="panel-field" placeholder="123456789:AA..."></div>
-    <div><label class="block text-sm mb-1">${en?'Your Telegram ID':'Ваш Telegram ID'} ${hint(en?'Your numeric chat ID so only you can control the bot. Find it via @userinfobot in Telegram.':'Ваш числовой ID, чтобы только вы управляли ботом. Узнайте через @userinfobot в Telegram.')}</label><input name="admin" class="panel-field" placeholder="123456789"></div>
+    <div><label class="block text-sm mb-1">${en?'Bot token':'Токен бота'} ${hint('bot-token',en?'Create a bot via @BotFather in Telegram (command /newbot), it gives a token like 123456789:AA... Paste it here.':'Создайте бота через @BotFather в Telegram (команда /newbot), он даст токен вида 123456789:AA... Вставьте его сюда.')}</label><input name="token" type="password" class="panel-field" placeholder="123456789:AA..."></div>
+    <div><label class="block text-sm mb-1">${en?'Your Telegram ID':'Ваш Telegram ID'} ${hint('owner-id',en?'Your numeric chat ID so only you can control the bot. Find it via @userinfobot in Telegram.':'Ваш числовой ID, чтобы только вы управляли ботом. Узнайте через @userinfobot в Telegram.')}</label><input name="admin" class="panel-field" placeholder="123456789"></div>
     <p class="muted text-xs">${en?'Leave token empty and save to disable the bot.':'Оставьте токен пустым и сохраните чтобы отключить бота.'}</p>
     <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save & start':'Сохранить и запустить'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
   </form>`);
@@ -3610,12 +3753,12 @@ async function openBackupConfig(){
     </div>
     <div class="flex gap-2 flex-wrap"><button id="backup-now" type="button" class="${button} flex-1">${t('Создать копию','Back up now')}</button>
     <button type="button" class="${button} flex-1" onclick="openRestoreUpload()">${t('Восстановить из файла','Restore from file')}</button></div>
-    <details><summary>${t('Настройки копирования','Backup settings')}</summary>
+    <details><summary>${t('Настройки копирования','Backup settings')} ${hint('backup-schedule',t('Когда создаются и удаляются копии.','When backups are made and expired.'))}</summary>
       <form class="space-y-3 mt-3" id="backup-settings" autocomplete="off">
       <label class="text-sm"><input name="timer" type="checkbox" ${d.enabled?'checked':''}> ${t('Автоматически','Scheduled backups')}</label>
-      <label class="block text-sm"><input name="telegram" type="checkbox" ${d.tg_send?'checked':''} ${d.tg_admin?'':'disabled'}> ${t('Отправлять в Telegram','Send to Telegram')}${destination||t(' · настройте бота',' · configure a bot')}</label>
+      <label class="block text-sm"><input name="telegram" type="checkbox" ${d.tg_send?'checked':''} ${d.tg_admin?'':'disabled'}> ${t('Отправлять в Telegram','Send to Telegram')}${destination||t(' · настройте бота',' · configure a bot')} ${hint('backup-delivery',t('Проверьте получателя перед отправкой архива.','Check the recipient before sending the archive.'))}</label>
       ${d.tg_confirm?`<p class="text-xs" style="color:var(--warn)">${t('Отправка приостановлена. Проверьте адресата, отметьте отправку и сохраните.','Delivery paused. Verify the recipient, enable delivery and save.')}</p>`:''}
-      ${expertMode?`<label class="block text-sm"><input type="checkbox" id="backup-encrypt" ${d.encrypted?'checked':''}> ${t('Шифровать резервные копии','Encrypt backups')}</label>
+      ${expertMode?`<label class="block text-sm"><input type="checkbox" id="backup-encrypt" ${d.encrypted?'checked':''}> ${t('Шифровать резервные копии','Encrypt backups')} ${hint('encrypt',t('Защита действует только на новые архивы.','Protection only applies to new backups.'))}</label>
       <div id="backup-passwords" class="space-y-2" ${d.encrypted?'':'hidden'}>
       <p class="text-xs" style="color:var(--warn)">${t('Сохраните пароль отдельно. Без него восстановление невозможно. Старым архивам нужен прежний пароль.','Keep the password separately. It cannot be recovered. Previous backups still need their original password.')}</p>
       ${d.encrypted?`<p class="text-xs">${t('Оставьте оба поля пустыми, чтобы не менять пароль.','Leave both fields empty to keep the current password.')}</p>`:''}
@@ -3855,35 +3998,226 @@ async function pollRestoreStatus(unit,msg,misses=0){
 }
 
 // ===== WEBHOOK (P1 #14) =====
+// Only events reaching Store.EventHook; codes are exact, not prefixes.
+const webhookGroups=[
+  ['Клиенты','Clients',[
+    ['client_created', 'Создание', 'Created'],
+    ['client_deleted', 'Удаление', 'Deleted'],
+    ['client_toggle', 'Доступ', 'Access'],
+    ['client_settings', 'Настройки', 'Settings'],
+    ['client_protocols', 'Протоколы', 'Protocols'],
+    ['client_sync', 'Синхронизация', 'Sync'],
+    ['client_country', 'Страна выхода', 'Exit country'],
+    ['client_country_default', 'Страна по умолчанию', 'Default country'],
+    ['country_change', 'Смена страны', 'Country change'],
+    ['client_quota', 'Лимит трафика', 'Data limit'],
+    ['client_expiry', 'Срок действия', 'Expiry date'],
+    ['expiry', 'Отключение по лимиту или сроку', 'Limit or expiry reached'],
+    ['client_renew', 'Продление', 'Renewal'],
+    ['autorenew', 'Автопродление', 'Auto-renewal'],
+    ['autorenew_config', 'Настройка автопродления', 'Auto-renewal settings'],
+    ['client_hwid', 'Настройка лимита устройств', 'Device limit settings'],
+    ['hwid_limit', 'Лимит устройств', 'Device limit'],
+    ['device_unlink', 'Отвязка устройства', 'Device unlinked'],
+    ['client_ip', 'Настройка лимита IP', 'IP limit settings'],
+    ['ip_limit', 'Превышение лимита IP', 'IP limit exceeded'],
+    ['squad', 'Группа', 'Group'],
+    ['ads_block', 'Блокировка рекламы', 'Ad blocking'],
+    ['tg_claim', 'Приглашение в Telegram', 'Telegram invitation'],
+  ]],
+  ['Доступность и балансировка','Availability and balancing',[
+    ['node_down', 'Нода недоступна', 'Node down'],
+    ['node_up', 'Нода восстановлена', 'Node up'],
+    ['cascade_degraded', 'Нет ответного трафика', 'No return traffic'],
+    ['node_capacity', 'Нагрузка на ноду', 'Node load'],
+    ['node_quality', 'Сброс статистики качества', 'Quality statistics reset'],
+    ['node_expiry', 'Аренда ноды', 'Node rental'],
+    ['master_expiry', 'Аренда мастера', 'Master rental'],
+    ['assign', 'Назначение', 'Assignment'],
+    ['assign_error', 'Ошибка назначения', 'Assignment failed'],
+    ['failover', 'Перенос клиентов', 'Failover'],
+    ['failover_error', 'Ошибка переноса', 'Failover failed'],
+    ['balancer', 'Балансировщик', 'Balancer'],
+  ]],
+  ['Управление нодами','Node management',[
+    ['node_add', 'Добавление', 'Addition'],
+    ['node_delete', 'Удаление', 'Deletion'],
+    ['node_toggle', 'Включение и отключение', 'Enable or disable'],
+    ['node', 'Изменения нод', 'Node changes'],
+    ['node_settings', 'Настройки', 'Settings'],
+    ['node_billing', 'Бюджет трафика', 'Traffic budget'],
+    ['node_provision', 'Установка', 'Provisioning'],
+    ['node_agent', 'Агент', 'Agent'],
+    ['node_reboot', 'Перезагрузка', 'Reboot'],
+    ['node_update', 'Обновление ядра', 'Core update'],
+    ['node_ssh', 'Доступ по SSH', 'SSH access'],
+    ['node_tls', 'Сертификат', 'Certificate'],
+    ['node_site', 'Сайт ноды', 'Node site'],
+    ['node_camo', 'Маскировка', 'Camouflage'],
+    ['node_ufw', 'Правила UFW', 'UFW rules'],
+  ]],
+  ['Подключения и маршруты','Connections and routing',[
+    ['node_path', 'Путь до ноды', 'Node path'],
+    ['node_survey', 'Сравнение транспортов', 'Transport comparison'],
+    ['node_transport', 'Транспорт ноды', 'Node transport'],
+    ['node_retunnel', 'Смена туннеля', 'Tunnel change'],
+    ['node_tunnel', 'Туннель ноды', 'Node tunnel'],
+    ['transport', 'Смена транспорта', 'Transport change'],
+    ['tunnel_test', 'Проверка туннеля', 'Tunnel check'],
+    ['mtu', 'Размер пакета', 'Packet size'],
+    ['inbound_created', 'Добавление протокола', 'Protocol added'],
+    ['inbound_updated', 'Изменение протокола', 'Protocol changed'],
+    ['inbound_toggle', 'Включение протокола', 'Protocol toggled'],
+    ['inbound_delete', 'Ошибка удаления в ядре', 'Core removal failed'],
+    ['inbound_deleted', 'Протокол удалён', 'Protocol deleted'],
+    ['inbound_restore', 'Восстановление протоколов', 'Restore protocols'],
+    ['hosts', 'Точки входа', 'Entry points'],
+    ['routing', 'Маршрутизация', 'Routing'],
+    ['antifilter', 'Антифильтр', 'Antifilter'],
+    ['amnezia', 'AmneziaWG', 'AmneziaWG'],
+    ['awg_cascade', 'Каскад AmneziaWG', 'AmneziaWG cascade'],
+    ['tgproxy', 'Прокси Telegram', 'Telegram proxy'],
+  ]],
+  ['Безопасность и API','Security and API',[
+    ['password', 'Смена пароля', 'Password change'],
+    ['firewall', 'Сетевой экран', 'Firewall'],
+    ['fail2ban', 'Блокировки Fail2ban', 'Fail2ban bans'],
+    ['master_f2b', 'Защита мастера', 'Master protection'],
+    ['api_key_created', 'Ключ создан', 'Key created'],
+    ['api_key_revoked', 'Ключ отозван', 'Key revoked'],
+    ['api_key_used', 'Запрос с ключом', 'Key used'],
+    ['api_key_denied', 'Недостаточно прав', 'Permission denied'],
+    ['api_key_fail', 'Ошибка авторизации', 'Authentication failed'],
+  ]],
+  ['Панель и обслуживание','Panel and maintenance',[
+    ['backup', 'Резервная копия', 'Backup'],
+    ['rollback', 'Откат', 'Rollback'],
+    ['update/error', 'Ошибка обновления', 'Update failed'],
+    ['system', 'Службы', 'Services'],
+    ['system_update', 'Обновление мастера', 'Master update'],
+    ['storage', 'Очистка хранилища', 'Storage cleanup'],
+    ['doctor', 'Доктор', 'Doctor'],
+    ['bot', 'Бот', 'Bot'],
+    ['dashboard', 'Сводка', 'Dashboard'],
+    ['wizard', 'Первоначальная настройка', 'Initial setup'],
+    ['camo', 'Сайт маскировки', 'Camouflage site'],
+    ['masking', 'Маскировка протокола', 'Protocol camouflage'],
+    ['reality_scan', 'Подбор сайта REALITY', 'REALITY target scan'],
+    ['nginx', 'Веб-сервер', 'Web server'],
+    ['xray_fleet', 'Обновление Xray на серверах', 'Fleet Xray update'],
+    ['xray_restart', 'Перезапуск Xray', 'Xray restart'],
+    ['xray_watch', 'Контроль Xray', 'Xray monitoring'],
+  ]],
+];
+async function readWebhook(){
+  const r=await fetch(BASE+'/api/webhook');
+  if(!r.ok)throw Error();
+  const d=await r.json();
+  if(typeof d?.enabled!=='boolean'||typeof d.secret_set!=='boolean'||typeof d.events!=='string')throw Error();
+  return d;
+}
 async function loadWebhookStatus(){
-  const r=await fetch(BASE+'/api/webhook');const d=r.ok?await r.json():{};
   const el=document.getElementById('webhook-status');
-  if(el)el.textContent=d.enabled?(locale==='en'?'on':'вкл'):(locale==='en'?'off':'выкл');
+  if(!el)return;
+  try{el.textContent=(await readWebhook()).enabled?tr('вкл','on'):tr('выкл','off')}
+  catch{el.textContent=tr('нет данных','unavailable')}
 }
 async function openWebhookConfig(){
-  const en=locale==='en';
-  const r=await fetch(BASE+'/api/webhook');const d=r.ok?await r.json():{};
-  modal(`<h2 class="text-lg font-semibold mb-1"><svg class="icon"><use href="#ic-globe"/></svg> Webhook</h2>
-  <p class="muted text-xs mb-4">${en?'Panel events → your URL (shop bot, Uptime-Kuma, billing). POST JSON signed with HMAC-SHA256 (X-XKIT-Signature). 3 retries.':'События панели → ваш URL (бот магазина, Uptime-Kuma, биллинг). POST JSON с подписью HMAC-SHA256 (X-XKIT-Signature). 3 попытки.'}</p>
-  <form onsubmit="saveWebhook(event)" class="space-y-3">
-    <div><label class="block text-sm mb-1">URL ${hint(en?'Leave empty to disable.':'Пусто = выключено.')}</label><input name="url" type="url" value="${d.url||''}" placeholder="https://…" class="panel-field"></div>
-    <div><label class="block text-sm mb-1">${en?'Secret (HMAC)':'Секрет (HMAC)'} ${hint(en?'Shared secret to verify the signature.':'Общий секрет для проверки подписи.')}</label><input name="secret" type="text" value="${d.secret||''}" class="panel-field"></div>
-    <div><label class="block text-sm mb-1">${en?'Events (CSV, empty=all)':'События (CSV, пусто=все)'} ${hint(en?'E.g. client,nodes,ip_limit. Empty = every event.':'Напр. client,nodes,ip_limit. Пусто = все события.')}</label><input name="events" type="text" value="${d.events||''}" placeholder="client,nodes,backup" class="panel-field"></div>
-    <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="testWebhook()" class="flex-1 py-2 rounded-lg cell text-sm" style="color:var(--acc)">${en?'Send test':'Тест'}</button></div>
-    <button type="button" onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
-  </form>`);
+  const stale=modal.beginRead();
+  let d;
+  try{d=await readWebhook()}
+  catch{if(!stale())toast(tr('Не удалось загрузить настройки вебхука','Could not load webhook settings'),false);return}
+  if(!stale())renderWebhook(d);
 }
-async function saveWebhook(e){
-  e.preventDefault();const f=new FormData(e.target);
-  const body={url:f.get('url'),secret:f.get('secret'),events:f.get('events')};
-  const r=await fetch(BASE+'/api/webhook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(r.ok){toast(locale==='en'?'Saved':'Сохранено');loadWebhookStatus();closeModal();}
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
-}
-async function testWebhook(){
-  const r=await fetch(BASE+'/api/webhook/test',{method:'POST'});
-  if(r.ok)toast(locale==='en'?'Test event queued':'Тестовое событие отправлено');
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
+function renderWebhook(d){
+  const raw=d.events.split(',');
+  // Match Go strings.TrimSpace: U+0085 is whitespace, U+FEFF is part of the code.
+  const codes=raw.map(s=>s.replace(/^\p{White_Space}+|\p{White_Space}+$/gu,''));
+  const all=d.events===''||codes.includes('*');
+  const known=new Set(webhookGroups.flatMap(([, ,rows])=>rows.map(([code])=>code)));
+  // Keep old filters opaque, including CSVs containing only separators (not “all”).
+  const legacy=raw.filter((_,i)=>codes[i]&&codes[i]!=='*'&&!known.has(codes[i]));
+  if(!all&&!legacy.length&&!codes.some(k=>known.has(k)))legacy.push(d.events);
+  const list=webhookGroups.map(([ru,en,rows])=>{
+    const count=rows.filter(([k])=>!all&&codes.includes(k)).length;
+    return `<details class="cell rounded-lg p-2"><summary class="cursor-pointer text-sm">${tr(ru,en)} <small class="muted">${count||''}</small></summary>
+      ${rows.map(([code,r,e])=>`<label class="flex items-center gap-2 py-1 text-sm" style="min-height:40px"><input type="checkbox" name="event" value="${code}" ${!all&&codes.includes(code)?'checked':''}><span>${tr(r,e)} <code class="muted text-xs">${code}</code></span></label>`).join('')}
+    </details>`;
+  }).join('');
+  if(modal(`<h2 class="mb-1"><svg class="icon"><use href="#ic-globe"/></svg> Webhook</h2>
+    <p class="muted text-xs mb-3">${tr('События панели могут содержать данные клиентов. Укажите только доверенный адрес.','Panel events may contain client data. Use a trusted address only.')}</p>
+    <form id="webhook-form" method="post" autocomplete="off">
+      <fieldset name="fields" class="space-y-3" style="min-width:0;border:0;padding:0;margin:0">
+        <div><label class="block text-sm mb-1" for="webhook-url">URL ${hint('webhook-url',tr('HTTPS без логина и пароля. HTTP — только для IP обратной петли.','Use HTTPS without credentials. HTTP is for loopback IPs only.'))}</label>
+          <input id="webhook-url" name="url" type="password" autocomplete="new-password" class="panel-field" placeholder="${d.enabled?tr('Адрес сохранён · введите новый для замены','Address saved · enter a replacement'):'https://…'}">
+          ${d.enabled?`<label class="flex items-center gap-2 text-sm mt-2"><input type="checkbox" name="disable">${tr('Отключить и удалить адрес','Disable and remove address')}</label>`:''}</div>
+        <div><label class="block text-sm mb-1" for="webhook-sign">${tr('Секрет подписи','Signing secret')} ${hint('webhook-sign',tr('Общий секрет для проверки HMAC-SHA256 в X-XKIT-Signature.','Shared secret for verifying HMAC-SHA256 in X-XKIT-Signature.'))}</label>
+          <input id="webhook-sign" name="secret" type="password" autocomplete="new-password" class="panel-field" placeholder="${d.secret_set?tr('Секрет сохранён · введите новый для замены','Secret saved · enter a replacement'):tr('Необязательно','Optional')}">
+          ${d.secret_set?`<label class="flex items-center gap-2 text-sm mt-2"><input type="checkbox" name="clearSecret">${tr('Удалить секрет подписи','Remove signing secret')}</label>`:''}</div>
+        <div class="space-y-2"><div class="text-sm">${tr('События','Events')} ${hint('webhook-events',tr('Выберите события. Проверка не зависит от выбора.','Choose events. The test ignores this selection.'))}</div>
+          <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="all" ${all?'checked':''}>${tr('Все события, включая будущие','All events, including future ones')}</label>
+          ${legacy.length?`<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="legacy" ${all?'':'checked'}>${tr('Сохранить прежние коды вне списка','Keep previous codes not listed here')}</label>`:''}
+          <div class="space-y-1" style="max-height:30vh;overflow:auto">${list}</div></div>
+        <p class="muted text-xs">${tr('Проверка отправит один запрос на сохранённый адрес независимо от выбора событий.','The test sends one request to the saved address regardless of event selection.')}</p>
+        <div class="flex gap-2"><button type="submit" class="flex-1 bg-acc-dim">${tr('Сохранить','Save')}</button><button name="check" type="button" class="flex-1 cell" style="color:var(--acc)">${tr('Проверить','Test')}</button></div>
+      </fieldset>
+      <output name="result" class="block text-sm mt-2" role="status"></output>
+      <button type="button" onclick="closeModal()" class="w-full cell text-sm mt-2">${tr('Закрыть','Close')}</button>
+    </form>`)===false)return;
+  const form=document.getElementById('webhook-form'),f=form.elements;
+  const boxes=[...form.querySelectorAll('input[name="event"]')];
+  form.oninput=()=>{f.result.textContent=''};
+  form.onchange=({target})=>{
+    if(target===f.disable)f.url.disabled=f.disable.checked;
+    if(target===f.clearSecret)f.secret.disabled=f.clearSecret.checked;
+    if(target===f.all&&f.all.checked){for(const box of boxes)box.checked=false;if(f.legacy)f.legacy.checked=false}
+    if((target.name==='event'||target===f.legacy)&&target.checked)f.all.checked=false;
+    for(const group of form.querySelectorAll('details'))group.querySelector('small').textContent=group.querySelectorAll('input:checked').length||'';
+  };
+  function selection(){
+    if(f.all.checked)return '';
+    const selected=boxes.filter(b=>b.checked).map(b=>b.value);
+    if(f.legacy?.checked)selected.push(...legacy);
+    return selected.length?selected.join(','):null;
+  }
+  const saved=selection();
+  function changes(){
+    const body={};
+    if(f.disable?.checked)body.url='';else if(f.url.value)body.url=f.url.value;
+    if(f.clearSecret?.checked)body.secret='';else if(f.secret.value)body.secret=f.secret.value;
+    const events=selection();if(events!==saved)body.events=events;
+    return body;
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();if(f.fields.disabled)return;
+    const body=changes();
+    if(body.events===null){f.result.textContent=tr('Выберите события или явно отметьте «Все события».','Select events or explicitly choose “All events”.');return}
+    if(!Object.keys(body).length){f.result.textContent=tr('Нет изменений','No changes');return}
+    f.fields.disabled=true;f.result.textContent=tr('Сохраняю…','Saving…');
+    try{
+      const r=await fetch(BASE+'/api/webhook',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(r.status===400){f.result.textContent=tr('Проверьте адрес HTTPS и введённые данные.','Check the HTTPS address and settings.');return}
+      if(!r.ok||(await r.json()).ok!==true)throw Error();
+      loadWebhookStatus();
+      if(form.isConnected){
+        renderWebhook({enabled:body.url===undefined?d.enabled:!!body.url,secret_set:body.secret===undefined?d.secret_set:!!body.secret,events:body.events??d.events});
+        toast(tr('Сохранено','Saved'));
+      }
+    }catch{f.result.textContent=tr('Сохранение не подтверждено. Ввод сохранён в форме.','Save not confirmed. Your edits are still in the form.')}
+    finally{f.fields.disabled=false}
+  };
+  f.check.onclick=async()=>{
+    if(f.fields.disabled)return;
+    if(Object.keys(changes()).length||!d.enabled){f.result.textContent=tr('Сначала сохраните адрес и изменения.','Save the address and changes first.');return}
+    f.fields.disabled=true;f.result.textContent=tr('Проверяю…','Testing…');
+    try{
+      const r=await fetch(BASE+'/api/webhook/test',{method:'POST',redirect:'error'});
+      const receipt=r.ok&&await r.json();
+      if(receipt?.ok!==true||receipt.sent!==true)throw Error();
+      f.result.textContent=tr('Получатель ответил HTTP 2xx.','Receiver returned HTTP 2xx.');
+    }catch{f.result.textContent=tr('Нет подтверждения доставки. Проверьте адрес и получателя.','Delivery not confirmed. Check the address and receiver.')}
+    finally{f.fields.disabled=false}
+  };
 }
 
 // ===== API-КЛЮЧИ (задача 1.3.0): scoped read/full, секрет один раз =====
@@ -4097,10 +4431,10 @@ async function openEditProtocol(tag){
       <div><label class="block text-sm mb-1">${en?'Transport':'Транспорт'}</label><select name="network" class="panel-field" onchange="updateSecOpts(this)">${netOpts}</select></div>
       <div><label class="block text-sm mb-1">${en?'Security':'Защита'}</label><select name="security" class="panel-field">${secOpts}</select></div>
     </div>
-    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint(en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой сайт прикрытия (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой сайт прикрытия'})" class="panel-field"></div>
-    <div><label class="block text-sm mb-1">SNI ${hint(en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="panel-field"></div>
-    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint(en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = случайный выбор для каждого соединения (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="panel-field">${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
-    <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint(en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Masking target (REALITY dest)':'Цель маскировки (REALITY dest)'} ${hint('reality-target',en?'Empty or 127.0.0.1:8443 = your own camo site (recommended). Foreign site = more detectable.':'Пусто или 127.0.0.1:8443 = свой сайт прикрытия (рекомендуется). Чужой сайт = палевнее.')}</label><input name="dest" value="${d.dest||''}" placeholder="127.0.0.1:8443 (${en?'own camo':'свой сайт прикрытия'})" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">SNI ${hint('sni',en?'Server name for the masking. Usually your domain.':'Имя сервера для маскировки. Обычно ваш домен.')}</label><input name="sni" value="${d.sni||''}" class="panel-field"></div>
+    ${(d.security==='reality'||d.security==='tls')?`<div><label class="block text-sm mb-1">${en?'Browser fingerprint (uTLS)':'Отпечаток браузера (uTLS)'} ${hint('utls',en?'Client-side TLS fingerprint in subscription links. randomized = per-connection randomization (best anti-JA4, not all clients support).':'Клиентский TLS-отпечаток в ссылках подписки. randomized = случайный выбор для каждого соединения (лучше против JA4, не все клиенты поддерживают).')}</label><select name="fingerprint" class="panel-field">${['chrome','firefox','safari','edge','ios','android','random','randomized'].map(f=>`<option value="${f}" ${(d.fingerprint||'firefox')===f?'selected':''}>${f}</option>`).join('')}</select></div>`:''}
+    <div><label class="block text-sm mb-1">${en?'Path (WS/XHTTP) / gRPC service':'Путь (WS/XHTTP) / gRPC сервис'} ${hint('path',en?'Leave empty to keep current or auto-generate.':'Пусто = оставить текущий или сгенерировать.')}</label><input name="path" value="${d.path||d.service_name||''}" class="panel-field"></div>
     <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="regen"> ${en?'Regenerate REALITY keys (clients must re-import)':'Перегенерировать ключи REALITY (клиентам нужен ре-импорт)'}</label>
     <div class="muted text-xs">${d.clients} ${en?'clients preserved':'клиентов сохранено'}${d.reality_pub?' · pub: <span class="font-mono">'+d.reality_pub.slice(0,16)+'…</span>':''}</div>
     <div class="flex gap-2 pt-2"><button type="submit" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button type="button" onclick="closeModal()" class="cell">${en?'Cancel':'Отмена'}</button></div>
@@ -4307,7 +4641,14 @@ async function openNodeHub(id,name){
   }catch(_){nd=null;}
   if(request!==openNodeHub.pending||visit!==screenVisit||source!==document.querySelector('#modal>.card'))return;
   const n=Array.isArray(nd)&&nd.find(x=>x.id===id);
-  if(!n){if(!nd)toast(tr('Не удалось загрузить ноду','Could not load the node'),false);return;}
+  if(!n){
+    if(!Array.isArray(nd)){
+      markNodesStale();
+      if(dashVisible())markDashNodesStale();
+      toast(tr('Не удалось загрузить ноду','Could not load the node'),false);
+    }
+    return;
+  }
   name=n.name||n.id;
   const enabled=n.enabled!==false;
   const nodeArg=v=>escHtml(JSON.stringify(String(v??'')));
@@ -4354,7 +4695,7 @@ async function openNodeHub(id,name){
     <p id="node-awg-state" class="node-hint" role="status"></p>
     <button id="node-awg-stop" ${n.awg_cascade?'':'hidden'} class="${btn} mt-2" onclick="stopNodeAWG(${idArg},this)">${n.xray_tunnel?tr('Отключить AWG и вернуться к','Stop AWG and return to')+' '+escHtml(nodeTunnelLabel({tunnel:n.xray_tunnel})):tr('Отключить AWG','Stop AWG')}</button>
     <div id="nt-mtu-block" hidden>
-      <label class="text-xs muted" for="nt-mtu">MTU · <span id="nt-mtu-transport"></span></label>
+      <label class="text-xs muted" for="nt-mtu">MTU · <span id="nt-mtu-transport"></span> ${hint('node-mtu',tr('Подбор не равен применению.','An estimate is not an applied change.'))}</label>
       <div class="flex gap-2 items-center mt-2">
         <input id="nt-mtu" type="number" min="0" max="1420" class="flex-1 px-2 py-1 rounded cell text-sm" placeholder="1280" aria-describedby="nt-mtu-help">
         <button id="nt-mtu-probe" disabled onclick="probeNodeMTU(${idArg})" class="px-2 py-1 rounded cell text-xs" style="color:var(--acc)">${tr('Подобрать','Estimate')}</button>
@@ -4376,15 +4717,15 @@ async function openNodeHub(id,name){
     <summary>${tr('Балансировка','Load balancing')}</summary>
     <div class="space-y-2">
       <div data-expert style="display:none" class="grid grid-cols-2 gap-2">
-      <div><label class="text-xs muted">${en?'Priority (lower first)':'Приоритет (меньше — выше)'} <span title="${en?'Lower = preferred by balancer':'Меньше = приоритет у балансировщика'}">ⓘ</span></label><input id="ns-priority" type="number" min="0" class="panel-field" value="${n.priority??1}"></div>
-      <div><label class="text-xs muted">${en?'Cost weight':'Вес стоимости'} <span title="${en?'Cost weight for balancing':'Вес стоимости для балансировки'}">ⓘ</span></label><input id="ns-price" type="number" min="0" step="0.01" class="panel-field" value="${n.price||0}"></div>
+      <div><label class="text-xs muted">${en?'Priority (lower first)':'Приоритет (меньше — выше)'} ${hint('priority',en?'Lower values win when other factors are equal.':'Меньшее значение предпочтительнее при равных условиях.')}</label><input id="ns-priority" type="number" min="0" class="panel-field" value="${n.priority??1}"></div>
+      <div><label class="text-xs muted">${en?'Cost weight':'Вес стоимости'} ${hint('cost',en?'A selection weight, not a fee or quota multiplier.':'Вес выбора, не цена и не множитель квоты.')}</label><input id="ns-price" type="number" min="0" step="0.01" class="panel-field" value="${n.price||0}"></div>
       </div>
-      <div data-expert style="display:none"><label class="text-xs muted">${en?'Estimated capacity (online clients at 100%, 0 = default)':'Расчётная ёмкость (онлайн при 100%, 0 = общая)'} <span title="${en?'Used to calculate load. Exceeding it does not block connections.':'Ориентир для расчёта загрузки. Превышение не блокирует подключения.'}">ⓘ</span></label><input id="ns-capacity" type="number" min="0" max="100000" class="panel-field" value="${n.capacity||0}"></div>
+      <div data-expert style="display:none"><label class="text-xs muted">${en?'Estimated capacity (online clients at 100%, 0 = default)':'Расчётная ёмкость (онлайн при 100%, 0 = общая)'} ${hint('capacity',en?'Zero inherits the global capacity setting.':'Ноль означает общую настройку ёмкости.')}</label><input id="ns-capacity" type="number" min="0" max="100000" class="panel-field" value="${n.capacity||0}"></div>
       <button data-expert style="display:none;color:var(--warn)" onclick="doFailover(${idArg})" class="${btn}">${en?'Move clients':'Перевести клиентов'}</button>
     </div>
   </details>
   <details data-node-section="service" data-expert style="display:none">
-    <summary>${tr('Обслуживание сервера','Server maintenance')}</summary>
+    <summary>${tr('Обслуживание сервера','Server maintenance')} ${hint('maintenance',tr('Как различать агент, паспорт и перезагрузку VPS.','Agent, VPS report and reboot explained.'))}</summary>
     <div class="node-actions">
       <div data-expert style="display:none" class="text-xs muted">${sshMigrations.has(id)?(en?'SSH: check events':'SSH: проверьте события'):n.ssh_port===22&&enabled?`<button class="${btn}" onclick="migrateLegacySSH(${idArg},this)">${en?'SSH: 22 · Change to random port':'SSH: 22 · Сменить на случайный порт'}</button>`:`SSH: ${escHtml(String(n.ssh_port||'—'))}`}</div>
       ${n.site_migration&&enabled?`<div data-expert style="display:none"><button class="${btn}" ${siteMigrations.has(id)?'disabled':''} onclick="migrateNodeSite(${idArg},this)">${siteMigrations.has(id)?(en?'Check site events':'Проверьте события сайта'):(en?'Connect site to REALITY · TCP 443':'Подключить сайт к REALITY · TCP 443')}</button></div>`:''}
@@ -4419,11 +4760,12 @@ async function openNodeHub(id,name){
 async function loadNodeFacts(id){
   const online=document.getElementById('node-online'),latency=document.getElementById('node-latency');
   if(!online||!latency)return;
+  const request=loadNodeFacts.pending={};
   try{
     const r=await fetch(BASE+'/api/dashboard',{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!r.ok)return;
     const data=await r.json(),n=data.nodes?.find(x=>x.id===id);
-    if(!n||!online.isConnected||!latency.isConnected)return;
+    if(request!==loadNodeFacts.pending||!n||!online.isConnected||!latency.isConnected)return;
     if(!n.clients_na&&Number.isInteger(n.online_clients))online.textContent=String(n.online_clients);
     latency.textContent=nodeLatency(n);
   }catch(_){/* Optional measurements stay unknown; never replace the editor. */}
@@ -5097,7 +5439,7 @@ function pathQuality(q){
 }
 function nodePathControl(){
   return `<section id="node-path" class="mt-3 mb-3 py-2 border-t bd text-xs" style="min-width:0;overflow-wrap:anywhere">
-    <label for="path-mode" class="font-semibold">${tr('Семейство IP текущего протокола','IP family for the current protocol')}</label>
+    <label for="path-mode" class="font-semibold">${tr('Семейство IP текущего протокола','IP family for the current protocol')} ${hint('path-mode',tr('Семейство IP и состояние выбранного пути.','IP family and active path.'))}</label>
     <div id="path-status" role="status" class="py-2" style="white-space:pre-line">${tr('Загрузка…','Loading…')}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px">
       <select id="path-mode" class="panel-field" style="min-width:0;flex:1 1 190px" disabled>
@@ -5498,10 +5840,31 @@ async function installAgent(id,name){
   if(r.ok){toast(en?'Agent installed':'Агент установлен');loadNodeAgent(id);}
   else{const t=await r.text();if(body)body.innerHTML='<span class="text-bad text-xs">'+t+'</span>';toast(t,false);}
 }
+function markQualityStale(){
+  const el=document.getElementById('nodes-quality');
+  let notice=el.querySelector('[role=status]');
+  if(!notice){
+    notice=document.createElement('p');notice.className='text-warn';notice.setAttribute('role','status');
+    el.prepend(notice);
+  }
+  notice.textContent=notice.nextElementSibling?tr('Данные о качестве устарели.','Quality data is stale.'):
+    tr('Нет данных о качестве нод.','Node quality data unavailable.');
+}
 async function loadNodesQuality(){
   const el=document.getElementById('nodes-quality');if(!el)return;
-  const d=await(await fetch(BASE+'/api/nodes/quality/all?period=24h')).json();
-  const ns=d.nodes||[];
+  const request=loadNodesQuality.pending={};
+  if(el.childElementCount)markQualityStale();
+  let ns;
+  try{
+    const r=await fetch(BASE+'/api/nodes/quality/all?period=24h');
+    if(r.status!==200)throw Error();
+    const d=await r.json();ns=d.nodes;
+    if(d.error||d.ok===false||!Array.isArray(ns)||!ns.every(n=>n?.id&&Number.isFinite(n.uptime_pct??0)))throw Error();
+  }catch{
+    if(request===loadNodesQuality.pending)markQualityStale();
+    return;
+  }
+  if(request!==loadNodesQuality.pending)return;
   if(!ns.length){el.innerHTML='<span class="muted text-xs">'+(locale==='en'?'No nodes':'Нод нет')+'</span>';return;}
   el.innerHTML=ns.map((n,i)=>{
     const score=Math.round(n.quality_score||0);
@@ -5898,62 +6261,33 @@ async function checkPanelUpdate(){
     }
   }catch(e){}
 }
-// --- Авто-откат: настройки + результат обновления (1.3.0) ---
-// RB-07: esc() для безопасного интерполирования server text в innerHTML.
-function escRB(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
-async function loadAutoRollbackSettings(){
-  try{
-    const [en,to]=await Promise.all([
-      fetch(BASE+'/api/settings?key=auto_rollback_enabled').then(r=>r.json()),
-      fetch(BASE+'/api/settings?key=rollback_timeout_sec').then(r=>r.json()),
-    ]);
-    const t=document.getElementById('auto-rollback-toggle'); if(t)t.checked=!(en.value==='0'||en.value==='off'||en.value==='');
-    const ti=document.getElementById('rollback-timeout'); if(ti)ti.value=to.value||'20';
-  }catch(e){}
-}
-// RB-07: проверяем HTTP success, реверсим toggle при ошибке, безопасный вывод.
-async function saveAutoRollback(on){
-  const r=await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'auto_rollback_enabled',value:on?'1':'0'})});
-  if(!r.ok){
-    const t=document.getElementById('auto-rollback-toggle'); if(t)t.checked=!on;
-    const el=document.getElementById('rollback-result');
-    if(el){const txt=await r.text().catch(()=>'HTTP '+r.status);el.textContent=txt;}
-    return;
-  }
-  toast('Авто-откат: '+(on?'включён':'выключен'));
-}
-async function saveRollbackTimeout(v){
-  const n=parseInt(v,10); if(!n||n<1||n>600){toast('Таймаут: 1..600 сек',false);return;}
-  const r=await fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'rollback_timeout_sec',value:String(n)})});
-  if(!r.ok){
-    const el=document.getElementById('rollback-result');
-    if(el){const txt=await r.text().catch(()=>'HTTP '+r.status);el.textContent=txt;}
-    return;
-  }
-  toast('Таймаут отката: '+n+' сек');
-}
+// The installer owns rollback. Reading its last result must never issue an update.
 async function checkPanelUpdateResult(){
-  const el=document.getElementById('rollback-result'); if(!el)return;
-  const btn=document.getElementById('rollback-check-btn'); if(btn){btn.disabled=true;btn.textContent='Проверка…';}
+  const el=document.getElementById('rollback-result'), btn=document.getElementById('rollback-check-btn');
+  if(!el||!btn||btn.disabled)return;
+  btn.disabled=true;
+  el.textContent=tr('Проверяем результат…','Checking result…');
   try{
-    const r=await fetch(BASE+'/api/system/panel-update/result',{cache:'no-store'});
-    const d=await r.json().catch(()=>({status:'unknown'}));
-    const en=locale==='en';
-    if(d.status==='rolled_back'){
-      el.innerHTML='<span style="color:var(--bad)">⚠ '+(en?'Rolled back: ':'Откат: ')+escRB(d.rollback_reason||'')+(d.rollback_at?(' · '+escRB(d.rollback_at)):'')+'</span>';
-    }else if(d.status==='failed'){
-      el.innerHTML='<span style="color:var(--bad)">✗ '+(en?'Failed: ':'Ошибка: ')+escRB(d.error||'')+'</span>';
-    }else if(d.status==='applied'){
-      el.innerHTML='<span style="color:var(--ok)">✓ '+(en?'Applied, version '+(escRB(d.version||'')):'Применено, версия '+(escRB(d.version||'')))+'</span>';
-    }else if(d.status==='idle'){
-      el.innerHTML='<span class="muted">'+(en?'No update applied':'Обновление не выполнялось')+'</span>';
-    }else{
-      el.innerHTML='<span class="muted">'+(en?'Unknown':'Неизвестно')+'</span>';
+    const response=await fetch(BASE+'/api/system/panel-update/result',updateReadOptions());
+    if(!response.ok)throw Error();
+    const d=await response.json();
+    const unknown=tr('Результат не подтверждён','Result not confirmed');
+    switch(d.status){
+      case 'rolled_back':
+        el.textContent=[tr('Выполнен откат','Rolled back'),d.rollback_reason,d.rollback_at].filter(Boolean).join(' · ');break;
+      case 'failed':
+        el.textContent=[tr('Ошибка обновления','Update failed'),d.error||d.rollback_reason].filter(Boolean).join(' · ');break;
+      case 'applied':
+        el.textContent=d.version?tr('Установлена версия ','Installed version ')+d.version:unknown;break;
+      case 'idle':el.textContent=tr('Обновление не выполнялось','No update applied');break;
+      case 'downloading':case 'ready':case 'installing':
+        el.textContent=tr('Обновление ещё не завершено','Update not complete yet');break;
+      default:el.textContent=unknown;
     }
-    const history=updateStepText(d.steps,en);
+    const history=updateStepText(d.steps,locale==='en');
     if(history){const block=document.createElement('div');block.className='update-steps';block.textContent=history;el.append(block);}
-  }catch(e){el.textContent=String(e.message||e);}
-  finally{if(btn){btn.disabled=false;btn.textContent=locale==='en'?'Check now':'Проверить сейчас';}}
+  }catch{el.textContent=tr('Не удалось получить результат. Повторите проверку.','Could not read the result. Check again.');}
+  finally{btn.disabled=false;}
 }
 // basic: обновление до latest published STABLE, pinned tag — тот же durable worker
 // (startPanelDownload/installPanelUpdate), не альтернативный updater.
@@ -7050,7 +7384,12 @@ async function doMoveAssignment(email){
 }
 function translateBalancer(){
   document.querySelectorAll('[data-bal-en]').forEach(e=>e.textContent=locale==='en'?e.dataset.balEn:e.dataset.balRu);
-  document.querySelectorAll('#bal-policy [data-en-tip]').forEach(e=>e.dataset.tip=locale==='en'?e.dataset.enTip:e.dataset.ruTip);
+  document.querySelectorAll('.hint-q[data-en-tip]').forEach(e=>{
+    e.dataset.tip=locale==='en'?e.dataset.enTip:e.dataset.ruTip;
+    e.setAttribute('aria-label',e.dataset.tip);
+  });
+  const help=document.getElementById('guide-open');
+  if(help)help.setAttribute('aria-label',help.title=locale==='en'?'User guide':'Руководство');
 }
 window.addEventListener('beforeunload',event=>{
   if([...document.querySelectorAll('#bal-fields input,.bal-extra input')].some(f=>f.policy?.dirty)||document.getElementById('bal-fields').applying){
@@ -7312,7 +7651,7 @@ async function openClientSettings(email){
   const curUsed=me?(me.used_bytes||0):0;
   const curNote=me?(me.note||''):'';
   const curMTU=me?(me.mtu||0):0;
-  const fmtDate=ts=>ts?new Date(ts*1000).toLocaleDateString():'';
+  const fmtDate=ts=>ts?new Date(ts*1000).toLocaleDateString(en?'en-US':'ru-RU'):'';
   const gb=1073741824, unit=en?' GB':' ГБ';
   const fmtGB=b=>b?b/gb+unit:tr('безлимит','unlimited');
   const fmtUsed=b=>Math.round(b/gb)+unit;
@@ -7351,20 +7690,20 @@ async function openClientSettings(email){
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-down"/></svg> ${en?'Device limit (HWID)':'Лимит устройств (HWID)'} <span id="cl-devices" class="muted text-xs">${dev.count}/${dev.limit||'∞'}</span>${mark('hwid-lim')}</div>
       <div class="flex gap-2 mb-2"><input id="hwid-lim" type="number" min="0" value="${dev.limit||0}" class="panel-field" placeholder="0 = ${en?'unlimited':'безлимит'}"></div>
       ${me.ip_control===true?`<div class="client-ip-limit mb-2">
-        <label for="ip-lim" class="text-sm font-medium">${tr('Лимит IP','IP limit')}</label>${mark('ip-lim')}
+        <label for="ip-lim" class="text-sm font-medium">${tr('Лимит IP','IP limit')} ${hint('personal-ip',tr('Это предупреждение, а не блокировка устройства.','This is a warning, not a device block.'))}</label>${mark('ip-lim')}
         <input id="ip-lim" type="number" min="0" step="1" class="panel-field" value="${Number.isSafeInteger(me.ip_limit)&&me.ip_limit>=0?me.ip_limit:''}" aria-describedby="ip-lim-hint">
         <p id="ip-lim-hint" class="text-xs muted">${tr('0 — без лимита. Учитываются разные IP-адреса, а не устройства. Только предупреждения, без блокировки.','0 = unlimited. Counts distinct IP addresses, not devices. Warnings only, no blocking.')}</p>
       </div>`:''}
       <div id="cl-dev-list" class="space-y-1 text-xs">${devList}</div>
     </div>
     <div class="p-3 rounded-lg cell border bd">
-      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-refresh"/></svg> ${en?'Auto-renewal':'Автопродление'}${mark('ar-mode')}</div>
-      <div class="flex gap-2 mb-2"><select id="ar-mode" class="panel-field">${arOpts}</select><input id="ar-days" type="number" min="1" value="${ar.days||30}" class="panel-field" style="max-width:80px"></div>
-      <label class="flex items-center gap-2 text-xs mb-2"><input id="ar-reset" type="checkbox" ${ar.reset_traffic?'checked':''}> ${en?'Reset traffic on renewal':'Сбрасывать трафик при продлении'}</label>
+      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-refresh"/></svg> ${en?'Auto-renewal':'Автопродление'}${mark('ar-mode')} ${hint('renew',en?'Access renews when it expires. Renewing access does not change an existing traffic reset schedule.':'Доступ продлевается по истечении срока. Продление не меняет действующее расписание сброса трафика.')}</div>
+      <div class="flex gap-2 mb-2"><select id="ar-mode" class="panel-field">${arOpts}</select><input id="ar-days" aria-label="${tr('Период в днях','Interval in days')}" type="number" min="1" value="${ar.days||30}" class="panel-field" style="max-width:80px"></div>
+      <label class="flex items-center gap-2 text-xs mb-2"><input id="ar-reset" type="checkbox" ${ar.reset_traffic?'checked':''}> ${en?'Reset traffic on schedule':'Сбрасывать трафик по расписанию'}</label>
       <div id="ar-next" class="muted text-xs mt-1"></div>
     </div>
     <div class="p-3 rounded-lg cell border bd">
-      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-users"/></svg> ${en?'Group (squad)':'Группа (набор протоколов)'}${mark('cl-squad')}</div>
+      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-users"/></svg> ${en?'Group (squad)':'Группа (набор протоколов)'}${mark('cl-squad')} ${hint('groups',en?'What changes when assigning a group.':'Что меняется при выборе группы.')}</div>
       <div class="flex gap-2 items-center">
         <select id="cl-squad" class="panel-field"><option value="">${tr('Без группы','No group')}</option>${squads.map(s=>`<option value="${escHtml(s.id)}">${escHtml(s.name)} (${(s.inbounds||[]).length})</option>`).join('')}</select>
       </div>
@@ -7378,14 +7717,14 @@ async function openClientSettings(email){
       <button id="cl-inherit" class="px-3 py-2 rounded-lg cell text-xs">${tr('Наследовать','Inherit')}</button>
     </div>
     <div data-expert style="display:none" class="p-3 rounded-lg cell border bd">
-      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client → master':'клиент → мастер'}</div>
-      <p class="muted text-xs mb-2">${en?'Lower helps on mobile/PPPoE. Flows into subscription/conf/QR. 0 = default.':'Меньше помогает на мобилках/PPPoE. Течёт в подписку/conf/QR. 0 = дефолт.'}</p>
-      <div class="flex gap-2 items-center">
-        <input id="cl-mtu" type="number" min="1000" max="1420" class="panel-field" placeholder="1280" value="${curMTU||''}">
-        <button onclick="probeClientMTU('${email}')" class="px-2 py-2 rounded-lg cell text-xs" style="color:var(--acc)">${en?'Auto':'Подобрать'}</button>
-        <button onclick="saveClientMTU('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
+      <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-chart"/></svg> MTU ${en?'client → master':'клиент → мастер'} ${hint('personal-mtu',en?'Override MTU for a single user.':'Переопределение MTU для одного пользователя.')}</div>
+      <p class="muted text-xs mb-2">${en?'Calculated from the default, not measured on the device. Enter 1000–1420 manually or clear the field for the default.':'Рекомендация рассчитывается из общей настройки, без измерения на устройстве. Введите 1000–1420 вручную или очистите поле для общего значения.'}</p>
+      <div class="flex flex-wrap gap-2 items-center">
+        <input id="cl-mtu" type="number" min="1000" max="1420" class="panel-field" placeholder="1280" value="${curMTU||''}" aria-label="${en?'Client MTU':'MTU клиента'}" oninput="this.suggesting=false;document.getElementById('cl-mtu-msg').textContent=''">
+        <button type="button" id="cl-mtu-suggest" onclick="probeClientMTU('${email}')" class="px-2 py-2 rounded-lg cell text-xs" style="color:var(--acc)">${en?'Recommended value':'Рекомендуемое значение'}</button>
+        <button type="button" onclick="saveClientMTU('${email}')" class="px-3 py-2 rounded-lg bg-acc-dim text-white text-xs">${en?'Save':'Сохранить'}</button>
       </div>
-      <div id="cl-mtu-msg" class="text-[10px] muted mt-1"></div>
+      <div id="cl-mtu-msg" class="text-xs muted mt-1" role="status"></div>
     </div>
     <div class="p-3 rounded-lg cell border bd">
       <div class="text-sm font-medium mb-2"><svg class="icon"><use href="#ic-globe"/></svg> ${en?'Telegram invite-link':'Telegram invite-ссылка'}</div>
@@ -7502,7 +7841,12 @@ async function openClientSettings(email){
   const ip=el('ip-lim');
   if(ip)bind(ip,field(ip.id,()=>number(ip),limit=>post('ip-limit',{limit})));
   const mode=el('ar-mode'),interval=el('ar-days'),reset=el('ar-reset'),next=el('ar-next');
-  const showNext=a=>next.textContent=a.next_renew?tr('Следующее: ','Next: ')+fmtDate(a.next_renew):'';
+  const showNext=a=>{
+    if(!a.next_renew){next.textContent=a.mode==='none'?'':tr('Не запланировано','Not scheduled');return;}
+    const label=a.next_action==='reset'?tr('Следующий сброс трафика: ','Next traffic reset: '):
+      a.next_action==='renew_reset'?tr('Следующее продление и сброс трафика: ','Next renewal and traffic reset: '):tr('Следующее продление: ','Next renewal: ');
+    next.textContent=label+fmtDate(a.next_renew);
+  };
   showNext(ar);
   let schedule=0;
   async function refreshNext(){
@@ -7510,13 +7854,19 @@ async function openClientSettings(email){
     try{
       const a=await readClientRenewal(email);
       if(seq===schedule)showNext(a);
-    }catch{if(seq===schedule)next.textContent=tr('Дата продления недоступна','Renewal date unavailable');}
+    }catch{if(seq===schedule)next.textContent=tr('Расписание недоступно','Schedule unavailable');}
   }
   const autoField=field(mode.id,()=>{
     const days=number(interval);
     if(days!==undefined)return {mode:mode.value,days,reset_traffic:reset.checked};
   },value=>post('autorenew',value),d=>{ar=d;refreshNext();});
-  bind(interval,autoField);mode.onchange=reset.onchange=autoField.change;
+  // Calendar months are not fixed 30-day periods. Show days only for custom intervals.
+  function showInterval(){interval.hidden=mode.value!=='days';}
+  showInterval();bind(interval,autoField);reset.onchange=autoField.change;
+  mode.onchange=()=>{
+    if(mode.value!=='days'&&number(interval)===undefined)interval.value=ar.days||30;
+    showInterval();autoField.change();
+  };
   async function confirmed(btn,message,send,done){
     if(btn.disabled||!await askPanel(message)||!btn.isConnected)return;
     btn.disabled=true;
@@ -7573,6 +7923,7 @@ async function openClientSettings(email){
     // Keep only the edited parts of a failed draft, not the old group defaults.
     const clean=autoField.sync({mode:a.mode,days:a.days,reset_traffic:a.reset_traffic});
     if(clean||mode.value===ar.mode)mode.value=a.mode;
+    showInterval();
     if(clean||number(interval)===ar.days)interval.value=a.days;
     if(clean||reset.checked===ar.reset_traffic)reset.checked=a.reset_traffic;
     ar=a;
@@ -7709,19 +8060,41 @@ async function loadClientMTU(email){
   const el=document.getElementById('cl-mtu');if(el)el.placeholder=d.client||1280;
 }
 async function probeClientMTU(email){
-  const en=locale==='en';const msg=document.getElementById('cl-mtu-msg');
-  const r=await fetch(BASE+'/api/clients/mtu-probe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
-  const d=await r.json();
-  if(d.ok){const el=document.getElementById('cl-mtu');if(el)el.value=d.recommended;
-    if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Recommended: ':'Рекомендую: ')+d.recommended;}}
+  const el=document.getElementById('cl-mtu'),msg=document.getElementById('cl-mtu-msg');
+  if(!el||!msg||el.suggesting||el.disabled)return;
+  // The card may close or the user may edit the field while the recommendation is in flight.
+  const original=el.value;
+  const request=el.suggesting=Symbol();
+  msg.textContent=tr('Расчёт…','Calculating…');
+  try{
+    const d=await clientData(await fetch(BASE+'/api/clients/mtu-probe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email}),signal:AbortSignal.timeout(10000)}));
+    if(d.ok!==true||d.email!==email||!Number.isInteger(d.recommended)||d.recommended<1000||d.recommended>1420)throw Error();
+    if(!el.isConnected||el.suggesting!==request||el.value!==original)return;
+    el.value=d.recommended;
+    msg.style.color='var(--muted)';
+    msg.textContent=tr('Расчёт без замера. Чтобы применить, нажмите «Сохранить».','Calculated, not measured. Press Save to apply.');
+  }catch{
+    if(!el.isConnected||el.suggesting!==request||el.value!==original)return;
+    msg.style.color='var(--bad)';
+    msg.textContent=tr('Не удалось получить рекомендацию. Введите значение вручную.','Recommendation unavailable. Enter a value manually.');
+  }finally{if(el.suggesting===request)el.suggesting=false;}
 }
 async function saveClientMTU(email){
-  const en=locale==='en';const el=document.getElementById('cl-mtu');const msg=document.getElementById('cl-mtu-msg');
-  const mtu=parseInt(el.value||'0',10)||0;
-  const r=await fetch(BASE+'/api/clients/mtu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,mtu})});
-  const d=await r.json();
-  if(d.ok){toast(en?'Client MTU saved':'MTU клиента сохранён');if(msg){msg.style.color='var(--ok)';msg.textContent=(en?'Effective: ':'MTU: ')+d.mtu;}}
-  else if(msg){msg.style.color='var(--bad)';msg.textContent=d.error||'error';}
+  const el=document.getElementById('cl-mtu'),msg=document.getElementById('cl-mtu-msg');
+  if(!el||el.disabled||!msg)return;
+  el.suggesting=false;
+  if(el.validity.badInput||(!el.validity.valid&&el.value!=='0')){el.reportValidity();return;}
+  const mtu=Number(el.value);
+  el.disabled=true;
+  msg.style.color='var(--muted)';msg.textContent=tr('Сохранение…','Saving…');
+  try{
+    const d=await clientData(await fetch(BASE+'/api/clients/mtu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,mtu}),signal:AbortSignal.timeout(15000)}));
+    if(d.ok!==true||d.email!==email||!Number.isInteger(d.mtu)||d.mtu<1000||d.mtu>1420||(mtu&&d.mtu!==mtu))throw Error();
+    if(!mtu)el.value='';
+    msg.style.color='var(--ok)';msg.textContent=tr('Сохранено. MTU: ','Saved. Effective MTU: ')+d.mtu;
+  }catch{
+    msg.style.color='var(--bad)';msg.textContent=tr('Сохранение не подтверждено. Проверьте значение в карточке.','Save not confirmed. Reopen the card to check.');
+  }finally{el.disabled=false;}
 }
 async function readClientSettings(email){
   const [ar,clients]=await Promise.all([readClientRenewal(email),fetch(BASE+'/api/clients',{cache:'no-store',signal:AbortSignal.timeout(15000)}).then(clientData)]);
@@ -7972,13 +8345,13 @@ function renderStorage(root,d){
       [tr('Стабильная точка восстановления','Stable restore point'),d.baseline],[tr('Регулярные бэкапы','Scheduled backups'),d.backups],[tr('База данных','Database'),d.database],[tr('Логи','Logs'),d.logs]])}
     <h3>${tr('История обновлений','Update history')}</h3>
     <ul>${history.map(h=>`<li><strong>${version(h)}</strong> · ${size(h.bytes)}<br><span class="muted">${date(h.at)} · ${Object.hasOwn(statuses,h.status)?statuses[h.status]:tr('Неизвестно','Unknown')}</span><br>${state(h)}${eligible(h)?`<br><strong>${tr('К удалению: ','To delete: ')}${size(h.reclaimable)}</strong>`:''}</li>`).join('')||tr('Нет записей','No entries')}</ul>
-    <h3>${tr('Очистка','Cleanup')}</h3>
+    <h3>${tr('Очистка','Cleanup')} ${hint('cleanup',tr('Что попадает под очистку и что защищено.','What cleanup removes and what it protects.'))}</h3>
     <p>${tr('Последняя очистка','Last cleanup')}: ${d.last_at?date(d.last_at)+' · '+size(d.last_bytes):tr('не проводилась','never')}</p>
     ${d.blocked?`<p role="alert">${tr('Очистка заблокирована','Cleanup blocked')}: ${reason}.</p>`:''}
     <button id="storage-clean" class="cell px-3 mt-2 w-full" ${canClean?'':'disabled'}>${tr('К очистке','Review cleanup')} · ${size(d.reclaimable)}</button>
     <form id="storage-settings">
       <label>${tr('Автоочистка','Automatic cleanup')}<input type="checkbox" name="auto" ${s.auto===true?'checked':''}></label>
-      ${expertMode?`<details><summary>${tr('Экспертные настройки','Expert settings')}</summary>${fields.map(([key,min,max,label])=>
+      ${expertMode?`<details><summary>${tr('Экспертные настройки','Expert settings')} ${hint('storage-policy',tr('Возраст, число архивов и пороги диска.','Age, archive count and disk thresholds.'))}</summary>${fields.map(([key,min,max,label])=>
         `<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" required value="${Number(s[key])}"></label>`).join('')}</details>`:''}
       <p role="alert"></p><button class="cell px-3 w-full" type="submit">${tr('Сохранить настройки','Save settings')}</button>
     </form>`;
@@ -8155,14 +8528,14 @@ async function openNodeBilling(id,name){
   <p class="muted text-xs mb-3">${tr('Лимит трафика сервера по тарифу хостера.','Server traffic limit under your hosting plan.')}</p>
   ${b.limit_gb>0?`<div class="mb-3"><div class="flex justify-between text-xs mb-1"><span>${usedGB} GB / ${b.limit_gb} GB</span><span>${pct.toFixed(1)}%</span></div><div class="h-2 rounded-full" style="background:var(--border)"><div id="nb-bar" class="h-2 rounded-full" style="width:${Math.min(100,pct)}%;background:${barColor}"></div></div><div class="text-xs mt-1">${b.limited?tr('Лимит: новые назначения приостановлены','Limit: new assignments paused'):tr('При полном расходе лимита придёт отдельное уведомление.','A final alert is sent at 100%.')}</div></div>`:`<div class="muted text-xs mb-3">${en?'No limit set':'Лимит не задан'}</div>`}
   <div class="space-y-3">
-    <div><label class="block text-sm mb-1">${en?'Limit (GB, 0=unlimited)':'Лимит (GB, 0=безлимит)'}</label><input id="nb-limit" type="number" min="0" value="${b.limit_gb||0}" class="panel-field"></div>
-    <div><label for="nb-warn" class="text-sm">${tr('Предупредить администратора, %','Warn the admin, %')}</label> <span id="nb-warn-status" class="bal-status text-xs" role="status"></span>
+    <div><label class="block text-sm mb-1">${en?'Limit (GB, 0=unlimited)':'Лимит (GB, 0=безлимит)'} ${hint('node-budget',en?'Provider traffic allowance is separate from the user quota.':'Лимит хостера не равен квоте подписки.')}</label><input id="nb-limit" type="number" min="0" value="${b.limit_gb||0}" class="panel-field"></div>
+    <div><label for="nb-warn" class="text-sm">${tr('Предупредить администратора, %','Warn the admin, %')} ${hint('billing-warning',en?'How to restore the global threshold.':'Как вернуть общий порог предупреждения.')}</label> <span id="nb-warn-status" class="bal-status text-xs" role="status"></span>
       <input id="nb-warn" type="number" required min="1" max="100" step="1" class="panel-field">
       <p class="muted text-xs" id="nb-warn-note"></p><button id="nb-inherit" type="button" class="cell text-xs mt-1 px-2 py-1 rounded-lg"></button>
     </div>
-    <div><label class="block text-sm mb-1">${en?'Stop assigning at (%)':'Не назначать клиентов при расходе (%)'}</label><input id="nb-threshold" type="number" required min="1" max="100" value="${b.threshold||100}" class="panel-field"></div>
-    <div><label class="block text-sm mb-1">${en?'Reset day (1-28)':'День сброса (1-28)'}</label><input id="nb-day" type="number" min="1" max="28" value="${b.reset_day||1}" class="panel-field"></div>
-    <div><label class="block text-sm mb-1">${en?'Consumption multiplier':'Множитель расхода'} ${hint(en?'×2 = expensive node eats client quota twice as fast; ×0.5 = cheap.':'×2 = дорогая нода ест квоту клиента вдвое быстрее; ×0.5 = дешёвая.')}</label><input id="nb-mult" type="number" step="0.5" min="0.5" value="${b.multiplier||1}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Stop assigning at (%)':'Не назначать клиентов при расходе (%)'} ${hint('billing-stop',en?'When new assignments stop.':'Когда приостанавливаются новые назначения.')}</label><input id="nb-threshold" type="number" required min="1" max="100" value="${b.threshold||100}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Reset day (1-28)':'День сброса (1-28)'} ${hint('billing-reset',en?'Align accounting with the billing cycle.':'Как совместить период учёта с тарифом.')}</label><input id="nb-day" type="number" min="1" max="28" value="${b.reset_day||1}" class="panel-field"></div>
+    <div><label class="block text-sm mb-1">${en?'Consumption multiplier':'Множитель расхода'} ${hint('multiplier',en?'×2 = expensive node eats client quota twice as fast; ×0.5 = cheap.':'×2 = дорогая нода ест квоту клиента вдвое быстрее; ×0.5 = дешёвая.')}</label><input id="nb-mult" type="number" step="0.5" min="0.5" value="${b.multiplier||1}" class="panel-field"></div>
     <div class="flex gap-2"><button id="nb-save" class="flex-1 bg-acc-dim">${en?'Save':'Сохранить'}</button><button id="nb-reset" class="px-3 py-2 rounded-lg cell text-sm text-warn">${en?'Reset traffic':'Сбросить трафик'}</button></div>
     <button onclick="closeModal()" class="w-full py-2 rounded-lg cell text-sm">${en?'Close':'Закрыть'}</button>
   </div>`)===false)return;
@@ -8182,6 +8555,40 @@ async function resetNodeBilling(id,name){
   const r=await fetch(BASE+'/api/nodes/billing/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
   if(r.ok){toast(locale==='en'?'Reset':'Сброшено');openNodeBilling(id,name);}else toast((await r.text()),false);
 }
+// Keep the editor mounted. The native dialog owns focus and one panelHistory entry.
+async function openGuide(trigger){
+  if(document.getElementById('xkit-guide'))return;
+  const dialog=document.createElement('dialog'),close=document.createElement('button'),body=document.createElement('div');
+  const lang=locale==='en'?'en':'ru',controller=new AbortController();
+  dialog.id='xkit-guide';dialog.setAttribute('aria-label',tr('Руководство XKIT','XKIT guide'));
+  close.id='guide-close';close.type='button';close.textContent=tr('← Назад','← Back');
+  close.onclick=()=>dialog.close();body.id='guide-body';body.textContent=tr('Открываю справку…','Opening guide…');
+  dialog.append(close,body);document.body.append(dialog);
+  dialog.onclose=()=>{
+    controller.abort();panelHistory.leave(dialog);dialog.remove();
+    if(document.activeElement===document.body&&trigger.isConnected)trigger.focus({preventScroll:true});
+  };
+  // Moving focus into help must not commit an unfinished number, rental term or note.
+  const field=document.activeElement;
+  const suspend=e=>{if(e.target===field)e.stopImmediatePropagation()};
+  const events=['blur','focusout','change'];
+  events.forEach(type=>document.addEventListener(type,suspend,true));
+  try{dialog.showModal()}finally{events.forEach(type=>document.removeEventListener(type,suspend,true))}
+  panelHistory.enter(dialog);
+  try{
+    const guide=await import(BASE+'/guide/view.js?v={{.Version}}');
+    if(dialog.open)await guide.renderGuide(body,lang,trigger.dataset.guide,controller.signal);
+  }catch{
+    if(dialog.open)body.textContent=tr('Справка не открылась. Проверьте соединение с панелью и войдите повторно.','Could not open help. Check your connection to the panel and sign in again.');
+  }
+}
+// Stop label activation, disclosure toggles and accidental form submission.
+for(const type of ['pointerdown','mousedown','keydown','click'])document.addEventListener(type,event=>{
+  const button=event.target.closest?.('#guide-open,.hint-q[data-guide]');
+  if(!button||type==='keydown'&&!['Enter',' '].includes(event.key))return;
+  event.preventDefault();event.stopPropagation();
+  if(type==='click'||type==='keydown'&&!event.repeat)openGuide(button);
+},true);
 </script>
 </body>
 </html>

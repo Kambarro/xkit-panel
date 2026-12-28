@@ -164,7 +164,7 @@ func TestAddNodeReceiptMatchesForm(t *testing.T) {
 
 func provisionUIJS(t *testing.T) string {
 	t.Helper()
-	return `const window={};` + uiEscapingFunction(t) + uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(") + uiFunctionBetween(t, "window.__provisionWatch=", "// loadServerInfo") + `
+	return `const window={};` + uiHintJS(t) + uiEscapingFunction(t) + uiFunctionBetween(t, "function nodeDashState(", "function nodeBarClass(") + uiFunctionBetween(t, "window.__provisionWatch=", "// loadServerInfo") + `
 const assert=require('node:assert/strict'),BASE='/p',tr=(ru,en)=>locale==='en'?en:ru;
 let locale='ru',response,hidden=false,refreshes=0;
 const id='node-de-0123456789abcdef',node={id,enabled:false,health:'provisioning',host:'192.0.2.1'};
@@ -180,7 +180,7 @@ const tick=async()=>{pollProvisioningNodes();await new Promise(setImmediate)};
 
 func TestAddNodeProvisionOpenHub(t *testing.T) {
 	runUIJavaScript(t, provisionUIJS(t)+uiFunctionBetween(t, "async function openNodeHub(", "async function loadNodeFacts(")+uiFunctionBetween(t, "async function loadScreen(", "window.__provisionWatch=")+`
-const screenVisit=0,sshMigrations=new Set(),stub=()=>'',nodeTunnelLabel=stub,flag=stub,nodeRentText=stub,rentEditor=stub,nodeTunnelOptions=stub,nodePathControl=stub,actionTile=stub;
+const screenVisit=0,dashVisible=()=>false,sshMigrations=new Set(),stub=()=>'',nodeTunnelLabel=stub,flag=stub,nodeRentText=stub,rentEditor=stub,nodeTunnelOptions=stub,nodePathControl=stub,actionTile=stub;
 const updateRent={},trafficHeaderLabel=stub,nodeBarClass=stub,nodeRentLabel=stub,trafficCell=stub,nodeSettingsButton=stub,trafficPeriodTag=stub,loadNodesQuality=stub,refreshBalancerMenu=stub,applyExpert=stub;
 let badge,note,now=0;Date.now=()=>now;
 function renderBadge(html){
@@ -192,9 +192,9 @@ function modal(html){
  note={value:html.match(/<textarea id="ns-note"[^>]*>(.*?)<\/textarea>/)[1]};
  return false;
 }
-const byId=document.getElementById,views={'nodes-table':{},'nodes-cards':{}};
+const byId=document.getElementById,views={'nodes-table':{},'nodes-cards':{},'node-page':{dataset:{id},querySelector:()=>badge}};
 document.getElementById=k=>views[k]||byId(k);
-document.querySelector=s=>s==='#node-page [data-provision-health]'&&badge?.dataset.provisionHealth?badge:null;
+document.querySelector=()=>null;
 document.querySelectorAll=s=>s==='[data-provision-health]'&&badge?.dataset.provisionHealth?[badge]:[];
 const statusFetch=fetch;
 fetch=async(url,opts)=>{

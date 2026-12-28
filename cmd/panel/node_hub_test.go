@@ -66,7 +66,7 @@ func TestNodeHubResults(t *testing.T) {
 }
 
 func TestNodeHubAWGRuntime(t *testing.T) {
-	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "async function openNodeHub(", "async function loadNodeFacts(")+uiFunctionBetween(t, "async function loadNodeAWG(", "async function stopNodeAWG(")+`
+	runUIJavaScript(t, uiHintJS(t) + uiEscapingFunction(t)+uiFunctionBetween(t, "async function openNodeHub(", "async function loadNodeFacts(")+uiFunctionBetween(t, "async function loadNodeAWG(", "async function stopNodeAWG(")+`
  const assert=require('node:assert/strict'),BASE='/lab',locale='ru',tr=ru=>ru,screenVisit=0,sshMigrations=new Set();
  const stub=()=>'',nodeTunnelLabel=stub,nodeStatusBadge=stub,flag=stub,nodeRentText=stub,rentEditor=stub,nodeTunnelOptions=stub,nodePathControl=stub,actionTile=stub;
  const bindRent=stub,bindNodeSettings=stub,initNodePath=stub,loadCountries=stub,loadNodeMTU=stub,loadNodeFacts=stub,setTimeout=f=>f();

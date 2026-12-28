@@ -720,7 +720,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,hwid_limit,ip_limit,`+store.IPControlSQL+`,
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,mtu,hwid_limit,ip_limit,`+store.IPControlSQL+`,
         (SELECT COUNT(*) FROM client_devices d WHERE d.email=clients.email)
         FROM clients ORDER BY email`)
 	if err != nil {
@@ -740,6 +740,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Used            int64                 `json:"used_bytes"`
 		AdsBlock        int                   `json:"ads_block"`
 		Note            string                `json:"note"`
+		MTU             int                   `json:"mtu"` // Raw override; zero means inherit.
 		DeviceCount     int                   `json:"device_count"`
 		HWIDLimit       int                   `json:"hwid_limit"`
 		IPLimit         int                   `json:"ip_limit"`
@@ -755,7 +756,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.HWIDLimit, &c.IPLimit, &c.IPControl, &c.DeviceCount); err != nil {
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.MTU, &c.HWIDLimit, &c.IPLimit, &c.IPControl, &c.DeviceCount); err != nil {
 			http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -925,7 +926,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	if key == "backup_protection" || key == "tg_token" {
+	if key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
 		http.NotFound(w, r)
 		return
 	}

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"github.com/kambarro/xkit-panel/internal/logx"
 	"html/template"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -46,7 +45,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.3-dev.1"
+var Version = "2.1.4-dev.1"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -372,7 +371,6 @@ func main() {
 	}
 
 	// UI (embed)
-	uiSub, _ := fs.Sub(webFS, "web")
 	tmpl := template.Must(template.ParseFS(webFS, "web/index.html"))
 	loginTmpl := template.Must(template.ParseFS(webFS, "web/login.html"))
 	setupPassTmpl := template.Must(template.ParseFS(webFS, "web/setup-password.html"))
@@ -393,8 +391,9 @@ func main() {
 	// экспоненциальный backoff при повторных превышениях + лимит тела 1 MiB.
 	loginLimiter := newLoginLimiter()
 	mux.HandleFunc(loginPath, func(w http.ResponseWriter, r *http.Request) {
-		if u := au.User(r); u != "" {
-			if au.MustChange(u) {
+		privateHeaders(w)
+		if u, change := au.PanelSession(r); u != "" {
+			if change {
 				http.Redirect(w, r, prefix+"/setup-password", http.StatusFound)
 				return
 			}
@@ -423,12 +422,21 @@ func main() {
 		}
 		renderLogin(w, r, false)
 	})
-	// setup-password — блокирующий шаг первого входа (одноразовый пароль → постоянный).
-	// Доступен только залогиненным с must_change=1 (Require пропускает этот путь).
-	mux.Handle(prefix+"/setup-password", au.Require(loginPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The temporary session may open only the mandatory password form, not panel files.
+	mux.HandleFunc(prefix+"/setup-password", func(w http.ResponseWriter, r *http.Request) {
+		privateHeaders(w)
+		user, change := au.PanelSession(r)
+		if user == "" {
+			http.Redirect(w, r, loginPath, http.StatusFound)
+			return
+		}
+		if !change {
+			http.Redirect(w, r, prefix+"/", http.StatusFound)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		setupPassTmpl.Execute(w, map[string]any{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "Domain": *domain, "Base": prefix, "AdminLogin": au.User(r)})
-	})))
+		setupPassTmpl.Execute(w, map[string]any{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "Domain": *domain, "Base": prefix, "AdminLogin": user})
+	})
 	mux.HandleFunc(prefix+"/logout", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -440,26 +448,15 @@ func main() {
 
 	// защищённый UI
 	uiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := strings.TrimPrefix(r.URL.Path, prefix)
-		if p == "" || p == "/" {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			// The core is upgraded independently and can still be on the previous release.
-			xrayVer := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
-			if xrayVer == "" {
-				xrayVer = "—"
-			}
-			tmpl.Execute(w, map[string]string{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "XrayVersion": xrayVer, "Domain": *domain, "Base": prefix})
-			return
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		// The core is upgraded independently and can still be on the previous release.
+		xrayVer := systemapi.ExtractVer(systemapi.CmdOut("/usr/local/bin/xray", "version"))
+		if xrayVer == "" {
+			xrayVer = "—"
 		}
-		if p == "/manifest.json" {
-			w.Header().Set("Content-Type", "application/manifest+json")
-			fmt.Fprintf(w, `{"name":"XKIT Panel","short_name":"XKIT","start_url":"%s/","display":"standalone","background_color":"#0d1117","theme_color":"#0d1117","icons":[{"src":"%s/static/icon-192.png","sizes":"192x192","type":"image/png"}]}`, prefix, prefix)
-			return
-		}
-		http.StripPrefix(prefix+"/", http.FileServer(http.FS(uiSub))).ServeHTTP(w, r)
+		tmpl.Execute(w, map[string]string{"Locale": curLocale(), "Theme": curTheme(), "Version": Version, "XrayVersion": xrayVer, "Domain": *domain, "Base": prefix})
 	})
-	mux.Handle(prefix+"/", au.Require(loginPath, uiHandler))
+	mux.Handle(prefix+"/", privatePanel(prefix, au, uiHandler))
 
 	// API под тем же секретным путём (защищён).
 	// APIKeyAuth — внешний слой: Bearer xk_... → scoped API-ключ (read/full),
@@ -751,7 +748,7 @@ func main() {
 		}
 	})
 
-	httpSrv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{Addr: *listen, Handler: canonicalRequests(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		log.Printf("XKIT Panel %s слушает %s (secret=%q domain=%s)", Version, *listen, prefix, *domain)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

@@ -99,7 +99,7 @@ function openMetrics(` + body + `
  console.log('complete');
 })().catch(err=>{console.error(err);process.exitCode=1});`
 	cmd := exec.Command("node", "--input-type=commonjs")
-	cmd.Stdin = strings.NewReader(js)
+	cmd.Stdin = strings.NewReader(uiHintJS(t) + uiEscapingFunction(t) + js)
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "complete" {
 		t.Fatalf("%v: %s", err, out)
 	}

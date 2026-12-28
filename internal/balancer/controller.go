@@ -560,7 +560,17 @@ func (c *Controller) processRenewals(ctx context.Context, now int64) {
 		if err != nil {
 			return
 		}
-		newExpiry, err := c.store.ApplyDueRenewal(d, now, func(email string) (int64, int64, bool) { return c.xray.QuotaBaseline(ctx, email) })
+		sample := func(email string) (int64, int64, bool) { return c.xray.QuotaBaseline(ctx, email) }
+		newExpiry, resetAt, err := c.store.ApplyDueRenewalWithReceipt(d, now, sample)
+		if err == store.ErrRenewalChanged {
+			// Retry once under the client lock, before enforce checks expiry and quota.
+			var fresh store.RenewalDue
+			fresh, err = c.store.RefreshDueRenewal(d, now)
+			if err == nil {
+				d = fresh
+				newExpiry, resetAt, err = c.store.ApplyDueRenewalWithReceipt(d, now, sample)
+			}
+		}
 		unlock()
 		if err == store.ErrRenewalChanged {
 			continue
@@ -570,8 +580,20 @@ func (c *Controller) processRenewals(ctx context.Context, now int64) {
 			continue
 		}
 
-		c.store.AddEvent("autorenew", "ok", fmt.Sprintf("клиент %s автопродлён (%s) до %s", d.Email, d.Renew.Mode, time.Unix(newExpiry, 0).Format("02.01.2006")), fmt.Sprintf(`{"email":%q}`, d.Email))
-		logf("autorenew: %s продлён до %s", d.Email, time.Unix(newExpiry, 0).Format("2006-01-02"))
+		date := func(ts int64) string { return time.Unix(ts, 0).Format("02.01.2006") }
+		var actions []string
+		if newExpiry != d.Expiry {
+			actions = append(actions, "доступ автопродлён с "+date(d.Expiry)+" до "+date(newExpiry))
+		}
+		if resetAt != 0 {
+			actions = append(actions, "сброшен трафик (дата по расписанию: "+date(resetAt)+")")
+		}
+		if len(actions) == 0 {
+			continue
+		}
+		message := fmt.Sprintf("клиент %s (%s): %s", d.Email, d.Renew.Mode, strings.Join(actions, ", "))
+		c.store.AddEvent("autorenew", "ok", message, fmt.Sprintf(`{"email":%q}`, d.Email))
+		logf("autorenew: %s", message)
 	}
 }
 

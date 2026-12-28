@@ -4,7 +4,7 @@ import "testing"
 
 func runNodeMTU(t *testing.T, body string) {
 	t.Helper()
-	runUIJavaScript(t, uiEscapingFunction(t)+
+	runUIJavaScript(t, uiHintJS(t) + uiEscapingFunction(t)+
 		uiFunctionBetween(t, "async function confirmedApplyResult(", "async function loadNodeFacts(")+
 		uiFunctionBetween(t, "async function loadNodeMTU(", "async function changeTransport(")+
 		uiFunctionBetween(t, "const surveyLabels=", "async function openNodeSurvey(")+

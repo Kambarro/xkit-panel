@@ -243,9 +243,17 @@ func (s *Server) setClientMTU(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=дефолт)", store.MTUMin, store.MTUMax), 400)
 		return
 	}
-	s.store.SetClientMTU(req.Email, req.MTU)
+	effective, err := s.store.SetClientMTU(req.Email, req.MTU)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "client not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "client MTU not saved", http.StatusInternalServerError)
+		return
+	}
 	s.store.AddEvent("mtu", "ok", fmt.Sprintf("клиент %s: MTU → %d", req.Email, req.MTU), "{}")
-	writeJSON(w, map[string]any{"ok": true, "email": req.Email, "mtu": s.store.ClientMTU(req.Email)})
+	writeJSON(w, map[string]any{"ok": true, "email": req.Email, "mtu": effective})
 }
 
 // POST /api/nodes/mtu-probe {id, transport?} — DF-пинги до внешнего адреса активного транспорта.

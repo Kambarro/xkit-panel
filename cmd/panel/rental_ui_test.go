@@ -185,19 +185,19 @@ function start(data){reply=data;modal(rentEditor());return bindRent(data.target,
 }
 
 func TestRentDashboardAndNodeUTC(t *testing.T) {
-	runUIJavaScript(t, rentFormJS(t)+uiFunctionBetween(t, "function renderRentals(", "Object.assign(I18N.en,")+uiFunctionBetween(t, "async function loadDash(){", "function assignedNodeLink(")+uiFunctionBetween(t, "async function openNodeHub(", "let passportPollTimer")+`
+	runUIJavaScript(t, rentFormJS(t)+uiFunctionBetween(t, "function renderRentals(", "Object.assign(I18N.en,")+uiFunctionBetween(t, "async function loadDash(){", "function assignedNodeLink(")+uiFunctionBetween(t, "function validNodeList(", "function nodeNav(")+uiFunctionBetween(t, "async function openNodeHub(", "let passportPollTimer")+`
 process.env.TZ='Europe/Moscow';
-const expiry=Date.parse('2028-03-01T23:59:59Z')/1000,n={id:'n',name:'<test>',expiry,priority:0};
+const expiry=Date.parse('2028-03-01T23:59:59Z')/1000,n={id:'n',name:'<test>',expiry,priority:0,enabled:true,health:'alive'};
 const list={replaceChildren(){this.rows=[]},append(el){this.rows.push(el)}},texts={},setText=(k,v)=>texts[k]=v;
 const label={dataset:{rentNode:'n'}},note={value:'draft'},screenVisit=0,expertMode=false,sshMigrations=new Set();
 const nodeStatusBadge=()=>'',flag=()=>'',nodeTunnelLabel=()=>'',nodePathControl=()=>'',actionTile=()=>'',applyExpert=()=>{},nodeSettingsButton=()=>'<button onclick="openNodeHub()">';
 document.getElementById=id=>({'rental-list':list,'ns-note':note}[id]);
 document.querySelectorAll=()=>[label];
 document.createElement=tag=>({style:{},dataset:{},children:[],append(...args){this.children.push(...args)}});
-const refreshResources=()=>{},setDashPeriod=()=>{},startDashLive=()=>{},dashPeriod='',updateDashKPI=()=>{},renderDashEvents=()=>{},renderDashNodes=()=>{};
+const doctorRepairs=new Set(['pending']),dashVisible=()=>false,refreshResources=()=>{},setDashPeriod=()=>{},startDashLive=()=>{},dashPeriod='',updateDashKPI=()=>{},renderDashEvents=()=>{},renderDashNodes=()=>{};
 let calls=[],nodes=[n],lateDash;
 async function fetch(url,opts){
- if(url===BASE+'/api/dashboard')return {json:async()=>new Promise(r=>lateDash=r)};
+ if(url===BASE+'/api/dashboard')return {status:200,json:async()=>new Promise(r=>lateDash=r)};
  if(url===BASE+'/api/nodes')return {ok:true,json:async()=>nodes};
  calls.push(url);
  const master=url.endsWith('=master');
