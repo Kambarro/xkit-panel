@@ -68,6 +68,7 @@ case "$cmd" in
    fi;;
  'systemctl is-active --quiet fail2ban') exit 0;;
  'systemctl is-enabled fail2ban') echo enabled;;
+ 'fail2ban-client get sshd action nftables-multiport _startOnDemand') exit 1;;
  'fail2ban-client get sshd action nftables-multiport actionstart_on_demand') echo true;;
  'fail2ban-client status sshd')
    [ "$MODE" != empty ] || exit 0
@@ -89,7 +90,7 @@ case "$cmd" in
  'nft -j list tables') case $MODE in pending|absent) echo '{"nftables":[]}'; exit;; esac; echo '{"nftables":[{"table":{"family":"inet","name":"f2b-table"}}]}';;
  'nft -j list table inet f2b-table')
   case $MODE in stale|broken|mixed-drift) port=22;; esac
-  printf '{"nftables":[{"chain":{"family":"inet","table":"f2b-table","name":"f2b-chain","hook":"input","type":"filter"}},{"set":{"name":"addr-set-sshd","type":"ipv4_addr","elem":["192.0.2.3"]}},{"rule":{"family":"inet","table":"f2b-table","chain":"f2b-chain","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":{"set":[%s]}}},{"match":{"op":"in","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":"@addr-set-sshd"}},{"reject":{"type":"icmp","expr":"port-unreachable"}}]}}]}' "$port";;
+  printf '{"nftables":[{"chain":{"family":"inet","table":"f2b-table","name":"f2b-chain","hook":"input","type":"filter"}},{"set":{"family":"inet","table":"f2b-table","name":"addr-set-sshd","type":"ipv4_addr","elem":["192.0.2.3"]}},{"rule":{"family":"inet","table":"f2b-table","chain":"f2b-chain","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":{"set":[%s]}}},{"match":{"op":"in","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":"@addr-set-sshd"}},{"reject":{"type":"icmp","expr":"port-unreachable"}}]}}]}' "$port";;
  *) echo UNEXPECTED >> "$D/trace"; exit 99;;
 esac`)
 	}
@@ -230,9 +231,15 @@ case "$*" in
  '-j list table inet f2b-table')
    port=22
    if [ -f "$D/changed" ] || [ "$MODE" = ban-direct ] && [ -f "$D/new" ]; then port='{"set":[22,32123]}'; fi
-   extra=',"192.0.2.4"'
-   if [ "$MODE" = ban-nft ] && [ -f "$D/new" ]; then extra=; fi
-   printf '{"nftables":[{"table":{"name":"f2b-table","handle":1}},{"chain":{"name":"f2b-chain","handle":2,"hook":"input","type":"filter"}},{"set":{"name":"addr-set-sshd","handle":3,"elem":["192.0.2.3"%s]}},{"rule":{"family":"inet","table":"f2b-table","chain":"f2b-chain","handle":4,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":"@addr-set-sshd"}},{"drop":null}]}}]}' "$extra" "$port";;
+   extra=
+   if [ -f "$D/jail.d/zz-xkit-sshd-ports.local" ]; then
+     case $MODE in
+       ban-current|ban-direct|ban-rollback|ban-nft) if [ ! -f "$D/new" ];then extra=',"192.0.2.4"';fi;;
+       ban-mid) if [ -f "$D/new" ] && [ ! -f "$D/changed" ];then extra=',"192.0.2.4"';fi;;
+       ban-kept) extra=',"192.0.2.4"';;
+     esac
+   fi
+   printf '{"nftables":[{"table":{"family":"inet","name":"f2b-table","handle":1}},{"chain":{"family":"inet","table":"f2b-table","name":"f2b-chain","handle":2,"hook":"input","type":"filter"}},{"set":{"family":"inet","table":"f2b-table","name":"addr-set-sshd","type":"ipv4_addr","handle":3,"elem":["192.0.2.3"%s]}},{"rule":{"family":"inet","table":"f2b-table","chain":"f2b-chain","handle":4,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":"@addr-set-sshd"}},{"drop":null}]}}]}' "$extra" "$port";;
  '-j -f -')
    /bin/cat >/dev/null
    if [ ! -f "$D/changed" ]; then

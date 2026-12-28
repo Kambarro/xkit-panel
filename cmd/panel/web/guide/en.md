@@ -666,6 +666,8 @@ Use the destination panel credentials. Verify DNS, certificate, nodes and a subs
 
 ### Updating the panel: MAIN and DEV <!-- update -->
 
+On a separate fresh test VPS, use the DEV command from the release README. The installer and the tag after `--dev` must match. MAIN starts first to provide a safe return point, then DEV starts. Wait for confirmation of the selected version. On an existing server, use panel updates instead of the installer.
+
 First download a verified backup. Select MAIN in panel updates for stable releases. Use DEV only for testing after reading the notes.
 
 Confirm installation once. After restart check the version, sign-in, subscription and events. Xray and agents are updated separately.
@@ -720,6 +722,8 @@ Store the panel address and provider console access separately. Use a unique pas
 
 Keep the current session open until a second login succeeds. If denied, check address, port, firewall and Fail2ban blocks.
 
+When installing the master, XKIT may assign a new SSH port. A local check does not prove that you can log in from your device. Open a second independent connection on the new port and verify that you can run a command after logging in. Keep port 22 available until then. Updating the panel alone does not move SSH.
+
 ### Firewall: ports and UFW rules <!-- firewall -->
 
 Open Settings → Server in expert mode. Compare the expected port and TCP or UDP transport with active rules. An open port does not prove a service is running.
@@ -727,6 +731,16 @@ Open Settings → Server in expert mode. Compare the expected port and TCP or UD
 Before synchronization verify the SSH port and provider console access. Keep the current session open until a second login succeeds. If local rules are correct, check provider network restrictions too.
 
 ### Fail2ban and failed logins <!-- bans -->
+
+Fail2ban watches failed SSH logins. A running service and ban counters show what Fail2ban decided, not whether the server actually blocked those addresses. Run Doctor on the dashboard and check the master and each node separately.
+
+Without the nft utility, the nftables action cannot block addresses. Having iptables installed is not enough. Before making changes, check provider console access and make sure no management IP is banned. For a node, also check the master address. Do not start nftables.service or load /etc/nftables.conf over UFW.
+
+To restore the dependency, an administrator can run `xkit-panel repair-fail2ban-nft --confirm MANAGEMENT_IP` as root over SSH. Substitute the actual IP and append any other management IPs separated by spaces. On a node, use a verified panel binary for its architecture and include the master IP. This command does not start the panel. Multiple jails or unverified access prevent installation.
+
+Run Doctor again after installing the utility. Previously failed bans may still exist only in Fail2ban. If an action failed, a rule is missing or the lists differ, ask the administrator to compare the SSH port, input chain and blocked IPv4 and IPv6 addresses. Do not flush rules or clear bans.
+
+Waiting for first ban means the rule is created on demand. Do not deliberately trigger a ban. Check again after the first natural ban. If the action targets the wrong SSH port, check both primary and fallback access. Installing nft alone will not correct the port.
 
 If login stops responding after several incorrect passwords, stop retrying. From an existing session check Fail2ban status, the failure time and the relevant service log.
 

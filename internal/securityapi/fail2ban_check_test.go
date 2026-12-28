@@ -14,6 +14,9 @@ func masterFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
+	oldPort := masterPortFile
+	t.Cleanup(func() { masterPortFile = oldPort })
+	masterPortFile = func() string { return "" }
 	t.Setenv("TRACE", dir+"/log")
 	t.Setenv("ACTIONS", "iptables-multiport, mail")
 	t.Setenv("PROTOCOL", "tcp")
@@ -38,18 +41,45 @@ esac`), 0700); err != nil {
 	return dir
 }
 
+func TestFail2banInvalidBanList(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		members      []string
+	}{
+		{"zone", "Currently banned: 1\nBanned IP list: fe80::1%eth0", []string{"fe80::1%eth0"}},
+		{"zone-zero", "Currently banned: 0\nBanned IP list: fe80::1%eth0", nil},
+		{"invalid-zero", "Currently banned: 0\nBanned IP list: bad", nil},
+		{"invalid-mixed", "Currently banned: 1\nBanned IP list: 192.0.2.3 bad", []string{"192.0.2.3"}},
+		{"invalid-count", "Currently banned: bad", nil},
+		{"missing-count", "Banned IP list:", nil},
+		{"duplicate-count", "Currently banned: 1\nCurrently banned: 0", nil},
+		{"duplicate-list", "Currently banned: 0\nBanned IP list:\nBanned IP list:", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Fail2banSnapshot{
+				ServiceActive: true, Enabled: true, JailActive: true, Status: tc.status,
+				NFT: "verified", NFTAction: "nftables", Members: tc.members,
+				Ports: map[string]string{"nftables": "22"}, TCP: map[string]bool{"nftables": true},
+			}.Check(22)
+			if s.Protected || s.Repairable || s.RepairBlock != "f2b_bans" || strings.Contains(strings.Join(s.Banned, " "), "%") {
+				t.Fatalf("invalid ban evidence: %+v", s)
+			}
+		})
+	}
+}
+
 func TestMasterFail2banProtection(t *testing.T) {
 	a := newAPI(t)
 	masterFixture(t)
 	for _, tc := range []struct {
 		name, saved, ports, boot, service, jail, denied string
-		protected                                       bool
+		matched                                         bool
 	}{
 		{"fallback", "32123", "32123,22", "enabled", "0", "0", "0", true},
 		{"alias", "22", "ssh", "enabled", "0", "0", "0", true},
 		{"stale", "32123", "22,3212", "enabled", "0", "0", "0", false},
-		{"disabled", "32123", "32123", "disabled", "0", "0", "0", false},
-		{"service", "32123", "32123", "enabled", "3", "0", "0", false},
+		{"disabled", "32123", "32123", "disabled", "0", "0", "0", true},
+		{"service", "32123", "32123", "enabled", "3", "0", "0", true},
 		{"jail", "32123", "32123", "enabled", "0", "1", "0", false},
 		{"unreadable", "32123", "32123", "enabled", "0", "0", "1", false},
 		{"unknown", "", "22", "enabled", "0", "0", "0", false},
@@ -66,10 +96,11 @@ func TestMasterFail2banProtection(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := out.Master
-			if m["protected"] != tc.protected || m["service_active"] != (tc.service == "0") || m["enabled"] != (tc.boot == "enabled") || m["jail_active"] != (tc.jail == "0") || m["detail"] == "" {
+			// An iptables-only jail must not be offered a repair intended for nftables.
+			if m["protected"] != false || m["port_match"] != tc.matched || m["repair_block"] == "f2b_nft_missing" || m["service_active"] != (tc.service == "0") || m["enabled"] != (tc.boot == "enabled") || m["jail_active"] != (tc.jail == "0") || m["detail"] == "" {
 				t.Fatal(m)
 			}
-			if tc.protected && (m["running"] != true || m["total_failed"] != float64(42) || len(m["banned"].([]any)) != 2 || len(m["actions"].([]any)) != 2) {
+			if tc.matched && (m["running"] != (tc.service == "0") || m["total_failed"] != float64(42) || len(m["banned"].([]any)) != 2 || len(m["actions"].([]any)) != 2) {
 				t.Fatal(m)
 			}
 		})
@@ -91,7 +122,7 @@ func TestMasterFail2banActionProtocol(t *testing.T) {
 		t.Setenv("PROTOCOL", tc.protocol)
 		t.Setenv("PROTO_DENIED", tc.denied)
 		state := masterProtection(t.Context(), "32123")
-		if !state.Running || state.Protected != tc.want || state.PortMatch != tc.want {
+		if !state.Running || state.Protected || state.RepairBlock != "f2b_nft_missing" || state.PortMatch || state.Actions[0].TCP != tc.want {
 			t.Errorf("protocol=%q denied=%s: %+v", tc.protocol, tc.denied, state)
 		}
 	}

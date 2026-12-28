@@ -39,14 +39,15 @@ ip link set lo up
 umask 022
 mkdir -p /run/sshd /run/fail2ban /var/lib/fail2ban
 python3 - <<'PY'
+import os
 from pathlib import Path
 files = {
-  "/tmp/bin/nft": "#!/bin/sh\nif [ \"$*\" = '-j -f -' ] && [ -f /run/fail-first-change ]; then\n rm /run/fail-first-change\n /usr/sbin/nft \"$@\" || exit 99\n : >/run/applied\n exit 1\nfi\nexec /usr/sbin/nft \"$@\"\n",
+  "/tmp/bin/nft": "#!/bin/sh\ncase \"$*\" in 'add element '*192.0.2.9*) exit 1;;esac\nif [ \"$*\" = '-j -f -' ] && [ -f /run/fail-first-change ]; then\n rm /run/fail-first-change\n /usr/sbin/nft \"$@\" || exit 99\n : >/run/applied\n exit 1\nfi\nexec /usr/sbin/nft \"$@\"\n",
   "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\nsshd:x:65534:65534:sshd:/run/sshd:/bin/false\n",
   "/etc/group": "root:x:0:\nsshd:x:65534:\n",
   "/etc/services": "ssh 22/tcp\n",
   "/etc/protocols": "tcp 6 TCP\nudp 17 UDP\nicmp 1 ICMP\n",
-  "/etc/ssh/sshd_config": "Port 22\nPort 32123\nListenAddress 127.0.0.1\nHostKey /run/test_host\nPidFile /run/sshd.pid\nPasswordAuthentication no\nUsePAM no\n",
+  "/etc/ssh/sshd_config": "Port 22\nPort 32123\nListenAddress 0.0.0.0\nHostKey /run/test_host\nPidFile /run/sshd.pid\nPasswordAuthentication no\nUsePAM no\n",
   "/etc/fail2ban/fail2ban.conf": "[Definition]\nloglevel = INFO\nlogtarget = /var/log/fail2ban.log\nsocket = /run/fail2ban/fail2ban.sock\npidfile = /run/fail2ban/fail2ban.pid\ndbfile = /var/lib/fail2ban/test.sqlite3\nallowipv6 = no\n",
   "/etc/fail2ban/jail.conf": "[DEFAULT]\nbackend = polling\nbantime = 3600\nfindtime = 600\nmaxretry = 5\nusedns = no\n[sshd]\nport = 22\nprotocol = tcp\nfilter = sshd\nlogpath = /var/log/auth.log\naction = nftables-multiport[name=sshd, port=\"%(port)s\", protocol=\"%(protocol)s\"]\n",
   "/etc/fail2ban/jail.d/defaults-debian.conf": "[sshd]\nenabled = true\n",
@@ -58,6 +59,23 @@ files = {
   "/tmp/bin/systemctl": "#!/bin/sh\ncase \"$*\" in\n \"is-active --quiet fail2ban\") fail2ban-client ping >/dev/null;;\n \"is-enabled fail2ban\") echo enabled;;\n *) exit 99;;\nesac\n",
   "/tmp/bin/dpkg-query": "#!/bin/sh\n[ \"$*\" = '-W -f=${Conffiles} fail2ban' ] || exit 99\nfor path in /etc/fail2ban/jail.conf /etc/fail2ban/jail.d/*.conf /etc/fail2ban/action.d/*.conf /etc/fail2ban/filter.d/*.conf;do\n  sum=$(md5sum \"$path\") || exit 1\n  echo \" $path ${sum%% *}\"\ndone\n"
 }
+if not os.environ.get('ACTIVATION'):
+    # Второе семейство запускает собственный набор только при первом IPv6-бане.
+    files['/etc/ssh/sshd_config'] += 'ListenAddress ::\n'
+    config = '/etc/fail2ban/fail2ban.conf'
+    files[config] = files[config].replace('allowipv6 = no', 'allowipv6 = yes')
+    action = '/etc/fail2ban/action.d/nftables.conf'
+    files[action] = (files[action].replace('actionstart_on_demand = true', '')
+                     .replace('addr-set-', '<prefix>-').replace('ipv4_addr','<kind>')
+                     .replace(' ip saddr ', ' <proto> saddr ') + '''
+prefix = addr-set
+kind = ipv4_addr
+proto = ip
+[Init?family=inet6]
+prefix = addr6-set
+kind = ipv6_addr
+proto = ip6
+''')
 for path,text in files.items():
  p=Path(path);p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
 PY
@@ -126,6 +144,34 @@ nft list table inet f2b-table
 fail2ban-client get sshd banip
 nft -j list table inet f2b-table
 ss -H -ltnp
+fail2ban-client set sshd banip 192.0.2.9
+fail2ban-client status sshd
+XKIT_CHECK=failed /proc/self/fd/3 -test.run '^TestMasterFail2banChild$' -test.v
+fail2ban-client set sshd unbanip 192.0.2.9
+ip addr add 192.0.2.8/32 dev lo
+ip -6 addr add 2001:db8::8/128 dev lo nodad
+exec python3 - <<'PY'
+import os, socket, subprocess
+def probe(source, expected):
+    target = '::1' if ':' in source else '127.0.0.1'
+    for port in (22,32123):
+        try:
+            conn = socket.create_connection((target,port),timeout=1,source_address=(source,0))
+        except (ConnectionRefusedError,ConnectionResetError,TimeoutError):
+            assert not expected, (source,port,'unexpected failure')
+        else:
+            conn.close()
+            assert expected, (source,port,'unexpected connection')
+for source in ('192.0.2.8','2001:db8::8'):
+    probe(source,True)
+    subprocess.run(['fail2ban-client','set','sshd','banip',source],check=True)
+    probe(source,False)
+    probe('::1' if ':' in source else '127.0.0.1',True)
+    subprocess.run(['/proc/self/fd/3','-test.run','^TestMasterFail2banChild$','-test.v'],env=dict(os.environ,XKIT_CHECK='dual'),pass_fds=(3,),check=True)
+    subprocess.run(['fail2ban-client','set','sshd','unbanip',source],check=True)
+    probe(source,True)
+    print('PASS',source,'TCP 22+32123: open, blocked, control open, unblocked')
+PY
 `)
 	cmd.ExtraFiles = []*os.File{exe}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"}
@@ -136,6 +182,13 @@ ss -H -ltnp
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := 6
+	if activation {
+		want = 2
+	}
+	if strings.Count(string(out), "--- PASS: TestMasterFail2banChild ") != want {
+		t.Fatal("not all isolated checks ran")
 	}
 }
 
@@ -163,6 +216,18 @@ func TestMasterFail2banChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := inspectMaster(t.Context(), st, "")
+	if os.Getenv("XKIT_CHECK") == "dual" {
+		if !before.Protected || before.CurrentlyBanned != 2 || len(before.report.Members) != 2 {
+			t.Fatal(before.Fail2banState)
+		}
+		return
+	}
+	if os.Getenv("XKIT_CHECK") == "failed" {
+		if before.RepairBlock != "f2b_action_failed" || before.Protected || before.Repairable || before.CurrentlyBanned != 2 {
+			t.Fatal(before.Fail2banState)
+		}
+		return
+	}
 	if os.Getenv("XKIT_CHECK") == "pending" {
 		if !before.Repairable || before.RepairBlock != "" || before.Protected || len(before.Banned) != 0 || !strings.Contains(before.Detail, "первого бана") {
 			t.Fatal(before)

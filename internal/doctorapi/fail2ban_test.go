@@ -15,7 +15,7 @@ func TestFail2banCheckReadOnly(t *testing.T) {
 		{"missing", "", "", "warn", true},
 		{"inactive", "3", "0", "warn", true},
 		{"custom", "0", "1", "warn", false},
-		{"running", "0", "0", "ok", false},
+		{"running", "0", "0", "warn", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -42,6 +42,9 @@ esac`,
 				}
 			}
 			c := fail2banCheck(st)
+			if tc.name == "running" && (c.RepairHint == nil || c.RepairHint.Code != "f2b_nft_missing") {
+				t.Fatalf("running without nft: %+v", c)
+			}
 			if data, err := os.ReadFile(dir + "/unexpected"); !os.IsNotExist(err) {
 				t.Fatalf("unexpected commands: %s (%v)", data, err)
 			}

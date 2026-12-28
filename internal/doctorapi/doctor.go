@@ -446,6 +446,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 					f.Status = "ok"
 				} else if state.SSHPort == f.NodePort && f.NodePort > 0 && state.RepairBlock == "" {
 					f.Fixable, f.FixLabel = true, "Восстановить Fail2ban"
+				} else if state.RepairBlock != "" {
+					f.RepairHint = repairHint(masterHints, state.RepairBlock)
 				}
 				if state.UFW.OK {
 					u.Status = "ok"

@@ -44,7 +44,7 @@ def action_properties(action):
 `
 
 // Один снимок на SSH-сессию. Из отказавших команд не берём даже stdout.
-const inspectPython = `import json, os, subprocess, time
+const inspectPython = `import json, os, shutil, subprocess, time
 os.environ['LC_ALL'] = 'C'
 client = 'fail2ban-client'
 deadline = time.monotonic() + 5
@@ -73,6 +73,7 @@ if len(actions) <= 8:
         if ports[action]:
             tcp[action] = is_tcp
 data = dict(service_active=not active.returncode, enabled=boot.stdout.strip() == 'enabled',
+            service_unknown=active.returncode not in (0, 3, 4) and bool(shutil.which(client) or shutil.which('systemctl')),
             jail_active=not jail.returncode, status=jail.stdout, ports=ports, tcp=tcp)
 `
 
@@ -103,29 +104,50 @@ type Fail2banState struct {
 }
 
 type Fail2banSnapshot struct {
-	ServiceActive bool              `json:"service_active"`
-	Enabled       bool              `json:"enabled"`
-	JailActive    bool              `json:"jail_active"`
-	Status        string            `json:"status"`
-	Ports         map[string]string `json:"ports"`
-	TCP           map[string]bool   `json:"tcp"`
+	ServiceUnknown bool              `json:"service_unknown"`
+	NFTAction      string            `json:"nft_action"`
+	BanFamily      string            `json:"ban_family"`
+	NFT            string            `json:"nft"`
+	Members        []string          `json:"members"`
+	ServiceActive  bool              `json:"service_active"`
+	Enabled        bool              `json:"enabled"`
+	JailActive     bool              `json:"jail_active"`
+	Status         string            `json:"status"`
+	Ports          map[string]string `json:"ports"`
+	TCP            map[string]bool   `json:"tcp"`
 }
 
+// Check использует уже проверенную SSH-сессию ноды, но не разрешает ремонт мастера.
 func (s Fail2banSnapshot) Check(port int) Fail2banState {
+	return (masterReport{Fail2banSnapshot: s}).state(port, false)
+}
+
+func (s Fail2banSnapshot) actionState(port int) Fail2banState {
 	f := Fail2banState{Jail: "sshd", ServiceActive: s.ServiceActive, JailActive: s.JailActive, Enabled: s.Enabled, SSHPort: port, Actions: []Fail2banAction{}, Banned: []string{}}
+	var seenCount, seenList, invalidBans bool
 	if s.JailActive {
 		for _, line := range strings.Split(s.Status, "\n") {
 			key, value, _ := strings.Cut(line, ":")
 			value = strings.TrimSpace(value)
 			switch strings.TrimLeft(key, " \t|`-") {
 			case "Banned IP list":
+				invalidBans = invalidBans || seenList
+				seenList = true
 				for _, ip := range strings.Fields(value) {
-					if _, e := netip.ParseAddr(ip); e == nil {
-						f.Banned = append(f.Banned, ip)
+					addr, err := netip.ParseAddr(ip)
+					if err != nil || addr.Zone() != "" {
+						invalidBans = true
+						continue
 					}
+					f.Banned = append(f.Banned, addr.String())
 				}
 			case "Currently banned":
-				f.CurrentlyBanned, _ = strconv.Atoi(value)
+				count, err := strconv.ParseUint(value, 10, 31)
+				invalidBans = invalidBans || seenCount || err != nil
+				seenCount = true
+				if err == nil {
+					f.CurrentlyBanned = int(count)
+				}
 			case "Currently failed":
 				f.CurrentlyFailed, _ = strconv.Atoi(value)
 			case "Total banned":
@@ -139,7 +161,7 @@ func (s Fail2banSnapshot) Check(port int) Fail2banState {
 	for _, action := range slices.Sorted(maps.Keys(s.Ports)) {
 		raw := s.Ports[action]
 		f.Actions = append(f.Actions, Fail2banAction{action, raw, s.TCP[action]})
-		if !s.TCP[action] {
+		if !s.TCP[action] || s.NFTAction != "" && action != s.NFTAction {
 			continue
 		}
 		for _, p := range strings.Split(raw, ",") {
@@ -156,6 +178,11 @@ func (s Fail2banSnapshot) Check(port int) Fail2banState {
 	f.Running = f.ServiceActive && f.JailActive
 	f.Protected = f.Running && f.Enabled && f.PortMatch
 	var problems []string
+	if invalidBans || !seenCount && (s.NFT == "verified" || s.NFT == "pending") {
+		f.Protected = false
+		f.RepairBlock = "f2b_bans"
+		problems = append(problems, "Не удалось сверить список банов sshd")
+	}
 	if !f.ServiceActive {
 		problems = append(problems, "служба не активна или недоступна")
 	}
@@ -223,10 +250,18 @@ func inspectMaster(ctx context.Context, st *store.Store, candidate string) maste
 }
 
 func masterProtection(ctx context.Context, saved string) Fail2banState {
-	// При bootstrap достаточно проверенного действия: до первого бана таблицы ещё нет.
+	// Только bootstrap: результат запуска jail, не диагноз защиты в Докторе.
 	s := inspectMasterAt(ctx, saved, "", "")
-	if s.report.NFT == "pending" && s.CurrentlyBanned == 0 && len(s.Banned) == 0 {
-		return s.report.Check(s.SSHPort)
+	if s.RepairBlock == "f2b_check" {
+		return s.Fail2banState
+	}
+	switch s.report.NFT {
+	case "", "verified", "pending":
+		return s.report.actionState(s.SSHPort)
+	case "missing":
+		if s.report.NFTAction == "" {
+			return s.report.actionState(s.SSHPort)
+		}
 	}
 	return s.Fail2banState
 }
@@ -249,26 +284,14 @@ func inspectMasterAt(ctx context.Context, saved, dir, candidate string) masterIn
 		fail.Detail = "Время проверки Fail2ban истекло"
 		return fail
 	}
-	// Не предлагать установку вместо ремонта при таймауте или ошибке D-Bus.
-	const serviceCheck = `
-import shutil
-data['service_unknown'] = active.returncode not in (0, 3, 4) and bool(shutil.which(client) or shutil.which('systemctl'))
-`
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+serviceCheck+masterNFTPython+inspectMasterPython, strconv.Itoa(int(n)), dir, candidate)
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", inspectPython+masterNFTPython+inspectNFTPython+inspectMasterPython, strconv.Itoa(int(n)), dir, candidate)
 	cmd.WaitDelay = 250 * time.Millisecond
-	var snapshot struct {
-		masterReport
-		ServiceUnknown bool `json:"service_unknown"`
-	}
+	var snapshot masterReport
 	if raw, err := cmd.Output(); err != nil || json.Unmarshal(raw, &snapshot) != nil || ctx.Err() != nil {
 		fail.Detail = "Не удалось проверить Fail2ban"
 		return fail
 	}
-	if snapshot.ServiceUnknown {
-		fail.Detail = "Не удалось определить состояние службы Fail2ban"
-		return fail
-	}
-	return masterInspection{snapshot.state(int(n), dir != ""), snapshot.masterReport}
+	return masterInspection{snapshot.state(int(n), true), snapshot}
 }
 
 // SSH_CONNECTION проверяется до чтения состояния, в той же сессии.
@@ -277,6 +300,7 @@ func NodeSecurityScript(ssh int) string {
 data.update(connection=os.environ['SSH_CONNECTION'],
             inventory=f2b_run('ip', '-j', 'addr', 'show', 'up').stdout,
             ufw=f2b_run('ufw', 'status', 'verbose').stdout)
+` + inspectNFTPython + `
 print(json.dumps(data))
 PY`
 }

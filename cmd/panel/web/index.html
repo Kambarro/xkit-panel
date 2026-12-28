@@ -6771,41 +6771,83 @@ async function loadFail2ban(){
   const el=document.getElementById('f2b-status');if(!el)return;
   const en=locale==='en';
   el.innerHTML='<span class="muted">'+(en?'Loading…':'Загрузка…')+'</span>';
-  const d=await(await fetch(BASE+'/api/fail2ban')).json();
-  const m=d.master||{};
-  let html='<div class="cell rounded-lg p-2.5 border bd mb-2"><div class="flex items-center justify-between"><b class="text-sm">'+(en?'Master':'Мастер')+'</b><span class="text-[10px] px-2 py-0.5 rounded" style="background:'+(m.running?'rgba(0,255,163,.1)':'rgba(255,59,92,.1)')+';color:'+(m.running?'var(--ok)':'var(--bad)')+'">'+(m.running?(en?'active':'активен'):(en?'not running':'не запущен'))+'</span></div>';
+  // An active jail can count bans even when its blocking command failed.
+  const read=async path=>{
+    try{const r=await fetch(BASE+path);if(r.ok&&!r.redirected)return await r.json();}catch{}
+    return null;
+  };
+  const heading=(name,s)=>{
+    const ok=s.running===true&&s.protected===true&&!s.repair_block;
+    const text=ok?tr('Защита подтверждена','Protection verified'):
+      s.repair_block==='f2b_nft_missing'?tr('Нет утилиты nft','Missing nft utility'):
+      s.repair_block==='f2b_pending'?tr('Ожидание первой блокировки','Waiting for first ban'):
+      tr('Защита не подтверждена · откройте Доктор','Protection unverified · open Doctor');
+    return `<div class="cell rounded-lg p-2.5 border bd mb-2"><div class="flex flex-wrap gap-1 items-center justify-between"><b class="text-sm">${escHtml(name)}</b><span class="text-[10px] px-2 py-0.5 rounded" style="color:var(--${ok?'ok':'warn'})">${text}</span></div>`;
+  };
+  const m=(await read('/api/fail2ban'))?.master;
+  const lists=[];
+  function preview(ips,node){
+    if(!Array.isArray(ips)||!ips.length)return '';
+    lists.push({ips,node});
+    return `<div data-ban-list="${lists.length-1}" class="flex flex-wrap gap-1 mt-1.5"></div>`;
+  }
+  if(!m){el.textContent=tr('Не удалось проверить Fail2ban. Повторите проверку.','Fail2ban check unavailable. Try again.');return;}
+  let html=heading(en?'Master':'Мастер',m);
   html+='<div class="grid grid-cols-3 gap-2 mt-2 text-center">'
     +'<div class="cell rounded-lg p-1.5"><div class="text-lg font-bold font-mono" style="color:var(--bad)">'+(m.total_banned||0)+'</div><div class="text-[9px] muted">'+(en?'total banned':'всего забанено')+'</div></div>'
     +'<div class="cell rounded-lg p-1.5"><div class="text-lg font-bold font-mono" style="color:var(--warn)">'+(m.currently_banned||0)+'</div><div class="text-[9px] muted">'+(en?'banned now':'сейчас в бане')+'</div></div>'
     +'<div class="cell rounded-lg p-1.5"><div class="text-lg font-bold font-mono" style="color:var(--acc)">'+(m.total_failed||0)+'</div><div class="text-[9px] muted">'+(en?'total attempts':'всего попыток')+'</div></div>'
     +'</div>';
   html+='<div class="text-[10px] muted mt-1">'+(en?'Bot interest: ':'Интерес ботов: ')+(m.total_failed||0)+' '+(en?'failed login attempts':'неудачных попыток входа')+' · '+(m.currently_failed||0)+' '+(en?'right now':'прямо сейчас')+'</div>';
-  if((m.banned||[]).length){const shown=m.banned.slice(0,5);const rest=m.banned.length-5;html+='<div class="flex flex-wrap gap-1 mt-1.5">'+shown.map(ip=>'<span class="text-[10px] font-mono px-1.5 py-0.5 rounded cell border bd">'+ip+' <button onclick="unbanIP(\''+ip+'\',\'\')" class="btn-neon" style="color:var(--acc)" title="'+(en?'unban':'разбанить')+'">✕</button></span>').join('')+(rest>0?'<button onclick="showAllBanned(\'\')" class="text-[10px] px-1.5 py-0.5 rounded cell border bd btn-neon" style="color:var(--acc)">+'+rest+' '+(en?'more':'ещё')+'</button>':'')+'</div>';}
+  html+=preview(m.banned,'');
   html+='</div>';
-  // ноды
-  const nodes=await(await fetch(BASE+'/api/nodes')).json();
+  const nodes=await read('/api/nodes');
+  if(!Array.isArray(nodes))html+=tr('Не удалось проверить ноды.','Node status unavailable.');
   for(const n of (Array.isArray(nodes)?nodes:[])){
-    const nd=await(await fetch(BASE+'/api/fail2ban?node='+n.id)).json();
-    html+='<div class="cell rounded-lg p-2.5 border bd mb-2"><div class="flex items-center justify-between"><b class="text-sm">'+escHtml(n.name)+'</b><span class="text-[10px] px-2 py-0.5 rounded" style="background:'+(nd.running?'rgba(0,255,163,.1)':'rgba(255,176,32,.1)')+';color:'+(nd.running?'var(--ok)':'var(--warn)')+'">'+(nd.running?(en?'active':'активен'):(en?'not installed':'не установлен'))+'</span></div>';
-    if(!nd.running){html+='<button onclick="setupNodeF2b(\''+n.id+'\')" class="text-[11px] px-2 py-1 rounded-lg cell border bd btn-neon mt-1.5">'+(en?'Install fail2ban':'Установить fail2ban')+'</button>';}
-    else if((nd.banned||[]).length){const shown=nd.banned.slice(0,5);const rest=nd.banned.length-5;html+='<div class="flex flex-wrap gap-1 mt-1.5">'+shown.map(ip=>'<span class="text-[10px] font-mono px-1.5 py-0.5 rounded cell border bd">'+ip+' <button onclick="unbanIP(\''+ip+'\',\''+n.id+'\')" class="btn-neon" style="color:var(--acc)">✕</button></span>').join('')+(rest>0?'<button onclick="showAllBanned(\''+n.id+'\')" class="text-[10px] px-1.5 py-0.5 rounded cell border bd btn-neon" style="color:var(--acc)">+'+rest+' '+(en?'more':'ещё')+'</button>':'')+'</div>';}
+    const nd=await read('/api/fail2ban?node='+encodeURIComponent(n.id));
+    if(!nd||nd.node!==n.id){html+=heading(n.name,{})+'</div>';continue;}
+    html+=heading(n.name,nd);
+    if(nd.running===false&&!nd.repair_block){html+='<button onclick="setupNodeF2b(this.dataset.node)" data-node="'+escHtml(n.id)+'" class="text-[11px] px-2 py-1 rounded-lg cell border bd btn-neon mt-1.5">'+(en?'Install fail2ban':'Установить fail2ban')+'</button>';}
+    else html+=preview(nd.banned,n.id);
     html+='</div>';
   }
   el.innerHTML=html;
+  lists.forEach(({ips,node},i)=>renderBanList(el.querySelector(`[data-ban-list="${i}"]`),ips,node,true));
+}
+function renderBanList(target,ips,node,preview){
+  if(!target)return;
+  for(const ip of preview?ips.slice(0,5):ips){
+    if(typeof ip!=='string'||!/^[.:0-9a-f]+$/i.test(ip))continue;
+    const tag=document.createElement('span'),del=document.createElement('button');
+    tag.className='text-[10px] font-mono px-1.5 py-0.5 rounded cell border bd';
+    tag.textContent=ip;
+    del.type='button';del.className='btn-neon';del.title=tr('Разбанить','Unban');del.textContent='✕';
+    del.onclick=async()=>{if(await unbanIP(ip,node))tag.remove()};
+    tag.append(del);target.append(tag);
+  }
+  if(preview&&ips.length>5){
+    const more=document.createElement('button');more.type='button';
+    more.className='text-[10px] px-1.5 py-0.5 rounded cell border bd btn-neon';
+    more.textContent=`+${ips.length-5} ${tr('ещё','more')}`;
+    more.onclick=()=>showAllBanned(node);target.append(more);
+  }
 }
 async function showAllBanned(node){
   const en=locale==='en';
-  const url=BASE+'/api/fail2ban'+(node?'?node='+node:'');
-  const d=await(await fetch(url)).json();
-  const list=node?(d.banned||[]):((d.master||{}).banned||[]);
-  modal(`<h2 class="text-lg font-semibold mb-2">${en?'Banned IPs':'Забаненные IP'} (${list.length})</h2><div class="flex flex-wrap gap-1 max-h-96 overflow-auto">${list.map(ip=>'<span class="text-[10px] font-mono px-1.5 py-0.5 rounded cell border bd">'+ip+' <button onclick="unbanIP(\''+ip+'\',\''+(node||'')+'\');this.parentElement.remove()" class="btn-neon" style="color:var(--acc)">✕</button></span>').join('')}</div>`);
+  const url=BASE+'/api/fail2ban'+(node?'?node='+encodeURIComponent(node):'');
+  const d=await fetch(url).then(r=>r.ok&&!r.redirected?r.json():null).catch(()=>null);
+  const list=node?(d?.node===node?d.banned:null):d?.master?.banned;
+  if(!Array.isArray(list))return toast(tr('Нет списка банов','Ban list unavailable'),false);
+  if(modal(`<h2 class="text-lg font-semibold mb-2">${en?'Banned IPs':'Забаненные IP'} (${list.length})</h2><div id="all-bans" class="flex flex-wrap gap-1 max-h-96 overflow-auto"></div>`)!==false)
+    renderBanList(document.getElementById('all-bans'),list,node,false);
 }
 async function unbanIP(ip,node){
   const en=locale==='en';
   if(!await askPanel(en?'Unban '+ip+'?':'Разбанить '+ip+'?'))return;
   const r=await fetch(BASE+'/api/fail2ban/unban',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:ip,node:node})});
-  if(r.ok){toast(en?'Unbanned '+ip:'Разбанен '+ip);loadFail2ban();}
-  else toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);
+  const result=r.ok&&!r.redirected?await r.json().catch(()=>null):null;
+  if(result?.ok===true&&result.unbanned===ip){toast(en?'Unbanned '+ip:'Разбанен '+ip);loadFail2ban();return true;}
+  toast(tr('Снятие бана не подтверждено','Unban not confirmed'),false);
 }
 async function setupNodeF2b(id){
   const en=locale==='en';

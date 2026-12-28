@@ -10,6 +10,9 @@ func TestFail2banPolicyAppearedDuringInstall(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("D", dir)
+	t.Chdir(dir)
+	readyNFT(t, dir)
+	putRepair(t, dir+"/systemctl", "#!/bin/sh\nexit 3")
 	if err := os.WriteFile(dir+"/apt-get", []byte(`#!/bin/sh
 /bin/mkdir -p "$D/etc/jail.d"
 echo custom > "$D/etc/jail.d/owner.local"
@@ -35,13 +38,15 @@ func TestMasterFail2ban(t *testing.T) {
 	}{
 		{"clean", false, false, false, "apt-get install -y -qq fail2ban"},
 		{"doctor install", false, false, true, "apt-get install -y -qq fail2ban"},
-		{"existing", true, true, false, ""},
+		{"existing", true, true, false, "client status sshd"},
 		{"orphan", false, true, false, ""},
 		{"manual", true, true, true, "systemctl enable --now fail2ban"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			conf := dir + "/fail2ban"
+			t.Chdir(dir)
+			readyNFT(t, dir)
 			t.Setenv("PATH", dir)
 			t.Setenv("D", dir)
 			put := func(path, body string) {
@@ -78,9 +83,13 @@ func TestMasterFail2ban(t *testing.T) {
 			put("client", client)
 			if tc.installed {
 				put("fail2ban-client", client)
+				if !tc.manual {
+					put("active", "")
+				}
 			}
-			if err := setupMasterFail2ban(conf, "31111", tc.manual); err != nil {
-				t.Fatal(err)
+			err := setupMasterFail2ban(conf, "31111", tc.manual)
+			if (err != nil) != (tc.custom && !tc.installed) {
+				t.Fatalf("unexpected result: %v", err)
 			}
 			log, _ := os.ReadFile(dir + "/log")
 			if !strings.Contains(string(log), tc.want) || tc.want == "" && len(log) > 0 {
@@ -88,6 +97,9 @@ func TestMasterFail2ban(t *testing.T) {
 			}
 			cfg, err := os.ReadFile(conf + "/jail.d/xkit-sshd.local")
 			if tc.custom {
+				if !tc.manual {
+					checkReadOnlySetup(t, string(log))
+				}
 				orig, _ := os.ReadFile(conf + "/jail.local")
 				if string(orig) != "custom" || !os.IsNotExist(err) {
 					t.Fatal("policy replaced")
@@ -97,12 +109,13 @@ func TestMasterFail2ban(t *testing.T) {
 			if err != nil || !strings.Contains(string(cfg), "port = 31111") || !strings.Contains(string(log), "client status sshd") {
 				t.Fatalf("%s %v %s", cfg, err, log)
 			}
-			if err := setupMasterFail2ban(conf, "22222", false); err != nil {
-				t.Fatal(err)
+			if err := setupMasterFail2ban(conf, "22222", false); err == nil {
+				t.Fatal("existing jail on a different port accepted")
 			}
 			after, _ := os.ReadFile(dir + "/log")
+			checkReadOnlySetup(t, string(after[len(log):]))
 			again, _ := os.ReadFile(conf + "/jail.d/xkit-sshd.local")
-			if string(after) != string(log) || string(again) != string(cfg) {
+			if string(again) != string(cfg) {
 				t.Fatal("repeat changed state")
 			}
 		})

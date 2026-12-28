@@ -17,6 +17,15 @@ import (
 func runUpdateCLI(args []string) bool {
 	var err error
 	switch args[0] {
+	case "--finish-dev-install":
+		if len(args) != 3 || os.Geteuid() != 0 {
+			err = fmt.Errorf("fresh DEV installation requires root and both release versions")
+			break
+		}
+		var self string
+		if self, err = os.Executable(); err == nil {
+			err = finishDevInstall(panelupdate.RecoveryConfig{}, self, args[1], args[2])
+		}
 	case "--bridge-dev":
 		if len(args) != 1 {
 			err = fmt.Errorf("--bridge-dev takes no arguments")

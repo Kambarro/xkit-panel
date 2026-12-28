@@ -9,6 +9,7 @@ type RepairHint struct {
 }
 
 var masterHints = []RepairHint{
+	{"f2b_port", "Сверьте TCP-порты действия sshd и правила nftables с основным и резервным SSH-портами.", "Check the sshd action and nftables TCP ports against the primary and fallback SSH ports."},
 	{"f2b_check", "Не удалось проверить Fail2ban. Повторите диагностику.", "Could not verify Fail2ban. Run Doctor again."},
 	{"ssh_listener", "Не подтверждён владелец порта SSH. Проверьте слушающие процессы sshd.", "SSH port ownership is unclear. Check the sshd listeners."},
 	{"ssh_socket", "Не удалось связать сокет с sshd. Проверьте порт ssh.socket и связанную службу SSH.", "Could not match the socket to sshd. Check the ssh.socket port and the associated SSH service."},
@@ -16,7 +17,10 @@ var masterHints = []RepairHint{
 	{"f2b_policy", "Настройки Fail2ban не распознаны как штатные. Проверьте локальные изменения.", "Fail2ban settings do not match a supported configuration. Review local changes."},
 	{"f2b_jail", "Проверьте запуск Fail2ban и активное действие для sshd.", "Check the Fail2ban service and active sshd jail action."},
 	{"f2b_nft", "Не удалось подтвердить правило sshd. Сверьте действие Fail2ban и правила nftables.", "Could not verify the sshd rule. Compare the Fail2ban action with nftables rules."},
-	{"f2b_bans", "Не удалось сверить блокировки Fail2ban с nftables. Повторите проверку.", "Could not reconcile Fail2ban bans with nftables. Run Doctor again."},
+	{"f2b_nft_missing", "Нет утилиты nft. Для установки пакета nftables по SSH используйте repair-fail2ban-nft из справки Fail2ban. Сначала проверьте доступ через консоль провайдера и адреса управления. Не запускайте nftables.service поверх UFW.", "Missing nft utility. See Fail2ban help for repair-fail2ban-nft over SSH. Check provider console access and management IPs first. Do not start nftables.service over UFW."},
+	{"f2b_nft_absent", "В списке sshd есть баны, но правило блокировки отсутствует. Сверьте порт SSH и цепочку input. Не очищайте список банов.", "The sshd jail reports bans but the blocking rule is missing. Check the SSH port and input chain. Do not clear the ban list."},
+	{"f2b_bans", "Сверьте активные баны sshd с наборами nftables отдельно для IPv4 и IPv6. Не снимайте баны для проверки.", "Compare active sshd bans with the IPv4 and IPv6 nftables sets separately. Do not unban addresses to test."},
+	{"f2b_action_failed", "Fail2ban сообщил об ошибке блокировки. Сверьте журнал sshd в Fail2ban и фактические правила. Счётчик банов не доказывает блокировку.", "Fail2ban reported a failed ban. Check the sshd jail log and actual rules. Ban counts alone do not prove enforcement."},
 	{"f2b_pending", "Повторите проверку после первой блокировки. Создавать тестовый бан не нужно.", "Check again after the first ban. No test ban is necessary."},
 }
 

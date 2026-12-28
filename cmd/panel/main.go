@@ -45,7 +45,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.4-dev.1"
+var Version = "2.1.4-dev.2"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -66,6 +66,18 @@ func main() {
 		switch os.Args[1] {
 		case "reset-password", "admin-url", "status", "restore", "help", "--help", "-h":
 			runRescueCLI(os.Args[1])
+			return
+		case "repair-fail2ban-nft":
+			if len(os.Args) < 4 || os.Args[2] != "--confirm" || os.Geteuid() != 0 {
+				log.Fatal("Только из SSH от root: xkit-panel repair-fail2ban-nft --confirm IP_управления [другие_IP...]. На ноде обязательно укажите IP мастера.")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			err := securityapi.RepairFail2banNFT(ctx, os.Args[3:])
+			cancel()
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println("nft установлен. Правила SSH и списки банов сверены.")
 			return
 		case "--bootstrap-fail2ban":
 			// До первого запуска панели из install.sh; действующей установке доступен только Doctor.

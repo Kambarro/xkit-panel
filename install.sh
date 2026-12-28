@@ -25,6 +25,16 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
+# Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
+DEV_TAG='v2.1.4-dev.2'
+DEV_MAIN='v2.1.3'
+if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
+  BRANCH=$DEV_TAG
+  shift 2
+elif [[ $# != 0 && ( ${1:-} != --restore || $# != 2 ) ]]; then
+  echo "Установка: без аргументов (MAIN), --restore <архив> или --dev $DEV_TAG (чистый тестовый VPS)" >&2
+  exit 1
+fi
 if [[ "${1:-}" == "--restore" ]]; then
   RESTORE_ARCHIVE="${2:-}"
   if [[ -z "$RESTORE_ARCHIVE" ]]; then
@@ -47,6 +57,15 @@ if [[ -z "$RESTORE_ARCHIVE" && $# == 0 && ! -e "$DATA_DIR" && ! -L "$DATA_DIR" &
       ! -e "$INSTALL_DIR/xkit-panel" && ! -L "$INSTALL_DIR/xkit-panel" &&
       ! -e /etc/systemd/system/xkit-panel.service && ! -L /etc/systemd/system/xkit-panel.service ]]; then
   F2B_FRESH=1
+fi
+
+if [[ $BRANCH != main ]]; then
+  [[ $F2B_FRESH == 1 ]] || { echo 'DEV: требуется чистый VPS. Для обновления используйте панель.' >&2; exit 1; }
+  for path in "$INSTALL_DIR/xkit-agent" /usr/local/lib/xkit-panel /etc/xkit-panel /etc/systemd/system/xkit-panel.service.d /etc/nginx/conf.d/xkit-panel.conf; do
+    [[ ! -e $path && ! -L $path ]] || { echo "DEV: найдена предыдущая установка: $path" >&2; exit 1; }
+  done
+  echo "→ Тестовая установка $DEV_TAG с точкой возврата на MAIN $DEV_MAIN"
+  trap 'rc=$?; echo "Установка DEV прервана (код $rc), строка $LINENO. Сохраните SSH-сессию и проверьте состояние панели перед повтором." >&2' ERR
 fi
 
 # === МИНИМУМ вопросов: только домен/IP ===
@@ -82,6 +101,74 @@ if [[ ! "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ ! "$DOMAIN" =~ ^[
 fi
 echo "→ Мастер: $DOMAIN"
 
+# === архитектура ===
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64) XRAY_ARCH="64";;
+  aarch64) XRAY_ARCH="arm64-v8a";;
+  *) echo "Неподдерживаемая архитектура: $ARCH"; exit 1;;
+esac
+
+TMP=$(mktemp -d)
+trap 'rm -rf -- "$TMP"' EXIT
+# === проверка комплектов ===
+# === верификация релиза (SHA-256 + Ed25519 подпись, принцип «не доверяй — проверяй») ===
+# Публичный ключ подписи — в репо assets/allowed_signers. Не совпало → отказ установки.
+verify_artifact() {
+  local file="$1" name="$2" cache="${3:-$TMP}"
+  local base="${4:-https://github.com/${REPO}/releases/latest/download}"
+  local raw="https://raw.githubusercontent.com/${REPO}/main/assets"
+  # SHA256SUMS + подпись + allowed_signers (кешируем в TMP)
+  [[ -f "$cache/SHA256SUMS" ]] || curl -fsSL -o "$cache/SHA256SUMS" "$base/SHA256SUMS" 2>/dev/null || return 1
+  [[ -f "$cache/SHA256SUMS.sig" ]] || curl -fsSL -o "$cache/SHA256SUMS.sig" "$base/SHA256SUMS.sig" 2>/dev/null || return 1
+  [[ -f "$TMP/allowed_signers" ]] || curl -fsSL -o "$TMP/allowed_signers" "$raw/allowed_signers" 2>/dev/null || return 1
+  # подпись файла SHA256SUMS (Ed25519, namespace xkit-release)
+  if ! ssh-keygen -Y verify -f "$TMP/allowed_signers" -I xkit-release -n xkit-release -s "$cache/SHA256SUMS.sig" < "$cache/SHA256SUMS" >/dev/null 2>&1; then
+    echo "  ✗ ПОДПИСЬ РЕЛИЗА НЕВЕРНА — установка остановлена (не совпало с ключом xkit-release)"; return 2
+  fi
+  # SHA-256 конкретного файла
+  local want got
+  want=$(awk -v name="$name" 'NF==2 && $2==name {print $1}' "$cache/SHA256SUMS")
+  got=$(sha256sum "$file" | awk '{print $1}')
+  if [[ -z "$want" || "$want" != "$got" ]]; then
+    echo "  ✗ SHA-256 ${name} НЕ СОВПАЛ — установка остановлена"; return 2
+  fi
+  echo "  ✓ ${name}: подпись и SHA-256 проверены"
+  return 0
+}
+
+DEV_PANEL=''
+DEV_AGENT=''
+if [[ $BRANCH != main ]]; then
+  # Не начинаем установку при неполном выпуске. Для MAIN и DEV — разные манифесты.
+  DEV_PANEL="$TMP/dev/xkit-panel"
+  DEV_AGENT="$TMP/dev/xkit-agent"
+  mkdir -m700 "$TMP/dev"
+  for tag in "$DEV_MAIN" "$DEV_TAG"; do
+    cache=$TMP channel=main
+    if [[ $tag == "$DEV_TAG" ]]; then cache="$TMP/dev"; channel=dev; fi
+    base="https://github.com/$REPO/releases/download/$tag"
+    for component in xkit-panel xkit-agent; do
+      asset="$component-linux-$XRAY_ARCH"
+      curl -fsSL --max-time 300 --retry 2 -o "$cache/$component" "$base/$asset"
+      verify_artifact "$cache/$component" "$asset" "$cache" "$base"
+    done
+    chmod 700 "$cache/xkit-panel"
+    "$cache/xkit-panel" --build-info | python3 -I -c 'import json,re,sys
+b = json.load(sys.stdin)
+if not (b.get("channel") == sys.argv[1] and b.get("version") == sys.argv[2] and
+        b.get("dirty") is False and b.get("protocol") == 1 and re.fullmatch("[0-9a-f]{40}", b.get("commit", ""))):
+    sys.exit("ОШИБКА: версия, канал или метка сборки не совпадают")' "$channel" "${tag#v}"
+  done
+  # Независимый Recovery переключает панель, но не агент. Для этой схемы
+  # нужен один агент, подтверждённый обоими подписанными манифестами.
+  cmp -s "$TMP/xkit-agent" "$DEV_AGENT" || {
+    echo 'DEV: агенты MAIN и DEV различаются. Совместное восстановление не подтверждено.' >&2
+    exit 1
+  }
+fi
+# === конец проверки комплектов ===
+
 # === зависимости ===
 # УРОК XKIT: unattended-upgrades держит dpkg-лок минутами → apt без Lock::Timeout
 # мгновенно отказывает. Все apt-get с -o DPkg::Lock::Timeout=300.
@@ -107,14 +194,6 @@ apt-get $APT_OPTS install -y -qq nginx >/dev/null 2>&1 || { echo "ОШИБКА: 
 NGINX_VER=$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
 echo "→ nginx $NGINX_VER (nginx.org stable, NGINX2Root fixed)"
 
-# === архитектура ===
-ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64) XRAY_ARCH="64";;
-  aarch64) XRAY_ARCH="arm64-v8a";;
-  *) echo "Неподдерживаемая архитектура: $ARCH"; exit 1;;
-esac
-
 # === Xray ===
 # УРОК XKIT: GitHub-загрузки с РФ-хостов троттлятся/обрываются → --retry-all-errors
 # + -C - (resume) + длинный --max-time, а не один короткий timeout.
@@ -129,7 +208,6 @@ if [[ ! -f /usr/local/share/xray/geoip.dat ]]; then
     -o /usr/local/share/xray/geosite.dat "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
     || { echo "ОШИБКА: не удалось скачать geosite.dat с GitHub (сеть/троттлинг). Повторите позже."; exit 1; }
 fi
-TMP=$(mktemp -d)
 # ИНВАРИАНТ: версия xray = xrayPinnedVersion в internal/api/system_update.go
 # (= xray-core в go.mod панели). latest ЗАПРЕЩЁН: новое ядро меняет wire-format
 # gRPC (routing geodata 26.11.x) и молча ломает ReplaceRules у собранной панели.
@@ -171,37 +249,16 @@ fi
 SID=$(openssl rand -hex 4)
 TUNNEL_UUID=$(cat /proc/sys/kernel/random/uuid)
 
-# === верификация релиза (SHA-256 + Ed25519 подпись, принцип «не доверяй — проверяй») ===
-# Публичный ключ подписи — в репо assets/allowed_signers. Не совпало → отказ установки.
-verify_artifact() {
-  local file="$1" name="$2"
-  local base="https://github.com/${REPO}/releases/latest/download"
-  local raw="https://raw.githubusercontent.com/${REPO}/main/assets"
-  # SHA256SUMS + подпись + allowed_signers (кешируем в TMP)
-  [[ -f "$TMP/SHA256SUMS" ]] || curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" 2>/dev/null || return 1
-  [[ -f "$TMP/SHA256SUMS.sig" ]] || curl -fsSL -o "$TMP/SHA256SUMS.sig" "$base/SHA256SUMS.sig" 2>/dev/null || return 1
-  [[ -f "$TMP/allowed_signers" ]] || curl -fsSL -o "$TMP/allowed_signers" "$raw/allowed_signers" 2>/dev/null || return 1
-  # подпись файла SHA256SUMS (Ed25519, namespace xkit-release)
-  if ! ssh-keygen -Y verify -f "$TMP/allowed_signers" -I xkit-release -n xkit-release -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1; then
-    echo "  ✗ ПОДПИСЬ РЕЛИЗА НЕВЕРНА — установка остановлена (не совпало с ключом xkit-release)"; return 2
-  fi
-  # SHA-256 конкретного файла
-  local want got
-  want=$(grep "  ${name}$" "$TMP/SHA256SUMS" | awk '{print $1}')
-  got=$(sha256sum "$file" | awk '{print $1}')
-  if [[ -z "$want" || "$want" != "$got" ]]; then
-    echo "  ✗ SHA-256 ${name} НЕ СОВПАЛ — установка остановлена"; return 2
-  fi
-  echo "  ✓ ${name}: подпись и SHA-256 проверены"
-  return 0
-}
-
 # === панель бинарь ===
 echo "→ Установка XKIT Panel…"
 # берём из GitHub releases (или локально если есть)
 PANEL_VERIFIED=0
 PANEL_URL="https://github.com/${REPO}/releases/latest/download/xkit-panel-linux-${XRAY_ARCH}"
-if curl -fsSL -o "$TMP/xkit-panel" "$PANEL_URL" 2>/dev/null; then
+if [[ -n $DEV_PANEL ]]; then
+  # Recovery и исходная БД создаются только настоящей подписанной MAIN.
+  install -m755 "$TMP/xkit-panel" "$INSTALL_DIR/xkit-panel"
+  PANEL_VERIFIED=1
+elif curl -fsSL -o "$TMP/xkit-panel" "$PANEL_URL" 2>/dev/null; then
   if verify_artifact "$TMP/xkit-panel" "xkit-panel-linux-${XRAY_ARCH}"; then
     install -m755 "$TMP/xkit-panel" "$INSTALL_DIR/xkit-panel"
     PANEL_VERIFIED=1
@@ -232,7 +289,10 @@ fi
 # === агент ноды (лёгкий раннер метрик, ставится на ноды при provision) ===
 # Мастер хранит бинарь агента чтобы разливать на ноды. Берём из релиза или собираем.
 AGENT_URL="https://github.com/${REPO}/releases/latest/download/xkit-agent-linux-${XRAY_ARCH}"
-if curl -fsSL -o "$TMP/xkit-agent" "$AGENT_URL" 2>/dev/null; then
+if [[ -n $DEV_PANEL ]]; then
+  install -m755 "$DEV_AGENT" "$INSTALL_DIR/xkit-agent"
+  cmp -s "$TMP/xkit-agent" "$INSTALL_DIR/xkit-agent"
+elif curl -fsSL -o "$TMP/xkit-agent" "$AGENT_URL" 2>/dev/null; then
   if verify_artifact "$TMP/xkit-agent" "xkit-agent-linux-${XRAY_ARCH}"; then
     install -m755 "$TMP/xkit-agent" "$INSTALL_DIR/xkit-agent"
     echo "→ агент ноды установлен (метрики изнутри нод через SSH)"
@@ -436,7 +496,7 @@ mkdir -p "$CAMO_DIR" /usr/local/lib/xkit-panel
 # качаем два .py из raw main и проверяем SHA-256 (пин = текущий контент репозитория).
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SITEGEN_DIR="/usr/local/lib/xkit-panel"
-if [[ -f "$SCRIPT_DIR/tools/sitegen.py" && -f "$SCRIPT_DIR/tools/camo_sitegen.py" ]]; then
+if [[ $BRANCH == main && -f "$SCRIPT_DIR/tools/sitegen.py" && -f "$SCRIPT_DIR/tools/camo_sitegen.py" ]]; then
   cp "$SCRIPT_DIR/tools/sitegen.py" "$SITEGEN_DIR/sitegen.py"
   cp "$SCRIPT_DIR/tools/camo_sitegen.py" "$SITEGEN_DIR/camo_sitegen.py"
 else
@@ -707,19 +767,92 @@ except ValueError:
     sys.exit(1)' "${SSH_CONNECTION:-}"
 }
 
-# Не пытаемся интерпретировать произвольные ACL. На активном UFW допускаем
-# только простое разрешение 22 для клиента и уже открытые порты веб-сервера.
+# SSH_CONNECTION может остаться от прошлой сессии (например, в tmux).
+# Сверяем оба конца соединения и процесс sshd в цепочке текущего установщика.
+masterSSHSession() {
+  local sockets
+  sockets=$(ss -Htnp state established 'sport = :22') || return 1
+  python3 -I -c 'import ipaddress, os, re, sys
+
+def endpoint(text):
+    host, port = text.rsplit(":", 1)
+    ip = ipaddress.ip_address(host.strip("[]"))
+    return getattr(ip, "ipv4_mapped", None) or ip, port
+
+src, sport, dst, port = sys.argv[1].split()
+parents = set()
+pid = os.getppid()
+while pid > 0 and pid not in parents:
+    parents.add(pid)
+    with open(f"/proc/{pid}/status") as f:
+        pid = int(next(line.split()[1] for line in f if line.startswith("PPid:")))
+for row in sys.stdin:
+    fields = row.split()
+    if len(fields) < 5 or not any(int(p) in parents for p in re.findall(r"\(\"sshd(?:-session)?\",pid=(\d+),", row)):
+        continue
+    if (endpoint(fields[2]) == (ipaddress.ip_address(dst), port) and
+        endpoint(fields[3]) == (ipaddress.ip_address(src), sport)):
+        sys.exit(0)
+sys.exit(1)' "$SSH_CONNECTION" <<< "$sockets"
+}
+
+# show added объединяет IPv4 и IPv6. Доступ подтверждает только реальная
+# строка ALLOW IN того же семейства, без условий на интерфейс или назначение.
 masterSSHKnownACL() {
-  [[ -n $peer && $status == *$'\nDefault: deny (incoming),'* ]] || return 1
-  masterSSHDefaults || return 1
-  awk -v ip="$peer" '
-    NR==1 || !NF {next}
-    {sub(/ comment .*/, "")}
-    $0=="ufw allow from " ip " to any port 22 proto tcp" ||
-    $0=="ufw allow proto tcp from " ip " to any port 22" {ok=1; next}
-    $0~/^ufw allow (80|443|8443)\/tcp$/ {next}
-    {unknown=1}
-    END {exit !ok || unknown}' <<< "$rules"
+  local profile=''
+  if [[ -z $peer ]] || ! masterSSHSession; then
+    echo 'не подтверждена текущая SSH-сессия' >&2; return 1
+  fi
+  masterSSHDefaults || { echo 'нестандартная политика или выключен IPv6' >&2; return 1; }
+  if [[ $rules == *OpenSSH* ]]; then
+    profile=$(LC_ALL=C ufw app info OpenSSH) || { echo 'профиль OpenSSH недоступен' >&2; return 1; }
+  fi
+  python3 -I -c 'import ipaddress, re, sys
+peer = ipaddress.ip_address(sys.argv[1])
+status, rules, profile = sys.argv[2:]
+if profile and (not profile.startswith("Profile: OpenSSH\n") or
+                profile.count("\nPort:") != 1 or profile.split("\nPort:", 1)[1].split() != ["22/tcp"]):
+    sys.exit("профиль OpenSSH должен разрешать только 22/tcp")
+expected, ssh = set(), []
+defaults = 0
+for line in status.splitlines()[1:]:
+    text = " ".join(line.partition("#")[0].split())
+    if text in ("", "To Action From", "-- ------ ----") or text.startswith(("Logging:", "New profiles:")):
+        continue
+    if re.fullmatch(r"Default: deny \(incoming\), allow \(outgoing\)(, (disabled|deny) \(routed\))?", text):
+        defaults += 1
+        continue
+    dst, sep, src = text.partition(" ALLOW IN ")
+    if not sep:
+        sys.exit("нестандартная политика или правило вместо ALLOW IN")
+    if src == "Anywhere (v6)":
+        if not dst.endswith((" (v6)", " (v6))")):
+            sys.exit("неясное семейство правила IPv6")
+        dst = dst.replace(" (v6)", "")
+    app = dst in ("22/tcp (OpenSSH)", "OpenSSH")
+    if app and not profile:
+        sys.exit("не проверен профиль OpenSSH")
+    if not app and not re.fullmatch(r"22/tcp|(?:80|443|8443)(?:/tcp)?", dst):
+        sys.exit("нестандартный порт, профиль или ограничение UFW")
+    if src in ("Anywhere", "Anywhere (v6)"):
+        net = ipaddress.ip_network("::/0" if src.endswith("(v6)") else "0.0.0.0/0")
+        expected.add("ufw allow " + ("OpenSSH" if app else dst))
+    else:
+        try:
+            net = ipaddress.ip_network(src)
+        except ValueError:
+            sys.exit("нестандартный источник UFW")
+        spec = "app OpenSSH" if app else "port " + dst.replace("/tcp", " proto tcp")
+        expected.add(f"ufw allow from {src} to any {spec}")
+    if app or dst == "22/tcp":
+        ssh.append(net)
+added = [r.partition(" comment ")[0] for r in rules.splitlines()[1:] if r.strip()]
+if defaults != 1 or sorted(expected) != sorted(added):
+    sys.exit("правила UFW не согласуются с активной политикой")
+if not any(peer in net for net in ssh):
+    sys.exit("IP текущей сессии не входит в разрешённую область")
+if any(a.version == b.version and a.overlaps(b) for i,a in enumerate(ssh) for b in ssh[:i]):
+    sys.exit("пересекаются разрешения SSH")' "$peer" "$status" "$rules" "$profile"
 }
 
 # Не меняем политики даже временно. При IPV6=no резервный 22 на IPv6
@@ -733,12 +866,56 @@ masterSSHDefaults() {
     END {exit bad || v!=1 || i!=1 || o!=1}' /etc/default/ufw
 }
 
+# Как в worker ноды: CLI не умеет «удалить, только если комментарий тот же».
+# Проверяем снимок под штатным lock UFW, до создания frontend не читаем кеш.
+masterSSHActiveWrite() {
+  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, sys
+from ufw.frontend import UFWFrontend, parse_command
+from ufw.util import create_lock, release_lock
+sys.argv[0] = "/usr/sbin/ufw"
+gettext.install("ufw")
+lock = create_lock(lockfile="/run/ufw.lock", dryrun=False)
+if lock is None:
+    sys.exit("не удалось заблокировать UFW")
+try:
+    ui = UFWFrontend(False)
+    if ui.do_action("status-verbose", "", "", False).rstrip("\n") != sys.argv[1]:
+        sys.exit("правила UFW изменились")
+    cmd = parse_command([sys.argv[0], *sys.argv[2:]])
+    if cmd.action != "allow" or cmd.data["iptype"] not in ("v4", "v6") or cmd.force or cmd.dryrun:
+        sys.exit("неожиданный формат команды UFW")
+    ui.do_action(cmd.action, cmd.data["rule"], cmd.data["iptype"], False)
+finally:
+    release_lock(lock)' "$@"
+}
+
+# После записи разрешена ровно одна новая строка; проверяем и сохранённые
+# правила, и активный вход. При чужих изменениях ничего не удаляем.
+masterSSHCheckRule() {
+  local added
+  current=$(LC_ALL=C ufw status verbose) && added=$(LC_ALL=C ufw show added) || return 1
+  python3 -I -c 'import sys
+status, current, rules, added, peer, port, owner = sys.argv[1:]
+def inserted(before, after, row):
+    lines = after.splitlines()
+    if lines.count(row) != 1:
+        return False
+    lines.remove(row)
+    return lines == before.splitlines()
+verbose = "\n".join(" ".join(l.split()) for l in current.splitlines())
+original = "\n".join(" ".join(l.split()) for l in status.splitlines())
+sys.exit(not (inserted(original, verbose, f"{port}/tcp ALLOW IN {peer} # {owner}") and
+              inserted(rules, added, f"ufw allow from {peer} to any port {port} proto tcp comment {owner!r}")))' \
+    "$status" "$current" "$rules" "$added" "$peer" "$target" "$owner"
+}
+
 SSH_PORT_FILE="$DATA_DIR/ssh_port"
+SSH_CONFIG=/etc/ssh/sshd_config
+sshd -t -f "$SSH_CONFIG"
+SSH_EFFECTIVE=$(sshd -T -f "$SSH_CONFIG")
 masterSSH() (
-  local cfg=/etc/ssh/sshd_config effective saved='' port target=''
+  local cfg=$SSH_CONFIG effective="$SSH_EFFECTIVE" saved='' port target=''
   local -a ports
-  sshd -t -f "$cfg"
-  effective=$(sshd -T -f "$cfg")
   mapfile -t ports < <(awk '$1=="port" {print $2}' <<< "$effective" | sort -un)
   ((${#ports[@]})) || exit 1
   if [[ -f $SSH_PORT_FILE ]]; then saved=$(<"$SSH_PORT_FILE"); fi
@@ -775,8 +952,8 @@ masterSSH() (
       echo 'ОШИБКА: нестандартные политики или правила неактивного UFW. Настройте его вручную.' >&2
       exit 1
     fi
-  elif [[ -z $target ]] && ! masterSSHKnownACL; then
-    echo '⚠️ UFW: не подтверждён доступ на 22 только с IP текущей SSH-сессии. Миграция пропущена, правила не изменены. Проверьте SSH и веб-порты вручную.' >&2
+  elif [[ -z $target ]] && ! current=$(masterSSHKnownACL 2>&1); then
+    echo "⚠️ UFW: ${current:-не удалось проверить доступ}. Оставлен SSH на 22, правила не изменены. Проверьте SSH и веб-порты вручную." >&2
     target=22
   fi
   local migrate=0
@@ -792,7 +969,7 @@ masterSSH() (
     [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
   fi
 
-  local pending='' backup='' candidate='' changed=0 enabling=0
+  local pending='' backup='' candidate='' owner='' changed=0 enabling=0
   # До начала проверено отсутствие совпадающих правил. Повторяем при
   # удалении точную форму allow (включая источник), не удаляем по номеру.
   sshFirewallRule() {
@@ -800,7 +977,18 @@ masterSSH() (
     if [[ $2 == 22 || ( $inactive == 0 && $2 == "$target" ) ]]; then
       spec=(from "$peer" to any port "$2" proto tcp)
     fi
-    if [[ $1 == delete ]]; then
+    if ((!inactive)); then
+      if [[ $1 == delete ]]; then
+        masterSSHCheckRule && masterSSHActiveWrite "$current" delete allow "${spec[@]}" &&
+          current=$(LC_ALL=C ufw status verbose) && [[ $current == "$status" ]] &&
+          current=$(LC_ALL=C ufw show added) && [[ $current == "$rules" ]]
+      else
+        # Даже при ненулевом exit правило могло попасть в UFW.
+        owner="XKIT:ssh-${pending##*.}"
+        opened+=("$2")
+        masterSSHActiveWrite "$status" allow "${spec[@]}" comment "$owner" && masterSSHCheckRule
+      fi
+    elif [[ $1 == delete ]]; then
       ufw delete allow "${spec[@]}"
     else
       ufw allow "${spec[@]}" comment "XKIT:$1" >/dev/null || return 1
@@ -814,12 +1002,11 @@ masterSSH() (
     if ((rc)); then
       echo 'ОШИБКА: настройка SSH не завершена. Не закрывайте текущую сессию.' >&2
       if ((changed)); then
-        if mv -fT "$backup" "$cfg"; then
-          systemctl daemon-reload && systemctl "$action" "$unit" &&
-            systemctl is-active --quiet "$unit" && [[ $(masterSSHKeys 22) == "$keys" ]] ||
-            echo 'ОШИБКА: старый SSH после отката не подтверждён!' >&2
-        else
-          echo "ОШИБКА: восстановите конфиг из $backup" >&2
+        # Резерв удаляем только после подтверждения старого входа.
+        if ! { cp -p "$backup" "$candidate" && mv -fT "$candidate" "$cfg" &&
+               systemctl daemon-reload && systemctl "$action" "$unit" &&
+               systemctl is-active --quiet "$unit" && [[ $(masterSSHKeys 22) == "$keys" ]]; }; then
+          echo "ОШИБКА: старый SSH на 22 после отката не подтверждён. Резерв конфига: $backup" >&2
           backup=''
         fi
       fi
@@ -885,9 +1072,14 @@ masterSSH() (
       [[ $port != "$target" ]] || continue
       sshFirewallRule ssh-fallback "$port"
     done
+  elif ((migrate)); then
+    # После reload сессия или профиль могли измениться без изменения правил.
+    masterSSHKnownACL || exit 1
   fi
   if ((inactive || migrate)); then
-    sshFirewallRule ssh "$target"
+    sshFirewallRule ssh "$target" || { echo "ОШИБКА: не подтверждено правило UFW для SSH на $target" >&2; exit 1; }
+  fi
+  if ((inactive)); then
     local web
     for web in 80:http 443:https 8443:camo-hy2; do
       port=${web%%:*}
@@ -896,8 +1088,6 @@ masterSSH() (
         sshFirewallRule "${web#*:}" "$port"
       fi
     done
-  fi
-  if ((inactive)); then
     enabling=1
     ufw --force enable >/dev/null
   fi
@@ -910,31 +1100,12 @@ masterSSH
 SSH_PORT=$(<"$SSH_PORT_FILE")
 echo "→ SSH-порт: $SSH_PORT (проверен локально). Проверьте вход извне в отдельной сессии."
 SSH_FALLBACK_22=0
-if [[ $SSH_PORT != 22 ]] && sshd -T -f /etc/ssh/sshd_config | grep -x 'port 22' >/dev/null; then
+# masterSSH проверил все исходные порты после переноса; поздний снимок может отличаться.
+if [[ $SSH_PORT != 22 ]] && grep -qx 'port 22' <<< "$SSH_EFFECTIVE"; then
   SSH_FALLBACK_22=1
+  echo "  Не закрывайте текущую сессию. С того же IP во втором терминале: ssh -p $SSH_PORT пользователь@${DOMAIN:-адрес_сервера}"
+  echo '  Замените пользователя и проверьте вход. Порт 22 оставлен для резерва, автоматически не закрывается.'
 fi
-
-# Bootstrap панели принимает один порт. Расширяем только созданный им
-# новый jail, не меняя существующие настройки владельца.
-masterSSHProtectFallback() (
-  local jail=$1 backup='' candidate=''
-  [[ ! -L /etc/fail2ban && ! -L /etc/fail2ban/jail.d && -f $jail && ! -L $jail ]] || return 1
-  backup=$(mktemp "$jail.bak.XXXXXX") || return 1
-  trap 'rm -f -- "$backup" "$candidate"' EXIT
-  candidate=$(mktemp "$jail.new.XXXXXX") || return 1
-  cp -p "$jail" "$backup" && cp -p "$backup" "$candidate" || return 1
-  awk -v p="$SSH_PORT" '$0=="port = " p {$0=$0 ",22"; n++} {print} END {exit n!=1}' \
-    "$backup" > "$candidate" || return 1
-  cmp -s "$backup" "$jail" && mv -fT "$candidate" "$jail" || return 1
-  if fail2ban-client -t && fail2ban-client reload sshd; then return 0; fi
-  if mv -fT "$backup" "$jail"; then
-    fail2ban-client -t && fail2ban-client reload sshd || :
-  else
-    echo "ОШИБКА: восстановите jail из $backup" >&2
-    backup=''
-  fi
-  return 1
-)
 
 # MPTCP disable (runtime + персистент в sysctl.d)
 sysctl -w net.mptcp.enabled=0 >/dev/null 2>&1 || true
@@ -944,15 +1115,13 @@ MPTCPEOF
 
 # Fail2ban: bootstrap
 if [[ "$F2B_FRESH" == 1 && "$PANEL_VERIFIED" == 1 ]]; then
-  new_jail=''
-  ssh_jail=/etc/fail2ban/jail.d/xkit-sshd.local
-  if [[ ${SSH_FALLBACK_22:-0} == 1 && ! -L /etc/fail2ban && ! -L /etc/fail2ban/jail.d &&
-        ! -e $ssh_jail && ! -L $ssh_jail ]]; then
-    new_jail=$ssh_jail
-  fi
-  if ! "$INSTALL_DIR/xkit-panel" --bootstrap-fail2ban "$SSH_PORT"; then
+  # Оба порта до запуска: reload не обязательно перестраивает правило первого бана.
+  jail_ports=$SSH_PORT
+  if [[ ${SSH_FALLBACK_22:-0} == 1 ]]; then jail_ports+=,22; fi
+  if ! "${DEV_PANEL:-$INSTALL_DIR/xkit-panel}" --bootstrap-fail2ban "$jail_ports"; then
+    F2B_FAILED=1
     echo "⚠️ Fail2ban: проверьте защиту SSH в Doctor"
-  elif [[ -n $new_jail ]] && masterSSHProtectFallback "$new_jail"; then
+  else
     SSH_FALLBACK_22=0
   fi
 fi
@@ -1042,7 +1211,18 @@ if [[ "$VERIFY_FAIL" == "1" ]]; then
   echo "    journalctl -u xray -u xkit-panel -u nginx -n 50 --no-pager"
 fi
 
-rm -rf "$TMP"
+if [[ -n $DEV_PANEL ]]; then
+  if [[ $VERIFY_FAIL != 0 || ${F2B_FAILED:-0} == 1 ]]; then
+    echo 'DEV не активирована: проверьте запуск MAIN и защиту SSH. Сохраните текущую SSH-сессию.' >&2
+    exit 1
+  fi
+  echo "→ Сохранение MAIN и переход на $DEV_TAG через Recovery…"
+  "$DEV_PANEL" --finish-dev-install "${DEV_MAIN#v}" "${DEV_TAG#v}" || {
+    echo 'DEV не подтверждена. Не переустанавливайте поверх данных: проверьте версию и результат обновления через SSH.' >&2
+    exit 1
+  }
+  echo "  ✓ Установлена тестовая версия $DEV_TAG"
+fi
 
 echo ""
 echo "╔══════════════════════════════════════════════╗"
@@ -1050,7 +1230,7 @@ echo "║         XKIT Panel установлен!               ║"
 echo "╚══════════════════════════════════════════════╝"
 echo ""
 echo "  Панель:  https://$DOMAIN/$SECRET/"
-echo "  SSH:     $DOMAIN -p $SSH_PORT (проверен локально, вход извне не проверялся)"
+echo "  SSH:     ssh -p $SSH_PORT пользователь@$DOMAIN (проверен локально, вход извне не проверялся)"
 # Печатаем реквизиты ТОЛЬКО после подтверждения bootstrap — иначе здесь окажется
 # старый пароль прошлой установки (гонка first-login.txt).
 if [[ "$CREDS_READY" == "1" ]]; then

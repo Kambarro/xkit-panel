@@ -41,6 +41,7 @@ func TestFail2banInstaller(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, pre, want string }{
 		{"fresh", "true", "--bootstrap-fail2ban 31111\n"},
+		{"fallback", "SSH_FALLBACK_22=1", "--bootstrap-fail2ban 31111,22\n"},
 		{"restore", "RESTORE_ARCHIVE=backup", ""},
 		{"repeat", "mkdir data; touch data/panel.db", ""},
 		{"partial", "touch xkit-panel", ""},

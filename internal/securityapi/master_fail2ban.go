@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,10 +21,15 @@ func SetupMasterFail2ban(port string, manual bool) error {
 		return errors.New("настройка Fail2ban уже идёт")
 	}
 	defer masterSetup.Unlock()
-	return setupMasterFail2ban("/etc/fail2ban", port, manual)
+	return setupMasterFail2ban(masterFail2banDir, port, manual)
 }
 
 func setupMasterFail2ban(dir, port string, manual bool) error {
+	primary, fallback := strings.CutSuffix(port, ",22")
+	n, err := strconv.ParseUint(primary, 10, 16)
+	if err != nil || n == 0 || strconv.FormatUint(n, 10) != primary || fallback && (manual || n == 22) {
+		return errors.New("не подтверждён сохранённый SSH-порт мастера")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	run := func(name string, args ...string) error {
@@ -34,15 +40,10 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		return nil
 	}
-	if manual {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
-			return errors.New("не подтверждён сохранённый SSH-порт мастера")
-		}
-	}
 	_, lookup := exec.LookPath("fail2ban-client")
 	if lookup == nil {
 		if !manual {
-			return nil
+			return verifyMasterSetup(ctx, port)
 		}
 		if err := run("systemctl", "is-active", "--quiet", "fail2ban"); err != nil {
 			var exit *exec.ExitError
@@ -59,18 +60,11 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		// Даже оставленный после удаления каталог может содержать политику владельца.
 		if _, err := os.Lstat(dir); err == nil {
-			if manual {
-				return errors.New("найдена конфигурация Fail2ban без клиента; проверьте её вручную")
-			}
-			return nil
+			return errors.New("найдена конфигурация Fail2ban без клиента; проверьте её вручную")
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n == 0 {
-			return errors.New("неизвестен SSH-порт мастера")
-		}
-		if err := run("apt-get", "install", "-y", "-qq", "fail2ban"); err != nil {
+		if err := runFail2banInstall(ctx, "install_fresh(sys.argv[1])", dir); err != nil {
 			return err
 		}
 		// За время apt могла появиться сторонняя политика. Не перекрываем её drop-in.
@@ -92,7 +86,7 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		_, writeErr := fmt.Fprintf(f, `[sshd]
 enabled = true
-port = %d
+port = %s
 backend = systemd
 mode = aggressive
 maxretry = 5
@@ -100,7 +94,7 @@ findtime = 10m
 bantime = 5m
 bantime.increment = true
 bantime.factor = 12
-`, n)
+`, port)
 		if err := errors.Join(writeErr, f.Close()); err != nil {
 			return errors.Join(err, os.Remove(path))
 		}
@@ -122,13 +116,26 @@ bantime.factor = 12
 	// Type=simple: сокет может появиться чуть позже успешного systemctl.
 	for i := 0; i < 10; i++ {
 		if run("fail2ban-client", "status", "sshd") == nil {
-			state := masterProtection(ctx, port)
-			if !state.Protected {
-				return errors.New(state.Detail)
-			}
-			return nil
+			return verifyMasterSetup(ctx, port)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	return errors.New("jail sshd не активен; проверьте настройки Fail2ban вручную")
+}
+
+func verifyMasterSetup(ctx context.Context, port string) error {
+	primary, fallback := strings.CutSuffix(port, ",22")
+	state := masterProtection(ctx, primary)
+	if !state.Protected {
+		return errors.New(state.Detail)
+	}
+	if fallback && (len(state.Actions) != 1 || state.Actions[0].Port != port) {
+		return errors.New("не подтверждено действие sshd для обоих SSH-портов")
+	}
+	for _, action := range state.Actions {
+		if action.Name == "nftables" || strings.HasPrefix(action.Name, "nftables-") {
+			return runFail2banInstall(ctx, "require_nft()")
+		}
+	}
+	return nil
 }

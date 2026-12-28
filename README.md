@@ -12,9 +12,9 @@
   <p><a href="https://github.com/Kambarro/xkit-panel/releases/latest">Стабильный выпуск</a> · <a href="#установка">Установка</a> · <a href="#подключение">Подключение</a> · <a href="#восстановление">Восстановление</a></p>
 </div>
 
-> **Ветка dev: тестовая сборка 2.1.4-dev.1.** Стабильная версия 2.1.3 остаётся в `main`. Эта сборка не заменяет Latest.
+> **Ветка dev: тестовая сборка 2.1.4-dev.2.** Стабильная версия 2.1.3 остаётся в `main`. Эта сборка не заменяет Latest.
 
-![Version](https://img.shields.io/badge/version-2.1.4--dev.1-FFB020?style=flat-square)
+![Version](https://img.shields.io/badge/version-2.1.4--dev.2-FFB020?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%2B-orange?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Go%20%2B%20Xray-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Architecture](https://img.shields.io/badge/linux-amd64%20%C2%B7%20arm64-lightgrey?style=flat-square)
@@ -37,6 +37,22 @@ curl -fsSL https://raw.githubusercontent.com/kambarro/xkit-panel/main/install.sh
 ```
 
 Введите домен или нажмите Enter для установки по IP. Сохраните адрес панели, логин и временный пароль. Откройте панель в браузере и смените пароль. При первом входе выберите новую настройку или [восстановление из копии](#восстановление).
+
+<details>
+<summary>Установка DEV на отдельный чистый тестовый VPS</summary>
+
+Обычная команда выше устанавливает MAIN. Для проверки конкретной DEV используйте установщик **из того же тега**, а не из `main`. На существующей панели переключайте канал через настройки. Не совмещайте DEV с `--restore`.
+
+```bash
+tag=v2.1.4-dev.2
+curl -fsSL "https://raw.githubusercontent.com/kambarro/xkit-panel/$tag/install.sh" -o install-dev.sh && bash install-dev.sh --dev "$tag"
+```
+
+Установщик проверяет подписи и контрольные суммы обоих выпусков. Если их агенты различаются, установка останавливается до изменения системы. Для первичной настройки SSH и Fail2ban используется новый код. Стабильная панель запускается первой для создания базы, независимого Recovery и точки возврата. Затем панель переходит на выбранную DEV. Дождитесь подтверждения версии. При ошибке не повторяйте установку поверх данных: проверьте `xkit-panel --build-info` и результат обновления.
+
+До проверки нового порта в отдельной SSH-сессии не закрывайте текущий вход. Для проверки защиты откройте «Доктор». До первой блокировки правило может ожидать создания.
+
+</details>
 
 ## Подключение
 
