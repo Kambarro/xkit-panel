@@ -2210,31 +2210,34 @@ function renderDoctorStrip(){
   if(bad){
     const c=v.issues[0];
     chips.classList?.add('dash-doc-problem');
-    chips.textContent=[c.name||c.title||c.id,c.detail].filter(Boolean).join(' · ');
+    chips.textContent=[doctorTitle(c),checkText(c.detail)].filter(Boolean).join(' · ');
   }
   tg?.classList.remove('hidden');
 }
 function renderDoctorDetails(){
   const box=document.getElementById('doctor-results');if(!box)return;
   const v=doctorView(lastDoctor?.checks),open=box.querySelector?.('details[open]');
+  const master=lastDoctor?.checks?.filter(c=>c?.fixable&&c.key&&doctorMasterAction(c.id))||[];
+  const left=doctorMasterTimeLeft();
+  clearTimeout(renderDoctorDetails.expiry);
+  if(master.length&&Number.isFinite(left)&&left>0)renderDoctorDetails.expiry=setTimeout(renderDoctorDetails,left);
   const row=c=>{
     const code=c.code||c.id,status=c.status;
     const icon=status==='ok'?'✓':status==='error'?'✗':status==='warn'?'⚠':status==='info'?'i':'…';
     const color=status==='ok'?'ok':status==='error'?'bad':status==='warn'?'warn':'muted';
-    const busy=doctorRepairs.has(c.id),camo=c.id.startsWith('node-camo:');
-    const label=c.repairable?(c.id==='f2b'?tr('Исправить защиту SSH','Repair SSH protection'):tr('Ограничить UDP','Restrict UDP')):camo?tr('Восстановить сайт','Restore site'):c.fix_label||tr('Исправить','Repair');
-    const can=c.fixable&&['warn','error'].includes(status)&&(!camo||status==='error');
+    const busy=doctorRepairs.has(c.id),action=doctorAction(c),can=!!action,label=action?.label;
     const safe=['backup','geo'].includes(c.id)&&!c.node_id;
     const fix=can&&safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-key="${escHtml(c.key||'')}" data-id="${escHtml(c.id)}" onclick="doctorFix(this.dataset.id,this)" ${busy?'disabled':''}>${escHtml(label)}</button>`:can?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix(this.dataset.id,this)" data-id="${escHtml(c.id)}" data-key="${escHtml(c.key||'')}" ${busy?'disabled':''} class="text-[11px] px-2 py-1 rounded cell border bd">${busy?'…':escHtml(label)}</button>`:'';
     const reason=!fix&&status!=='ok'&&c.repair_hint?tr(c.repair_hint.ru,c.repair_hint.en):'';
-    const hint=reason?`<span class="block text-[11px] mt-1">${tr('Автоисправление недоступно. ','Automatic repair unavailable. ')}${escHtml(reason)}</span>`:
+    const hint=left<=0&&master.includes(c)?`<span class="block text-[11px] mt-1">${tr('Результат устарел. Повторите проверку.','Result expired. Run Doctor again.')}</span>`:
+      reason?`<span class="block text-[11px] mt-1">${tr('Автоисправление недоступно. ','Automatic repair unavailable. ')}${escHtml(reason)}</span>`:
       fix&&!safe?`<span data-noexpert class="block muted text-[11px]">${tr('Для исправления включите экспертный режим.','Enable expert mode to repair.')}</span>`:'';
     const issue=!['ok','info'].includes(status),impact=issue?doctorImpact(c):'';
     const node=issue&&c.node_id?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-id="${escHtml(c.node_id)}" onclick="openNodeHub(this.dataset.id)">${tr('Открыть ноду','Open node')}</button>`:'';
     const route=c.id==='disk'?['disk',tr('Расход диска','Disk usage')]:c.id==='camo'?['camo',tr('Сайт','Site')]:c.id==='sub'?['clients',tr('Подписки','Subscriptions')]:c.id.startsWith('hy2_')||c.id.startsWith('reality')?['protocols',tr('Протоколы','Protocols')]:['settings',tr('Настройки','Settings')];
     const next=issue&&!c.node_id&&!safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-screen-id="${route[0]}" onclick="doctorNext(this.dataset.screenId)">${route[1]}</button>`:'';
     const related=issue?`<button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="openEventsModal(this.dataset.q)">${tr('События','Events')}</button><button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="doctorLogs(this.dataset.q)">${tr('Логи','Logs')}</button>`:'';
-    return `<div class="flex flex-wrap items-center gap-2 py-2" style="border-bottom:1px solid var(--border)"><span style="color:var(--${color})">${icon}</span><div class="flex-1" style="min-width:min(160px,85%);overflow-wrap:anywhere">${escHtml(checkText(c.name||c.id))}<span class="block muted text-xs">${escHtml(checkText(c.detail||''))}</span>${impact?`<span class="block text-xs mt-1">${escHtml(impact)}</span>`:''}${hint}</div>${fix}${node}${next}${related}</div>`;
+    return `<div class="flex flex-wrap items-center gap-2 py-2" style="border-bottom:1px solid var(--border)"><span style="color:var(--${color})">${icon}</span><div class="flex-1" style="min-width:min(160px,85%);overflow-wrap:anywhere">${escHtml(doctorTitle(c))}<span class="block muted text-xs">${escHtml(checkText(c.detail||''))}</span>${impact?`<span class="block text-xs mt-1">${escHtml(impact)}</span>`:''}${hint}</div>${fix}${node}${next}${related}</div>`;
   };
   const group=c=>c.node_id?tr('Ноды','Nodes'):c.id==='backup'?tr('Резервные копии','Backups'):/^(ufw|f2b)/.test(c.id)?tr('Безопасность','Security'):tr('Мастер','Master');
   const groups=list=>{const buckets=new Map();for(const c of list){const k=group(c);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(c)}return Array.from(buckets,([name,items])=>`<div class="text-xs muted mt-2">${name}</div>`+items.map(row).join('')).join('')};
@@ -2272,11 +2275,15 @@ function doctorView(checks){
   return v;
 }
 function doctorImpact(c){
+  if(c.repair_hint?.code==='f2b_bans')return tr('Адреса из списка Fail2ban могут сохранять доступ к SSH.','Addresses banned by Fail2ban may still reach SSH.');
   switch(c.code||c.id){
     case 'ssh':return tr('Управление недоступно. VPN проверяется отдельно.','Management unavailable. VPN is checked separately.');
     case 'agent':return tr('Часть данных ноды недоступна. Проверьте агент.','Some node metrics are unavailable. Check the agent.');
     case 'paths':return tr('Проверьте адреса ноды. Это не проверка VPN.','Check node addresses. This is not a VPN test.');
-    case 'xray':return c.node_id?tr('Подключения через эту ноду могут не работать.','Connections via this node may fail.'):tr('Возможны перебои VPN и доступа к панели.','VPN and panel access may be disrupted.');
+    case 'camo_tcp':return tr('Сайт может быть недоступен извне. Это не проверка UDP.','The site may be unreachable from outside. This is not a UDP check.');
+    case 'nginx_config':return tr('Проверьте шаблон сайта перед применением настроек nginx.','Check the site template before applying nginx settings.');
+    case 'nginx_response':return tr('Сайт и панель могут быть недоступны.','The site and panel may be unavailable.');
+    case 'xray_response':case 'xray':return c.node_id?tr('Подключения через эту ноду могут не работать.','Connections via this node may fail.'):tr('Возможны перебои VPN и доступа к панели.','VPN and panel access may be disrupted.');
     case 'cert_renewal':return tr('Автопродление TLS не подтверждено. Проверьте способ продления и доступ по TCP 80. Инструкция по SSH — в справке Доктора.','TLS renewal is unconfirmed. Check the renewal method and TCP port 80. See Doctor help for SSH instructions.');
     case 'cert':case 'nginx':case 'camo':return tr('Проверьте домен, сертификат и доступность сайта.','Check the domain, certificate and website.');
     case 'reality_access':case 'reality':return tr('Под угрозой доступ к панели и подключения по REALITY.','Panel and REALITY access may be affected.');
@@ -2290,6 +2297,61 @@ function doctorImpact(c){
   if(c.id.startsWith('hy2_'))return tr('Проверьте доступ клиентов Hysteria2.','Check Hysteria2 client access.');
   if((c.code||c.id).startsWith('ufw'))return tr('Защита портов не подтверждена. Проверьте правила.','Port protection unconfirmed. Check firewall rules.');
   return tr('Повторите проверку и проверьте события.','Check again and review events.');
+}
+function doctorTitle(c){
+  switch(c.id){
+    case 'camo_tcp':return tr('Сайт Hysteria2 · TCP 8443','Hysteria2 site · TCP 8443');
+    case 'cert_renewal':return tr('Автопродление TLS','TLS auto-renewal')+(typeof c.domain==='string'&&c.domain?' · '+c.domain:'');
+    case 'nginx_config':return tr('Настройки nginx','nginx configuration');
+    case 'nginx_response':return tr('Ответ nginx','nginx response');
+    case 'xray_response':return tr('Ответ Xray','Xray response');
+    default:return checkText(c.name||c.title||c.id);
+  }
+}
+function doctorMasterAction(id){
+  return ['camo_tcp','cert_renewal','nginx_config','nginx_response','xray_response'].includes(id);
+}
+function doctorMasterTimeLeft(){
+  const ts=lastDoctor?.ts;
+  return Number.isFinite(ts)?Math.min(300000,ts*1000+300000-Date.now()):Infinity;
+}
+function doctorAction(c){
+  if(!c||c.fixable!==true||!['warn','error'].includes(c.status))return;
+  const id=c.id;
+  if(doctorMasterAction(id)&&doctorMasterTimeLeft()<=0)return;
+  if(c.repairable){
+    if(c.status!=='warn')return;
+    if(id==='f2b')return {label:tr('Исправить защиту SSH','Repair SSH protection')};
+    if(id.startsWith('node-ufw:'))return {label:tr('Ограничить UDP','Restrict UDP')};
+    return;
+  }
+  if(typeof c.key!=='string'||!c.key.trim())return;
+  if(id.startsWith('node-camo:'))return c.status==='error'?{label:tr('Восстановить сайт','Restore site')}:null;
+  if(c.node_id){
+    if(!(id==='node-f2b:'+c.node_id&&c.code==='f2b')&&!(id.startsWith('node_')&&['agent','xray'].includes(c.code)&&id.endsWith('_'+c.code)))return;
+  }else if(!['backup','geo','cert','f2b','ufw','nginx','xray','reality','reality_access'].includes(id)&&!/^hy2_.+/.test(id)){
+    switch(id){
+      case 'camo_tcp':return {label:tr('Открыть TCP 8443','Open TCP 8443'),question:tr(
+        'Публично открыть только TCP 8443 в UFW для всех адресов? Сначала nginx перечитает проверенные настройки (reload). Возможен краткий перерыв связи. UDP не изменится. Доступ извне проверьте отдельно.',
+        'Allow public access to TCP 8443 only in UFW from any address? First, the panel will reload nginx with the verified configuration. Access may pause briefly. UDP will not change. Check access from outside separately.')};
+      case 'cert_renewal':
+        if(typeof c.domain!=='string'||c.domain.length>253||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+$/i.test(c.domain))return;
+        return {label:tr('Настроить автопродление','Set up auto-renewal'),question:tr(
+          'Настроить webroot и проверить продление на тестовом сервере (staging)? Рабочий сертификат не заменится. XKIT сохранит резервную копию настроек Certbot. При ошибке может понадобиться ручной откат.',
+          'Set up webroot and test renewal on the staging server? The live certificate will not change. XKIT will save a backup of Certbot settings. You may need to restore them manually if this fails.')};
+      case 'nginx_config':return {label:tr('Исправить шаблон','Fix template'),question:tr(
+        'Исправить только распознанный устаревший шаблон XKIT? Панель сохранит резервную копию, проверит настройки и применит их в nginx (reload). При ошибке может понадобиться ручной откат.',
+        'Fix only the recognized outdated XKIT template? The panel will save a backup, check the configuration and reload nginx. You may need to restore settings manually if this fails.')};
+      case 'nginx_response':return {label:tr('Восстановить nginx','Restore nginx'),question:tr(
+        'Если nginx по-прежнему не отвечает, перечитать проверенные настройки (reload)? Сайт и панель могут быть временно недоступны.',
+        'Reload the verified configuration if nginx is still not responding? The site and panel may be briefly unavailable.')};
+      case 'xray_response':return {label:tr('Восстановить Xray','Restore Xray'),question:tr(
+        'Если Xray по-прежнему не отвечает, перезапустить его? Активные подключения прервутся. Клиентам придётся подключиться заново.',
+        'Restart Xray if it is still not responding? Active connections will drop. Clients will need to reconnect.')};
+      default:return;
+    }
+  }
+  return {label:c.fix_label||tr('Исправить','Repair')};
 }
 function toggleDoctorDetails(){
   const box=document.getElementById('doctor-results'),tg=document.getElementById('dash-doc-toggle');
@@ -4984,6 +5046,27 @@ async function deleteNodeUI(id,name){
 }
 const checkLabels={
   en:{
+    'Не удалось проверить UFW':'Could not inspect UFW',
+    'UFW выключен. Правила не менялись':'UFW is off. No rules were changed',
+    'Не подтверждено, что TCP 8443 обслуживает сайт XKIT':'Could not verify the XKIT site on TCP 8443',
+    'Проверьте порт SSH перед изменением UFW':'Check the SSH port before changing UFW',
+    'Проверьте правила UFW вручную: доступ ограничен или настройки нестандартны':'Review UFW rules manually: restricted access or custom configuration',
+    'Сайт отвечает локально. UFW разрешает TCP 8443. Доступ из интернета не проверялся':'Site responds locally. UFW allows TCP 8443. Internet access has not been tested',
+    'Сайт отвечает локально, но в UFW нет разрешения для TCP 8443':'Site responds locally, but UFW does not allow TCP 8443',
+    'Штатная конфигурация работающего nginx не подтверждена. Проверьте её вручную':'Could not verify a standard running nginx installation. Review the configuration manually',
+    'Локальный сайт nginx не подтверждён':'Local nginx site not verified',
+    'Для проверки Xray нужен работающий сайт nginx':'The nginx site must be working to check Xray',
+    'Штатная конфигурация nginx актуальна':'Standard nginx configuration is up to date',
+    'Обнаружен старый шаблон nginx. Сначала проверьте доступность сайта':'Older nginx template detected. Check the site first',
+    'Проверьте владельца HTTPS и локальную привязку порта 8081':'Check which process serves HTTPS and the loopback binding on port 8081',
+    'nginx запущен, но сайт не отвечает на повторные запросы. При перечитывании настроек возможен краткий перерыв связи':'nginx is running but repeated site checks timed out. Reloading may briefly interrupt access',
+    'Локальный HTTPS и содержимое сайта проверены':'Local HTTPS and site content verified',
+    'Проверьте резерв xkit-panel.conf.doctor.bak вручную':'Review the xkit-panel.conf.doctor.bak backup manually',
+    'Устарел штатный шаблон nginx. Панель сохранит копию и перечитает настройки. Возможен краткий перерыв связи':'Outdated nginx template. The panel will back it up and reload nginx. Access may pause briefly',
+    'Штатный вход Xray не подтверждён. Автоматический перезапуск недоступен':'Standard Xray inbound not verified. Automatic restart is unavailable',
+    'Ответ Xray не подтверждён. Проверьте вход HTTPS и управление ядром вручную':'Xray response not verified. Check HTTPS and the core API manually',
+    'Проверены сайт через Xray и ответ ядра':'Site via Xray and core response verified',
+    'Xray запущен, но вход HTTPS и управление ядром повторно не ответили. Перезапуск разорвёт активные соединения клиентов':'Xray is running but repeated HTTPS and core API probes failed. Restarting will interrupt active client connections',
     'Автопродление TLS':'TLS renewal','Сертификат TLS':'TLS certificate',
     'Установка по IP: автопродление домена не применяется':'IP installation: domain renewal does not apply',
     'Штатный сайт XKIT с проверкой ACME не подтверждён.':'The standard XKIT website with an ACME challenge route was not confirmed.',
@@ -6671,13 +6754,13 @@ function restoreUpdate(){
 }
 async function runDoctor(){
   const btn=document.getElementById('doctor-btn');
-  if(btn){btn.disabled=true;btn.textContent='Проверка…';}
+  if(btn){btn.disabled=true;btn.textContent=tr('Проверка…','Checking…');}
   try{
-    const r=await fetchWithTimeout(BASE+'/api/doctor',{},80000);
-    if(!r.ok)throw Error();
+    const r=await fetchWithTimeout(BASE+'/api/doctor',{cache:'no-store',redirect:'error'},80000);
+    if(r.status!==200||r.redirected||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
     const checks=await r.json();if(!Array.isArray(checks)||!checks.length)throw Error();
     // Показываем результат до следующего обновления дашборда.
-    const st={ts:Number(r.headers.get('X-Doctor-Time')),checks:Array.isArray(checks)?checks:[]};
+    const st={ts:Number(r.headers.get('X-Doctor-Time')),checks};
     lastDoctor=st;
     renderDoctorStrip();
     const box=document.getElementById('doctor-results');
@@ -6686,7 +6769,7 @@ async function runDoctor(){
   finally{if(btn){btn.disabled=false;btn.textContent=tr('Проверить','Check');}}
 }
 async function doctorFix(id,btn){
-  const check=lastDoctor?.checks.find(c=>c.id===id&&(!btn.dataset?.key||btn.dataset.key===c.key));
+  const check=lastDoctor?.checks?.find(c=>c?.id===id&&(!btn.dataset?.key||btn.dataset.key===c.key));
   if(id.startsWith('node-ufw:')||(id==='f2b'&&check?.repairable)){
     if(!expertMode||!check?.fixable||!check.repairable||check.status!=='warn'||btn.disabled||doctorRepairs.has(id))return;
     const master=id==='f2b',target=master?id:id.slice('node-ufw:'.length);
@@ -6722,30 +6805,45 @@ async function doctorFix(id,btn){
     }
     return;
   }
-  if(!check?.fixable||!check.key||btn.disabled||doctorRepairs.has(id))return;
-  const code=check.code||id,question=code==='backup'?tr('Создать резервную копию?','Create a backup?'):code==='geo'?tr('Загрузить только отсутствующие базы маршрутизации?','Download missing routing databases only?'):
+  const action=doctorAction(check);
+  const permitted=()=>expertMode||['backup','geo'].includes(id);
+  if(!action||check.repairable||btn.disabled||doctorRepairs.has(id)||!permitted())return;
+  const code=check.code||id,question=action.question||(code==='backup'?tr('Создать резервную копию?','Create a backup?'):code==='geo'?tr('Загрузить только отсутствующие базы маршрутизации?','Download missing routing databases only?'):
     code==='agent'?tr('Переустановить агент? Сбор данных ненадолго прервётся.','Reinstall the agent? Metrics may pause briefly.'):
     code==='cert'?tr('Продлить сертификат и применить его в Nginx?','Renew the certificate and reload Nginx?'):
     code==='f2b'?tr('Настроить Fail2ban для текущего порта SSH?','Configure Fail2ban for the current SSH port?'):
     code==='ufw'?tr('Синхронизировать правила UFW с активными портами?','Sync UFW rules with active ports?'):
-    tr('Восстановить работу? Возможен краткий разрыв подключений.','Restore service? Connections may drop briefly.');
-  if(!await askPanel(check.name+'\n'+question)||doctorRepairs.has(id)||!lastDoctor?.checks.some(x=>x.id===id&&x.key===check.key))return;
+    tr('Восстановить работу? Возможен краткий разрыв подключений.','Restore service? Connections may drop briefly.'));
+  const {key,node_id,domain,status}=check;
+  if(!await askPanel(doctorTitle(check)+'\n'+question)||doctorRepairs.has(id))return;
+  const current=lastDoctor?.checks?.find(x=>x?.id===id&&x.key===key);
+  if(!doctorAction(current)||current.repairable||current.status!==status||current.node_id!==node_id||
+     (id==='cert_renewal'&&current.domain!==domain)||!permitted()){
+    toast(tr('Результат устарел. Повторите проверку.','Results changed. Run Doctor again.'),false);return;
+  }
   doctorRepairs.add(id);btn.disabled=true;btn.textContent='…';
   const unknown=tr('Нет подтверждения. Проверьте события.','Not confirmed. Check events.');
-  let confirmed=false;
+  let confirmed=false,refused=false;
   try{
-    const r=await fetchWithTimeout(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,key:check.key,confirm:true})},id==='ufw'?60000:15000);
+    const r=await fetchWithTimeout(BASE+'/api/doctor/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,key,confirm:true})},id==='ufw'?60000:15000);
+    if(doctorMasterAction(id)&&r.status===409&&!r.redirected)refused=true;
     if(id==='ufw'){if(r.status!==200||!(await mutationReceipt(r)).ok)throw Error(unknown);}
     else{
       if(r.status!==202||r.redirected)throw Error(unknown);
-      await confirmedApplyResult(r,'@doctor'+(check.node_id?'/'+check.node_id:''),'doctor',270000,unknown);
+      await confirmedApplyResult(r,'@doctor'+(node_id?'/'+node_id:''),'doctor',300000,unknown);
     }
     confirmed=true;
   }catch(_){confirmed=false;}
   finally{doctorRepairs.delete(id);}
   const fresh=await runDoctor();
-  const verified=confirmed&&fresh?.checks.some(c=>c.status==='ok'&&c.node_id===check.node_id&&(c.id===id||id==='reality_access'&&c.id==='reality'))&&!fresh.checks.some(c=>c.node_id===check.node_id&&c.status!=='ok'&&(c.id===id||id.startsWith('reality')&&c.id==='reality_access'));
-  btn.textContent=verified?'✓':'✗';toast(verified?tr('Исправление проверено','Repair verified'):unknown,!!verified);
+  if(refused){
+    btn.textContent='✗';toast(tr('Исправление не запущено: проверка устарела или панель занята. Проверьте свежие результаты.','Repair did not start: the check expired or the panel is busy. Review the latest results.'),false);return;
+  }
+  const expected=id==='reality_access'?'reality':id;
+  const rows=fresh?.checks?.filter(c=>c&&c.node_id===node_id&&(c.id===expected||c.id===id||expected==='reality'&&c.id==='reality_access'));
+  const verified=confirmed&&rows?.some(c=>c.id===expected)&&rows.every(c=>c.status==='ok'&&(id!=='cert_renewal'||c.domain===domain));
+  const success=id==='camo_tcp'?tr('Правило UFW проверено. Проверьте сайт извне.','UFW rule verified. Test the site from outside.'):tr('Исправление проверено','Repair verified');
+  btn.textContent=verified?'✓':'✗';toast(verified?success:unknown,!!verified);
 }
 // Old nginx configurations return an HTML page with 200 during restarts or on upstream errors.
 async function mutationReceipt(r,propagateBodyError=false){

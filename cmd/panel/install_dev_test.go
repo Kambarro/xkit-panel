@@ -20,17 +20,17 @@ func TestInstallDevSelection(t *testing.T) {
 	script = strings.NewReplacer("/usr/local/", "./local/", "/var/lib/", "./var/", "/etc/", "./etc/", `if [[ $EUID -ne 0 ]]`, "if false").Replace(script)
 	for _, tc := range []struct{ name, pre, args, want string }{
 		{"default", "", "", "SELECTED main 1"},
-		{"dev", "", "--dev v2.1.4-dev.3", "SELECTED v2.1.4-dev.3 1"},
+		{"dev", "", "--dev v2.1.4-dev.4", "SELECTED v2.1.4-dev.4 1"},
 		{"restore", "touch archive", "--restore archive", "SELECTED main 0"},
-		{"missing", "", "--dev", ""}, {"unknown", "", "--deev v2.1.4-dev.3", ""},
+		{"missing", "", "--dev", ""}, {"unknown", "", "--deev v2.1.4-dev.4", ""},
 		{"stable-tag", "", "--dev v2.1.3", ""}, {"wrong-dev", "", "--dev v2.1.4-dev.1", ""},
-		{"path", "", "--dev v2.1.4-dev.3/other", ""},
-		{"extra", "touch archive", "--dev v2.1.4-dev.3 --restore archive", ""},
-		{"mixed", "touch archive", "--restore archive --dev v2.1.4-dev.3", ""},
-		{"existing", "mkdir -p var/xkit-panel", "--dev v2.1.4-dev.3", ""},
-		{"agent", "mkdir -p local/bin;touch local/bin/xkit-agent", "--dev v2.1.4-dev.3", ""},
-		{"link", "mkdir var;ln -s absent var/xkit-panel", "--dev v2.1.4-dev.3", ""},
-		{"unit", "mkdir -p etc/systemd/system;touch etc/systemd/system/xkit-panel.service", "--dev v2.1.4-dev.3", ""},
+		{"path", "", "--dev v2.1.4-dev.4/other", ""},
+		{"extra", "touch archive", "--dev v2.1.4-dev.4 --restore archive", ""},
+		{"mixed", "touch archive", "--restore archive --dev v2.1.4-dev.4", ""},
+		{"existing", "mkdir -p var/xkit-panel", "--dev v2.1.4-dev.4", ""},
+		{"agent", "mkdir -p local/bin;touch local/bin/xkit-agent", "--dev v2.1.4-dev.4", ""},
+		{"link", "mkdir var;ln -s absent var/xkit-panel", "--dev v2.1.4-dev.4", ""},
+		{"unit", "mkdir -p etc/systemd/system;touch etc/systemd/system/xkit-panel.service", "--dev v2.1.4-dev.4", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"-c", tc.pre + "\n" + script + `echo SELECTED "$BRANCH" "$F2B_FRESH"`, "installer"}, strings.Fields(tc.args)...)

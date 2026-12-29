@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,18 +125,56 @@ bantime.factor = 12
 }
 
 func verifyMasterSetup(ctx context.Context, port string) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
 	primary, fallback := strings.CutSuffix(port, ",22")
-	state := masterProtection(ctx, primary)
-	if !state.Protected {
-		return errors.New(state.Detail)
-	}
-	if fallback && (len(state.Actions) != 1 || state.Actions[0].Port != port) {
-		return errors.New("не подтверждено действие sshd для обоих SSH-портов")
-	}
-	for _, action := range state.Actions {
-		if action.Name == "nftables" || strings.HasPrefix(action.Name, "nftables-") {
-			return runFail2banInstall(ctx, "require_nft()")
+	var actions []Fail2banAction
+	var mismatch string
+	confirmed := 0
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		s := inspectMasterAt(ctx, primary, "", "")
+		state := s.bootstrapState()
+		if !state.Running || !state.Enabled || !state.PortMatch || state.RepairBlock == "f2b_check" {
+			return errors.New(state.Detail)
+		}
+		if (fallback && (len(state.Actions) != 1 || state.Actions[0].Port != port)) || (s.report.Fallback && !s.report.actionState(22).PortMatch) {
+			return errors.New("не подтверждено действие sshd для обоих SSH-портов")
+		}
+		if actions != nil && !slices.Equal(actions, state.Actions) {
+			return errors.New("изменилось действие sshd")
+		}
+		actions = state.Actions
+		// Между status и чтением nft бан мог добавиться или истечь.
+		switch s.report.NFT {
+		case "":
+			if !state.Protected || slices.ContainsFunc(actions, func(a Fail2banAction) bool { return a.Name == "nftables" || strings.HasPrefix(a.Name, "nftables-") }) {
+				return errors.New("не подтверждено действие sshd")
+			}
+			return nil
+		case "verified", "pending":
+			if !state.Protected || !state.matchesBans(s.report.Members) {
+				return errors.New("не подтверждены баны sshd")
+			}
+			confirmed++
+			if confirmed == 2 {
+				return runFail2banInstall(ctx, "require_nft()")
+			}
+		case "bans", "absent":
+			if s.report.NFT == "bans" && s.report.BanFamily == "" || !state.matchesBans(state.Banned) || s.report.actionState(s.SSHPort).RepairBlock != "" {
+				return errors.New(state.Detail)
+			}
+			confirmed = 0
+			mismatch = state.Detail
+		default:
+			return errors.New(state.Detail)
 		}
 	}
-	return nil
+	return errors.New(mismatch)
 }

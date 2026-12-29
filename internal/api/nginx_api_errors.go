@@ -42,13 +42,19 @@ var errUnknownNginx = errors.New("нестандартный или неполн
 // Reusing a valid leaf does not make an arbitrary Certbot configuration ours.
 // Only the installer vhost with the exact domain, ACME root and secret may opt in.
 func masterRenewalVhost(path, prefix, domain string) bool {
+	return renewalVhostStamp(path, prefix, domain) != ""
+}
+
+func renewalVhostStamp(path, prefix, domain string) string {
 	conf, _, err := panelNginxFile(path)
 	if err != nil || !strings.Contains(conf, "ssl_certificate /etc/letsencrypt/live/"+domain+"/fullchain.pem;") ||
 		!strings.Contains(conf, "location /.well-known/acme-challenge/ { root /var/www/xkit-acme;") {
-		return false
+		return ""
 	}
-	_, err = splitNginxAPI(conf, prefix, domain)
-	return err == nil
+	if _, err = splitNginxAPI(conf, prefix, domain); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(conf)))
 }
 
 func splitNginxAPI(conf, prefix, domain string) (string, error) {

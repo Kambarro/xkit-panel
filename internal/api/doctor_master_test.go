@@ -1,0 +1,108 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDoctorMasterBanMismatchReadOnly(t *testing.T) {
+	isolateRestoreLock(t)
+	s, owner := newAPITestServer(t)
+	// A legacy row must neither get a new key nor authorize a stale action.
+	legacy := DoctorCheck{ID: "f2b_bans", Status: "warn", Fixable: true, Stamp: "old", Key: "legacy", FixLabel: "restore"}
+	row := s.checkOnce(func() []DoctorCheck { return []DoctorCheck{legacy} }).Checks[0]
+	if masterOfferID(legacy.ID) || row.Fixable || row.Repairable || row.Key != "" || row.FixLabel != "" {
+		t.Fatal("ban mismatch incorrectly offered as an action")
+	}
+	snap := &doctorSnapshot{TS: time.Now().Unix(), Checks: []DoctorCheck{legacy}}
+	s.doctorLast.Store(snap)
+	r := migrationRequest(`{"id":"f2b_bans","key":"legacy","confirm":true}`)
+	r.URL.Path = "/api/doctor/fix"
+	owner(r)
+	w := httptest.NewRecorder()
+	s.Router().ServeHTTP(w, r)
+	if w.Code != 409 || s.doctorLast.Load() != snap {
+		t.Fatalf("obsolete repair was not rejected before dispatch: %d", w.Code)
+	}
+}
+
+func TestDoctorMasterOfferGuard(t *testing.T) {
+	isolateRestoreLock(t)
+	s, _ := newAPITestServer(t)
+	s.domain = "panel.example.org"
+	for _, id := range []string{"cert_renewal", "camo_tcp", "nginx_config", "nginx_response", "xray_response"} {
+		t.Run(id, func(t *testing.T) {
+			row := DoctorCheck{ID: id, Status: "warn", Fixable: true, FixLabel: "test"}
+			issue := func() DoctorCheck { return s.checkOnce(func() []DoctorCheck { return []DoctorCheck{row} }).Checks[0] }
+			if c := issue(); c.Key != "" || c.Fixable {
+				t.Fatal("action without private evidence")
+			}
+			row.Stamp = "private-evidence"
+			if id == "cert_renewal" {
+				row.Domain = s.domain
+			}
+			current := issue()
+			raw, err := json.Marshal(current)
+			if err != nil || current.Key == "" || strings.Contains(string(raw), row.Stamp) {
+				t.Fatal("bad evidence isolation")
+			}
+			if _, c := s.doctorOffer(id, current.Key); c.Stamp != row.Stamp {
+				t.Fatal("missing current offer")
+			}
+			s.doctorLast.Load().TS = time.Now().Add(-6 * time.Minute).Unix()
+			if _, c := s.doctorOffer(id, current.Key); c.ID != "" {
+				t.Fatal("expired master action")
+			}
+			row.NodeID = "node"
+			if issue().Key != "" {
+				t.Fatal("node scoped master action")
+			}
+			row.NodeID = ""
+			row.Domain = "other.example.org"
+			if issue().Key != "" {
+				t.Fatal("mismatched domain")
+			}
+		})
+	}
+}
+
+func TestDoctorMasterNoUntrustedWrite(t *testing.T) {
+	isolateRestoreLock(t)
+	s, owner := newAPITestServer(t)
+	c := s.checkOnce(func() []DoctorCheck { return []DoctorCheck{{ID: "backup", Status: "warn", Fixable: true}} }).Checks[0]
+	for _, test := range []struct {
+		body, origin string
+		want         int
+	}{
+		{`{"id":"cert_renewal","confirm":true,"key":"` + c.Key + `"}`, "", 409},
+		{`{"id":"cert_renewal","confirm":true,"key":"` + c.Key + `","domain":"other.example"}`, "", 400},
+		{`{"id":"camo_tcp","confirm":false}`, "", 400},
+		{`{"id":"camo_tcp","confirm":true}`, "https://other.invalid", 403},
+	} {
+		r := migrationRequest(test.body)
+		r.URL.Path = "/api/doctor/fix"
+		owner(r)
+		if test.origin != "" {
+			r.Header.Set("Origin", test.origin)
+		}
+		w := httptest.NewRecorder()
+		s.Router().ServeHTTP(w, r)
+		if w.Code != test.want {
+			t.Fatalf("want %d got %d", test.want, w.Code)
+		}
+	}
+	data, err := json.Marshal(s.doctorLast.Load())
+	if err != nil || !strings.Contains(string(data), c.Key) {
+		t.Fatal("refusal consumed unrelated offer")
+	}
+	if _, got := s.doctorOffer("backup", c.Key); got.ID != "backup" {
+		t.Fatal("old actions broken")
+	}
+	s.doctorLast.Load().TS = time.Now().Add(-2 * time.Hour).Unix()
+	if _, got := s.doctorOffer("backup", c.Key); got.ID != "" {
+		t.Fatal("expired offer accepted")
+	}
+}

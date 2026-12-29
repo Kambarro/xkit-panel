@@ -37,6 +37,8 @@ for file,first,last in [('guard','# До любых изменений, вклю
                         ('effect','# HTTPS through REALITY: begin','if [[ "$CREDS_READY" != "1" ]]')]:
     body=src[src.index(first):src.index(last,src.index(first))]
     pathlib.Path(file).write_text(body)
+    if file == 'effect':
+        pathlib.Path('short-effect').write_text(body.replace('--stable 30 ', '--stable 3 '))
 PY
 TMP=/tmp LE_WEBROOT=/var/www/xkit-acme DNS_AAAA=::1
 export SSL_CERT_FILE=/run/ca.crt
@@ -45,6 +47,16 @@ source ./guard
 source ./templates
 source ./directory
 source ./vhost
+# Only the final probe queries the service manager outside this shell.
+cat >systemctl <<'SH'
+#!/bin/sh
+[ "$1 $2" = 'is-active --quiet' ] || exit 1
+echo "$3" >>/run/checked
+if [ "$3" = xray ] && [ -f /run/recover-once ]; then /bin/rm /run/recover-once; exit 3; fi
+if [ -f "/run/inactive-$3" ]; then echo fixture-private >&2; exit 3; fi
+case "$3" in xray|nginx|xkit-panel) exit 0;; *) exit 1;; esac
+SH
+chmod +x systemctl
 other=/etc/nginx/conf.d/other.conf
 printf 'server { listen 80; server_name other.invalid; location / { return 200 "original"; } }\n' >"$other"
 stop_fixture() {
@@ -184,9 +196,16 @@ fault=occupied
 openssl s_server -accept 127.0.0.1:8443 -cert "$CERT_DIR/fullchain.pem" -key "$CERT_DIR/privkey.pem" -www -quiet >foreign.log 2>&1 & foreign=$!
 for _ in {1..50}; do [[ -n $(ss -Hlnt 'sport = :8443') ]] && break; sleep .05; done
 kill -0 "$foreign"
-VERIFY_FAIL=0
-source ./effect >messages 2>&1
-[[ $VERIFY_FAIL == 1 && ! -e leaked ]] || { echo 'unsafe listener check'; exit 1; }
+reject_effect() {
+  local VERIFY_FAIL=0 start=$SECONDS
+  source ./short-effect >messages 2>&1
+  [[ $VERIFY_FAIL == 1 && ! -e leaked ]] || { echo 'unsafe listener check'; exit 1; }
+  if grep -Eq "$SECRET|fixture-private|Traceback" messages || ! grep -Eq "$1" messages; then
+    echo "FAIL unsafe or missing diagnostic: $1"; exit 1
+  fi
+  (( SECONDS - start <= 5 )) || { echo 'FAIL final probe exceeded deadline'; exit 1; }
+}
+reject_effect '8443.*тело'
 refuse
 [[ ! -e $conf && $(grep -c '^reload nginx' calls || :) == 0 ]]
 kill -0 "$foreign"
@@ -227,9 +246,12 @@ source ./publish
 for p in 8443 8081; do [[ -n $(ss -Hlnu "sport = :$p") ]]; done
 [[ $(stat -c '%a:%h' "$conf") == 600:1 ]]
 [[ $(curl -q --noproxy '*' -fsS -H "Host: $DOMAIN" 'http://[::1]/.well-known/acme-challenge/probe') == acme-probe ]] || { echo 'Missing IPv6 HTTP challenge'; exit 1; }
-/run/xray run -c /run/config.json >/run/core.log 2>&1 & xp=$!
-for _ in {1..70}; do ss -Hlnpt 'sport = :443'|grep -q xray && break;sleep .1;done
-kill -0 "$xp"
+start_xray() {
+  /run/xray run -c /run/config.json >/run/core.log 2>&1 & xp=$!
+  for _ in {1..70}; do ss -Hlnpt 'sport = :443'|grep -q xray && break;sleep .1;done
+  kill -0 "$xp"
+}
+start_xray
 [[ $(ss -Hlnt 'sport = :8081'|awk '{print $4}') == 127.0.0.1:8081 ]]
 [[ $(ss -Hlnt 'sport = :8443'|awk '{print $4}') == 0.0.0.0:8443 ]] || { echo 'missing public TCP 8443'; exit 1; }
 # Test a non-loopback address and actual UDP forwarding on the same number.
@@ -255,30 +277,52 @@ done
 [[ $(curl -q --noproxy '*' -fsS -H "Host: $DOMAIN" http://127.0.0.1/.well-known/acme-challenge/probe) == acme-probe ]]
 mkdir -p health/api
 printf '{"panel":"ok","version":"test"}' >health/api/health
-python3 -I -m http.server 8080 --directory /run/health --bind 127.0.0.1 >/run/health.log 2>&1 &
+python3 -I -m http.server 8080 --directory /run/health --bind 127.0.0.1 >/run/health.log 2>&1 & health=$!
 for _ in {1..50}; do [[ -n $(ss -Hlnt 'sport = :8080') ]] && break; sleep .05; done
+# Interrupt the first successful series just as the first panel bootstrap can.
 VERIFY_FAIL=0
+: >checked
+(source ./effect; [[ $VERIFY_FAIL == 0 ]]) >messages 2>&1 & probe=$!
+for _ in {1..100}; do grep -q 'GET /api/health ' health.log && break; sleep .03; done
+grep -q 'GET /api/health ' health.log
+kill "$xp"; wait "$xp" || :
+touch inactive-xray
+for _ in {1..100}; do [[ $(grep -cx xray checked) -ge 2 ]] && break; sleep .05; done
+rm inactive-xray
+# The unit is active again but 443 is still closed. Wait for another full try.
+for _ in {1..100}; do [[ $(grep -cx nginx checked) -ge 3 ]] && break; sleep .05; done
+[[ $(grep -cx nginx checked) -ge 3 ]] || { echo 'FAIL no retry before 443 opened'; exit 1; }
+start_xray
+wait "$probe"
+[[ $(grep -c 'GET /api/health ' health.log) -ge 4 ]] || { echo 'FAIL no stable series after Xray restart'; exit 1; }
+for unit in xray nginx xkit-panel; do [[ $(grep -cx "$unit" checked) -ge 3 ]]; done
+if grep -Eq "$SECRET|fixture-private|✗" messages; then exit 1; fi
+echo 'PASS stable series after Xray restart'
 source ./effect
 [[ $VERIFY_FAIL == 0 ]]
-grep -q 'GET /api/health ' health.log
-printf '{"panel":"down"}' >health/api/health
-source ./effect
-[[ $VERIFY_FAIL == 1 ]]
+printf '{"panel":"down","error":"fixture-private"}' >health/api/health
+reject_effect '8080.*health'
 printf '{"panel":"ok"}' >health/api/health
-VERIFY_FAIL=0
+SSL_CERT_FILE=/dev/null reject_effect '8443.*сертификат'
 mv "$CERT_DIR/fullchain.pem" saved.pem
 openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -set_serial 123 -extfile ext -out "$CERT_DIR/fullchain.pem" 2>/dev/null
-source ./effect
-[[ $VERIFY_FAIL == 1 ]]
+reject_effect '8443.*сертификат'
 mv saved.pem "$CERT_DIR/fullchain.pem"
-VERIFY_FAIL=0
 saved=$CAMO_DIR; CAMO_DIR=/run/missing; mkdir "$CAMO_DIR"; printf different >"$CAMO_DIR/index.html"
-source ./effect
-[[ $VERIFY_FAIL == 1 && ! -e leaked ]]
+reject_effect '8443.*тело'
 CAMO_DIR=$saved
+touch inactive-xkit-panel
+reject_effect 'xkit-panel.*is-active'
+rm inactive-xkit-panel
 
 # Exercise the installer's IP fallback (CN only) with another clean publication.
 kill "$xp"; wait "$xp" || :
+reject_effect '443.*connect'
+python3 -I -m http.server 443 --bind 127.0.0.1 >/dev/null 2>&1 & plain=$!
+for _ in {1..50}; do [[ -n $(ss -Hlnt 'sport = :443') ]] && break; sleep .05; done
+reject_effect '443.*TLS'
+kill "$plain"; wait "$plain" || :
+echo 'PASS bounded service, connect, TLS, leaf, body and health failures without disclosure'
 rm "$conf"
 stop_fixture
 rm "$other" "$pending" udp.stream
@@ -301,14 +345,31 @@ mkdir -p "$CERT_DIR"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=$DOMAIN -keyout "$CERT_DIR/privkey.pem" -out "$CERT_DIR/fullchain.pem" 2>/dev/null
 source ./templates
 source ./publish
-/run/xray run -c /run/config.json >/run/core.log 2>&1 & xp=$!
-for _ in {1..70}; do ss -Hlnpt 'sport = :443'|grep -q xray && break;sleep .1;done
-kill -0 "$xp"
+start_xray
 VERIFY_FAIL=0
 source ./effect
 [[ $VERIFY_FAIL == 0 ]]
+# Per-read socket timeouts alone cannot bound a response trickling one byte at a time.
+kill "$health"; wait "$health" || :
+python3 -I - <<'PY' &
+import socket, time
+with socket.create_server(('127.0.0.1', 8080)) as server:
+    conn, _ = server.accept()
+    with conn:
+        conn.recv(4096)
+        conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n')
+        for _ in range(40):
+            try:
+                conn.sendall(b'x')
+            except OSError:
+                break
+            time.sleep(.25)
+PY
+for _ in {1..50}; do [[ -n $(ss -Hlnt 'sport = :8080') ]] && break; sleep .05; done
+touch /run/recover-once
+reject_effect '8080.*health'
+[[ ! -e /run/recover-once ]]
 cp ca.crt "$CERT_DIR/fullchain.pem"
-source ./effect
-[[ $VERIFY_FAIL == 1 && ! -e leaked ]]
+reject_effect '8443.*сертификат'
 if grep -Fq "$SECRET" health.log requests; then exit 1; fi
 echo 'PASS domain/IP TLS :443/:8443, IPv4/IPv6 HTTP challenge, health, private sockets, inactive/active conflicts, start/reload rollback and concurrent changes'

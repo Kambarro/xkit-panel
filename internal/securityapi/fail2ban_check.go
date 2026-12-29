@@ -251,7 +251,10 @@ func inspectMaster(ctx context.Context, st *store.Store, candidate string) maste
 
 func masterProtection(ctx context.Context, saved string) Fail2banState {
 	// Только bootstrap: результат запуска jail, не диагноз защиты в Докторе.
-	s := inspectMasterAt(ctx, saved, "", "")
+	return inspectMasterAt(ctx, saved, "", "").bootstrapState()
+}
+
+func (s masterInspection) bootstrapState() Fail2banState {
 	if s.RepairBlock == "f2b_check" {
 		return s.Fail2banState
 	}

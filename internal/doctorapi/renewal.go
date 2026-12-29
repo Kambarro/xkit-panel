@@ -38,6 +38,29 @@ func ConfigureRenewal(ctx context.Context, domain string) error {
 	return nil
 }
 
+var renewalStamp = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// RenewalOffer never starts Certbot. An empty result means manual review only.
+func RenewalOffer(ctx context.Context, domain string) string {
+	status, stamp := runRenewal(ctx, "offer", domain, 6*time.Second)
+	if status != "ok" || !renewalStamp.MatchString(stamp) {
+		return ""
+	}
+	return stamp
+}
+
+// ApplyRenewalOffer also checks the snapshot in the worker before any writes.
+func ApplyRenewalOffer(ctx context.Context, domain, stamp string) error {
+	if !renewalStamp.MatchString(stamp) {
+		return errors.New("Повторите проверку автопродления")
+	}
+	status, detail := runRenewal(ctx, "configure:"+stamp, domain, 4*time.Minute)
+	if status != "ok" {
+		return errors.New(detail)
+	}
+	return nil
+}
+
 func runRenewal(ctx context.Context, action, domain string, timeout time.Duration) (string, string) {
 	if len(domain) > 246 || !renewalName.MatchString(domain) {
 		return "unknown", "Не указан канонический домен Certbot"

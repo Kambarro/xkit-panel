@@ -111,6 +111,9 @@ func (a *API) congestion() (string, error) {
 }
 
 type Check struct {
+	// Never send the local evidence to clients or include it in shared reports.
+	Stamp    string `json:"-"`
+	Domain   string `json:"domain,omitempty"` // set only on the owner's TLS offer
 	Key      string `json:"key,omitempty"`
 	NodeHost string `json:"-"`
 	NodePort int    `json:"-"`

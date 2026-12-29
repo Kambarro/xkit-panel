@@ -26,7 +26,7 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
 # Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
-DEV_TAG='v2.1.4-dev.3'
+DEV_TAG='v2.1.4-dev.4'
 DEV_MAIN='v2.1.3'
 if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
   BRANCH=$DEV_TAG
@@ -908,14 +908,27 @@ XEOF
 # быть действующий сертификат на то же имя. Секретный путь не нужен.
 panelWebProbe() {
   /usr/bin/python3 -I - "$DOMAIN" "$CERT_DIR/fullchain.pem" "$CAMO_DIR/index.html" "$@" <<'PY'
-import http.client, json, ssl, sys
+import http.client, json, signal, ssl, subprocess, sys, time
 from pathlib import Path
 
 domain, cert, index, *ports = sys.argv[1:]
-try:
+stable = ports[0] == '--stable'
+
+def probe():
+    global stage
+    if stable:
+        for unit in ('xray', 'xkit-panel', 'nginx'):
+            stage = f'{unit}: is-active'
+            if subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=2,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                return False
+    stage = '8443: тело сайта (index.html)'
+    if stable and not Path(index).is_file():
+        return False
     site = Path(index).read_bytes()
     if not site:
-        sys.exit(1)
+        return False
+    stage = '8443: сертификат на диске'
     leaf = ssl.PEM_cert_to_DER_cert(Path(cert).read_text().split('-----END CERTIFICATE-----', 1)[0] + '-----END CERTIFICATE-----')
     if cert == '/etc/xkit-panel/tls/fullchain.pem':
         ctx = ssl.create_default_context(cafile=cert)
@@ -924,25 +937,60 @@ try:
         ctx = ssl.create_default_context()
     for port in ports:
         addr, port = ('::1', 80) if port == 'v6' else ('127.0.0.1', int(port))
+        stage = f'{port}: connect'
         conn = http.client.HTTPConnection(addr, port, timeout=2)
-        conn.connect()
-        if port in (443, 8443):
-            conn.sock = ctx.wrap_socket(conn.sock, server_hostname=domain)
-            if conn.sock.getpeercert(binary_form=True) != leaf:
-                sys.exit(1)
-        if port == 8080:
-            conn.request('GET', '/api/health')
-            resp = conn.getresponse()
-            if resp.status != 200 or json.loads(resp.read(65536)).get('panel') != 'ok':
-                sys.exit(1)
-        else:
-            conn.request('GET', '/', headers={'Host': domain})
-            resp = conn.getresponse()
-            if resp.status != 200 or resp.read(len(site) + 1) != site:
-                sys.exit(1)
-        conn.close()
-except (OSError, ValueError, AttributeError, http.client.HTTPException):
-    sys.exit(1)
+        try:
+            conn.connect()
+            if port in (443, 8443):
+                stage = f'{port}: TLS'
+                try:
+                    conn.sock = ctx.wrap_socket(conn.sock, server_hostname=domain)
+                except ssl.SSLCertVerificationError:
+                    stage = f'{port}: сертификат (имя или цепочка)'
+                    return False
+                stage = f'{port}: сертификат не совпадает с установленным'
+                if conn.sock.getpeercert(binary_form=True) != leaf:
+                    return False
+            if port == 8080:
+                stage = '8080: health'
+                conn.request('GET', '/api/health')
+                resp = conn.getresponse()
+                body = resp.read(65537)
+                if resp.status != 200 or len(body) > 65536 or json.loads(body).get('panel') != 'ok':
+                    return False
+            else:
+                stage = f'{port}: статус или тело сайта'
+                conn.request('GET', '/', headers={'Host': domain})
+                resp = conn.getresponse()
+                if resp.status != 200 or resp.read(len(site) + 1) != site:
+                    return False
+        finally:
+            conn.close()
+    return True
+
+# При первом запуске панель может перезапустить Xray. Один предел на всю
+# серию, в том числе при медленном чтении по байту. Для публикации — одна проба.
+stage = 'нет трёх успешных проверок подряд'
+if stable:
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit(f'  ✗ Не подтверждена готовность: {stage}.'))
+    signal.alarm(int(ports[1]))
+    ports = ports[2:]
+hits = 0
+while True:
+    try:
+        ok = probe()
+    except (OSError, ValueError, AttributeError, RecursionError, http.client.HTTPException, subprocess.TimeoutExpired):
+        ok = False
+    if not stable:
+        sys.exit(0 if ok else 1)
+    if ok:
+        hits += 1
+        if hits == 3:
+            break
+        stage = 'нет трёх успешных проверок подряд'
+    else:
+        hits = 0
+    time.sleep(1)
 PY
 }
 
@@ -1793,16 +1841,10 @@ fi
 # Шаги, обёрнутые || true, падают молча — проверяем живой результат, не exit-код.
 echo "→ Проверка установки…"
 VERIFY_FAIL=0
-if ! systemctl is-active --quiet xray; then echo "  ✗ xray не запущен (journalctl -u xray)"; VERIFY_FAIL=1; else echo "  ✓ xray активен"; fi
-if ! systemctl is-active --quiet xkit-panel; then echo "  ✗ панель не запущена (journalctl -u xkit-panel)"; VERIFY_FAIL=1; else echo "  ✓ панель активна"; fi
-if ! systemctl is-active --quiet nginx; then echo "  ✗ nginx не запущен"; VERIFY_FAIL=1; else echo "  ✓ nginx активен"; fi
-# camo-заглушка на месте (маскировка)
-if [[ ! -f "$CAMO_DIR/index.html" ]]; then echo "  ✗ camo-сайт не создан"; VERIFY_FAIL=1; else echo "  ✓ camo-сайт на месте"; fi
 # HTTPS through REALITY: begin
-if panelWebProbe 443 8443 8080; then
-  echo '  ✓ Сайт через Xray и nginx, сертификат и готовность панели проверены локально. Доступ извне проверьте отдельно.'
+if panelWebProbe --stable 30 8443 443 8080; then
+  echo '  ✓ Службы активны. Сайт через Xray и nginx, сертификат и готовность панели проверены локально. Доступ извне проверьте отдельно.'
 else
-  echo '  ⚠️ Не подтверждены HTTPS на 443/8443 или готовность панели. Проверьте Xray, nginx и панель.' >&2
   VERIFY_FAIL=1
 fi
 # HTTPS through REALITY: end
@@ -1812,17 +1854,24 @@ if [[ "$CREDS_READY" != "1" ]]; then
 else
   echo "  ✓ пароль админа применён (first-login.txt актуален)"
 fi
-if [[ "$VERIFY_FAIL" == "1" ]]; then
-  echo ""
-  echo "⚠️  Установка завершена, но НЕ все службы поднялись. Реквизиты ниже, диагностика:"
-  echo "    journalctl -u xray -u xkit-panel -u nginx -n 50 --no-pager"
+if [[ $VERIFY_FAIL != 0 ]]; then
+  echo 'Установка не прошла проверку. Проверьте журнал:' >&2
+  echo '    journalctl -u xray -u xkit-panel -u nginx -n 50 --no-pager' >&2
+fi
+if [[ $TLS_RENEWAL_FAILED == 1 ]]; then
+  echo '⚠️ Автопродление TLS не подтверждено. Не переустанавливайте панель. Проверьте Доктор и инструкцию по продлению через SSH.' >&2
+  VERIFY_FAIL=1
+fi
+if [[ -n $DEV_PANEL && ${F2B_FAILED:-0} == 1 ]]; then
+  echo 'Fail2ban: не подтверждена защита SSH. Проверьте раздел «Доктор».' >&2
+  VERIFY_FAIL=1
+fi
+if [[ $VERIFY_FAIL != 0 ]]; then
+  if [[ -n $DEV_PANEL ]]; then echo 'DEV не активирована. Сохраните текущую SSH-сессию.' >&2; fi
+  exit 1
 fi
 
 if [[ -n $DEV_PANEL ]]; then
-  if [[ $VERIFY_FAIL != 0 || ${F2B_FAILED:-0} == 1 ]]; then
-    echo 'DEV не активирована: проверьте запуск MAIN и защиту SSH. Сохраните текущую SSH-сессию.' >&2
-    exit 1
-  fi
   echo "→ Сохранение MAIN и переход на $DEV_TAG через Recovery…"
   "$DEV_PANEL" --finish-dev-install "${DEV_MAIN#v}" "${DEV_TAG#v}" || {
     echo 'DEV не подтверждена. Не переустанавливайте поверх данных: проверьте версию и результат обновления через SSH.' >&2
@@ -1854,8 +1903,4 @@ echo "  Маскировка: camo-сайт + секретный путь (по 
 echo "  Подписки: https://$DOMAIN/<префикс>/<subId> (префикс и ссылки — в панели, раздел Клиенты)"
 echo ""
 echo "  Сохраните пароль! Сменить можно в панели: Настройки → 🔑"
-if [[ $TLS_RENEWAL_FAILED == 1 ]]; then
-  echo '⚠️ Автопродление TLS не подтверждено. Не переустанавливайте панель. Проверьте Доктор и инструкцию по продлению через SSH.' >&2
-  exit 1
-fi
 echo ""

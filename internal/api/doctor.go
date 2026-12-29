@@ -102,6 +102,10 @@ func (s *Server) checkOnce(run func() []DoctorCheck) *doctorSnapshot {
 			c.Fixable, c.FixLabel, c.Key = false, "", ""
 			c.Detail += ". Переустановка может прервать AWG. Проверьте каскад в настройках ноды."
 		}
+		// Fail2ban can unban an address between the jail read and an nft write.
+		if c.ID == "f2b_bans" || (masterOfferID(c.ID) && !s.validMasterOffer(*c)) {
+			c.Fixable, c.Repairable, c.Key, c.FixLabel = false, false, "", ""
+		}
 		if checks[i].Fixable && !checks[i].Repairable && (checks[i].Status == "warn" || checks[i].Status == "error") {
 			checks[i].Key = newUUID()
 		}
@@ -135,8 +139,6 @@ func (s *Server) scheduleDoctor(parent context.Context, first, interval time.Dur
 	}()
 	return cancel
 }
-
-func (s *Server) runDoctorChecks() []DoctorCheck { return s.doctorAPI().Checks() }
 
 func (s *Server) doctorFix(w http.ResponseWriter, r *http.Request) {
 	s.doctorAPI().Fix(w, r)

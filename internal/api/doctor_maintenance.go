@@ -84,6 +84,9 @@ func (s *Server) doctorRepair(w http.ResponseWriter, r *http.Request) {
 	request := r.Clone(context.WithoutCancel(r.Context()))
 	s.confirmedMaintenance(w, target, "doctor", "Доктор: "+target+" · "+c.ID+" · "+c.Name, func() error {
 		return s.runDoctorRepair(request.Context(), snap, c, func(ctx context.Context) error {
+			if masterOfferID(c.ID) {
+				return s.repairMasterCheck(ctx, c)
+			}
 			if c.ID == "f2b" {
 				state := securityapi.MasterFail2ban(ctx, s.store)
 				if state.ServiceActive || state.RepairBlock != "" {
@@ -138,9 +141,15 @@ func (s *Server) doctorRealityReady(parent context.Context) bool {
 func (s *Server) doctorOffer(id, key string) (*doctorSnapshot, DoctorCheck) {
 	snap := s.doctorLast.Load()
 	var c DoctorCheck
+	if id == "f2b_bans" {
+		return snap, c // Diagnostic only, including a stale confirmation.
+	}
 	if snap != nil && time.Since(time.Unix(snap.TS, 0)) >= 0 && time.Since(time.Unix(snap.TS, 0)) < time.Hour && key != "" {
 		for _, row := range snap.Checks {
 			if row.Key == key && row.ID == id && row.Fixable && !row.Repairable {
+				if masterOfferID(id) && (!s.validMasterOffer(row) || time.Since(time.Unix(snap.TS, 0)) >= 5*time.Minute) {
+					break
+				}
 				c = row
 				break
 			}

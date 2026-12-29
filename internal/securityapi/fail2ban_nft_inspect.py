@@ -172,6 +172,8 @@ def reconcile(state, action, members):
                 return 'failed'
         except (OSError, ValueError):
             pass
+    if state == 'drift' and len(sys.argv) > 2 and not sys.argv[2]:
+        return state  # Несовпадение банов не должно скрывать неверный порт.
     if mismatch and state != 'absent':
         data['ban_family'] = ', '.join(mismatch)
         return 'bans'

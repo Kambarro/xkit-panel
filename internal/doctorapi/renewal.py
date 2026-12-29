@@ -368,7 +368,24 @@ def snapshot():
     return CONF.read_bytes(), stat.S_IMODE(st.st_mode), st.st_dev, st.st_ino, st.st_ctime_ns
 
 
-def configure():
+def offer():
+    # No key reads, temporary files, challenge or Certbot during diagnosis.
+    # Pin the lineage and the scope of consent, including a missing deploy hook.
+    import hashlib
+    hook = preflight()
+    original = snapshot()
+    require(original, BROKEN)
+    auth, _, _ = settings()
+    directory = trusted(CHALLENGE, True)
+    require(not hook or (auth == 'webroot' and not directory))
+    require(timer_ready(), TIMER)
+    version = verify_names()
+    leaf = (ARCHIVE / f'cert{version}.pem').read_bytes()
+    require(snapshot() == original, CHANGED)
+    return hashlib.sha256(repr((DOMAIN, original, version, leaf, hook, directory)).encode()).hexdigest()
+
+
+def configure(expected):
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, cancel)
     os.umask(0o022)
@@ -380,6 +397,8 @@ def configure():
     require(auth == 'webroot' or not hook)
     before = checked_certificate(key_type)
     require(timer_ready(), TIMER)
+    if expected:
+        require(offer() == expected and snapshot() == original and inspect_files() == hook, CHANGED)
     with ExitStack() as undo:
         ensure_directory(CHALLENGE, undo)
         challenge()
@@ -425,9 +444,14 @@ def configure():
 
 
 try:
-    require(ACTION in ('inspect', 'configure') and len(DOMAIN) <= 246 and
+    require((ACTION in ('inspect', 'configure', 'offer') or re.fullmatch('configure:[0-9a-f]{64}', ACTION)) and len(DOMAIN) <= 246 and
             re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?', DOMAIN))
-    print(inspect() if ACTION == 'inspect' else configure())
+    if ACTION == 'offer':
+        print('ok:' + offer())
+    elif ACTION == 'inspect':
+        print(inspect())
+    else:
+        print(configure(ACTION.partition(':')[2]))
 except Exception as exc:
     message = str(exc) if isinstance(exc, Refuse) else 'Не удалось проверить файлы Certbot. Проверьте настройки вручную'
     if ACTION == 'inspect':

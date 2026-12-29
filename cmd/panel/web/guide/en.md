@@ -706,13 +706,25 @@ Independent Recovery restores the program. Restoring a database snapshot is sepa
 
 ### Doctor and server diagnostics <!-- doctor -->
 
-Run Doctor from the dashboard. Find the failed check and review the proposed action. Verify a backup before applying a repair.
+On the dashboard, select Check and expand Doctor. The master repairs below require expert mode. First verify your backup and access to the provider console. Select an action and read the warning. Cancel closes the dialog without changes. Confirm starts the operation in the background.
 
-Repeat the check after the action, then connect from a device. A healthy service alone does not guarantee internet access on the phone.
+Hysteria2 site · TCP 8443. “Open TCP 8443” allows public access to the site from any address in UFW. Doctor first reloads nginx with the verified configuration. Access may pause briefly. If the old workers are still running or the site is not responding, Doctor will not open the port. UDP rules for Hysteria2 itself stay unchanged. Doctor checks the rule on the server. Test the site separately from another network, for example at `https://example.com:8443` with your own domain.
+
+SSH bans. If the Fail2ban and nftables lists differ, some addresses on the Fail2ban list may still reach SSH. Doctor displays a warning without adding or lifting bans. Run the check again. If the mismatch persists, keep your SSH session open and ask the administrator to check management addresses and the IPv4 and IPv6 rules.
+
+nginx configuration. “Fix template” changes only a recognized outdated XKIT template. The panel backs up the settings, checks the configuration and asks nginx to reload it. Review custom configurations manually.
+
+nginx response and Xray response. If the service is still not responding, Doctor may offer to reload the verified nginx configuration or restart Xray. Reloading nginx may briefly interrupt site and panel access. Restarting Xray drops active connections. Pick a time when users can reconnect.
+
+Wait for the operation result and a fresh Doctor check. If the result is unconfirmed, open Repair history and run the check again before retrying. Then connect from a device: a responsive service alone does not guarantee internet access on the phone.
 
 Certificate validity and TLS renewal are separate checks. An active timer is not enough: standalone Certbot may need port 80 while nginx is using it. Doctor inspects the configuration without contacting the certificate authority. Domain renewal does not apply to IP-only installations.
 
-On an existing master run `xkit-panel --check-tls-renewal` over SSH as root first. Back up the Certbot configuration, verify DNS and check external TCP 80 access. Only for a dedicated certificate on the standard XKIT website with no third-party automation, run `xkit-panel --repair-tls-renewal --confirm example.com` with your master domain. This tests renewal against staging and configures webroot and certificate deployment in nginx. If refused, review the reason instead of reinstalling. Run Doctor again.
+For auto-renewal, verify the domain shown in the confirmation dialog, DNS and external access to TCP 80. Select “Set up auto-renewal” to test renewal on a staging server and configure Certbot to validate the domain using a website directory (webroot). It does not replace the live certificate or renew it early.
+
+The panel backs up affected settings before changing them. This is not a full server snapshot. On failure, Doctor tries to undo only its own changes to UFW or the nginx template. If the configuration has changed in the meantime, review it manually. Dropped connections are not automatically restored.
+
+To check over SSH instead of using the panel, first run `xkit-panel --check-tls-renewal` as root. Back up the Certbot configuration, verify DNS and check external TCP 80 access. Only for a dedicated certificate on the standard XKIT website with no third-party automation, run `xkit-panel --repair-tls-renewal --confirm example.com` with your master domain. This tests renewal against staging and configures webroot and certificate deployment in nginx. If refused, review the reason instead of reinstalling. Run Doctor again.
 
 If the Certbot configuration changes during the operation and verification fails, XKIT does not overwrite the changes. Compare the current settings with `/etc/letsencrypt/renewal/.xkit-panel-backup` before retrying. Do not restore it blindly.
 

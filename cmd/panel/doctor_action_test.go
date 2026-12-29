@@ -3,8 +3,8 @@ package main
 import "testing"
 
 func TestDoctorConfirmedRepair(t *testing.T) {
-	runUIJavaScript(t, uiFunctionBetween(t, "async function confirmedApplyResult(", "async function openNodeHub(")+uiFunctionBetween(t, "async function doctorFix(", "async function doctorReport(")+`
- const assert=require('node:assert/strict'),tr=r=>r,doctorRepairs=new Set(),BASE='',expertMode=false,locale='ru';
+	runUIJavaScript(t, uiFunctionBetween(t, "async function confirmedApplyResult(", "async function openNodeHub(")+uiFunctionBetween(t, "function doctorTitle(", "function toggleDoctorDetails()")+uiFunctionBetween(t, "async function doctorFix(", "async function doctorReport(")+`
+ const assert=require('node:assert/strict'),tr=r=>r,checkText=String,doctorRepairs=new Set(),BASE='',expertMode=false,locale='ru';
  let allow=false,posts=0,probes=0,notice,mode,now=0;Date.now=()=>now;const setTimeout=(fn,ms)=>{now+=ms;fn()};
  const check={id:'backup',name:'Backup',status:'warn',fixable:true,key:'current'},lastDoctor={checks:[check]};
  const askPanel=async()=>allow,toast=(text,ok=true)=>notice={ok,text},runDoctor=async()=>{probes++;return {checks:[{id:'backup',status:mode==='verify'?'warn':'ok'}]}};

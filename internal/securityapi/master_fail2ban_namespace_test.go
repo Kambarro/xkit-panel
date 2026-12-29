@@ -13,14 +13,18 @@ import (
 
 // Только явно запрошенный e2e; нет fallback на системные пути при отказе unshare/mount.
 func TestMasterFail2banNamespace(t *testing.T) {
-	runMasterFail2banNamespace(t, false)
+	runMasterFail2banNamespace(t, false, false)
 }
 
 func TestMasterFail2banSocketNamespace(t *testing.T) {
-	runMasterFail2banNamespace(t, true)
+	runMasterFail2banNamespace(t, true, false)
 }
 
-func runMasterFail2banNamespace(t *testing.T, activation bool) {
+func TestMasterFail2banBansNamespace(t *testing.T) {
+	runMasterFail2banNamespace(t, false, true)
+}
+
+func runMasterFail2banNamespace(t *testing.T, activation, bans bool) {
 	if os.Getenv("XKIT_F2B_NAMESPACE_TEST") != "1" {
 		t.Skip("requires unshare, nft, fail2ban and sshd")
 	}
@@ -76,6 +80,8 @@ prefix = addr6-set
 kind = ipv6_addr
 proto = ip6
 ''')
+    if os.environ.get('BAN_MISMATCH'):
+        files['/etc/fail2ban/jail.d/zz-xkit-sshd-ports.local'] = '[sshd]\nport = 32123,22\n'
 for path,text in files.items():
  p=Path(path);p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
 PY
@@ -133,6 +139,19 @@ ss -H -ltnp
 fail2ban-client -t
 fail2ban-client -x start
 export XKIT_F2B_CHILD=1
+if [ "${BAN_MISMATCH:-}" = 1 ]; then
+ fail2ban-client set sshd banip 192.0.2.41 192.0.2.42 2001:db8::42
+ nft delete element inet f2b-table addr-set-sshd '{ 192.0.2.42 }'
+ nft delete element inet f2b-table addr6-set-sshd '{ 2001:db8::42 }'
+ rules=$(nft -j list table inet f2b-table)
+ jail=$(fail2ban-client get sshd banip)
+ XKIT_CHECK=bans /proc/self/fd/3 -test.run '^TestMasterFail2banChild$' -test.v
+ [ "$rules" = "$(nft -j list table inet f2b-table)" ]
+ [ "$jail" = "$(fail2ban-client get sshd banip)" ]
+ ip addr add 192.0.2.41/32 dev lo
+ ip addr add 192.0.2.42/32 dev lo
+ ip -6 addr add 2001:db8::42/128 dev lo nodad
+else
 XKIT_CHECK=pending /proc/self/fd/3 -test.run '^TestMasterFail2banChild$' -test.v
 fail2ban-client set sshd banip 192.0.2.3
 nft -j list table inet f2b-table
@@ -150,6 +169,7 @@ XKIT_CHECK=failed /proc/self/fd/3 -test.run '^TestMasterFail2banChild$' -test.v
 fail2ban-client set sshd unbanip 192.0.2.9
 ip addr add 192.0.2.8/32 dev lo
 ip -6 addr add 2001:db8::8/128 dev lo nodad
+fi
 exec python3 - <<'PY'
 import os, socket, subprocess
 def probe(source, expected):
@@ -162,6 +182,12 @@ def probe(source, expected):
         else:
             conn.close()
             assert expected, (source,port,'unexpected connection')
+if os.environ.get('BAN_MISMATCH'):
+    probe('192.0.2.41',False)
+    for source in ('192.0.2.42','2001:db8::42'):
+        probe(source,True)
+        print('PASS read-only mismatch:',source,'missing ban unchanged, existing ban preserved')
+    raise SystemExit(0)
 for source in ('192.0.2.8','2001:db8::8'):
     probe(source,True)
     subprocess.run(['fail2ban-client','set','sshd','banip',source],check=True)
@@ -178,12 +204,21 @@ PY
 	if activation {
 		cmd.Env = append(cmd.Env, "ACTIVATION=1")
 	}
+	if bans {
+		cmd.Env = append(cmd.Env, "BAN_MISMATCH=1")
+	}
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := 6
+	if bans {
+		want = 1
+		if strings.Count(string(out), "PASS read-only mismatch:") != 2 {
+			t.Fatal("missing dual family probes")
+		}
+	}
 	if activation {
 		want = 2
 	}
@@ -216,6 +251,16 @@ func TestMasterFail2banChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := inspectMaster(t.Context(), st, "")
+	if os.Getenv("XKIT_CHECK") == "bans" {
+		if before.RepairBlock != "f2b_bans" || before.CurrentlyBanned != 3 {
+			t.Fatal("fixture did not lose both bans")
+		}
+		after := MasterFail2ban(t.Context(), st)
+		if after.Protected || after.Repairable || after.RepairBlock != "f2b_bans" || after.CurrentlyBanned != 3 {
+			t.Fatal("mismatch must remain a warning without a repair offer")
+		}
+		return
+	}
 	if os.Getenv("XKIT_CHECK") == "dual" {
 		if !before.Protected || before.CurrentlyBanned != 2 || len(before.report.Members) != 2 {
 			t.Fatal(before.Fail2banState)

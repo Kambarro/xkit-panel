@@ -150,7 +150,35 @@ class Handler(BaseHTTPRequestHandler):
 server = HTTPServer(('127.0.0.1', 80), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 hook = hooks / 'deploy/xkit-panel-nginx'
-run('configure', status='ok')
+
+# Doctor previews must not contact ACME or write a probe. A confirmation
+# applies to exactly one unchanged renewal file, not just the domain name.
+def offer():
+    p = subprocess.run(['/usr/bin/python3', '-IB', '-c', worker, 'offer', domain],
+                       capture_output=True, text=True, timeout=12)
+    status, _, stamp = p.stdout.strip().partition(':')
+    assert p.returncode == 0 and status == 'ok' and len(stamp) == 64, status
+    return stamp
+
+
+first = offer()
+assert offer() == first and not actions.exists() and not web.exists() and not requests
+conf.write_text(standalone + '# updated by operator\n')
+run('configure:' + first, status='error', parts=['изменил'])
+assert not actions.exists() and not web.exists() and not requests
+conf.write_text(standalone)
+Path('inactive').touch()
+run('offer', status='error')
+Path('inactive').unlink()
+conf.write_text(standalone + 'pre_hook = sensitive\n')
+run('offer', status='error')
+conf.write_text(standalone)
+set_leaf(issue(key, domain, 'other.example.org'))
+run('offer', status='error')
+set_leaf(leaf)
+assert not actions.exists() and not requests
+run('configure:' + offer(), status='ok')
+run('offer', status='error')
 assert conf.read_text() == webroot and hook.stat().st_mode & 0o100
 assert requests and not any((web / '.well-known/acme-challenge').iterdir())
 assert actions.read_text().splitlines() == ['reconfigure --cert-name panel.example.org --webroot -w /var/www/xkit-acme --non-interactive --no-directory-hooks -q']
