@@ -29,13 +29,8 @@ func nginxLegacy() string {
 
 func nginxInstall(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../install.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, conf, _ := strings.Cut(string(b), "cat > /etc/nginx/conf.d/xkit-panel.conf << XEOF\n")
-	conf, _, _ = strings.Cut(conf, "XEOF\n")
-	return strings.NewReplacer(`\$`, "$", "$DOMAIN", nginxTestDomain, "$CERT_DIR", "/etc/letsencrypt/live/"+nginxTestDomain, "$CAMO_DIR", "/var/www/camo", "/$SECRET", nginxTestPrefix).Replace(conf)
+	// An API-only migration preserves the legacy socket declaration.
+	return strings.Replace(renderTLSVhost(t, ""), "127.0.0.1:8081 bind;", "127.0.0.1:8081;", 1)
 }
 
 const nginxWebroot = `    # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files

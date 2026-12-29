@@ -2277,6 +2277,7 @@ function doctorImpact(c){
     case 'agent':return tr('Часть данных ноды недоступна. Проверьте агент.','Some node metrics are unavailable. Check the agent.');
     case 'paths':return tr('Проверьте адреса ноды. Это не проверка VPN.','Check node addresses. This is not a VPN test.');
     case 'xray':return c.node_id?tr('Подключения через эту ноду могут не работать.','Connections via this node may fail.'):tr('Возможны перебои VPN и доступа к панели.','VPN and panel access may be disrupted.');
+    case 'cert_renewal':return tr('Автопродление TLS не подтверждено. Проверьте способ продления и доступ по TCP 80. Инструкция по SSH — в справке Доктора.','TLS renewal is unconfirmed. Check the renewal method and TCP port 80. See Doctor help for SSH instructions.');
     case 'cert':case 'nginx':case 'camo':return tr('Проверьте домен, сертификат и доступность сайта.','Check the domain, certificate and website.');
     case 'reality_access':case 'reality':return tr('Под угрозой доступ к панели и подключения по REALITY.','Panel and REALITY access may be affected.');
     case 'sub':return tr('Клиенты могут не получить обновления. Проверьте HTTPS и выдачу подписки.','Clients may miss updates. Check HTTPS and subscription delivery.');
@@ -4983,6 +4984,30 @@ async function deleteNodeUI(id,name){
 }
 const checkLabels={
   en:{
+    'Автопродление TLS':'TLS renewal','Сертификат TLS':'TLS certificate',
+    'Установка по IP: автопродление домена не применяется':'IP installation: domain renewal does not apply',
+    'Штатный сайт XKIT с проверкой ACME не подтверждён.':'The standard XKIT website with an ACME challenge route was not confirmed.',
+    'Не удалось проверить настройки Certbot':'Could not inspect Certbot settings',
+    'Не указан канонический домен Certbot':'Certbot requires a canonical domain',
+    'Схема продления неизвестна: нет одноимённой конфигурации Certbot':'Renewal method unknown: no matching Certbot configuration',
+    'Обнаружены пользовательские настройки Certbot или hook. Проверьте продление вручную':'Custom Certbot settings or hooks found. Check renewal manually',
+    'Небезопасный путь, владелец или права файлов продления':'Unsafe renewal path, file ownership or permissions',
+    'Несколько сертификатов одного домена. Проверьте Certbot вручную':'Multiple certificates for this domain. Check Certbot manually',
+    'В конфигурации Certbot не задан webroot':'Missing Certbot webroot setting',
+    'Нет каталога проверки webroot XKIT':'Missing XKIT webroot challenge directory',
+    'Certbot standalone без pre/post hooks: TCP 80 занят (например, nginx)':'Standalone Certbot has no pre/post hooks and TCP 80 is busy (for example, nginx)',
+    'Certbot standalone без pre/post hooks: при работающем nginx нужен свободный TCP 80':'Standalone Certbot has no pre/post hooks and needs TCP 80 to be free',
+    'нет deploy hook для перезагрузки nginx':'missing deploy hook to reload nginx',
+    'certbot.timer не активен или не включён':'certbot.timer is inactive or disabled',
+    'проверьте расписание вручную':'check the schedule manually',
+    'Настроены webroot XKIT, deploy hook nginx и certbot.timer. Фактическое продление не проверялось':'XKIT webroot, nginx deploy hook and certbot.timer configured. Actual renewal not tested',
+    'Неполный или нестандартный архив и ссылки Certbot':'Incomplete or nonstandard Certbot archive or links',
+    'Не подтверждено единственное доменное имя в SAN и соответствие CN сертификата Certbot':'Could not confirm a single DNS name in the SAN and a matching certificate CN',
+    'Не подтверждены действующая цепочка доверия и ключ сертификата':'Could not verify the certificate chain and matching key',
+    'Не удалось исключить дубли сертификата домена. Проверьте Certbot вручную':'Possible duplicate certificate. Check Certbot manually',
+    'Найден резерв незавершённой настройки. Проверьте Certbot и renewal/.xkit-panel-backup вручную':'Unfinished setup detected. Review Certbot and renewal/.xkit-panel-backup manually',
+    'Не удалось проверить файлы Certbot. Проверьте настройки вручную':'Could not inspect Certbot files. Review settings manually',
+    'Не удалось подтвердить автопродление: проверьте Python 3 и настройки Certbot вручную':'Renewal unconfirmed. Check Python 3 and Certbot settings manually',
     'Не удалось разобрать ответ':'Could not parse the response','Агент недоступен':'Agent unavailable',
     'Доступен':'Available','Доступ не подтверждён':'Access not confirmed','Не отвечает':'No response','Отвечает':'Responding','Ошибка HTTP':'HTTP error',
     'Диагностика ноды':'Node diagnostics','Не удалось получить результаты проверки':'Could not retrieve check results',
@@ -5073,6 +5098,11 @@ function checkText(value){
   const text=String(value??'');
   const labels=locale==='en'?checkLabels.en:checkLabels.ru;
   if(Object.hasOwn(labels,text))return labels[text];
+  if(locale==='en'&&text.startsWith('Штатный сайт XKIT с проверкой ACME не подтверждён. ')){
+    const prefix='Штатный сайт XKIT с проверкой ACME не подтверждён.';
+    return labels[prefix]+' '+checkText(text.slice(prefix.length+1));
+  }
+  if(locale==='en'&&text.includes('; ')&&Object.hasOwn(labels,text.split('; ',1)[0]))return text.split('; ').map(part=>Object.hasOwn(labels,part)?labels[part]:part).join('; ');
   if(locale==='en'&&text.endsWith(': агент'))return text.replace(/: агент$/,': agent');
   if(locale==='en'&&text.startsWith('HTTPS через туннель: '))return text.replace('HTTPS через туннель: ','HTTPS through tunnel: ').replace(/ мс$/,' ms');
   if(locale==='en')return text.replace(/^Порт туннеля /,'Tunnel port ').replace(/^Порт (\d+) не слушает$/,'Port $1 is not listening').replace(/^Порт (\d+) слушает$/,'Port $1 is listening').replace(/^Агент недоступен: /,'Agent unavailable: ').replace(/^SSH недоступен: /,'SSH unavailable: ').replace(/^Xray не active: /,'Xray inactive: ').replace(/^Нода недоступна с мастера: /,'Node unreachable from master: ');

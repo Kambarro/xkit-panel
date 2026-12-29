@@ -26,7 +26,7 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
 # Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
-DEV_TAG='v2.1.4-dev.2'
+DEV_TAG='v2.1.4-dev.3'
 DEV_MAIN='v2.1.3'
 if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
   BRANCH=$DEV_TAG
@@ -49,6 +49,12 @@ if [[ "${1:-}" == "--restore" ]]; then
   echo "║   XKIT Panel — установка + restore   ║"
   echo "╚══════════════════════════════════════╝"
   echo "Архив: $RESTORE_ARCHIVE"
+fi
+
+# До любых изменений, включая установку пакетов и смену реквизитов.
+if [[ -e /etc/nginx/conf.d/xkit-panel.conf || -L /etc/nginx/conf.d/xkit-panel.conf ]]; then
+  echo 'Уже есть xkit-panel.conf. Для сохранения доступа используйте обновление в панели, не переустановку.' >&2
+  exit 1
 fi
 
 # Fail2ban: preflight
@@ -94,7 +100,10 @@ if [[ -z "$DOMAIN" ]]; then
   echo "ОШИБКА: не указан домен/IP и не удалось определить внешний IP. Задайте XKIT_DOMAIN=<домен|IP>."
   exit 1
 fi
-if [[ ! "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$ ]]; then
+# Certbot и проверка продления используют одно каноническое имя.
+DOMAIN=$(printf '%s' "$DOMAIN" | LC_ALL=C tr 'A-Z' 'a-z')
+if [[ ! "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+   [[ ${#DOMAIN} -gt 246 || ! "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; then
   printf 'ОШИБКА: невалидный домен/IP: %q\n' "$DOMAIN"
   echo "  Ожидается домен (vpn.example.com) или IPv4 (1.2.3.4). Проверьте ввод (кириллица/спецсимволы недопустимы)."
   exit 1
@@ -344,33 +353,168 @@ ADMIN_PASS=$(openssl rand -base64 12 | tr -d '/+=' | cut -c1-16)
 # Правило: домен → ТОЛЬКО доверенный LE, провал = явная ошибка ДО необратимых шагов.
 # IP → self-signed с предупреждением «TLS-подписки не работают» (резерв).
 echo "→ TLS сертификат…"
-CERT_DIR="/etc/letsencrypt/live/$DOMAIN"
-if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  # IP — self-signed (резерв; TLS-подписки НЕ работают с самоподписанным)
-  echo "  ⚠️  IP-адрес: self-signed сертификат. TLS-подписки (ws-tls/security=tls) НЕ будут"
-  echo "     работать в клиентах — для полноценных подписок нужен домен + Let's Encrypt."
-  mkdir -p /etc/xkit-panel/tls
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-    -keyout /etc/xkit-panel/tls/privkey.pem -out /etc/xkit-panel/tls/fullchain.pem \
-    -days 3650 -subj "/CN=$DOMAIN" 2>/dev/null || { echo "ОШИБКА: не удалось создать self-signed сертификат"; exit 1; }
-  CERT_DIR="/etc/xkit-panel/tls"
-else
-  # Домен — Let's Encrypt. Если валидный сертификат уже есть (апгрейд/повторная
-  # установка) — НЕ трогаем: не останавливаем nginx и не зависим от DNS.
-  if [[ -f "$CERT_DIR/fullchain.pem" ]] && openssl x509 -checkend 2592000 -noout -in "$CERT_DIR/fullchain.pem" >/dev/null 2>&1; then
-    echo "  ✓ Сертификат для $DOMAIN уже выпущен и действителен — выпуск пропущен"
-  else
-  # домен — Let's Encrypt (единственный доверенный вариант; self-signed для домена ЗАПРЕЩЁН)
-  # Гонка за :80 (реальный кейс reg-teh.ru): nginx держит порт, --standalone не
-  # биндится, --nginx падает без server_name, webroot — если nginx не отдаёт
-  # challenge. Поэтому: (1) webroot только при живом nginx с рабочей локацией,
-  # (2) иначе ГАРАНТИРОВАННО останавливаем nginx, ждём освобождения :80 и
-  # выпускаем standalone, (3) если порт держит чужой процесс — честно говорим кто.
-  LE_LOG=/var/log/xkit-install-le.log
-  LE_OK=0
-  LE_WEBROOT=/var/www/xkit-acme
-  mkdir -p "$LE_WEBROOT"
+XKIT_NEW_LINEAGE=0
+LE_WEBROOT=/var/www/xkit-acme
 
+# Не идём через чужие ссылки и каталоги, где другой пользователь может подменить файл.
+acmeDirectory() {
+  local part path='' mode
+  local -a parts
+  IFS=/ read -ra parts <<< "$1"
+  for part in "${parts[@]}"; do
+    [[ -n $part ]] || continue
+    path+=/$part
+    [[ -d $path ]] || mkdir -m 755 -- "$path" || return 1
+    [[ ! -L $path && -O $path ]] || return 1
+    mode=$(stat -c '%a' "$path") || return 1
+    (( (8#$mode & 022) == 0 )) || return 1
+  done
+}
+
+# -T проверяет и ещё не применённые include. Дамп с секретами остаётся в памяти.
+nginxPreflight() {
+  /usr/bin/python3 -I - "${1:-acme}" "${2:-}" 2>/dev/null <<'PY'
+import hashlib, re, subprocess, sys
+from pathlib import Path
+
+action, expected = sys.argv[1:]
+test = subprocess.run(['nginx', '-T'], capture_output=True, check=True)
+config = test.stdout
+if not config.startswith(b'# configuration file ') or b'\0' in config or b'conflicting server name' in test.stderr.lower():
+    sys.exit(1)
+
+def section(name, data):
+    return b'# configuration file /etc/nginx/conf.d/' + name + b':\n' + data + b'\n'
+
+# Исключаем только точный текст нашего сайта, остальные проверяем на пересечение TCP.
+if expected:
+    panel = section(b'xkit-panel.conf', Path(expected).read_bytes())
+    if config.count(panel) != 1:
+        sys.exit(1)
+    config = config.replace(panel, b'\n')
+
+# В nginx кавычки и # имеют особый смысл только в начале слова.
+token = re.compile(rb'''[ \t\r\n]+|#[^\n]*|[;{}]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\\.|\$\{|[^ \t\r\n;{\\])+''', re.S)
+pos = servers = 0
+words = []
+while pos < len(config):
+    match = token.match(config, pos)
+    raw, pos = match.group(), match.end()
+    if raw[:1] in b' \t\r\n#':
+        continue
+    if raw not in (b';', b'{', b'}'):
+        words.append(raw[1:-1] if raw[:1] in (b'"', b"'") else raw)
+        continue
+    if raw == b'{' and words == [b'server']:
+        servers += 1
+    if words and words[0] == b'listen' and not {b'udp', b'quic'}.intersection(words[2:]):
+        addr = words[1]
+        ports = re.fullmatch(rb'([0-9]+)(?:-([0-9]+))?', addr.rsplit(b':', 1)[-1])
+        if ports and not addr.startswith(b'unix:'):
+            low, high = int(ports[1]), int(ports[2] or ports[1])
+            if low <= 8443 <= high or low <= 8081 <= high:
+                sys.exit(1)
+    words.clear()
+
+# При первом старте допустим только неизменённый default.conf пакета nginx.org.
+if action == 'start' and servers:
+    default = Path('/etc/nginx/conf.d/default.conf')
+    data = default.read_bytes()
+    files = subprocess.check_output(['dpkg-query', '-W', '-f=${Conffiles}', 'nginx'])
+    entry = [bytes(default), hashlib.md5(data, usedforsecurity=False).hexdigest().encode()]
+    if servers != 1 or section(b'default.conf', data) not in config or entry not in [line.split() for line in files.splitlines()]:
+        sys.exit(1)
+PY
+}
+
+acmeState() {
+  /usr/bin/python3 -I - "$DOMAIN" "$1" <<'PY'
+import os, re, ssl, stat, subprocess, sys
+from pathlib import Path
+from cryptography import x509
+
+domain, stage = sys.argv[1:]
+le = Path('/etc/letsencrypt')
+live, archive = le/'live'/domain, le/'archive'/domain
+renewal = le/'renewal'/(domain + '.conf')
+
+def check(ok, path):
+    if not ok:
+        sys.exit(f'ОШИБКА: проверьте сертификат и права: {path}. Файлы не заменены.')
+
+def safe(path, directory=False):
+    check(os.path.lexists(path), path)
+    s = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    check(kind(s.st_mode) and not s.st_uid and not s.st_mode & 0o022, path)
+
+for p in (le, live.parent, archive.parent, renewal.parent, live, archive):
+    if os.path.lexists(p):
+        safe(p, True)
+
+def pem(folder, name):
+    p = folder/(name + '.pem')
+    if p.is_symlink():
+        check(p.exists(), p)
+        target = p.resolve(strict=True)
+        check(target.parent == archive.parent/folder.name and
+              re.fullmatch(name + r'[1-9]\d*\.pem', target.name), p)
+        safe(target.parent, True)
+        safe(target)
+    else:
+        safe(p)
+    return p
+
+def names(p):
+    leaf = x509.load_pem_x509_certificate(p.read_bytes())
+    try:
+        san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return []
+    return [s.lower() for s in san.get_values_for_type(x509.DNSName)]
+
+if not any(os.path.lexists(p) for p in (live, archive, renewal)):
+    check(stage != 'issued', live)
+    # --cert-name не ищет совпадения SAN у сертификатов с другими именами.
+    for folder in live.parent.glob('*'):
+        if folder.name == 'README':
+            continue
+        safe(folder, True)
+        existing = names(pem(folder, 'fullchain'))
+        if domain.lower() in existing or '*.' + domain.partition('.')[2].lower() in existing:
+            sys.exit(f'ОШИБКА: для {domain} уже есть другой сертификат: {folder}. Дубликат не запрошен.')
+    print('new')
+    sys.exit()
+
+cert, key = pem(live, 'fullchain'), pem(live, 'privkey')
+dns_names = names(cert)
+check(dns_names, cert)
+try:
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=b'')
+except (OSError, ValueError):
+    sys.exit(f'ОШИБКА: сертификат и ключ не составляют пару: {live}')
+check(subprocess.run(['openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', domain,
+                      '-untrusted', cert, cert], stdout=subprocess.DEVNULL).returncode == 0, cert)
+if stage == 'issued':
+    from configobj import ConfigObj
+    check(dns_names == [domain.lower()], cert)
+    safe(renewal)
+    cfg = ConfigObj(str(renewal), interpolation=False)
+    check(cfg.get('archive_dir') == str(archive), renewal)
+    params = cfg.get('renewalparams', {})
+    check(params.get('authenticator') == 'webroot' and
+          params.get('webroot_map', {}).get(domain) == '/var/www/xkit-acme', renewal)
+    for name in ('cert', 'chain', 'fullchain', 'privkey'):
+        p = live/(name + '.pem')
+        target = archive/(name + '1.pem')
+        safe(target)
+        check(cfg.get(name) == str(p) and p.is_symlink() and p.resolve(strict=True) == target, p)
+    check(cert.read_bytes() == (live/'cert.pem').read_bytes() + (live/'chain.pem').read_bytes(), cert)
+print('reuse')
+PY
+}
+
+acmeDNS() {
   # --- preflight DNS: до certbot понять, что домен вообще смотрит на этот сервер ---
   # УРОК (реальный кейс reg-teh.ru): certbot трижды падал с невнятными ошибками,
   # а причина была в NXDOMAIN — домен не делегирован. Проверяем публичный DNS
@@ -419,73 +563,133 @@ else
       exit 1
     fi
   fi
+}
 
-  port80_busy() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':80$'; }
-  port80_holder() {
-    ss -ltnp 2>/dev/null | grep -E ':80\s' | sed -n 's/.*users:((\"\([^\"]*\)\".*/\1/p' | awk 'NR==1' || true
+# Изолированный EXIT: не заменяет очистку установщика и не трогает чужой nginx.
+acmeIssue() (
+  local conf=/etc/nginx/conf.d/xkit-acme.conf stage='' probe='' pid='' reload=0
+  local listeners lock
+  local challenge=$LE_WEBROOT/.well-known/acme-challenge ipv6='' active=1
+  acmeCleanup() {
+    local rc=$1
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [[ -n $probe ]]; then rm -f -- "$probe" || rc=1; fi
+    if [[ -n $pid ]]; then
+      kill -TERM "$pid" 2>/dev/null || rc=1
+      wait "$pid" || rc=1
+    fi
+    if [[ -n $stage ]]; then
+      if [[ ! -L $conf && $stage -ef $conf ]] && cmp -s "$conf" "$TMP/acme.vhost"; then
+        rm -f -- "$conf" || rc=1
+      elif (( reload )); then
+        echo "ОШИБКА: $conf изменён параллельно; проверьте nginx." >&2
+        rc=1
+        reload=0
+      fi
+      rm -f -- "$stage" || rc=1
+    fi
+    if (( reload )); then
+      nginxPreflight && systemctl reload nginx || {
+        echo 'ОШИБКА: после удаления временного сайта проверьте nginx -t и reload.' >&2; exit 1; }
+    fi
+    exit "$rc"
+  }
+  trap 'acmeCleanup $?' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  acmeProbe() {
+    local addr code
+    local -a addresses=(127.0.0.1)
+    if [[ -n $ipv6 ]]; then addresses+=('[::1]'); fi
+    for addr in "${addresses[@]}"; do
+      code=$(curl -q --noproxy '*' -s --max-time 2 --max-filesize 128 -o "$TMP/acme.response" \
+        -w '%{http_code}' -H "Host: $DOMAIN" "http://$addr/.well-known/acme-challenge/${probe##*/}") || return 1
+      [[ $code == 200 ]] && cmp -s "$probe" "$TMP/acme.response" || return 1
+    done
   }
 
-  # 1) webroot — только если nginx реально активен и отдаёт нашу пробу
-  if systemctl is-active --quiet nginx; then
-    cat > /etc/nginx/conf.d/xkit-acme.conf <<NEOF
+  exec {lock}<"$LE_WEBROOT" || exit 1
+  flock -n "$lock" || { echo 'Проверка сертификата уже выполняется.' >&2; exit 1; }
+  if [[ -n ${DNS_AAAA// /} ]]; then ipv6='listen [::]:80;'; fi
+  systemctl is-active --quiet nginx || {
+    [[ $? == 3 ]] || exit 1
+    active=0
+    listeners=$(ss -H -ltn 'sport = :80') || exit 1
+    [[ -z $listeners ]] || { echo 'ОШИБКА: порт 80 занят вне nginx.service.' >&2; exit 1; }
+  }
+  probe=$(mktemp "$challenge/xkit-XXXXXXXXXXXXXXXX") || exit 1
+  openssl rand -hex 32 >"$probe" && chmod 644 "$probe" || exit 1
+  if (( !active )) || ! acmeProbe; then
+    cat >"$TMP/acme.vhost" <<NEOF || exit 1
 server {
     listen 80;
+    $ipv6
     server_name $DOMAIN;
-    location /.well-known/acme-challenge/ { root $LE_WEBROOT; }
+    location ^~ /.well-known/acme-challenge/ { root $LE_WEBROOT; default_type text/plain; }
+    location / { return 404; }
 }
 NEOF
-    if nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1; then
-      echo probe > "$LE_WEBROOT/__probe"
-      PROBE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $DOMAIN" "http://127.0.0.1/.well-known/acme-challenge/__probe" || true)
-      rm -f "$LE_WEBROOT/__probe"
-      if [[ "$PROBE" == "200" ]]; then
-        if certbot certonly --webroot -w "$LE_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >"$LE_LOG" 2>&1; then
-          LE_OK=1
-        fi
+    if (( active )); then
+      acmeDirectory /etc/nginx/conf.d || exit 1
+      stage=$(mktemp /etc/nginx/.xkit-acme-XXXXXXXX) || exit 1
+      cp "$TMP/acme.vhost" "$stage" && ln -T "$stage" "$conf" || exit 1
+      if ! nginxPreflight; then
+        echo 'ОШИБКА: проверьте nginx -t, имена сайтов и listen на 8443/8081.' >&2; exit 1
       fi
+      reload=1
+      systemctl reload nginx || exit 1
+    else
+      # Не запускаем все чужие сайты для одной проверки. Завершаем только своего ребёнка.
+      printf 'pid "%s/acme.pid"; events {} http { include "%s/acme.vhost"; }\n' "$TMP" "$TMP" >"$TMP/acme.conf" || exit 1
+      nginx -t -q -c "$TMP/acme.conf" || exit 1
+      nginx -c "$TMP/acme.conf" -g 'daemon off;' &
+      pid=$!
     fi
-    rm -f /etc/nginx/conf.d/xkit-acme.conf
-    systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
-  fi
-
-  # 2) standalone — освобождаем :80 принудительно и ждём
-  if [[ $LE_OK -eq 0 ]]; then
-    NGINX_WAS=0
-    systemctl is-active --quiet nginx && NGINX_WAS=1
-    systemctl stop nginx >/dev/null 2>&1 || true
-    pkill -x nginx >/dev/null 2>&1 || true
-    for i in $(seq 1 20); do
-      port80_busy || break
-      sleep 0.5
+    # После reload старые воркеры ещё могут принимать соединения.
+    local hits=0
+    for _ in {1..20}; do
+      if acmeProbe; then hits=$((hits+1)); else hits=0; fi
+      if (( hits == 3 )); then break; fi
+      sleep .1
     done
-    if port80_busy; then
-      HOLDER=$(port80_holder)
-      echo "ОШИБКА: порт 80 занят процессом ${HOLDER:-неизвестно} (не nginx)."
-      echo "  Остановите его и повторите установку: ss -ltnp 'sport = :80'"
+    (( hits == 3 )) || { echo 'ОШИБКА: nginx не вернул точное содержимое ACME-проверки.' >&2; exit 1; }
+  fi
+  [[ $(acmeState inspect) == new ]] || exit 1
+  # Явная карта сохраняется и при переиспользовании авторизации у CA.
+  certbot certonly -q --webroot -w "$LE_WEBROOT" --cert-name "$DOMAIN" -d "$DOMAIN" \
+    --webroot-map "{\"$DOMAIN\":\"$LE_WEBROOT\"}" \
+    --keep-until-expiring --non-interactive --agree-tos --no-directory-hooks -m "admin@$DOMAIN" </dev/null || exit 1
+  acmeState issued >/dev/null || exit 1
+)
+
+CERT_DIR="/etc/letsencrypt/live/$DOMAIN"
+if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  # IP — self-signed (резерв; TLS-подписки НЕ работают с самоподписанным)
+  echo "  ⚠️  IP-адрес: self-signed сертификат. TLS-подписки (ws-tls/security=tls) НЕ будут"
+  echo "     работать в клиентах — для полноценных подписок нужен домен + Let's Encrypt."
+  mkdir -p /etc/xkit-panel/tls
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout /etc/xkit-panel/tls/privkey.pem -out /etc/xkit-panel/tls/fullchain.pem \
+    -days 3650 -subj "/CN=$DOMAIN" 2>/dev/null || { echo "ОШИБКА: не удалось создать self-signed сертификат"; exit 1; }
+  CERT_DIR="/etc/xkit-panel/tls"
+else
+  acmeDirectory "$LE_WEBROOT/.well-known/acme-challenge" || {
+    echo "ОШИБКА: небезопасный путь к каталогу проверки $LE_WEBROOT" >&2; exit 1; }
+  LE_STATE=$(acmeState inspect) || exit 1
+  if [[ $LE_STATE == reuse ]]; then
+    echo "  ✓ Сертификат для $DOMAIN уже выпущен и действителен — выпуск пропущен"
+    if ! openssl x509 -checkend 2592000 -noout -in "$CERT_DIR/fullchain.pem" >/dev/null; then
+      echo "  ⚠️  До истечения сертификата менее 30 дней. Проверьте продление."
+    fi
+  else
+    acmeDNS
+    if ! acmeIssue; then
+      echo "ОШИБКА: не удалось подтвердить выпуск сертификата для $DOMAIN."
+      echo "  Проверьте конфигурацию nginx, доступность TCP 80 и журнал /var/log/letsencrypt/letsencrypt.log."
       exit 1
     fi
-    if certbot certonly --standalone -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" >>"$LE_LOG" 2>&1; then
-      LE_OK=1
-    fi
-    [[ $NGINX_WAS -eq 1 ]] && systemctl start nginx >/dev/null 2>&1 || true
-  fi
-
-  if [[ $LE_OK -eq 0 ]]; then
-    echo "ОШИБКА: не удалось выпустить Let's Encrypt для $DOMAIN."
-    echo "  Последние строки лога certbot:"
-    tail -n 20 "$LE_LOG" 2>/dev/null | sed 's/^/    /'
-    echo "  Полный лог: $LE_LOG"
-    echo "  Проверьте: A-запись домена указывает на этот IP, AAAA-запись отсутствует"
-    echo "  или тоже указывает на этот IP, порт 80 открыт снаружи (не только UFW),"
-    echo "  домен не за Cloudflare-прокси (оранжевое облако)."
-    echo "  Без доверенного сертификата TLS-подписки не работают — установка прервана."
-    exit 1
-  fi
-  fi  # конец блока выпуска (пропуск при валидном серте)
-  # проверка что серт реально создан (не доверяем exit-коду certbot)
-  if [[ ! -f "$CERT_DIR/fullchain.pem" || ! -f "$CERT_DIR/privkey.pem" ]]; then
-    echo "ОШИБКА: certbot отчитался OK, но файлы сертификата не найдены в $CERT_DIR"
-    exit 1
+    XKIT_NEW_LINEAGE=1
   fi
 fi
 
@@ -599,10 +803,12 @@ chmod 600 /etc/systemd/system/xkit-panel.service.d/pass.conf
 echo "tunnel_uuid=$TUNNEL_UUID" > "$DATA_DIR/tunnel.env"
 
 # === nginx маскировка ===
-# nginx.org пакет использует conf.d/*.conf (НЕ sites-enabled Ubuntu). Пишем в conf.d.
-mkdir -p /etc/nginx/conf.d
-rm -f /etc/nginx/conf.d/default.conf  # дефолтный :80 конфликтует
-cat > /etc/nginx/conf.d/xkit-panel.conf << XEOF
+renderPanelVhost() {
+  # 8443/TCP — HTTPS-сайт маскировки Hysteria2 и локальная цель REALITY.
+  # 8443/UDP принадлежит самому транспорту и настраивается независимо.
+  local ipv6=''
+  if [[ $1 == 1 ]]; then ipv6=$'\n    listen [::]:80;'; fi
+  cat << XEOF
 server {
     listen 127.0.0.1:8443 ssl;
     listen 8443 ssl;
@@ -647,7 +853,7 @@ server {
     location / { try_files \$uri \$uri/ /index.html; }
 }
 server {
-    listen 80;
+    listen 80;${ipv6}
     server_name $DOMAIN;
     root $CAMO_DIR;
     # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files
@@ -656,7 +862,7 @@ server {
 }
 # plaintext fallback для xray TLS-dispatcher (TLS уже снят, :8443 ssl не примет)
 server {
-    listen 127.0.0.1:8081;
+    listen 127.0.0.1:8081 bind;
     server_name $DOMAIN;
     root $CAMO_DIR;
     index index.html;
@@ -696,8 +902,49 @@ server {
     location / { try_files \$uri \$uri/ /index.html; }
 }
 XEOF
-# уберём Ubuntu-стиль симлинки если остались (nginx.org их не читает)
-rm -f /etc/nginx/sites-enabled/xkit-panel.conf /etc/nginx/sites-enabled/default 2>/dev/null || true
+}
+
+# Только loopback. Сверяем и доверие, и точный leaf: у другого сайта может
+# быть действующий сертификат на то же имя. Секретный путь не нужен.
+panelWebProbe() {
+  /usr/bin/python3 -I - "$DOMAIN" "$CERT_DIR/fullchain.pem" "$CAMO_DIR/index.html" "$@" <<'PY'
+import http.client, json, ssl, sys
+from pathlib import Path
+
+domain, cert, index, *ports = sys.argv[1:]
+try:
+    site = Path(index).read_bytes()
+    if not site:
+        sys.exit(1)
+    leaf = ssl.PEM_cert_to_DER_cert(Path(cert).read_text().split('-----END CERTIFICATE-----', 1)[0] + '-----END CERTIFICATE-----')
+    if cert == '/etc/xkit-panel/tls/fullchain.pem':
+        ctx = ssl.create_default_context(cafile=cert)
+        ctx.check_hostname = False  # IP: локальный self-signed без SAN, закреплён точный сертификат
+    else:
+        ctx = ssl.create_default_context()
+    for port in ports:
+        addr, port = ('::1', 80) if port == 'v6' else ('127.0.0.1', int(port))
+        conn = http.client.HTTPConnection(addr, port, timeout=2)
+        conn.connect()
+        if port in (443, 8443):
+            conn.sock = ctx.wrap_socket(conn.sock, server_hostname=domain)
+            if conn.sock.getpeercert(binary_form=True) != leaf:
+                sys.exit(1)
+        if port == 8080:
+            conn.request('GET', '/api/health')
+            resp = conn.getresponse()
+            if resp.status != 200 or json.loads(resp.read(65536)).get('panel') != 'ok':
+                sys.exit(1)
+        else:
+            conn.request('GET', '/', headers={'Host': domain})
+            resp = conn.getresponse()
+            if resp.status != 200 or resp.read(len(site) + 1) != site:
+                sys.exit(1)
+        conn.close()
+except (OSError, ValueError, AttributeError, http.client.HTTPException):
+    sys.exit(1)
+PY
+}
 
 # === SSH HARDENING (мастер) ===
 # На минимальных образах ufw может отсутствовать: без установки сервер останется без файервола.
@@ -799,60 +1046,114 @@ sys.exit(1)' "$SSH_CONNECTION" <<< "$sockets"
 # show added объединяет IPv4 и IPv6. Доступ подтверждает только реальная
 # строка ALLOW IN того же семейства, без условий на интерфейс или назначение.
 masterSSHKnownACL() {
-  local profile=''
   if [[ -z $peer ]] || ! masterSSHSession; then
     echo 'не подтверждена текущая SSH-сессия' >&2; return 1
   fi
   masterSSHDefaults || { echo 'нестандартная политика или выключен IPv6' >&2; return 1; }
-  if [[ $rules == *OpenSSH* ]]; then
-    profile=$(LC_ALL=C ufw app info OpenSSH) || { echo 'профиль OpenSSH недоступен' >&2; return 1; }
-  fi
-  python3 -I -c 'import ipaddress, re, sys
+  local line name info app='^[0-9,:]+(/(tcp|udp))?[[:space:]]+\(([a-zA-Z0-9][a-zA-Z0-9._+ -]{0,63})( \(v6\))?\)[[:space:]]+ALLOW[[:space:]]+IN '
+  local -a reports=()
+  local -A seen=()
+  while IFS= read -r line; do
+    [[ $line =~ $app ]] || continue
+    name=${BASH_REMATCH[3]}
+    [[ $name != v6 && $name != all && ! ${seen[$name]+found} ]] || continue
+    info=$(LC_ALL=C ufw app info "$name" 2>&1) || { echo "профиль $name недоступен" >&2; return 1; }
+    reports+=("$name" "$info")
+    seen[$name]=1
+  done <<< "$status"
+  python3 -I - "$peer" "$target" "$status" "$rules" "${reports[@]}" <<'PY'
+import ipaddress, json, re, sys
 peer = ipaddress.ip_address(sys.argv[1])
-status, rules, profile = sys.argv[2:]
-if profile and (not profile.startswith("Profile: OpenSSH\n") or
-                profile.count("\nPort:") != 1 or profile.split("\nPort:", 1)[1].split() != ["22/tcp"]):
-    sys.exit("профиль OpenSSH должен разрешать только 22/tcp")
-expected, ssh = set(), []
+target = int(sys.argv[2])
+status, rules = sys.argv[3:5]
+profiles = dict(zip(sys.argv[5::2], sys.argv[6::2]))
+apps = {}
+for name, info in profiles.items():
+    parts = re.split(r"\nPorts?:\n", info)
+    if len(parts) != 2 or not info.startswith(f"Profile: {name}\n") or info.count("Profile:") != 1:
+        sys.exit(f"неоднозначный профиль {name}")
+    apps[name] = [row.strip() for row in parts[1].splitlines()]
+    if not apps[name] or name == "OpenSSH" and apps[name] != ["22/tcp"]:
+        sys.exit(f"неверный набор портов профиля {name}")
+
+actual, expected, ssh, spans = [], [], [], []
 defaults = 0
 for line in status.splitlines()[1:]:
-    text = " ".join(line.partition("#")[0].split())
-    if text in ("", "To Action From", "-- ------ ----") or text.startswith(("Logging:", "New profiles:")):
+    columns, sep, comment = line.partition(" # ")
+    text = " ".join(columns.split()) + sep + comment
+    if text in ("", "To Action From", "-- ------ ----", "New profiles: skip") or text.startswith("Logging:"):
         continue
+    if text.startswith("New profiles:"):
+        sys.exit("нестандартная политика новых профилей UFW")
     if re.fullmatch(r"Default: deny \(incoming\), allow \(outgoing\)(, (disabled|deny) \(routed\))?", text):
         defaults += 1
         continue
-    dst, sep, src = text.partition(" ALLOW IN ")
-    if not sep:
+    if " ALLOW IN " not in text:
         sys.exit("нестандартная политика или правило вместо ALLOW IN")
-    if src == "Anywhere (v6)":
-        if not dst.endswith((" (v6)", " (v6))")):
-            sys.exit("неясное семейство правила IPv6")
-        dst = dst.replace(" (v6)", "")
-    app = dst in ("22/tcp (OpenSSH)", "OpenSSH")
-    if app and not profile:
-        sys.exit("не проверен профиль OpenSSH")
-    if not app and not re.fullmatch(r"22/tcp|(?:80|443|8443)(?:/tcp)?", dst):
-        sys.exit("нестандартный порт, профиль или ограничение UFW")
-    if src in ("Anywhere", "Anywhere (v6)"):
-        net = ipaddress.ip_network("::/0" if src.endswith("(v6)") else "0.0.0.0/0")
-        expected.add("ufw allow " + ("OpenSSH" if app else dst))
-    else:
+    actual.append(text)
+if defaults != 1:
+    sys.exit("не подтверждена политика deny incoming, allow outgoing")
+
+def check_ports(group, name, net):
+    ports, _, proto = group.partition("/")
+    if not re.fullmatch(r"[0-9]+|[0-9,:]+/(?:tcp|udp)", group):
+        sys.exit(f"неизвестные порты или протокол: {name}")
+    for span in ports.split(","):
+        if not re.fullmatch(r"[1-9][0-9]{0,4}(?::[1-9][0-9]{0,4})?", span):
+            sys.exit(f"неверный порт: {name}")
+        lo, _, hi = span.partition(":")
+        lo, hi = int(lo), int(hi or lo)
+        if not lo <= hi <= 65535:
+            sys.exit(f"неверный диапазон портов: {name}")
+        if proto != "udp" and lo <= target <= hi:
+            sys.exit(f"{name} пересекает новый SSH-порт {target}")
+        if proto != "udp" and lo <= 22 <= hi:
+            if name not in ("22/tcp", "OpenSSH"):
+                sys.exit(f"{name} пересекает SSH на 22")
+            ssh.append(net)
+        for a, b, transport, network in spans:
+            if (a <= hi and lo <= b and (not proto or not transport or proto == transport)
+                    and net.version == network.version and net.overlaps(network)):
+                sys.exit(f"пересекаются разрешения UFW: {name}")
+        spans.append((lo, hi, proto, net))
+
+# Восстанавливаем каждую строку status verbose из show added и app info,
+# включая обе семьи публичного правила и каждую группу портов профиля.
+for row in rules.splitlines()[1:]:
+    match = re.fullmatch(r"ufw allow (.+?)(?: comment '([^']+)')?", row)
+    if not match:
+        sys.exit("ожидалось простое входящее разрешение в ufw show added")
+    spec, comment = match.groups()
+    scoped = re.fullmatch(r"from (\S+) to any (port|app) (.+)", spec)
+    if scoped:
+        src, kind, spec = scoped.groups()
         try:
-            net = ipaddress.ip_network(src)
+            sources = [(src, ipaddress.ip_network(src))]
         except ValueError:
             sys.exit("нестандартный источник UFW")
-        spec = "app OpenSSH" if app else "port " + dst.replace("/tcp", " proto tcp")
-        expected.add(f"ufw allow from {src} to any {spec}")
-    if app or dst == "22/tcp":
-        ssh.append(net)
-added = [r.partition(" comment ")[0] for r in rules.splitlines()[1:] if r.strip()]
-if defaults != 1 or sorted(expected) != sorted(added):
-    sys.exit("правила UFW не согласуются с активной политикой")
+        if kind == "port":
+            spec = spec.replace(" proto ", "/")
+    else:
+        sources = [("Anywhere", ipaddress.ip_network("0.0.0.0/0")), ("Anywhere (v6)", ipaddress.ip_network("::/0"))]
+    name = spec[1:-1] if spec.startswith("'") and spec.endswith("'") else spec
+    simple = bool(re.fullmatch(r"[1-9][0-9]{0,4}(?:/(?:tcp|udp))?", spec))
+    if (not simple and name not in apps) or (scoped and (kind == "port") != simple):
+        sys.exit("неизвестный профиль, порт или ограничение в ufw show added")
+    for src, net in sources:
+        for group in [spec] if simple else apps[name]:
+            check_ports(group, name, net)
+            if simple:
+                dst = group + (" (v6)" if src == "Anywhere (v6)" else "")
+            else:
+                suffix = " (v6)" if net.version == 6 else ""
+                dst = f"{group} ({name}{suffix})"
+            expected.append(f"{dst} ALLOW IN {src}" + (f" # {comment}" if comment else ""))
+if sorted(actual) != sorted(expected):
+    sys.exit("не совпадают status verbose и show added" + (": " + ", ".join(apps) if apps else ""))
 if not any(peer in net for net in ssh):
     sys.exit("IP текущей сессии не входит в разрешённую область")
-if any(a.version == b.version and a.overlaps(b) for i,a in enumerate(ssh) for b in ssh[:i]):
-    sys.exit("пересекаются разрешения SSH")' "$peer" "$status" "$rules" "$profile"
+print(json.dumps(profiles, sort_keys=True))
+PY
 }
 
 # Не меняем политики даже временно. При IPV6=no резервный 22 на IPv6
@@ -869,7 +1170,7 @@ masterSSHDefaults() {
 # Как в worker ноды: CLI не умеет «удалить, только если комментарий тот же».
 # Проверяем снимок под штатным lock UFW, до создания frontend не читаем кеш.
 masterSSHActiveWrite() {
-  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, sys
+  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, json, sys
 from ufw.frontend import UFWFrontend, parse_command
 from ufw.util import create_lock, release_lock
 sys.argv[0] = "/usr/sbin/ufw"
@@ -879,12 +1180,188 @@ if lock is None:
     sys.exit("не удалось заблокировать UFW")
 try:
     ui = UFWFrontend(False)
-    if ui.do_action("status-verbose", "", "", False).rstrip("\n") != sys.argv[1]:
+    if (ui.do_action("status-verbose", "", "", False).rstrip("\n") != sys.argv[2] or
+            ui.get_show_added().rstrip("\n") != sys.argv[3]):
         sys.exit("правила UFW изменились")
-    cmd = parse_command([sys.argv[0], *sys.argv[2:]])
+    if sys.argv[4] == "allow":
+        for name, info in json.loads(sys.argv[1]).items():
+            if ui.get_application_info(name).rstrip("\n") != info:
+                sys.exit(f"профиль {name} изменился")
+    cmd = parse_command([sys.argv[0], *sys.argv[4:]])
     if cmd.action != "allow" or cmd.data["iptype"] not in ("v4", "v6") or cmd.force or cmd.dryrun:
         sys.exit("неожиданный формат команды UFW")
     ui.do_action(cmd.action, cmd.data["rule"], cmd.data["iptype"], False)
+finally:
+    release_lock(lock)' "$profiles" "$@"
+}
+
+# Между записью и enable нельзя отпускать lock: чужой reset закроет оба SSH-порта.
+masterSSHInactiveWrite() {
+  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, ipaddress, json, os, subprocess, sys
+from pathlib import Path
+from ufw.common import UFWRule
+from ufw.frontend import UFWFrontend, parse_command
+from ufw.util import cmd, create_lock, release_lock
+sys.argv[0] = "/usr/sbin/ufw"
+gettext.install("ufw")
+op = sys.argv[1]
+
+def stock_filters():
+    # Эталон строим из пакета в отдельной сети: формат -S зависит от версии iptables.
+    probe = r"""
+import gettext, json, os, shutil, subprocess, sys
+from pathlib import Path
+if os.readlink("/proc/self/ns/net") == sys.argv[1]:
+    sys.exit("нет изоляции сети")
+for path in ("/run", "/tmp", "/etc/default", "/etc/ufw"):
+    subprocess.run(["mount", "-t", "tmpfs", "-o", "mode=755", "tmpfs", path], check=True)
+Path("/etc/default/ufw").write_text("IPV6=yes\nDEFAULT_INPUT_POLICY=DROP\nDEFAULT_OUTPUT_POLICY=ACCEPT\n"
+    "DEFAULT_FORWARD_POLICY=DROP\nDEFAULT_APPLICATION_POLICY=SKIP\nMANAGE_BUILTINS=no\n"
+    "IPT_SYSCTL=/etc/ufw/sysctl.conf\nIPT_MODULES=\n")
+Path("/etc/ufw/sysctl.conf").touch()
+Path("/etc/ufw/applications.d").mkdir()
+shutil.copy("/usr/share/ufw/ufw.conf", "/etc/ufw/")
+for path in Path("/usr/share/ufw/iptables").glob("*.rules"):
+    shutil.copy(path, "/etc/ufw/")
+sys.argv[0] = "/usr/sbin/ufw"
+gettext.install("ufw")
+from ufw.frontend import UFWFrontend, parse_command
+ui = UFWFrontend(False)
+def tables():
+    return [subprocess.check_output([tool, "-S"], text=True).splitlines()
+            for tool in (ui.backend.iptables, ui.backend.ip6tables)]
+empty = tables()
+# После первой записи UFW дополняет служебные цепочки user-limit, в том числе в IPv6.
+for remove in (False, True):
+    rule = parse_command([sys.argv[0], "allow", "80/tcp"]).data["rule"]
+    rule.remove = remove
+    ui.set_rule(rule, "both")
+ui.set_enabled(True)
+enabled = tables()
+ui.set_enabled(False)
+print(json.dumps([empty, enabled, tables()]))
+"""
+    try:
+        return json.loads(subprocess.check_output([
+            "/usr/bin/unshare", "-mn", "--propagation", "private", sys.executable, "-IB", "-c", probe,
+            os.readlink("/proc/self/ns/net")], env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        sys.exit("не удалось проверить эталон UFW в изолированной сети")
+
+def snapshot():
+    for base in ("before", "after"):
+        for suffix in (".init", ".rules", "6.rules"):
+            path = Path("/etc/ufw", base + suffix)
+            package = Path("/usr/share/ufw", "" if suffix == ".init" else "iptables", path.name)
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != package.read_bytes():
+                sys.exit(f"нестандартный файл UFW: {path}")
+    ui = UFWFrontend(False)
+    defaults = ui.backend.defaults
+    if (not ui.backend.use_ipv6() or defaults.get("default_input_policy") != "drop" or
+            defaults.get("default_output_policy") != "accept" or defaults.get("default_forward_policy") != "drop" or
+            defaults.get("manage_builtins") != "no" or defaults.get("loglevel") != "low"):
+        sys.exit("политика UFW изменилась")
+    return ui
+
+def check_rules(ui, expected):
+    saved = ui.backend.get_rules()
+    # get_rules возвращает сначала IPv4, затем IPv6; match учитывает и владельца.
+    ordered = sorted(expected, key=lambda r: r.v6)
+    if len(saved) != len(ordered) or any(UFWRule.match(a, b) != 0 for a, b in zip(saved, ordered)):
+        sys.exit("не подтверждены правила UFW")
+
+def check_state(ui, active):
+    status = ui.do_action("status", "", "", False).strip()
+    enabled = ui.backend.defaults.get("enabled")
+    if active:
+        valid = enabled == "yes" and status.partition("\n")[0] == "Status: active"
+    else:
+        valid = enabled == "no" and status == "Status: inactive"
+    if not valid:
+        sys.exit("состояние UFW изменилось")
+    if not active:
+        check_live(ui, [])
+
+def check_live(ui, expected, partial=False):
+    # status читает правила из файлов, а не из загруженных цепочек.
+    for v6, tool, prefix in ((False, ui.backend.iptables, "ufw"), (True, ui.backend.ip6tables, "ufw6")):
+        rc, output = cmd([tool, "-S"])
+        lines = output.splitlines()
+        if rc or not lines:
+            sys.exit(f"не удалось прочитать фильтр {prefix}")
+        if (not expected or partial) and lines in (empty[v6], stopped[v6]):
+            continue
+        chain = f"-A {prefix}-user-input "
+        actual = [line for line in lines if line.startswith(chain)]
+        if (not expected or "-P INPUT DROP" not in lines or f"-A INPUT -j {prefix}-before-input" not in lines or
+                f"-A {prefix}-before-input -j {prefix}-user-input" not in lines or
+                [line for line in lines if not line.startswith(chain)] != enabled[v6]):
+            sys.exit(f"не подтверждены политика или цепочки фильтра {prefix}")
+        want = []
+        for r in expected:
+            if r.v6 == v6:
+                src = "" if r.src in ("0.0.0.0/0", "::/0") else f" -s {ipaddress.ip_network(r.src)}"
+                want.append(f"-A {prefix}-user-input{src} -p tcp -m tcp --dport {r.dport} -j ACCEPT")
+        if partial:
+            want = [row for row in want if row in actual]
+        if actual != want:
+            sys.exit("не подтверждены действующие правила UFW")
+
+lock = create_lock(lockfile="/run/ufw.lock", dryrun=False)
+if lock is None:
+    sys.exit("не удалось заблокировать UFW")
+try:
+    expected = []
+    for spec in sys.argv[2:]:
+        action = parse_command([sys.argv[0], "allow", *spec.split()])
+        rule, family = action.data["rule"], action.data["iptype"]
+        if action.action != "allow" or family not in ("v4", "v6", "both") or not rule.comment:
+            sys.exit("неожиданный формат команды UFW")
+        for ip in ("v4", "v6") if family == "both" else (family,):
+            r = rule.dup_rule()
+            r.set_v6(ip == "v6")
+            r.normalize()
+            expected.append(r)
+    empty, enabled, stopped = stock_filters()
+    ui = snapshot()
+    if op == "allow":
+        check_state(ui, False)
+        check_rules(ui, [])
+        print("writing", flush=True)
+        for r in expected:
+            ui.do_action("allow", r.dup_rule(), "v6" if r.v6 else "v4", False)
+        ui = snapshot()
+        check_state(ui, False)
+        check_rules(ui, expected)
+        print("enabling", flush=True)
+        ui.do_action("enable", "", "", True)
+        ui = snapshot()
+        check_state(ui, True)
+        check_rules(ui, expected)
+        check_live(ui, expected)
+    elif op in ("delete", "rollback", "partial"):
+        if op != "delete":
+            # После подтверждения enable исчезновение даже одного ALLOW — уже чужое изменение.
+            check_rules(ui, expected)
+            if op == "rollback":
+                check_state(ui, True)
+            check_live(ui, expected, partial=op == "partial")
+            ui.do_action("disable", "", "", True)
+            ui = snapshot()
+        check_state(ui, False)
+        drift = False
+        for r in reversed(expected):
+            matches = [UFWRule.match(old, r) for old in ui.backend.get_rules()]
+            if any(m < 0 for m in matches) or matches.count(0) > 1:
+                drift = True
+            elif 0 in matches:
+                r.remove = True
+                ui.do_action("allow", r, "v6" if r.v6 else "v4", False)
+        saved = snapshot().backend.get_rules()
+        if drift or any(UFWRule.match(old, r) == 0 for old in saved for r in expected):
+            sys.exit("не подтверждён откат правил UFW")
+    else:
+        sys.exit("неизвестное действие UFW")
 finally:
     release_lock(lock)' "$@"
 }
@@ -892,7 +1369,6 @@ finally:
 # После записи разрешена ровно одна новая строка; проверяем и сохранённые
 # правила, и активный вход. При чужих изменениях ничего не удаляем.
 masterSSHCheckRule() {
-  local added
   current=$(LC_ALL=C ufw status verbose) && added=$(LC_ALL=C ufw show added) || return 1
   python3 -I -c 'import sys
 status, current, rules, added, peer, port, owner = sys.argv[1:]
@@ -929,8 +1405,8 @@ masterSSH() (
   if [[ -n ${SSH_CONNECTION:-} ]]; then
     [[ " ${ports[*]} " == *" ${SSH_CONNECTION##* } "* ]] || exit 1
   fi
-  local unit action keys current status rules peer='' inactive=0
-  local -a opened=()
+  local unit action keys current status rules profiles peer='' inactive=0
+  local -a opened=() plan=()
   if systemctl is-active --quiet ssh.socket; then unit=ssh.socket; action=restart
   elif systemctl is-active --quiet sshd.socket; then unit=sshd.socket; action=restart
   elif systemctl is-active --quiet ssh.service; then unit=ssh.service; action=reload
@@ -939,64 +1415,82 @@ masterSSH() (
   keys=$(masterSSHKeys "${ports[0]}")
   status=$(LC_ALL=C ufw status verbose)
   rules=$(LC_ALL=C ufw show added)
-  [[ $status == 'Status: active'* || $status == 'Status: inactive'* ]] || exit 1
-  [[ $rules == 'Added user rules'* ]] || exit 1
+  [[ ${status%%$'\n'*} == 'Status: active' || $status == 'Status: inactive' ]] || {
+    echo 'ОШИБКА: состояние UFW неизвестно. SSH и UFW не изменены.' >&2; exit 1; }
+  [[ $rules == 'Added user rules'* ]] || { echo 'ОШИБКА: неизвестный формат ufw show added' >&2; exit 1; }
   if [[ " ${ports[*]} " == *' 22 '* ]]; then peer=$(masterSSHPeer) || peer=''; fi
-  if [[ $status == 'Status: inactive'* ]]; then
+  if [[ $status == 'Status: inactive' ]]; then
     inactive=1
+    if [[ " ${ports[*]} " == *' 8443 '* ]]; then
+      echo 'ОШИБКА: SSH использует 8443. Настройте UFW вручную, публичный доступ к 8443 не добавлен.' >&2
+      exit 1
+    fi
     if [[ " ${ports[*]} " == *' 22 '* && -z $peer ]]; then
       echo 'ОШИБКА: нет проверенного IP сессии для резервного входа на 22. SSH и UFW не изменены.' >&2
       exit 1
     fi
-    if ! masterSSHDefaults || ! awk 'NR>1 && NF {exit 1}' <<< "$rules"; then
+    if ! masterSSHDefaults || ! awk 'NR==2 && $0=="(None)" {next} NR>1 && NF {exit 1}' <<< "$rules"; then
       echo 'ОШИБКА: нестандартные политики или правила неактивного UFW. Настройте его вручную.' >&2
       exit 1
     fi
-  elif [[ -z $target ]] && ! current=$(masterSSHKnownACL 2>&1); then
-    echo "⚠️ UFW: ${current:-не удалось проверить доступ}. Оставлен SSH на 22, правила не изменены. Проверьте SSH и веб-порты вручную." >&2
-    target=22
   fi
   local migrate=0
   if [[ -z $target ]]; then
-    migrate=1
     if masterSSHValidTarget "$saved"; then
       target=$saved
     else
       target=$(genSSHPort)
     fi
     [[ -n $target ]] || { echo 'ОШИБКА: нет свободного SSH-порта' >&2; exit 1; }
-    current=$(ss -H -ltn "sport = :$target")
-    [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+    if ((!inactive)) && ! profiles=$(masterSSHKnownACL 2>&1); then
+      echo "⚠️ UFW: ${profiles:-не удалось проверить доступ}. Оставлен SSH на 22, правила не изменены. Проверьте SSH и веб-порты вручную." >&2
+      target=22
+    else
+      migrate=1
+      current=$(ss -H -ltn "sport = :$target")
+      [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+    fi
   fi
 
-  local pending='' backup='' candidate='' owner='' changed=0 enabling=0
-  # До начала проверено отсутствие совпадающих правил. Повторяем при
-  # удалении точную форму allow (включая источник), не удаляем по номеру.
+  # Перед заменой конфига и после reload: профиль и сессия могут измениться независимо от правил.
+  recheckSSHFirewall() {
+    current=$(LC_ALL=C ufw show added)
+    [[ $current == "$rules" ]] || { echo 'Правила UFW изменились во время проверки SSH' >&2; exit 1; }
+    current=$(LC_ALL=C ufw status verbose)
+    [[ $current == "$status" ]] || { echo 'Состояние UFW изменилось во время проверки SSH' >&2; exit 1; }
+    if ((inactive)); then
+      masterSSHDefaults || { echo 'Политика неактивного UFW изменилась' >&2; exit 1; }
+    else
+      current=$(masterSSHKnownACL) || exit 1
+      [[ $current == "$profiles" ]] || { echo 'Профили UFW изменились во время проверки SSH' >&2; exit 1; }
+    fi
+  }
+  local pending='' backup='' candidate='' owner='' changed=0 attempted='' confirmed=0
+  # При откате повторяем точную форму allow, не удаляем по номеру.
   sshFirewallRule() {
+    local added
     local -a spec=("$2/tcp")
     if [[ $2 == 22 || ( $inactive == 0 && $2 == "$target" ) ]]; then
       spec=(from "$peer" to any port "$2" proto tcp)
     fi
     if ((!inactive)); then
       if [[ $1 == delete ]]; then
-        masterSSHCheckRule && masterSSHActiveWrite "$current" delete allow "${spec[@]}" &&
+        masterSSHCheckRule && masterSSHActiveWrite "$current" "$added" delete allow "${spec[@]}" &&
           current=$(LC_ALL=C ufw status verbose) && [[ $current == "$status" ]] &&
           current=$(LC_ALL=C ufw show added) && [[ $current == "$rules" ]]
       else
         # Даже при ненулевом exit правило могло попасть в UFW.
         owner="XKIT:ssh-${pending##*.}"
         opened+=("$2")
-        masterSSHActiveWrite "$status" allow "${spec[@]}" comment "$owner" && masterSSHCheckRule
+        masterSSHActiveWrite "$status" "$rules" allow "${spec[@]}" comment "$owner" && masterSSHCheckRule
       fi
-    elif [[ $1 == delete ]]; then
-      ufw delete allow "${spec[@]}"
     else
-      ufw allow "${spec[@]}" comment "XKIT:$1" >/dev/null || return 1
+      plan+=("${spec[*]} comment XKIT:$1-${pending##*.}")
       opened+=("$2")
     fi
   }
   rollbackSSH() {
-    local rc=$? idx
+    local rc=$? undo=delete
     trap - EXIT INT TERM HUP
     set +e
     if ((rc)); then
@@ -1010,20 +1504,15 @@ masterSSH() (
           backup=''
         fi
       fi
-      # enable может вернуть ошибку уже после включения. До подтверждения
-      # disable не убираем страховку исходных SSH-портов.
-      if ((enabling)) && ufw --force disable >/dev/null &&
-          current=$(LC_ALL=C ufw status) && [[ $current == 'Status: inactive' ]]; then
-        enabling=0
-      fi
-      for ((idx=${#opened[@]}-1; idx>=0; idx--)); do
-        port=${opened[idx]}
-        if ((enabling)) && [[ " ${ports[*]} " == *" $port "* ]]; then
-          echo "ОШИБКА: отключение UFW не подтверждено, сохранён вход на $port" >&2
-          continue
+      if ((inactive)); then
+        if ((confirmed)); then undo=rollback
+        elif [[ $attempted == *enabling ]]; then undo=partial; fi
+        if [[ -n $attempted ]] && ! masterSSHInactiveWrite "$undo" "${plan[@]}"; then
+          echo 'ОШИБКА: откат UFW не подтверждён. Проверьте правило UFW для каждого SSH-порта вручную.' >&2
         fi
-        sshFirewallRule delete "$port" || echo "Проверьте правило UFW для $port" >&2
-      done
+      elif ((${#opened[@]})); then
+        sshFirewallRule delete "$target" || echo "Проверьте правило UFW для $target" >&2
+      fi
     fi
     rm -f -- "$pending" "$candidate" "$backup"
     exit "$rc"
@@ -1048,6 +1537,7 @@ masterSSH() (
     grep -qx 'port 22' <<< "$current"
     grep -qx "port $target" <<< "$current"
     effective=$current
+    recheckSSHFirewall
     cmp -s "$cfg" "$backup"
     changed=1
     mv -fT "$candidate" "$cfg"
@@ -1061,20 +1551,12 @@ masterSSH() (
   done
   printf '%s\n' "$target" > "$pending"
   chmod 600 "$pending"
-  if ((inactive || migrate)); then
-    current=$(LC_ALL=C ufw show added)
-    [[ $current == "$rules" ]] || { echo 'Правила UFW изменились во время проверки SSH' >&2; exit 1; }
-    current=$(LC_ALL=C ufw status verbose)
-    [[ $current == "$status" ]] || { echo 'Состояние UFW изменилось во время проверки SSH' >&2; exit 1; }
-  fi
+  if ((inactive || migrate)); then recheckSSHFirewall; fi
   if ((inactive)); then
     for port in "${ports[@]}"; do
       [[ $port != "$target" ]] || continue
       sshFirewallRule ssh-fallback "$port"
     done
-  elif ((migrate)); then
-    # После reload сессия или профиль могли измениться без изменения правил.
-    masterSSHKnownACL || exit 1
   fi
   if ((inactive || migrate)); then
     sshFirewallRule ssh "$target" || { echo "ОШИБКА: не подтверждено правило UFW для SSH на $target" >&2; exit 1; }
@@ -1088,11 +1570,14 @@ masterSSH() (
         sshFirewallRule "${web#*:}" "$port"
       fi
     done
-    enabling=1
-    ufw --force enable >/dev/null
+    attempted=$(masterSSHInactiveWrite allow "${plan[@]}") || exit 1
+    [[ $attempted == *enabling ]] || exit 1
+    confirmed=1
+  else
+    current=$(LC_ALL=C ufw status)
+    [[ $current == 'Status: active'* ]] || { echo 'ОШИБКА: UFW не активен' >&2; exit 1; }
+    echo 'UFW уже активен: веб-правила не изменены. Проверьте доступ извне на TCP 80, 443 и 8443 (сайт Hysteria2).' >&2
   fi
-  current=$(LC_ALL=C ufw status)
-  [[ $current == 'Status: active'* ]] || { echo 'ОШИБКА: UFW не активен' >&2; exit 1; }
   mv -fT "$pending" "$SSH_PORT_FILE"
   exit 0
 )
@@ -1130,26 +1615,147 @@ if [[ ${SSH_FALLBACK_22:-0} == 1 ]]; then
 fi
 
 # === запуск ===
-# УРОК (MSK reinstall, 27.11.2026): `nginx -t` ≠ «nginx встанет». Юнит
-# nginx.org — Type=forking с PIDFile=/run/nginx.pid; процесс, поднятый
-# МИМО systemd (плагин certbot --nginx / прошлая попытка), ExecStop не
-# убивает (pid-файл пустой) → новый мастер падает на bind() :80
-# (EADDRINUSE) → nginx.service failed → установка обрывается ДО xray
-# и панели. Чистим состояние ДО старта: стоп юнита, дожать выживших
-# мастеров, очистить pid-файл, дождаться :80, старт с явной ошибкой.
+# После webroot nginx может уже обслуживать другие сайты. Не убиваем
+# чужой процесс при занятом порте и не удаляем его PID-файл.
 systemctl daemon-reload
-nginx -t || { echo "ОШИБКА: nginx конфиг невалиден (проверьте сертификат/пути)"; exit 1; }
-systemctl stop nginx >/dev/null 2>&1 || true
-pkill -x nginx >/dev/null 2>&1 || true
-for _ in $(seq 1 20); do
-  ss -tln 2>/dev/null | grep -qE ':80 ' || break
-  sleep 0.5
-done
-rm -f /run/nginx.pid
-systemctl start nginx || {
-  echo "ОШИБКА: nginx не стартовал после очистки портов — journalctl -xu nginx.service"
+publishPanelVhost() (
+  local conf=/etc/nginx/conf.d/xkit-panel.conf stage='' expected=$TMP/panel.vhost
+  local action=reload attempted=0 ipv6=0 hits=0 listeners lock started='' rc=0
+  local webPorts='( sport = :8443 or sport = :8081 )'
+  local -a ports=(8443 8081 80)
+  acmeDirectory /etc/nginx/conf.d || exit 1
+  exec {lock}</etc/nginx/conf.d || exit 1
+  flock -n "$lock" || exit 1
+  listeners=$(ss -Hlnt "$webPorts") || exit 1
+  [[ -z $listeners ]] || { echo 'ОШИБКА: TCP 8443 или 8081 уже занят. Проверьте владельца порта.' >&2; exit 1; }
+  systemctl is-active --quiet nginx || { [[ $? == 3 ]] || exit 1; action=start; }
+  # При повторном использовании сертификата проверка DNS могла не запускаться.
+  if [[ -n ${DNS_AAAA:-} || -n $(ip -6 -o addr show scope global) ]]; then
+    ipv6=1
+    ports+=(v6)
+  fi
+  renderPanelVhost "$ipv6" >"$expected" || exit 1
+  panelVhostOwned() {
+    [[ ! -L $conf && $conf -ef $stage ]] && cmp -s "$expected" "$conf"
+  }
+  panelUnit() {
+    systemctl show --all -p ActiveState -p MainPID -p InvocationID -p Job nginx
+  }
+  panelSockets() {
+    local sockets
+    sockets=$(ss -Hlnpt "$webPorts") || return 1
+    # При listen 8443 nginx обслуживает и 127.0.0.1 тем же IPv4-сокетом.
+    # 8081 без TLS должен остаться строго локальным.
+    # При откате проверяем владельца обоих портов даже при ошибочном wildcard.
+    awk -v pid="${1:-}" '
+      pid && !index($0,"pid=" pid ",") {next}
+      !pid && $4 != "0.0.0.0:8443" && $4 != "127.0.0.1:8081" {bad=1}
+      $4 ~ /:8443$/ {tls++}
+      $4 ~ /:8081$/ {plain++}
+      END {exit (bad || !tls || !plain || (!pid && NR != 2))}' <<<"$sockets"
+  }
+  panelVhostRollback() {
+    # Даже при ненулевом коде start/reload сайт мог уже примениться.
+    local unit pid
+    if [[ $action == reload ]]; then
+      # On a concurrent configuration change never reload the conflicting
+      # file. The rejected nginx cycle can hold partial binds during retries.
+      if nginxPreflight; then
+        systemctl reload nginx || return 1
+      else
+        echo 'Конфигурация nginx изменилась. Проверьте её перед следующим reload.' >&2
+      fi
+    else
+      unit=$(panelUnit) || return 1
+      if ! grep -Fxq 'ActiveState=inactive' <<<"$unit"; then
+        [[ -n $started && $unit == "$started" ]] && grep -Fxq 'Job=' <<<"$unit" || return 1
+        grep -Fxq 'ActiveState=active' <<<"$unit" && grep -Eq '^InvocationID=[[:xdigit:]]{32}$' <<<"$unit" || return 1
+        pid=$(awk -F= '$1=="MainPID" {print $2}' <<<"$unit")
+        [[ $pid =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef $(command -v nginx) ]] && panelSockets "$pid" || return 1
+        [[ $(panelUnit) == "$started" ]] && systemctl stop nginx || return 1
+        unit=$(panelUnit) && grep -Fxq 'ActiveState=inactive' <<<"$unit" || return 1
+      fi
+    fi
+    for _ in {1..50}; do
+      listeners=$(ss -Hlnt "$webPorts") || return 1
+      [[ -z $listeners ]] && return 0
+      sleep .1
+    done
+    return 1
+  }
+  cleanupPanelVhost() {
+    local rc=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    if (( rc != 0 )) && [[ -n $stage && ( $conf -ef $stage || $attempted == 1 ) ]]; then
+      if ! panelVhostOwned || ! rm -- "$conf"; then
+        echo 'ОШИБКА: файл сайта изменён или не удалён, проверьте nginx вручную.' >&2
+      elif (( attempted )) && ! panelVhostRollback; then
+        echo 'ОШИБКА: проверьте откат nginx вручную (состояние службы и порты).' >&2
+      fi
+    fi
+    if [[ -n $stage ]]; then rm -f -- "$stage" || exit 1; fi
+    exit "$rc"
+  }
+  trap cleanupPanelVhost EXIT
+  trap 'exit 1' HUP INT TERM
+  stage=$(mktemp /etc/nginx/conf.d/.xkit-panel-XXXXXXXX) || exit 1
+  cp "$expected" "$stage" && ln -T "$stage" "$conf" || {
+    echo 'ОШИБКА: не удалось создать xkit-panel.conf без замены. Используйте обновление в панели.' >&2; exit 1; }
+  if ! nginxPreflight "$action" "$expected"; then
+    echo 'ОШИБКА: проверьте nginx -t, имена сайтов и listen на 8443/8081. Остановленный nginx с другими сайтами не запускаем.' >&2; exit 1
+  fi
+  panelVhostOwned || exit 1
+  if [[ $action == start ]]; then
+    listeners=$(ss -Hlnt 'sport = :80') && [[ -z $listeners ]] || exit 1
+    local before
+    before=$(panelUnit) && grep -Fxq 'ActiveState=inactive' <<<"$before" &&
+      grep -Fxq 'MainPID=0' <<<"$before" && grep -Fxq 'Job=' <<<"$before" || exit 1
+  fi
+  # A terminal disconnect can arrive after the unit starts but before
+  # systemctl returns. Defer cancellation until we can identify our unit.
+  local interrupted=0
+  trap 'interrupted=1' HUP INT TERM
+  attempted=1
+  if [[ $action == start ]]; then
+    # Keep waiting for the start job even if the SSH process group gets HUP.
+    (trap '' HUP INT TERM; systemctl start nginx) || rc=$?
+    started=$(trap '' HUP INT TERM; panelUnit) || exit 1
+  else
+    systemctl reload nginx || rc=$?
+  fi
+  trap 'exit 1' HUP INT TERM
+  (( interrupted == 0 )) || exit 1
+  (( rc == 0 )) || exit 1
+  for _ in {1..15}; do
+    if panelWebProbe "${ports[@]}"; then hits=$((hits+1)); else hits=0; fi
+    if (( hits == 3 )); then
+      panelVhostOwned && panelSockets && nginxPreflight "$action" "$expected" || exit 1
+      exit 0
+    fi
+    sleep .1
+  done
   exit 1
-}
+)
+publishPanelVhost || { echo 'ОШИБКА: не подтверждено применение сайта nginx. Проверьте порты, сертификат и журнал nginx.' >&2; exit 1; }
+
+# TLS renewal: verified panel
+TLS_RENEWAL_FAILED=0
+if [[ $CERT_DIR == "/etc/letsencrypt/live/$DOMAIN" && $PANEL_VERIFIED == 1 ]]; then
+  tls_panel=${DEV_PANEL:-$INSTALL_DIR/xkit-panel}
+  # Без --dev установщик берёт Latest. У предыдущей MAIN этих команд нет.
+  if ! tls_help=$("$tls_panel" --help 2>/dev/null) ||
+     [[ $tls_help != *'xkit-panel --check-tls-renewal'* || $tls_help != *'xkit-panel --repair-tls-renewal --confirm'* ]]; then
+    echo '⚠️ Эта версия панели не поддерживает проверку автопродления TLS. Проверьте Certbot и применение сертификата в nginx вручную.' >&2
+    if [[ -n $DEV_PANEL ]]; then TLS_RENEWAL_FAILED=1; fi
+  elif [[ ${XKIT_NEW_LINEAGE:-0} == 1 ]]; then
+    # Только для сертификата, который был создан в текущем запуске.
+    "$tls_panel" --repair-tls-renewal --confirm "$DOMAIN" || TLS_RENEWAL_FAILED=1
+  elif ! "$tls_panel" --check-tls-renewal; then
+    echo '⚠️ Продление TLS не подтверждено. Настройки существующего сертификата не менялись. Проверьте раздел «Доктор».' >&2
+  fi
+fi
+# TLS renewal: end
 systemctl enable xray xkit-panel >/dev/null 2>&1
 
 # Restore runs after bootstrap so the new administrator and safety DB exist.
@@ -1192,13 +1798,14 @@ if ! systemctl is-active --quiet xkit-panel; then echo "  ✗ панель не 
 if ! systemctl is-active --quiet nginx; then echo "  ✗ nginx не запущен"; VERIFY_FAIL=1; else echo "  ✓ nginx активен"; fi
 # camo-заглушка на месте (маскировка)
 if [[ ! -f "$CAMO_DIR/index.html" ]]; then echo "  ✗ camo-сайт не создан"; VERIFY_FAIL=1; else echo "  ✓ camo-сайт на месте"; fi
-# панель отвечает через секретный путь (живой HTTP-замер)
-PANEL_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -k "https://127.0.0.1:8443/$SECRET/" -H "Host: $DOMAIN" 2>/dev/null || echo "000")
-if [[ "$PANEL_CODE" != "200" && "$PANEL_CODE" != "302" && "$PANEL_CODE" != "301" ]]; then
-  echo "  ⚠️  панель по секретному пути ответила HTTP=$PANEL_CODE (ожидался 200/302) — проверьте вручную"
+# HTTPS through REALITY: begin
+if panelWebProbe 443 8443 8080; then
+  echo '  ✓ Сайт через Xray и nginx, сертификат и готовность панели проверены локально. Доступ извне проверьте отдельно.'
 else
-  echo "  ✓ панель отвечает (HTTP $PANEL_CODE)"
+  echo '  ⚠️ Не подтверждены HTTPS на 443/8443 или готовность панели. Проверьте Xray, nginx и панель.' >&2
+  VERIFY_FAIL=1
 fi
+# HTTPS through REALITY: end
 if [[ "$CREDS_READY" != "1" ]]; then
   echo "  ✗ панель не применила пароль установщика за 30с (bootstrap не завершён)"
   VERIFY_FAIL=1
@@ -1247,4 +1854,8 @@ echo "  Маскировка: camo-сайт + секретный путь (по 
 echo "  Подписки: https://$DOMAIN/<префикс>/<subId> (префикс и ссылки — в панели, раздел Клиенты)"
 echo ""
 echo "  Сохраните пароль! Сменить можно в панели: Настройки → 🔑"
+if [[ $TLS_RENEWAL_FAILED == 1 ]]; then
+  echo '⚠️ Автопродление TLS не подтверждено. Не переустанавливайте панель. Проверьте Доктор и инструкцию по продлению через SSH.' >&2
+  exit 1
+fi
 echo ""

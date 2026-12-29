@@ -45,7 +45,7 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.4-dev.2"
+var Version = "2.1.4-dev.3"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
@@ -64,6 +64,11 @@ func main() {
 	// Подкоманды: reset-password, admin-url, status, restore. Только через SSH на сервер.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--check-tls-renewal", "--repair-tls-renewal":
+			if err := tlsRenewalCLI(os.Args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "reset-password", "admin-url", "status", "restore", "help", "--help", "-h":
 			runRescueCLI(os.Args[1])
 			return

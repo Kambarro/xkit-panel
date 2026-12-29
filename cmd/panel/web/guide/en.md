@@ -710,6 +710,12 @@ Run Doctor from the dashboard. Find the failed check and review the proposed act
 
 Repeat the check after the action, then connect from a device. A healthy service alone does not guarantee internet access on the phone.
 
+Certificate validity and TLS renewal are separate checks. An active timer is not enough: standalone Certbot may need port 80 while nginx is using it. Doctor inspects the configuration without contacting the certificate authority. Domain renewal does not apply to IP-only installations.
+
+On an existing master run `xkit-panel --check-tls-renewal` over SSH as root first. Back up the Certbot configuration, verify DNS and check external TCP 80 access. Only for a dedicated certificate on the standard XKIT website with no third-party automation, run `xkit-panel --repair-tls-renewal --confirm example.com` with your master domain. This tests renewal against staging and configures webroot and certificate deployment in nginx. If refused, review the reason instead of reinstalling. Run Doctor again.
+
+If the Certbot configuration changes during the operation and verification fails, XKIT does not overwrite the changes. Compare the current settings with `/etc/letsencrypt/renewal/.xkit-panel-backup` before retrying. Do not restore it blindly.
+
 ### Connected but no internet <!-- no-internet -->
 
 Check that access is active and that time and traffic limits are not exhausted. Refresh the subscription and try a different available profile.
@@ -725,6 +731,10 @@ Keep the current session open until a second login succeeds. If denied, check ad
 When installing the master, XKIT may assign a new SSH port. A local check does not prove that you can log in from your device. Open a second independent connection on the new port and verify that you can run a command after logging in. Keep port 22 available until then. Updating the panel alone does not move SSH.
 
 ### Firewall: ports and UFW rules <!-- firewall -->
+
+TCP 443 is the main HTTPS entry point. On TCP 8443 nginx serves the Hysteria2 cover site. REALITY uses the same site at 127.0.0.1:8443. Hysteria2 itself uses UDP 8443 by default. Allowing TCP does not allow UDP or vice versa.
+
+When enabling an empty UFW for the first time, the installer allows TCP 80, 443 and 8443. If UFW is already active, its web rules stay unchanged. Check external access to the site on 8443 and your provider's firewall. UDP is configured when you enable the protocol. The installer checks the ports of third-party UFW profiles. Conflicts with SSH or ambiguous policies prevent an automatic port change. Do not remove rules to bypass the check.
 
 Open Settings → Server in expert mode. Compare the expected port and TCP or UDP transport with active rules. An open port does not prove a service is running.
 

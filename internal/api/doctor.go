@@ -28,6 +28,9 @@ type DoctorCheck = doctorapi.Check
 func (s *Server) doctorAPI() *doctorapi.API {
 	nodes := s.nodesAPI()
 	return doctorapi.New(doctorapi.Deps{
+		CheckRenewal: func(ctx context.Context, domain string) DoctorCheck {
+			return InspectMasterRenewal(ctx, s.apiPrefix, domain)
+		},
 		CheckMasterCamo:   nodes.CheckMasterCamo,
 		CheckNodeSecurity: s.securityAPI().CheckNodeSecurity,
 		CheckNodeCamo:     nodes.CheckNodeCamo,

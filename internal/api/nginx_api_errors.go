@@ -39,6 +39,18 @@ const nginxAPI = `        location /$SECRET/api/ {
 
 var errUnknownNginx = errors.New("нестандартный или неполный xkit-panel.conf, требуется ручная проверка")
 
+// Reusing a valid leaf does not make an arbitrary Certbot configuration ours.
+// Only the installer vhost with the exact domain, ACME root and secret may opt in.
+func masterRenewalVhost(path, prefix, domain string) bool {
+	conf, _, err := panelNginxFile(path)
+	if err != nil || !strings.Contains(conf, "ssl_certificate /etc/letsencrypt/live/"+domain+"/fullchain.pem;") ||
+		!strings.Contains(conf, "location /.well-known/acme-challenge/ { root /var/www/xkit-acme;") {
+		return false
+	}
+	_, err = splitNginxAPI(conf, prefix, domain)
+	return err == nil
+}
+
 func splitNginxAPI(conf, prefix, domain string) (string, error) {
 	if !regexp.MustCompile(`^/[0-9a-f]{16}$`).MatchString(prefix) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`).MatchString(domain) {
 		return "", errUnknownNginx
@@ -80,6 +92,11 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 		"root "+root+";", "root $CAMO_DIR;",
 		prefix, "/$SECRET",
 	).Replace(conf)
+	const http4 = "    listen 80;\n"
+	normalized = strings.Replace(normalized, http4+"    listen [::]:80;\n    server_name ", http4+"    server_name ", 1)
+	// An explicit bind prevents nginx from merging the plaintext fallback
+	// into a concurrent wildcard. Only normalize the stock loopback address.
+	normalized = strings.Replace(normalized, "    listen 127.0.0.1:8081 bind;\n", "    listen 127.0.0.1:8081;\n", 1)
 	switch fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) {
 	case "1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
 		"1a64fed7aee73938003052e522d9262b665283ecfc97cbf8755b2a0bfef489c3", // 1.9.5 (no explicit upload limit)

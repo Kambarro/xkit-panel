@@ -54,7 +54,7 @@ func TestInstallDevDownloads(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			d := t.TempDir()
 			script := `set -euo pipefail
-TMP=$PWD;REPO=kambarro/xkit-panel;BRANCH=v2.1.4-dev.2;DEV_TAG=$BRANCH;DEV_MAIN=v2.1.3;XRAY_ARCH=64
+TMP=$PWD;REPO=kambarro/xkit-panel;BRANCH=v2.1.4-dev.3;DEV_TAG=$BRANCH;DEV_MAIN=v2.1.3;XRAY_ARCH=64
 # Offline transport doubles. Real SHA-256, never writes outside the fixture.
 for tag in "$DEV_MAIN" "$DEV_TAG"; do
  mkdir "$tag";version=${tag#v};channel=main;dirty=false

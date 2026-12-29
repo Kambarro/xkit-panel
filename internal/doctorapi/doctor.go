@@ -48,6 +48,7 @@ type API struct {
 	RealityReady func(context.Context) bool
 
 	CheckMasterCamo   func(string) (status, detail string)
+	CheckRenewal      func(context.Context, string) Check
 	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
 	CheckNodeCamo     func(context.Context, string) (status, detail string)
 	RepairNodeCamo    func(context.Context, string) error
@@ -203,7 +204,7 @@ func (a *API) Checks() []Check {
 		checks = append(checks, Check{ID: id, Name: name, Status: status, Detail: detail, Fixable: fixable, FixLabel: fixLabel})
 	}
 
-	checks = append(checks, certificateCheck(a.domain()))
+	checks = append(checks, a.tlsChecks(context.Background(), a.domain())...)
 
 	// 2. Camo alive
 	if a.CheckMasterCamo != nil {
