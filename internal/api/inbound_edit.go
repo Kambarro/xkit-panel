@@ -13,6 +13,7 @@ import (
 // Горячо: RemoveInbound + AddInbound с новыми параметрами, клиенты сохраняются.
 
 func (s *Server) getInbound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	tag := r.URL.Query().Get("tag")
 	ib, _ := s.store.GetInbound(tag)
 	if ib == nil { http.Error(w, "inbound not found", 404); return }
@@ -27,7 +28,7 @@ func (s *Server) getInbound(w http.ResponseWriter, r *http.Request) {
 	if ws, ok := stream["wsSettings"].(map[string]any); ok { path, _ = ws["path"].(string) }
 	if gs, ok := stream["grpcSettings"].(map[string]any); ok { serviceName, _ = gs["serviceName"].(string) }
 	if xs, ok := stream["xhttpSettings"].(map[string]any); ok { path, _ = xs["path"].(string) }
-	writeJSON(w, map[string]any{
+	view := map[string]any{
 		"tag": ib.Tag, "protocol": ib.Protocol, "port": ib.Port,
 		"network": ib.Network, "security": ib.Security, "enabled": ib.Enabled,
 		"hidden": ib.Hidden, "public_port": ib.ClientPort(),
@@ -35,13 +36,23 @@ func (s *Server) getInbound(w http.ResponseWriter, r *http.Request) {
 		"clients": len(ib.Clients()),
 		"reality_pub": settings["realityPub"], "reality_sid": settings["realitySid"],
 		"fingerprint": settings["fingerprint"],
-	})
+	}
+	if isHY2SiteInput(ib) {
+		sites, _ := s.readCovers()
+		if id := sites.publicationID(ib); id != "" {
+			view["cover_id"] = id
+		}
+	}
+	writeJSON(w, view)
 }
 
 func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
+	s.cover.inboundMu.Lock()
+	defer s.cover.inboundMu.Unlock()
 	s.inboundRepair.RLock()
 	defer s.inboundRepair.RUnlock()
 	var body struct {
+		coverConsent
 		Tag         string `json:"tag"`
 		Port        int    `json:"port"`
 		Network     string `json:"network"`
@@ -62,6 +73,7 @@ func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
 	ib, _ := s.store.GetInbound(body.Tag)
 	if ib == nil { http.Error(w, "inbound not found", 404); return }
 	// snapshot для отката (разрушающее: смена security/network/regen keys)
+	previous := *ib
 	snapBefore := map[string]any{"tag": ib.Tag, "protocol": ib.Protocol, "port": ib.Port, "network": ib.Network, "security": ib.Security, "settings": ib.Settings, "stream": ib.Stream, "enabled": ib.Enabled, "hidden": ib.Hidden}
 	// маскировка по умолчанию: hidden-протокол — порт менять нельзя (он cosmetic за 443)
 	if !guardHiddenEdit(w, ib, body.Port) { return }
@@ -191,7 +203,12 @@ func (s *Server) updateInbound(w http.ResponseWriter, r *http.Request) {
 		settingsJSON = marshalJSONLogged(settings)
 		ib.Settings = string(settingsJSON)
 	}
-	if s.xray != nil {
+	if previous.Port != ib.Port {
+		if err := s.withdrawConfirmedCover(r.Context(), &previous, body.coverConsent); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict); return
+		}
+	}
+	if s.xray != nil && ib.Enabled {
 		s.xray.RemoveInbound(r.Context(), body.Tag) // игнорируем ошибку (мог отсутствовать)
 		if err := s.xray.AddInbound(r.Context(), buildInboundJSON(*ib)); err != nil {
 			http.Error(w, "gRPC AddInbound: "+err.Error(), 500); return

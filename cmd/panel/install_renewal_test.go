@@ -71,6 +71,11 @@ func TestInstallFinalGate(t *testing.T) {
 	if !found || !strings.Contains(gate, `"$DEV_PANEL" --finish-dev-install`) {
 		t.Fatal("missing final verification before DEV transition")
 	}
+	_, tail, ok := strings.Cut(string(raw), "TMP=$(mktemp -d)\n")
+	cleanup, _, end := strings.Cut(tail, "# === проверка комплектов")
+	if !ok || !end || !strings.Contains(cleanup, " EXIT") {
+		t.Fatal("missing installer cleanup")
+	}
 	for _, tc := range []struct{ name, env, reason string }{
 		{"ready", "", ""},
 		{"web", "VERIFY_FAIL=1", "проверку"},
@@ -80,17 +85,18 @@ func TestInstallFinalGate(t *testing.T) {
 		{"new-lineage", "XKIT_NEW_LINEAGE=1 TLS_RENEWAL_FAILED=1", "продление TLS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := exec.Command("bash", "-euc", `
+			c := exec.Command("bash", "-euc", "TMP=./work\n"+cleanup+`
 finish() { [[ $1 == --finish-dev-install ]]; echo transitioned; }
 DEV_PANEL=finish DEV_MAIN=v1 DEV_TAG=v2 CREDS_READY=1 VERIFY_FAIL=0 TLS_RENEWAL_FAILED=0
-DATA_DIR=. DOMAIN=lab.invalid SECRET=fixture-private SSH_PORT=22 XRAY_VER=test
+DATA_DIR=. DOMAIN=lab.invalid SECRET=fixture-private SSH_ACCESS=verified-ssh-access XRAY_VER=test
 `+tc.env+"\n"+gate)
 			c.Dir = t.TempDir()
 			c.Env = []string{"PATH=/usr/bin:/bin"}
 			out, err := c.CombinedOutput()
 			s := string(out)
 			want := tc.reason == ""
-			if (err == nil) != want || strings.Contains(s, "transitioned") != want || strings.Contains(s, "fixture-private") != want || !strings.Contains(s, tc.reason) {
+			if (err == nil) != want || strings.Contains(s, "transitioned") != want || strings.Contains(s, "fixture-private") != want ||
+				strings.Count(s, "verified-ssh-access") != 1 || !strings.Contains(s, tc.reason) {
 				t.Fatalf("unsafe or unclear final status: %v %s", err, s)
 			}
 		})

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Real Xray + nginx, disposable CA and loopback only. No Certbot or host services.
-set -euo pipefail
+set -Eeuo pipefail
+# Do not dump commands: probes include disposable credentials and private paths.
+trap 'printf "FAIL line=%s scenario=%s\n" "$LINENO" "${fault:-setup}" >&2' ERR
 [[ $$ == 1 && $(id -u) == 0 && $(findmnt -no PROPAGATION /) == private && $(ip -o link | wc -l) == 1 && $(ip -o link) == *lo:* ]] || exit 91
 ip link set lo up
 umask 022
@@ -80,8 +82,13 @@ systemctl() {
       fi;;
     'start nginx')
       if [[ $fault == late ]]; then printf 'server { listen 8081; }\n' >"$other"; fi
+      if [[ $fault == late-tls ]]; then printf 'server { listen 8443; }\n' >"$other"; fi
       # A systemd service does not inherit the installer's directory lock.
       (exec {lock}<&-; nginx) || return 1
+      if [[ $fault == late-tls ]]; then
+        ss -Hlnt 'sport = :8443' | grep -q '0.0.0.0:8443' || return 1
+        mv "$other" late-tls.conf
+      fi
       panelWebProbe 8443 || return 1
       touch started
       if [[ $fault == interrupt ]]; then
@@ -143,12 +150,15 @@ inactive_refusal() {
   if grep -Fq "$SECRET" messages; then exit 1; fi
   [[ ! -s nginx.pid && ! -e $conf && -z $(ss -Hlnt "$private") ]] || { echo "left nginx running: $fault"; exit 1; }
   case $fault in
-    start|probe|interrupt) [[ -f started && $(grep -c '^stop nginx' calls) == 1 ]]; rm started;;
+    start|probe|interrupt|late-tls) [[ -f started && $(grep -c '^stop nginx' calls) == 1 ]]; rm started;;
     late) [[ ! -e started && $(grep -c '^start nginx' calls) == 1 ]] ;;
     *) if grep -Eq '^(stop|start|reload|restart) nginx' calls; then exit 1; fi;;
   esac
 }
 mv "$other" /run/saved-other
+fault=late-tls; inactive_refusal
+[[ -s late-tls.conf ]]
+echo 'PASS late TLS wildcard detected on live socket and rolled back'
 fault=start; inactive_refusal
 fault=interrupt; inactive_refusal
 [[ -f sent-hup ]]
@@ -169,7 +179,17 @@ printf 'server { listen 8443; }\n' >>"$other"
 fault=wildcard; inactive_refusal
 mv saved-other "$other"
 nginx
-master=$(<nginx.pid)
+# nginx -t can leave an empty PID file. The daemon parent can exit before
+# the new master writes its PID; pin the actual running process before reload.
+master=''
+for _ in {1..60}; do
+  if [[ -s nginx.pid ]]; then
+    master=$(<nginx.pid)
+    if [[ $master =~ ^[1-9][0-9]*$ && /proc/$master/exe -ef $(command -v nginx) ]]; then break; fi
+  fi
+  sleep .05
+done
+[[ $master =~ ^[1-9][0-9]*$ && /proc/$master/exe -ef $(command -v nginx) ]]
 pending=/etc/nginx/conf.d/pending.conf
 fault=late-reload
 refuse
@@ -253,12 +273,18 @@ start_xray() {
 }
 start_xray
 [[ $(ss -Hlnt 'sport = :8081'|awk '{print $4}') == 127.0.0.1:8081 ]]
-[[ $(ss -Hlnt 'sport = :8443'|awk '{print $4}') == 0.0.0.0:8443 ]] || { echo 'missing public TCP 8443'; exit 1; }
-# Test a non-loopback address and actual UDP forwarding on the same number.
+[[ $(ss -Hlnt 'sport = :8443'|awk '{print $4}') == 127.0.0.1:8443 ]] || { echo 'FAIL TCP 8443 must be loopback only'; exit 1; }
+# Only 443 should serve HTTPS on the second address. UDP 8443 is independent.
 ip addr add 192.0.2.44/32 dev lo
-curl -q --noproxy '*' -fsS --resolve "$DOMAIN:8443:192.0.2.44" --max-time 5 "https://$DOMAIN:8443/" |cmp - "$CAMO_DIR/index.html"
+curl -q --noproxy '*' -fsS --resolve "$DOMAIN:443:192.0.2.44" --max-time 5 "https://$DOMAIN/" |cmp - "$CAMO_DIR/index.html"
 python3 -I - <<'PY'
 import socket
+for port in (8443, 8081):
+    try:
+        with socket.create_connection(('192.0.2.44', port), timeout=2):
+            raise SystemExit(f'FAIL exposed TCP {port}')
+    except ConnectionRefusedError:
+        pass
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as backend, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
     backend.bind(('127.0.0.1', 18090))
     backend.settimeout(4)
@@ -270,7 +296,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as backend, socket.socket(
     backend.sendto(b'reply', addr)
     assert client.recv(64) == b'reply'
 PY
-echo 'PASS simultaneous HTTPS and UDP round trip on 192.0.2.44:8443'
+echo 'PASS HTTPS 443, TCP 8443 and 8081 loopback only, UDP round trip on 192.0.2.44:8443'
 for port in 443 8443; do
   curl -q --noproxy '*' -fsS --resolve "$DOMAIN:$port:127.0.0.1" --max-time 5 "https://$DOMAIN:$port/" |cmp - "$CAMO_DIR/index.html"
 done
@@ -372,4 +398,4 @@ reject_effect '8080.*health'
 cp ca.crt "$CERT_DIR/fullchain.pem"
 reject_effect '8443.*сертификат'
 if grep -Fq "$SECRET" health.log requests; then exit 1; fi
-echo 'PASS domain/IP TLS :443/:8443, IPv4/IPv6 HTTP challenge, health, private sockets, inactive/active conflicts, start/reload rollback and concurrent changes'
+echo 'PASS domain/IP TLS :443 and local :8443, IPv4/IPv6 HTTP challenge, health, private sockets, inactive/active conflicts, start/reload rollback and concurrent changes'

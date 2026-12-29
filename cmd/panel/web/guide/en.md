@@ -388,11 +388,17 @@ A skipped probe due to busy rules is not a network failure. Check the reason and
 
 Start with the profile recommended by the wizard. If the app does not support it, select a compatible subscription profile. Hysteria2 requires UDP. For WS and XHTTP, check path and app support.
 
+Hysteria2 uses UDP with Salamander. If you also want a regular website on the same port number, enable expert mode, open Protocols and expand “Additional HTTPS site on the Hysteria2 port” on the active Hysteria2 card. Check the port number, select Enable site and confirm. This opens a TCP port to all addresses for a separate static site without the panel. Access may pause briefly when nginx reloads. UDP does not change.
+
+The site uses IPv4. It requires an unambiguous server address, a valid domain certificate, a standard nginx configuration and active UFW. XKIT does not add an IPv6 allowance for this IPv4 site. If the legacy panel entry point already uses the port, XKIT will not create a second site there.
+
+To turn it off, select Disable site and confirm. XKIT removes only the configuration and rule it created for this site. Disabling or deleting the protocol or changing its port turns the site off automatically. If XKIT cannot verify ownership, it stops the operation. A new port requires separate confirmation. If the result is unconfirmed, reopen the card and check events before trying again.
+
 Refresh the subscription and test after making changes. Keep your only working profile until the replacement works.
 
 ### REALITY target and fallback site <!-- reality-target -->
 
-In protocol settings, an empty target or 127.0.0.1:8443 refers to your own site. Check that the site opens over HTTPS and the certificate matches the name before changing it.
+An empty target or 127.0.0.1:8443 refers to your own local site. REALITY does not require public access to TCP 8443. Check HTTPS and make sure the certificate matches the site name before changing the target.
 
 Avoid changing a working target to troubleshoot an unrelated issue. Check the site and SNI first.
 
@@ -670,6 +676,8 @@ On a separate fresh test VPS, use the DEV command from the release README. The i
 
 First download a verified backup. Select MAIN in panel updates for stable releases. Use DEV only for testing after reading the notes.
 
+After several consecutive DEV releases, the quick check on older panels may miss the stable version. Open the version list in expert mode and select the release you need on the MAIN tab. If it is missing, do not install DEV in its place.
+
 Confirm installation once. After restart check the version, sign-in, subscription and events. Xray and agents are updated separately.
 
 ### Panel, Xray and agent versions <!-- versions -->
@@ -708,7 +716,7 @@ Independent Recovery restores the program. Restoring a database snapshot is sepa
 
 On the dashboard, select Check and expand Doctor. The master repairs below require expert mode. First verify your backup and access to the provider console. Select an action and read the warning. Cancel closes the dialog without changes. Confirm starts the operation in the background.
 
-Hysteria2 site · TCP 8443. “Open TCP 8443” allows public access to the site from any address in UFW. Doctor first reloads nginx with the verified configuration. Access may pause briefly. If the old workers are still running or the site is not responding, Doctor will not open the port. UDP rules for Hysteria2 itself stay unchanged. Doctor checks the rule on the server. Test the site separately from another network, for example at `https://example.com:8443` with your own domain.
+Hysteria2 site. Doctor checks only additional sites explicitly enabled for active protocols. If a UFW rule is missing, Doctor offers to open that specific site port, for example “Open TCP 8443”. This allows public access from all addresses. An nginx reload may briefly interrupt access. UDP does not change. Check the result for the same port and open the site from another network. There is no action if the state is unknown. An old XKIT rule for TCP 8443 is informational only. Review it under Firewall.
 
 SSH bans. If the Fail2ban and nftables lists differ, some addresses on the Fail2ban list may still reach SSH. Doctor displays a warning without adding or lifting bans. Run the check again. If the mismatch persists, keep your SSH session open and ask the administrator to check management addresses and the IPv4 and IPv6 rules.
 
@@ -740,13 +748,17 @@ Store the panel address and provider console access separately. Use a unique pas
 
 Keep the current session open until a second login succeeds. If denied, check address, port, firewall and Fail2ban blocks.
 
-When installing the master, XKIT may assign a new SSH port. A local check does not prove that you can log in from your device. Open a second independent connection on the new port and verify that you can run a command after logging in. Keep port 22 available until then. Updating the panel alone does not move SSH.
+Check the installation summary for the actual SSH port on the master. Port 22 is listed as a fallback only if available. Open a second independent connection on the primary port and verify that you can run a command. Keep fallback access until then. Updating the panel alone does not move SSH.
 
 ### Firewall: ports and UFW rules <!-- firewall -->
 
-TCP 443 is the main HTTPS entry point. On TCP 8443 nginx serves the Hysteria2 cover site. REALITY uses the same site at 127.0.0.1:8443. Hysteria2 itself uses UDP 8443 by default. Allowing TCP does not allow UDP or vice versa.
+TCP 443 is the main HTTPS entry point on the master. On new installations nginx listens on TCP 8443 locally only. REALITY and the TLS dispatcher use the local site at 127.0.0.1:8443 independently of Hysteria2. Hysteria2 defaults to UDP 8443 with Salamander. Enabling the protocol does not open an additional public TCP port.
 
-When enabling an empty UFW for the first time, the installer allows TCP 80, 443 and 8443. If UFW is already active, its web rules stay unchanged. Check external access to the site on 8443 and your provider's firewall. UDP is configured when you enable the protocol. The installer checks the ports of third-party UFW profiles. Conflicts with SSH or ambiguous policies prevent an automatic port change. Do not remove rules to bypass the check.
+When enabling an empty UFW for the first time, the installer allows TCP 80 and 443 for web access. If UFW is already active, its web rules stay unchanged. A conflicting third-party UFW profile or ambiguous rules prevent an automatic SSH port change. Do not remove rules to bypass the check.
+
+If SSH uses more than one port other than 22, or the panel cannot identify the SSH ports, general UFW sync leaves the rules unchanged. Review the rules manually and keep both primary and fallback access.
+
+On older installations, check whether you still need alternate access over TCP 8443. In expert mode, open Settings → Server → Firewall. A separate button appears only if the panel recognizes an old XKIT rule and can remove it. First sign in via TCP 443 and check your links: alternate panel access, subscriptions and TGWeb may stop working at the address with port 8443. Removal is unavailable when connected via 8443. If Hysteria2 uses the port or the state is unclear, do not assume the port will close. Check the protocol card and active rules.
 
 Open Settings → Server in expert mode. Compare the expected port and TCP or UDP transport with active rules. An open port does not prove a service is running.
 

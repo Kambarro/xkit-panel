@@ -8,7 +8,13 @@ import (
 func TestDoctorMasterLanguage(t *testing.T) {
 	runUIJavaScript(t, uiFunctionBetween(t, "const checkLabels={", "async function nodeCheck(id){")+`
  const assert=require('node:assert/strict');let locale='en';
- for(const line of ['Сайт отвечает локально, но в UFW нет разрешения для TCP 8443','Штатная конфигурация nginx актуальна','Проверены сайт через Xray и ответ ядра']){
+ for(const line of [
+  'Дополнительный сайт отвечает локально. Доступ из интернета не проверялся',
+  'Сайт выбран, но не подтверждены настройки или работа входа',
+  'Не подтверждён доступ к дополнительному сайту через UFW',
+  'Сайт отвечает локально, но в UFW нет разрешения для его TCP-порта',
+  'Старое правило XKIT разрешает TCP 8443. Проверьте, нужен ли дополнительный вход',
+  'Сайт отвечает локально, но в UFW нет разрешения для TCP 8443','Штатная конфигурация nginx актуальна','Проверены сайт через Xray и ответ ядра']){
   locale='ru';assert.equal(checkText(line),line);locale='en';assert.doesNotMatch(checkText(line),/[а-яё]/iu);
  }
  `)
@@ -23,6 +29,18 @@ func TestDoctorMasterGuide(t *testing.T) {
 		_, rest, _ := strings.Cut(string(data), "<!-- doctor -->")
 		if strings.Contains(string(data), "Восстановить блокировки") || strings.Contains(string(data), "Restore bans") {
 			t.Errorf("%s: obsolete ban action in guide", lang)
+		}
+		for topic, terms := range map[string][]string{
+			"protocols": {"UDP", "Salamander", "TCP", "nginx", "HTTPS"},
+			"firewall":  {"127.0.0.1:8443", "TCP 443", "UDP", "TGWeb", "SSH"},
+		} {
+			_, section, _ := strings.Cut(string(data), "<!-- "+topic+" -->")
+			section, _, _ = strings.Cut(section, "\n### ")
+			for _, term := range terms {
+				if !strings.Contains(section, term) {
+					t.Errorf("%s: %s guide lacks %q", lang, topic, term)
+				}
+			}
 		}
 		article, _, _ := strings.Cut(rest, "\n### ")
 		for _, term := range []string{"TCP 8443", "UDP", "UFW", "Fail2ban", "webroot", "staging", "nginx", "reload", "Xray"} {
@@ -61,6 +79,21 @@ func TestDoctorMasterBanMismatchUI(t *testing.T) {
  })().catch(e=>{console.error(e);process.exit(1)})`)
 }
 
+func TestDoctorMasterSiteScope(t *testing.T) {
+	runUIJavaScript(t, doctorMasterJS(t)+`
+ const askPanel=async()=>{throw Error('unexpected confirmation')},fetchWithTimeout=async()=>posts++,toast=()=>{};
+ (async()=>{
+ for(const id of ['camo_tcp','camo_tcp:','camo_tcp:0','camo_tcp:080','camo_tcp:65536','camo_tcp:123x','camo_legacy:8443']){
+   const c=offer(id);assert.doesNotMatch(render(c),/doctorFix\(/);await click(c);
+ }
+ const c=offer('camo_tcp:9443');
+ for(const change of [{status:'info'},{status:'unknown'},{fixable:false},{key:''}]){
+   const row={...c,...change};assert.doesNotMatch(render(row),/doctorFix\(/);await click(row);
+ }
+ assert.equal(posts,0);
+ })().catch(e=>{console.error(e);process.exit(1)})`)
+}
+
 func TestDoctorMasterExpired(t *testing.T) {
 	runUIJavaScript(t, doctorMasterJS(t)+`
  let now=1000000,questions=0,probes=0,notice='',expiry;
@@ -70,7 +103,7 @@ func TestDoctorMasterExpired(t *testing.T) {
  const fetchWithTimeout=async()=>{posts++;return new Response('PRIVATE',{status:409})};
  const runDoctor=async()=>{probes++};
  (async()=>{
- const c=offer('camo_tcp');
+ const c=offer('camo_tcp:9443');
  lastDoctor={ts:now/1000,checks:[c]};renderDoctorDetails();
  assert.match(box.innerHTML,/doctorFix\(/);assert.equal(expiry.ms,300000);
  now+=300000;expiry.fn();assert.doesNotMatch(box.innerHTML,/doctorFix\(/);
@@ -90,7 +123,7 @@ func TestDoctorMasterOfferChanges(t *testing.T) {
    const c=offer('cert_renewal');render(c);await click(c);assert.equal(posts,0,JSON.stringify(change));
  }
  assert.equal(questions,6);
- const c=offer('camo_tcp');render(c);await click({...c,key:'old'});expertMode=false;await click(c);
+ const c=offer('camo_tcp:9443');render(c);await click({...c,key:'old'});expertMode=false;await click(c);
  assert.equal(questions,6);assert.equal(posts,0);
  })().catch(e=>{console.error(e);process.exit(1)})`)
 }
@@ -116,19 +149,19 @@ func TestDoctorMasterVerification(t *testing.T) {
    const good={id,status:'ok',domain:c.domain};
    if(mode==='missing')return;
    if(mode==='conflict')return {checks:[good,{id:c.id,status:'warn'}]};
-   if(mode==='wrong')good.id=id.split('_')[0]+'_other';
+   if(mode==='wrong')good.id=id.startsWith('camo_tcp:')?'camo_tcp:8443':id.split('_')[0]+'_other';
    if(mode==='node')good.node_id='edge';
    if(mode==='domain')good.domain='other.example.org';
    return {checks:[good]};
  };
  (async()=>{
- for(const id of ['camo_tcp','cert_renewal','nginx_config','nginx_response','xray_response']){
+ for(const id of ['camo_tcp:9443','cert_renewal','nginx_config','nginx_response','xray_response']){
    for(mode of ['ok','html','stale','early','missing','conflict','wrong','node',...(id==='cert_renewal'?['domain','slow']:[])]){
      posts=probes=polls=now=0;notice=null;const c=offer(id);render(c);await click(c);
      assert.equal(posts,1);assert.deepEqual(body,[BASE+'/api/doctor/fix','POST',{id,confirm:true,key:c.key}]);
      assert.equal(probes,1);assert.equal(doctorRepairs.size,0);
      assert.equal(notice.ok,mode==='ok'||mode==='slow',id+' '+mode);assert.doesNotMatch(notice.text,/PRIVATE/);
-     if(id==='camo_tcp'&&mode==='ok')assert.match(notice.text,/извне/);
+     if(id==='camo_tcp:9443'&&mode==='ok')assert.match(notice.text,/извне/);
    }
  }
  })().catch(e=>{console.error(e);process.exit(1)})`)
@@ -139,7 +172,7 @@ func TestDoctorMasterOffers(t *testing.T) {
  let question;const askPanel=async q=>{question=q;return false},fetchWithTimeout=async()=>posts++;
  (async()=>{
  for(const [id,ru,en] of [
-   ['camo_tcp',/публично.*TCP 8443.*UFW.*nginx.*reload.*UDP.*извне/is,/public.*TCP 8443.*UFW.*reload nginx.*UDP.*outside/is],
+   ['camo_tcp:9443',/публично.*TCP 9443.*UFW.*nginx.*reload.*UDP.*извне/is,/public.*TCP 9443.*UFW.*reload nginx.*UDP.*outside/is],
    ['cert_renewal',/panel\.example\.org.*webroot.*staging.*рабочий сертификат.*резерв/is,/panel\.example\.org.*webroot.*staging.*live certificate.*backup/is],
    ['nginx_config',/распознанн.*устаревш.*резерв.*reload/is,/recognized.*outdated.*backup.*reload/is],
    ['nginx_response',/nginx.*не отвеча.*недоступ/is,/nginx.*not respond.*unavailable/is],

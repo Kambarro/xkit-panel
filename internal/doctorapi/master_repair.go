@@ -91,7 +91,23 @@ func serviceCheck(id, name string) Check {
 func (a *API) backupCheck() Check {
 	c := Check{ID: "backup", Name: "Бэкап", Status: "unknown", Detail: "Хранилище копий недоступно"}
 	mgr := a.backupMgr()
-	if mgr == nil {
+	if mgr == nil || a.Store == nil {
+		return c
+	}
+	if _, err := mgr.Encrypted(); err != nil {
+		c.Detail = "Не удалось проверить настройки защиты копий"
+		return c
+	}
+	enabled, err := a.Store.GetSettingChecked("backup_enabled", "")
+	if err != nil {
+		return c
+	}
+	switch enabled {
+	case "0", "protected:0":
+		c.Status, c.Detail = "info", "Автоматическое создание копий отключено"
+		return c
+	case "1", "protected:1":
+	default:
 		return c
 	}
 	for _, item := range mgr.List() {

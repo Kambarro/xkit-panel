@@ -30,7 +30,8 @@ func nginxLegacy() string {
 func nginxInstall(t *testing.T) string {
 	t.Helper()
 	// An API-only migration preserves the legacy socket declaration.
-	return strings.Replace(renderTLSVhost(t, ""), "127.0.0.1:8081 bind;", "127.0.0.1:8081;", 1)
+	conf := strings.Replace(renderTLSVhost(t, ""), "127.0.0.1:8081 bind;", "127.0.0.1:8081;", 1)
+	return strings.Replace(conf, "    listen 127.0.0.1:8443 ssl;\n", "    listen 127.0.0.1:8443 ssl;\n    listen 8443 ssl;\n", 1)
 }
 
 const nginxWebroot = `    # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files

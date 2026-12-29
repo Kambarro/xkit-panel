@@ -3,20 +3,16 @@ import copy
 import fcntl
 import gettext
 import hashlib
-import http.client
 import io
 import ipaddress
 import os
 import re
-import secrets
 import signal
-import ssl
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing
 from pathlib import Path
 
 from ufw import applications, util
@@ -25,7 +21,11 @@ from ufw.frontend import UFWFrontend, parse_command
 
 sys.argv[0] = '/usr/sbin/ufw'
 gettext.install('ufw')
-domain, config_hash, ssh_port, proposal = sys.argv[1:]
+mode, target, saved_ssh, proposal, owner = sys.argv[1:]
+port = int(target)
+cover = 'XKIT:cover:'
+legacy = r'XKIT:camo-hy2(?:-[A-Za-z0-9]{6}|:[0-9a-f]{24})'
+versions = (False, True)
 root = Path('/etc/ufw')
 users = [root / 'user.rules', root / 'user6.rules']
 # UFW 0.36.2 / iptables -S, stock INPUT path excluding the variable user
@@ -50,107 +50,22 @@ def file(path):
     return path.read_bytes()
 
 
-def exclusive_vhost():
-    # Reload affects the whole master. Accept only nginx.org's unmodified
-    # package files and the installer vhost, not even unrelated pending sites.
-    base = Path('/etc/nginx')
-    for path in (base, base / 'conf.d'):
-        st = path.lstat()
-        require(stat.S_ISDIR(st.st_mode) and not st.st_uid and not st.st_mode & 0o022)
-    files = subprocess.check_output(['dpkg-query', '-W', '-f=${Conffiles}', 'nginx'], timeout=2, text=True)
-    entries = [line.split() for line in files.splitlines()]
-    paths = [base / 'nginx.conf', base / 'mime.types']
-    for path in sorted((base / 'conf.d').glob('*.conf')):
-        if path.name != 'xkit-panel.conf':
-            require(path.name == 'default.conf')
-            paths.append(path)
-    contents = {path: file(path) for path in paths}
-    for path, data in contents.items():
-        require([str(path), hashlib.md5(data, usedforsecurity=False).hexdigest()] in entries)
-    panel = base / 'conf.d/xkit-panel.conf'
-    contents[panel] = file(panel)
-    require(digest(contents[panel]) == config_hash)
-    # Match the entire nginx -T dump in package include order, not a few
-    # directives. Never run -T during diagnosis or expose the dump in logs.
-    dump = hashlib.sha256()
-    for path, data in contents.items():
-        dump.update(b'# configuration file ' + bytes(path) + b':\n' + data + b'\n')
-    default = re.sub(rb'#[^\n]*', b'', contents.get(base / 'conf.d/default.conf', b''))
-    dual = any(re.search(rb'\blisten\s+\[::\]:80\s*;', data) for data in (contents[panel], default))
-    return dump.hexdigest(), contents[panel], dual
-
-
-def workers(pid):
-    children = Path(f'/proc/{pid}/task/{pid}/children').read_text().split()
-    require(children and all(Path(f'/proc/{child}/cmdline').read_bytes().rstrip(b'\0') ==
-                             b'nginx: worker process' for child in children))
-    return set(children)
-
-
-def reload_site(owner):
-    pid = owner['pid']
-    with closing(os.fdopen(os.pidfd_open(pid), 'rb', buffering=0)) as master:
-        test = subprocess.run(['/usr/sbin/nginx', '-T'], check=True, timeout=3, capture_output=True)
-        require(digest(test.stdout) == owner['config'] and b'conflicting server name' not in test.stderr.lower())
-        require(site() == owner and not cancelled)
-        old = workers(pid)
-        signal.pidfd_send_signal(master.fileno(), signal.SIGHUP)
-        end = time.monotonic() + 5
-        while any(Path(f'/proc/{child}').exists() for child in old):
-            require(time.monotonic() < end)
-            time.sleep(.05)
-        new = workers(pid)
-        require(new.isdisjoint(old) and site() == owner and workers(pid) == new)
-        return new
-
-
-def site():
-    config, conf, dual = exclusive_vhost()
-    pid = int(Path('/run/nginx.pid').read_text())
-    proc = Path(f'/proc/{pid}')
-    require(pid > 1 and (proc / 'exe').samefile('/usr/sbin/nginx') and (proc / 'root').samefile('/'))
-    require(re.fullmatch(rb'nginx: master process (?:/usr/sbin/)?nginx(?: -c /etc/nginx/nginx\.conf)?',
-                         (proc / 'cmdline').read_bytes().rstrip(b'\0')))
-    start = (proc / 'stat').read_text().split()[21]
-    rows = subprocess.check_output(['ss', '-Hlnptu'], timeout=2, text=True).splitlines()
-    expected = {'0.0.0.0:80', '127.0.0.1:8081', '0.0.0.0:8443'}
-    if dual:
-        expected.add('[::]:80')
-    master = f'("nginx",pid={pid},'
-    for row in rows:
-        proto, _, _, _, addr = row.split()[:5]
-        ours = master in row
-        if proto == 'tcp' and addr.endswith(':8443'):
-            require(ours and addr == '0.0.0.0:8443')
-        if ours:
-            require(proto == 'tcp' and addr in expected)
-            expected.remove(addr)
-    require(not expected and master not in subprocess.check_output(['ss', '-Hlxnp'], timeout=2, text=True))
-    folder = '/var/www/camo-custom' if b'root /var/www/camo-custom;' in conf else '/var/www/camo'
-    index = Path(folder, 'index.html')
-    st = index.lstat()
-    require(stat.S_ISREG(st.st_mode) and 0 < st.st_size < 64 << 20)
-    body = index.read_bytes()
-    cert, = re.findall(rb'    ssl_certificate (\S+);', conf)
-    cert = cert.decode()
-    leaf = ssl.PEM_cert_to_DER_cert(Path(cert).read_text().split('-----END CERTIFICATE-----', 1)[0]
-                                   + '-----END CERTIFICATE-----')
-    if cert == '/etc/xkit-panel/tls/fullchain.pem':
-        ipaddress.ip_address(domain)
-        ctx = ssl.create_default_context(cafile=cert)
-        ctx.check_hostname = False  # IP installation: exact leaf, no SAN
-    else:
-        ctx = ssl.create_default_context()
-    # nginx can select a different server on the explicit 127.0.0.1 bind.
-    for addr in ('127.0.0.1', '127.0.0.2'):
-        with closing(http.client.HTTPConnection(addr, 8443, timeout=2)) as conn:
-            conn.connect()
-            conn.sock = ctx.wrap_socket(conn.sock, server_hostname=domain)
-            require(conn.sock.getpeercert(binary_form=True) == leaf)
-            conn.request('GET', '/', headers={'Host': domain})
-            resp = conn.getresponse()
-            require(resp.status == 200 and resp.read(len(body) + 1) == body)
-    return dict(domain=domain, config=config, ssh=ssh_port, pid=pid, start=start, leaf=digest(leaf), body=digest(body))
+def guard():
+    ssh = file(Path('/var/lib/xkit-panel/ssh_port')).decode().strip()
+    require(1 <= int(ssh) <= 65535 and str(int(ssh)) == ssh and saved_ssh in ('', ssh)
+            and 1024 <= port <= 65535 and port not in (int(ssh), 8080, 8081, 62789))
+    # The caller validates the site. Reject other TCP services even during a reload.
+    sockets = subprocess.check_output(['ss', '-Hlnpt', 'sport = :' + target], timeout=2, text=True)
+    listeners = {}
+    for row in sockets.splitlines():
+        pid = int(Path('/run/nginx.pid').read_text())
+        proc = Path(f'/proc/{pid}')
+        require(pid > 1 and (proc / 'exe').samefile('/usr/sbin/nginx') and (proc / 'root').samefile('/'))
+        addr = row.split()[3]
+        require(f'("nginx",pid={pid},' in row and row.count('pid=') == row.count('("nginx",pid=')
+                and addr.endswith(':' + target) and addr not in listeners)
+        listeners[addr] = (pid, (proc / 'stat').read_text().split()[21])
+    return ssh, listeners
 
 
 def live(b, v6, rollback=False):
@@ -171,7 +86,7 @@ def live(b, v6, rollback=False):
 
 def check_family(b, v6):
     prefix, any_ip = ('ufw6', '::/0') if v6 else ('ufw', '0.0.0.0/0')
-    web = set()
+    web = {}
     expected = []
     apps = {}
     for r in b.get_rules():
@@ -180,16 +95,20 @@ def check_family(b, v6):
         require(r.action == 'allow' and r.direction == 'in' and not r.forward and not r.logtype
                 and not r.interface_in and not r.interface_out and r.dst == any_ip
                 and not r.sapp and r.sport == 'any' and r.protocol in ('tcp', 'udp', 'any'))
+        # UFW's decoder silently truncates an odd trailing hex digit.
+        require(util.hex_encode(r.get_comment()) == r.comment)
         if r.dapp:
             apps.setdefault((r.dapp, r.src, r.comment), []).append(
                 r.dport if r.protocol == 'any' else r.dport + '/' + r.protocol)
         for span in r.dport.split(','):
             lo, _, hi = span.partition(':')
             require(1 <= int(lo) <= int(hi or lo) <= 65535)
-            for port in (80, 443, 8443):
-                if r.protocol != 'udp' and int(lo) <= port <= int(hi or lo):
-                    require(r.src == any_ip and r.dport == str(port) and not r.dapp and port not in web)
-                    web.add(port)
+            for p in (80, 443, port):
+                if r.protocol != 'udp' and int(lo) <= p <= int(hi or lo):
+                    require(r.src == any_ip and r.dport == str(p) and not r.dapp and p not in web)
+                    web[p] = r
+                    if p == port:
+                        require('ssh' not in r.get_comment().lower() or re.fullmatch(legacy, r.get_comment()))
         source = '' if r.src == any_ip else f' -s {ipaddress.ip_network(r.src)}'
         for proto in ('tcp', 'udp') if r.protocol == 'any' else (r.protocol,):
             match = 'multiport --dports' if r.multi else proto + ' --dport'
@@ -200,8 +119,8 @@ def check_family(b, v6):
             expected.append(line + ' -j ACCEPT')
     for (name, _, _), groups in apps.items():
         require(groups == applications.get_ports(b.profiles[name]))
-    require({80, 443} <= web and live(b, v6) == expected)
-    return 8443 in web, expected
+    require(80 in web and 443 in web)
+    return web.get(port), expected
 
 
 def rendered(b, v6):
@@ -216,7 +135,7 @@ def rendered(b, v6):
         util.msg_output = None
 
 
-def snapshot():
+def snapshot(interrupted=None):
     b = UFWFrontend(False).backend
     status = b.get_status(verbose=True)
     if not b.is_enabled() and status.strip() == 'Status: inactive':
@@ -236,10 +155,32 @@ def snapshot():
     # initcaps probes with temporary firewall rules. Derive only the footer
     # format from the saved files; this action never requests rate limiting.
     b.caps = {'limit': {str(i): b'-user-limit-accept ' in saved[v] for v, i in enumerate((4, 6))}}
-    require(saved == [rendered(b, v) for v in (False, True)])
-    families = [check_family(b, v) for v in (False, True)]
-    require(families[0][0] == families[1][0])
-    return b, families[0][0], defaults, saved, [item[1] for item in families]
+    require(saved == [rendered(b, v) for v in versions])
+    families = [check_family(b, v) for v in versions]
+    tables = [live(b, v) for v in versions]
+    for v in versions:
+        require(tables[v] == families[v][1] or (v, tables[v]) == interrupted)
+    return b, [item[0] for item in families], defaults, saved, tables
+
+
+def classify(b, pair):
+    if pair == [None, None]:
+        return 'missing', ''
+    # Only the historical rule was dual stack. Do not expose a future IPv6
+    # service when the requested site has a single IPv4 listener.
+    if pair[0] and not pair[1]:
+        marker = pair[0].get_comment()
+        require(pair[0].protocol == 'tcp' and re.fullmatch(cover + '[0-9a-f]{32}', marker)
+                and sum(r.get_comment() == marker for r in b.get_rules()) == 1)
+        return 'owned', marker[len(cover):]
+    require(all(pair))
+    marker = pair[0].get_comment()
+    require(marker == pair[1].get_comment() and pair[0].protocol == pair[1].protocol)
+    if marker.startswith('XKIT:cover') or marker.startswith('XKIT:camo-hy2'):
+        require(pair[0].protocol == 'tcp' and sum(r.get_comment() == marker for r in b.get_rules()) == 2)
+        require(port == 8443 and re.fullmatch(legacy, marker))
+        return 'legacy', marker
+    return 'allowed', ''
 
 
 def backup(defaults, saved):
@@ -294,95 +235,135 @@ def bounded(action, rollback=False):
     return False
 
 
-def fix(b, defaults, saved, active, owner, generation):
+def fix(b, pair, defaults, saved, active, identity):
     backup(defaults, saved)
-    marker = 'XKIT:camo-hy2:' + secrets.token_hex(12)
-    rule = parse_command([sys.argv[0], 'allow', '8443/tcp', 'comment', marker]).data['rule']
-    expected, rules = [], []
-    for v in (False, True):
-        r = rule.dup_rule()
-        r.set_v6(v)
-        r.normalize()
+    opening = mode == 'enable'
+    expected, rules, positions = [], [], []
+    if opening:
+        marker = cover + owner
+        rule = parse_command([sys.argv[0], 'allow', target + '/tcp', 'comment', marker]).data['rule']
+    for v in versions:
+        if v and (opening or pair[v] is None):
+            expected.append(saved[v])
+            continue
         candidate = copy.deepcopy(b)
-        (candidate.rules6 if v else candidate.rules).append(r)
+        entries = candidate.rules6 if v else candidate.rules
+        if opening:
+            r = rule.dup_rule()
+            r.set_v6(v)
+            r.normalize()
+            entries.append(r)
+        else:
+            r = pair[v].dup_rule()
+            index, = [i for i, item in enumerate(entries) if UFWRule.match(item, r) == 0]
+            entries.pop(index)
+            r.remove = True
+            positions.append(index)
         expected.append(rendered(candidate, v))
         rules.append(r)
+
+    # A child which never reached a write cannot own an intervening change.
+    reader, writer = os.pipe()
 
     def apply():
         previous = saved.copy()
         for r, after in zip(rules, expected):
             v = r.v6
-            require(site() == owner and workers(owner['pid']) == generation
-                    and defaults == [file(Path('/etc/default/ufw')), file(root / 'ufw.conf')]
-                    and [file(path) for path in users] == previous and live(b, v) == active[v])
-            b.set_rule(r.dup_rule(), allow_reload=False)
+            current, _, policy, actual, _ = snapshot()
+            require(policy == defaults and actual == previous and guard() == identity
+                    and file(users[v]) == saved[v])
+            os.write(writer, bytes([v]))
+            current.set_rule(r.dup_rule(), allow_reload=False)
             require(file(users[v]) == after)
             previous[v] = after
-        _, opened, policy, actual, _ = snapshot()
-        require(opened and actual == expected and defaults == policy and site() == owner
-                and workers(owner['pid']) == generation)
+        current, result, policy, actual, _ = snapshot()
+        require(actual == expected and defaults == policy and guard() == identity)
+        require(classify(current, result) == (('owned', owner) if opening else ('missing', '')))
 
-    def undo(r):
+    def undo(v):
         # Never restore a whole backup over an intervening administrative edit.
-        v = r.v6
         if file(users[v]) != expected[v]:
             return
-        current = UFWFrontend(False).backend
-        current.caps = b.caps
-        actual = current.rules6 if v else current.rules
         prefix = 'ufw6' if v else 'ufw'
-        extra = f'-A {prefix}-user-input -p tcp -m tcp --dport 8443 -j ACCEPT'
-        if (current.is_enabled() and actual and UFWRule.match(actual[-1], r) == 0
-                and live(current, v, rollback=True) in (active[v], active[v] + [extra])
-                and file(users[v]) == expected[v]):
+        extra = f'-A {prefix}-user-input -p tcp -m tcp --dport {target} -j ACCEPT'
+        r = rules[v].dup_rule()
+        if opening:
+            current = UFWFrontend(False).backend
+            current.caps = b.caps
+            entries = current.rules6 if v else current.rules
+            require(current.is_enabled() and rendered(current, v) == expected[v]
+                    and entries and UFWRule.match(entries[-1], r) == 0
+                    and live(current, v, rollback=True) in (active[v], active[v] + [extra])
+                    and file(users[v]) == expected[v])
             r.remove = True
             current.set_rule(r, allow_reload=False)
+            return
+        # set_rule persists first. An interrupted delete can leave the live
+        # rule intact; never append it twice or reload unrelated ACLs.
+        without = active[v].copy()
+        index = without.index(extra)
+        without.pop(index)
+        current, _, policy, actual, tables = snapshot(interrupted=(v, active[v]))
+        table = tables[v]
+        require(policy == defaults and actual[v] == expected[v]
+                and actual[not v] in (saved[not v], expected[not v])
+                and table in (active[v], without) and guard() == identity)
+        entries = current.rules6 if v else current.rules
+        r.remove = False
+        entries.insert(positions[v], r)
+        require(rendered(current, v) == saved[v] and file(users[v]) == expected[v])
+        current._write_rules(v)
+        if table == without:
+            require(file(users[v]) == saved[v] and live(current, v) == without and guard() == identity)
+            tool = current.ip6tables if v else current.iptables
+            subprocess.check_call([tool, '-I', prefix + '-user-input', str(index + 1),
+                                   '-p', 'tcp', '--dport', target, '-j', 'ACCEPT'], timeout=2)
 
     def verify():
-        _, opened, policy, actual, tables = snapshot()
-        require(not opened and actual == saved and defaults == policy and tables == active)
+        _, _, policy, actual, tables = snapshot()
+        require(actual == saved and defaults == policy and tables == active)
 
     if not cancelled and bounded(apply):
         return 'committed'
-    for r in reversed(rules):
-        bounded(lambda: undo(r), rollback=True)
+    os.close(writer)
+    for v in reversed(os.read(reader, 2)):
+        bounded(lambda: undo(bool(v)), rollback=True)
     return 'restored' if bounded(verify, rollback=True) else 'manual'
 
 
 def main():
     try:
-        b, opened, defaults, saved, active = snapshot()
+        b, pair, defaults, saved, active = snapshot()
     except StopIteration:
         return 'off'
-    except (ValueError, KeyError):
-        return 'policy'
-    try:
-        owner = site()
     except Exception:
-        return 'site'
-    if opened:
-        return 'ok'
-    key = digest(repr((owner, defaults, saved, active)).encode())
-    if not proposal:
-        return 'missing ' + key
-    if key != proposal or cancelled:
-        return 'stale'
+        return 'blocked'
     try:
-        generation = reload_site(owner)
+        identity = guard()
+        state, found = classify(b, pair)
+        # The site may start after confirmation. Pin its sockets only during the write.
+        key = digest(repr((target, saved_ssh, identity[0], defaults, saved, active)).encode())
+        if mode == 'inspect':
+            return f'{state} {key} {found}'.strip()
+        require(key == proposal and not cancelled)
+        if mode == 'enable':
+            require(re.fullmatch('[0-9a-f]{32}', owner))
+            if state == 'owned' and owner == found:
+                return 'committed'
+            require(state == 'missing' and not any(r.get_comment() == cover + owner for r in b.get_rules()))
+        else:
+            require(mode == 'disable' and state in ('owned', 'legacy') and owner == found)
     except Exception:
-        return 'site'
-    return fix(b, defaults, saved, active, owner, generation)
+        return 'blocked'
+    return fix(b, pair, defaults, saved, active, identity)
 
 
 os.umask(0o077)
-if proposal:
+if mode != 'inspect':
     signal.signal(signal.SIGTERM, cancel)
-    lock = util.create_lock('/run/ufw.lock')
-    require(lock is not None)
-    try:
+    with open('/run/ufw.lock', 'a') as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(main())
-    finally:
-        util.release_lock(lock)
 else:
     try:
         lock = open('/run/ufw.lock', 'rb')

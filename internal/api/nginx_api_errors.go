@@ -54,6 +54,17 @@ func renewalVhostStamp(path, prefix, domain string) string {
 	if _, err = splitNginxAPI(conf, prefix, domain); err != nil {
 		return ""
 	}
+	if path == nginxConfPath && coverFilesPresent() {
+		// The deploy hook reloads all vhosts. Pin the managed set as well,
+		// without requiring an unexpired leaf before certificate renewal.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		layout := coverFiles(ctx, domain, conf)
+		if layout == nil || len(layout.owners) == 0 {
+			return ""
+		}
+		conf = layout.dump()
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(conf)))
 }
 
@@ -98,6 +109,10 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 		"root "+root+";", "root $CAMO_DIR;",
 		prefix, "/$SECRET",
 	).Replace(conf)
+	// Only the installer removed the public listener. Normalize for comparison,
+	// never reintroduce it into a migration or a restored vhost.
+	const local = "    listen 127.0.0.1:8443 ssl;\n"
+	normalized = strings.Replace(normalized, local+"    server_name ", local+"    listen 8443 ssl;\n    server_name ", 1)
 	const http4 = "    listen 80;\n"
 	normalized = strings.Replace(normalized, http4+"    listen [::]:80;\n    server_name ", http4+"    server_name ", 1)
 	// An explicit bind prevents nginx from merging the plaintext fallback
@@ -138,6 +153,9 @@ func migrateNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
 	}
 	resume := next == old
 	if !resume {
+		if path == nginxConfPath && coverFilesPresent() {
+			return errUnknownNginx
+		}
 		if err = run("nginx", "-t"); err != nil {
 			return fmt.Errorf("исходный nginx -t: %w", err)
 		}
@@ -159,6 +177,9 @@ func migrateNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
 	if resume {
 		if errors.Is(e, os.ErrNotExist) && state == "" {
 			return nil // fresh install, not a migration
+		}
+		if path == nginxConfPath && coverFilesPresent() {
+			return errUnknownNginx
 		}
 		// Also handles interrupted migrations predating the state file.
 		candidate, splitErr := splitNginxAPI(b, prefix, domain)

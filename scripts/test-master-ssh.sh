@@ -7,9 +7,12 @@ trap 'rm -rf "$root"' EXIT
 trap 'echo "FAIL: ${scenario:-extract}, строка $LINENO" >&2' ERR
 awk '/^genSSHPort\(\)/ {copy=1} /^# MPTCP disable/ {exit} copy' install.sh > "$root/block"
 grep -q '^genSSHPort()' "$root/block"
+awk '/^TMP=\$\(mktemp -d\)/ {copy=1} /^# === проверка комплектов/ {exit} copy' install.sh > "$root/cleanup"
+awk '/^echo .*XKIT Panel установлен/ {copy=1} copy' install.sh > "$root/banner"
+grep -q 'Панель:' "$root/banner"
 awk '/^# Fail2ban: bootstrap/ {copy=1} /^# === запуск/ {exit} copy' install.sh > "$root/bootstrap"
 mkdir "$root/bin"
-for cmd in awk cat chmod cmp cp grep mkdir mktemp mv rm seq sort tr sleep python3; do
+for cmd in awk cat chmod cmp cp cut grep mkdir mktemp mv rm seq sort tr sleep python3; do
   ln -s "$(command -v "$cmd")" "$root/bin/$cmd"
 done
 fixture() {
@@ -37,6 +40,7 @@ fixture() {
       -e "s|/etc/fail2ban|$DATA_DIR/f2b|g" "$root/block" "$root/bootstrap" > "$DATA_DIR/run"
   if grep -q 'ufw.frontend' "$DATA_DIR/run"; then exit 1; fi
 }
+SECRET=fixture-private XRAY_VER=test CREDS_READY=1
 run_block() (
   PATH=$root/bin
   DOMAIN=vps.example.org
@@ -48,8 +52,32 @@ run_block() (
     invalidIP) SSH_CONNECTION='0.0.0.0/0 12345 192.0.2.10 22' ;;
     active-v6|bind-\[*) SSH_CONNECTION='2001:db8::1 55555 2001:db8::10 22' ;;
   esac
+  source "$root/cleanup"
   source "$DATA_DIR/run"
+  case $scenario in
+    stop) exit 37 ;;
+    hup) kill -HUP "$BASHPID" ;;
+  esac
+  source "$root/banner"
 )
+check_access() {
+  local port=$1 output=$DATA_DIR/output
+  [[ $(grep -c 'ssh -p ' "$output") == 1 && $(grep -c 'SSH-порт:' "$output") == 1 ]] || {
+    echo "FAIL: $scenario, SSH access missing or duplicated" >&2; exit 1; }
+  grep -Fq "SSH-порт: $port" "$output"
+  grep -Fq "ssh -p $port -o ControlPath=none пользователь@vps.example.org" "$output"
+  grep -q 'проверен локально.*извне не проверялся' "$output"
+  grep -q 'Не закрывайте текущую сессию.*втором терминале' "$output"
+  if [[ $scenario == stop || $scenario == hup ]]; then
+    if grep -Eq 'fixture-private|Панель:|установлен!' "$output"; then exit 1; fi
+  else
+    awk '/Панель:/ {banner=1} /SSH-порт:/ && !banner {exit 1}' "$output"
+  fi
+  if [[ $2 == moved ]]; then grep -q 'Новый SSH-порт:' "$output"
+  else grep -q 'SSH-порт: .*без изменений' "$output"; fi
+  if [[ $3 == fallback ]]; then grep -q 'Порт 22 оставлен для резерва' "$output"
+  elif grep -q 'Порт 22 оставлен' "$output"; then exit 1; fi
+}
 sshd() {
   echo "sshd $*" >> "$log"
   if [[ $1 == -t ]]; then
@@ -248,7 +276,7 @@ sleep() { :; }
 for bind in 192.0.2.10 '[2001:db8::10]'; do
   fixture "bind-$bind"
   expected_host=${bind#\[}; expected_host=${expected_host%\]}
-  run_block
+  run_block > "$DATA_DIR/output"
   grep -qx "probe $(<"$state")" "$log"
   if [[ $bind == *:* ]]; then grep -q '^ufw allow from 2001:db8::1 to any port 22 proto tcp ' "$log"; fi
 done
@@ -283,7 +311,9 @@ printf '[sshd]\nport = %s\n' "$2" > "$dir/jail.d/xkit-sshd.local"
 MOCK
   chmod +x "$DATA_DIR/xkit-panel"
   fail2ban-client() { echo "client $*" >> "$log"; [[ $scenario != jail-error ]]; }
-  run_block
+  run_block > "$DATA_DIR/output"
+  if [[ $caseid == jail-single ]]; then check_access 24123 kept single
+  else check_access 24123 moved fallback; fi
   actual=$(grep '^bootstrap ' "$log")
   if [[ $actual != "bootstrap 2 --bootstrap-fail2ban $expected_ports" ]]; then
     echo "FAIL: $caseid: $actual, ожидались порты $expected_ports" >&2
@@ -309,14 +339,17 @@ MOCK
 done
 fixture custom
 printf 'Port 2222\n' > "$cfg"
-run_block
+run_block > "$DATA_DIR/output"
+check_access 2222 kept single
 [[ $(<"$state") == 2222 ]]
 grep -Eq '^(reload|restart) ' "$log" && exit 1
 for caseid in fresh socket; do
   fixture "$caseid"
   cp "$cfg" "$DATA_DIR/original"
-  run_block
+  run_block > "$DATA_DIR/output"
   chosen=$(<"$state")
+  check_access "$chosen" moved fallback
+  grep -q '22.*только с текущего IP' "$DATA_DIR/output"
   [[ $chosen =~ ^[1-9][0-9]{4}$ && $chosen -le 65535 && $(stat -c %a "$state") == 600 ]]
   grep -qx "Port $chosen" "$cfg"
   grep -qx 'Port 22' "$cfg"
@@ -327,11 +360,12 @@ for caseid in fresh socket; do
   grep -q '^ufw allow 22/tcp' "$log" && exit 1
   grep -q "^ufw allow $chosen/tcp " "$log"
   grep -Eq '^ufw allow 443/tcp comment XKIT:https-[[:alnum:]]{6}$' "$log"
-  grep -Eq '^ufw allow 8443/tcp comment XKIT:camo-hy2-[[:alnum:]]{6}$' "$log"
-  if grep -Eq '^ufw (allow|delete) (.* )?(8443|[^ ]*/udp|udp)( |$)' "$log"; then echo 'unexpected mixed or UDP rule'; exit 1; fi
+  grep -Eq '^ufw allow 80/tcp comment XKIT:http-[[:alnum:]]{6}$' "$log"
+  if grep -Eq '^ufw (allow|delete) (.* )?(8443(/tcp)?|[^ ]*/udp|udp)( |$)' "$log"; then echo 'FAIL unexpected 8443 or UDP rule'; exit 1; fi
   cp "$cfg" "$DATA_DIR/first"
   : > "$log"
-  run_block
+  run_block > "$DATA_DIR/output"
+  check_access "$chosen" kept fallback
   cmp "$cfg" "$DATA_DIR/first"
   [[ $(<"$state") == "$chosen" ]]
   grep -Eq '^(reload|restart) ' "$log" && exit 1
@@ -339,7 +373,7 @@ done
 for bad in 443 8443 9999 10250 62789 65536; do
   fixture "saved-$bad"
   echo "$bad" > "$state"
-  run_block
+  run_block > "$DATA_DIR/output"
   chosen=$(<"$state")
   ((chosen >= 10000 && chosen <= 65535 && chosen != 10250 && chosen != 62789))
 done
@@ -354,11 +388,12 @@ for caseid in active-isp active-extra active-wide active-profile active active-c
   grep -qx 'Port 22' "$cfg"
   grep -q "^ufw allow from $ip to any port $chosen proto tcp comment XKIT:ssh" "$log"
   [[ $(grep -Ec '^ufw (allow|delete|default|--force)' "$log") == 1 ]]
-  grep -q "ssh -p $chosen " "$DATA_DIR/output"
-  grep -q 'Порт 22 оставлен' "$DATA_DIR/output"
+  check_access "$chosen" moved fallback
+  grep -q "$chosen.*только с текущего IP" "$DATA_DIR/output"
   cp "$cfg" "$DATA_DIR/first"
   : > "$log"
-  run_block
+  run_block > "$DATA_DIR/output"
+  check_access "$chosen" kept fallback
   cmp "$cfg" "$DATA_DIR/first"
   [[ $(<"$state") == "$chosen" ]]
   grep -Eq '^(reload|restart|ufw (allow|delete|default|--force)) ' "$log" && exit 1
@@ -367,7 +402,9 @@ check_skipped() {
   fixture "$1"
   echo 24123 > "$state"
   cp "$cfg" "$DATA_DIR/original"
-  run_block 2> "$DATA_DIR/warning"
+  run_block > "$DATA_DIR/output" 2> "$DATA_DIR/warning"
+  check_access 22 kept single
+  if grep -q 8443 "$DATA_DIR/warning"; then exit 1; fi
   cmp "$cfg" "$DATA_DIR/original"
   [[ $(<"$state") == 22 ]]
   if [[ $scenario == active-isp* ]]; then grep -qx 'ufw app info ispmanager' "$log"; fi
@@ -388,7 +425,8 @@ done
 fixture multiple
 printf 'Port 2022\nPort 25001\n' > "$cfg"
 echo 25001 > "$state"
-run_block
+run_block > "$DATA_DIR/output"
+check_access 25001 kept single
 [[ $(<"$state") == 25001 ]]
 grep -q '^ufw allow 2022/tcp ' "$log"
 for reason in foreign-mv active-isp-before active-isp-drift read-error active-disconnected active-rollback fresh-mv active-noop active-partial active-drift active-mv partial webfail policy noIPv6 webdeny owner owner8443 ssh8443 console invalidIP silent busy socket-restart enable limited invalid candidate daemon-reload reload noSSH wrong lostOld denied firewall; do
@@ -427,8 +465,8 @@ for reason in foreign-mv active-isp-before active-isp-drift read-error active-di
     silent|enable|partial|fresh-mv)
       [[ ! -e $DATA_DIR/enabled ]]
       grep -qx 'ufw delete allow from 192.0.2.1 to any port 22 proto tcp' "$log"
-      for p in 24123 80 443 8443; do grep -qx "ufw delete allow $p/tcp" "$log"; done
-      [[ $(grep -c '^ufw delete ' "$log") == 5 ]] ;;
+      for p in 24123 80 443; do grep -qx "ufw delete allow $p/tcp" "$log"; done
+      [[ $(grep -c '^ufw delete ' "$log") == 4 ]] ;;
     active-noop|active-drift)
       grep -q '^ufw allow from 192.0.2.1 to any port 24123 proto tcp ' "$log"
       grep -q '^ufw delete ' "$log" && exit 1
@@ -448,4 +486,12 @@ for reason in foreign-mv active-isp-before active-isp-drift read-error active-di
   esac
   if grep -q '^ufw default' "$log"; then exit 1; fi
 done
+for caseid in stop hup; do
+  fixture "$caseid"
+  rc=0
+  run_block > "$DATA_DIR/output" 2>&1 || rc=$?
+  if [[ $caseid == stop ]]; then [[ $rc == 37 ]]; else [[ $rc == 129 ]]; fi
+  check_access "$(<"$state")" moved fallback
+done
+echo 'PASS SSH access once: migrated, unchanged, fallback, exit and HUP'
 echo 'master SSH: OK'

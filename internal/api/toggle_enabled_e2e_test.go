@@ -108,8 +108,8 @@ func TestToggleHy2EnabledPersistE2E(t *testing.T) {
 	if !strings.HasPrefix(link, "hysteria2://") {
 		t.Errorf("B-1: после ON подписка без hy2 (link=%q)", link)
 	}
-	if pr, ok := srv.neededPorts()[port]; !ok || pr != "udp" {
-		t.Errorf("B-2: после ON neededPorts[%d]=%q,%v want udp,true", port, pr, ok)
+	if _, ok := srv.neededPorts()[port]; ok {
+		t.Error("loopback Hysteria2 must not require public UDP")
 	}
 	// реальный auth: 233 = клиенты на месте и inbound жив
 	pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -178,14 +178,23 @@ func TestToggleFirewallFollowsEnabled(t *testing.T) {
 	if err := s.SetSetting("ssh_port", "22"); err != nil {
 		t.Fatal(err)
 	}
-	xc := startTestXray(t)
-	srv := NewServer(s, xc, "test", "test.local")
+	// Exercise actual UDP only inside the private lab. A normal developer
+	// run still verifies the public plan, without binding a host interface.
+	srv := NewServer(s, nil, "test", "test.local")
+	listen := "0.0.0.0"
+	if os.Getenv("XKIT_DISPATCHER_NETNS") == "1" {
+		listen = "192.0.2.2"
+		srv = NewServer(s, startTestXray(t), "test", "test.local")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sshd"), []byte("#!/bin/sh\necho 'port 22'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	cert, key := testCertPEM(t)
 	certJSON, _ := json.Marshal([]string{cert})
 	keyJSON, _ := json.Marshal([]string{key})
 	const port = 18457
 	ib := store.Inbound{
-		Tag: "preset-hysteria2", Protocol: "hysteria2", Port: port, Listen: "127.0.0.1",
+		Tag: "preset-hysteria2", Protocol: "hysteria2", Port: port, Listen: listen,
 		Network: "hysteria", Security: "tls", Enabled: true, InSub: true,
 		Settings: `{"version":2,"clients":[]}`,
 		Stream:   fmt.Sprintf(`{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},"tlsSettings":{"serverName":"test.local","alpn":["h3"],"certificates":[{"certificate":%s,"key":%s}]}}`, certJSON, keyJSON),
@@ -196,8 +205,10 @@ func TestToggleFirewallFollowsEnabled(t *testing.T) {
 	if err := s.UpsertClient(store.Client{Email: "client@example.com", UUID: "a1b2c3d4-0000-4000-8000-togglefirewall", SubID: "sub1", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := srv.syncHysteria2Access(context.Background(), &ib); err != nil {
-		t.Fatalf("initial sync: %v", err)
+	if srv.xray != nil {
+		if _, _, err := srv.syncHysteria2Access(context.Background(), &ib); err != nil {
+			t.Fatalf("initial sync: %v", err)
+		}
 	}
 	rule := fmt.Sprintf("%d/udp", port)
 	hasRule := func() bool {

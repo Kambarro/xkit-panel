@@ -21,7 +21,7 @@ import (
 
 func TestDoctorWebHealthSockets(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(bin+"/ss", []byte("#!/bin/sh\nprintf '%s' \"$SOCKETS\"\n"), 0700); err != nil {
+	if err := os.WriteFile(bin+"/ss", []byte("#!/bin/sh\nif [ \"$2\" = 'sport = :8081' ] && [ -n \"$PLAIN\" ]; then printf '%s' \"$PLAIN\"; else printf '%s' \"$SOCKETS\"; fi\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
@@ -29,11 +29,29 @@ func TestDoctorWebHealthSockets(t *testing.T) {
 	const plain = "LISTEN 0 511 127.0.0.1:8081 *:* users:((\"nginx\",pid=2,fd=6))\n"
 	const api = "LISTEN 0 511 127.0.0.1:62789 *:* users:((\"xray\",pid=2,fd=7))\n"
 	for _, tc := range []struct {
+		public bool // matches the vhost, not a port-wide default
+		addr   string
+		want   bool
+	}{
+		{false, "127.0.0.1", true}, {false, "0.0.0.0", false},
+		{true, "127.0.0.1", false}, {true, "0.0.0.0", true},
+	} {
+		t.Setenv("PLAIN", plain)
+		w := webSite{pid: "2", conf: "    listen 127.0.0.1:8443 ssl;\n"}
+		if tc.public {
+			w.conf += "    listen 8443 ssl;\n"
+		}
+		t.Setenv("SOCKETS", strings.Replace(tls, "0.0.0.0", tc.addr, 1))
+		if w.ownsSockets(t.Context()) != tc.want {
+			t.Errorf("public=%v, addr=%s", tc.public, tc.addr)
+		}
+	}
+	for _, tc := range []struct {
 		port, sockets string
 		want          bool
 	}{
-		{"8443", tls, true},
-		{"8443", strings.Replace(tls, "0.0.0.0", "127.0.0.1", 1), false},
+		{"8443", tls, false},
+		{"8443", strings.Replace(tls, "0.0.0.0", "127.0.0.1", 1), true},
 		{"8443", tls + strings.Replace(tls, "0.0.0.0", "[::]", 1), false},
 		{"8081", plain, true},
 		{"8081", plain + strings.Replace(plain, "127.0.0.1", "0.0.0.0", 1), false},
@@ -42,6 +60,7 @@ func TestDoctorWebHealthSockets(t *testing.T) {
 		{"62789", api + strings.Replace(api, "pid=2,", "pid=22,", 1), false},
 		{"62789", strings.Replace(api, "pid=2,", `pid=2,fd=7),("other",pid=22,`, 1), false},
 	} {
+		t.Setenv("PLAIN", "")
 		t.Setenv("SOCKETS", tc.sockets)
 		if webSocket(t.Context(), "2", tc.port) != tc.want {
 			t.Errorf("unexpected ownership for %q", tc.sockets)
@@ -86,7 +105,7 @@ func TestDoctorWebHealth(t *testing.T) {
 	unit := extract(`cat > /etc/systemd/system/xray.service << 'XEOF'`)
 	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", `
  ip link set lo up
- for dir in /etc /var /run /tmp /usr/local/etc; do mount -t tmpfs -o mode=0755 none "$dir"; done
+ for dir in /etc /var /run /tmp /home /usr/local/etc; do mount -t tmpfs -o mode=0755 none "$dir"; done
  umask 077
  cd /run
  cert=/etc/letsencrypt/live/$1

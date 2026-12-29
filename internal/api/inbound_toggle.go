@@ -15,9 +15,12 @@ import (
 // enabled=false → RemoveInbound горячо (порт закрывается, подписка больше не отдаёт протокол).
 // enabled=true → AddInbound горячо + AddUser всех клиентов (чтоб подписка сразу работала).
 func (s *Server) toggleInbound(w http.ResponseWriter, r *http.Request) {
+	s.cover.inboundMu.Lock()
+	defer s.cover.inboundMu.Unlock()
 	s.inboundRepair.RLock()
 	defer s.inboundRepair.RUnlock()
 	var body struct {
+		coverConsent
 		Tag     string `json:"tag"`
 		Enabled bool   `json:"enabled"`
 	}
@@ -42,6 +45,11 @@ func (s *Server) toggleInbound(w http.ResponseWriter, r *http.Request) {
 	ib, _ := s.store.GetInbound(body.Tag)
 	if ib == nil { http.Error(w, "inbound not found", 404); return }
 
+	if !body.Enabled {
+		if err := s.withdrawConfirmedCover(r.Context(), ib, body.coverConsent); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict); return
+		}
+	}
 	if s.xray != nil {
 		if body.Enabled {
 			// УРОК (QA BUG-3): SetInboundEnabled ДО gRPC-восстановления — иначе
@@ -53,7 +61,9 @@ func (s *Server) toggleInbound(w http.ResponseWriter, r *http.Request) {
 			// hy2: пересоздание с clients[] из БД (аудит #2) — один код-путь
 			if ib.Protocol == "hysteria2" || ib.Protocol == "hysteria" {
 				if _, _, err := s.syncHysteria2Access(r.Context(), ib); err != nil {
-					s.store.SetInboundEnabled(body.Tag, false) // откат: не оставлять enabled без inbound
+					if !ib.Enabled { // Only undo a transition made by this request.
+						s.store.SetInboundEnabled(body.Tag, false)
+					}
 					http.Error(w, "hy2 sync: "+err.Error(), 500); return
 				}
 			} else {

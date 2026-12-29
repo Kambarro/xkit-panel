@@ -141,7 +141,7 @@ func (s *Server) doctorRealityReady(parent context.Context) bool {
 func (s *Server) doctorOffer(id, key string) (*doctorSnapshot, DoctorCheck) {
 	snap := s.doctorLast.Load()
 	var c DoctorCheck
-	if id == "f2b_bans" {
+	if id == "f2b_bans" || retiredCoverID(id) {
 		return snap, c // Diagnostic only, including a stale confirmation.
 	}
 	if snap != nil && time.Since(time.Unix(snap.TS, 0)) >= 0 && time.Since(time.Unix(snap.TS, 0)) < time.Hour && key != "" {

@@ -103,7 +103,7 @@ func (s *Server) checkOnce(run func() []DoctorCheck) *doctorSnapshot {
 			c.Detail += ". Переустановка может прервать AWG. Проверьте каскад в настройках ноды."
 		}
 		// Fail2ban can unban an address between the jail read and an nft write.
-		if c.ID == "f2b_bans" || (masterOfferID(c.ID) && !s.validMasterOffer(*c)) {
+		if c.ID == "f2b_bans" || retiredCoverID(c.ID) || (masterOfferID(c.ID) && !s.validMasterOffer(*c)) {
 			c.Fixable, c.Repairable, c.Key, c.FixLabel = false, false, "", ""
 		}
 		if checks[i].Fixable && !checks[i].Repairable && (checks[i].Status == "warn" || checks[i].Status == "error") {

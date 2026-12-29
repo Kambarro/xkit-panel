@@ -140,6 +140,8 @@ func (s *Server) applyRollback(snap RollbackSnapshot) error {
 }
 
 func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
+	s.cover.inboundMu.Lock()
+	defer s.cover.inboundMu.Unlock()
 	s.inboundRepair.RLock()
 	defer s.inboundRepair.RUnlock()
 	b := snap.Before
@@ -148,6 +150,10 @@ func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
 		return fmt.Errorf("в сохранённом состоянии нет метки подключения")
 	}
 	if snap.Action == "delete" {
+		// An old deletion cannot overwrite a recreated input or its publication.
+		if current, err := s.store.GetInbound(tag); err != nil || current != nil {
+			return errCoverChanged
+		}
 		// восстановление удалённого inbound
 		ib := store.Inbound{
 			Tag:      tag,
@@ -179,7 +185,13 @@ func (s *Server) rollbackInbound(snap RollbackSnapshot) error {
 		ib.Stream = str(v)
 	}
 	if v, ok := b["port"]; ok {
-		ib.Port = int(num(v))
+		port := int(num(v))
+		if port != ib.Port {
+			if err := s.withdrawCover(context.Background(), ib); err != nil {
+				return err
+			}
+			ib.Port = port
+		}
 	}
 	if v, ok := b["network"]; ok {
 		ib.Network = str(v)

@@ -44,6 +44,7 @@ type Server struct {
 	cascadeChecks *cascadeChecks
 	storageMu     sync.Mutex
 	storageJob    storageTracker
+	cover         coverControl
 	doctorBusy    atomic.Bool
 	inboundRepair sync.RWMutex // Doctor owns the gate exclusively through rollback.
 	doctorLast    atomic.Pointer[doctorSnapshot]
@@ -93,11 +94,13 @@ type Server struct {
 }
 
 func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
-	return &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
+	srv := &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
 		master:             subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"},
 		rollbackMarkerPath: panelupdate.PanelRollbackMarker,
 		rollbackResultPath: panelupdate.PanelRollbackResult,
 	}
+	srv.cover.driver = systemCover{srv}
+	return srv
 }
 
 func (s *Server) SetController(c *balancer.Controller) {
@@ -327,6 +330,8 @@ func (s *Server) Router() http.Handler {
 	// управление протоколами мастера (inbounds, горячо gRPC)
 	r.Get("/api/inbounds", s.listInbounds)
 	r.Get("/api/inbounds/get", s.getInbound)
+	r.Get("/api/inbounds/cover", s.coverPreview)
+	r.Post("/api/inbounds/cover", s.changeCover)
 	r.Post("/api/inbounds", s.createInbound)
 	r.Post("/api/inbounds/update", s.updateInbound)
 	r.Post("/api/inbounds/delete", s.deleteInbound)
@@ -926,7 +931,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	if key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
+	if key == coverSetting || key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
 		http.NotFound(w, r)
 		return
 	}

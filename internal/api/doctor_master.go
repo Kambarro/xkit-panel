@@ -12,10 +12,10 @@ import (
 
 func masterOfferID(id string) bool {
 	switch id {
-	case "cert_renewal", "camo_tcp", "nginx_response", "xray_response", "nginx_config":
+	case "cert_renewal", "nginx_response", "xray_response", "nginx_config":
 		return true
 	}
-	return false
+	return doctorCoverPort(id) != 0
 }
 
 func (s *Server) validMasterOffer(c DoctorCheck) bool {
@@ -55,9 +55,10 @@ func (s *Server) repairMasterCheck(ctx context.Context, c DoctorCheck) error {
 	if !s.validMasterOffer(c) {
 		return errors.New("Повторите диагностику мастера")
 	}
+	if port := doctorCoverPort(c.ID); port != 0 {
+		return s.repairCover(ctx, port, c.Stamp)
+	}
 	switch c.ID {
-	case "camo_tcp":
-		return s.openCamoPort(ctx, c.Stamp)
 	case "nginx_config", "nginx_response", "xray_response":
 		return s.repairWebHealth(ctx, c.ID, c.Stamp)
 	case "cert_renewal":
@@ -92,12 +93,8 @@ func (s *Server) runDoctorChecks() []DoctorCheck {
 		}
 		web <- rows
 	}()
-	port := make(chan DoctorCheck, 1)
-	go func() {
-		c, stamp := s.doctorCamoPort(ctx)
-		c.Stamp = stamp
-		port <- c
-	}()
+	port := make(chan []DoctorCheck, 1)
+	go func() { port <- s.doctorCoverChecks(ctx) }()
 	checks := s.doctorAPI().Checks()
 	// Do not consume the local confirmation budget waiting for remote nodes.
 	offerCtx, stop := context.WithTimeout(context.Background(), 19*time.Second)
@@ -105,5 +102,5 @@ func (s *Server) runDoctorChecks() []DoctorCheck {
 	for i := range checks {
 		s.offerRenewal(offerCtx, &checks[i])
 	}
-	return append(append(checks, <-web...), <-port)
+	return append(append(checks, <-web...), <-port...)
 }

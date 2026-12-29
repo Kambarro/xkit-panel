@@ -1121,8 +1121,9 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
         <span id="bal-server-fields-status" class="bal-status text-xs" role="status"></span> <button type="button" class="cell text-xs" id="bal-server-fields-retry" hidden><span data-bal-en="Retry" data-bal-ru="Повторить">Повторить</span></button>
       </details>
       <div data-expert style="display:none" class="card p-5 mt-4">
-        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW) <span class="hint-q" tabindex="0" role="button" data-guide="firewall" data-ru-tip="Как сверить порты и сохранить доступ к серверу." data-en-tip="How to check ports and keep server access.">?</span></h2><button id="fw-sync" disabled onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
-        <p class="muted text-xs mb-2">Автоматика: включили протокол → порт открыт, выключили/удалили → закрыт. Остальные входящие подключения по умолчанию запрещены. SSH/HTTP/HTTPS всегда открыты.</p>
+        <div class="flex items-center justify-between mb-3"><h2 class="font-semibold"><svg class="icon"><use href="#ic-shield"/></svg> Firewall (UFW) <span class="hint-q" tabindex="0" role="button" data-guide="firewall" data-ru-tip="Как сверить порты и сохранить доступ к серверу." data-en-tip="How to check ports and keep server access.">?</span></h2><button id="fw-sync" data-i18n="fwSync" disabled onclick="syncFirewall()" class="text-xs px-3 py-1.5 rounded-lg bg-acc-dim text-white">Применить правила</button></div>
+        <p class="muted text-xs mb-2" data-i18n="fwHint">Сверьте порты и правила UFW. Hysteria2 использует UDP. Отдельный сайт на TCP включается в карточке протокола.</p>
+        <div id="fw-legacy" class="text-xs mb-2" role="status"></div>
         <div id="fw-ports" class="flex flex-wrap gap-1.5 mb-2"></div>
         <pre id="fw-status" class="text-[10px] muted overflow-x-auto p-2 rounded cell" style="max-height:160px"></pre>
         <p id="fw-msg" class="text-xs mt-1"></p>
@@ -1579,7 +1580,7 @@ Object.assign(I18N.en,{
   ruleTarget:'Site, IP or network',ruleSample:'Examples: example.com · 192.0.2.7 · 192.0.2.0/24',ruleAction:'Action',ruleVia:'Via a node',ruleDirect:'Direct, no node',ruleBlock:'Block',
   ruleAdd:'+ Add to list',ruleLists:'Lists and categories',ruleCategory:'+ category',ruleSave:'Save rules',routeDNS:'Subscription DNS',routeDNSHint:'Enter an IP, https:// or tls:// address. One address per line.'
 });
-function toggleLang(){locale=locale==='ru'?'en':'ru';applyLang();fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale})});const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();if(cur&&['clients','nodes','bal'].includes(cur.id))loadScreen(cur.id);}
+function toggleLang(){locale=locale==='ru'?'en':'ru';applyLang();fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale})});const cur=document.querySelector('main section:not(.hidden)');if(cur&&cur.id==='dash')loadDash();if(cur&&['clients','nodes','bal','protocols'].includes(cur.id))loadScreen(cur.id);if(cur?.id==='settings'&&expertMode&&document.querySelector('[data-group=server][open]'))loadFirewall();}
 function toggleTheme(){const h=document.documentElement;const t=h.dataset.theme==='dark'?'light':'dark';h.dataset.theme=t;fetch(BASE+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:t})});}
 
 
@@ -2234,7 +2235,7 @@ function renderDoctorDetails(){
       fix&&!safe?`<span data-noexpert class="block muted text-[11px]">${tr('Для исправления включите экспертный режим.','Enable expert mode to repair.')}</span>`:'';
     const issue=!['ok','info'].includes(status),impact=issue?doctorImpact(c):'';
     const node=issue&&c.node_id?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-id="${escHtml(c.node_id)}" onclick="openNodeHub(this.dataset.id)">${tr('Открыть ноду','Open node')}</button>`:'';
-    const route=c.id==='disk'?['disk',tr('Расход диска','Disk usage')]:c.id==='camo'?['camo',tr('Сайт','Site')]:c.id==='sub'?['clients',tr('Подписки','Subscriptions')]:c.id.startsWith('hy2_')||c.id.startsWith('reality')?['protocols',tr('Протоколы','Protocols')]:['settings',tr('Настройки','Settings')];
+    const route=c.id==='disk'?['disk',tr('Расход диска','Disk usage')]:c.id==='camo'?['camo',tr('Сайт','Site')]:c.id==='sub'?['clients',tr('Подписки','Subscriptions')]:doctorSitePort(c.id)||c.id.startsWith('hy2_')||c.id.startsWith('reality')?['protocols',tr('Протоколы','Protocols')]:['settings',tr('Настройки','Settings')];
     const next=issue&&!c.node_id&&!safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-screen-id="${route[0]}" onclick="doctorNext(this.dataset.screenId)">${route[1]}</button>`:'';
     const related=issue?`<button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="openEventsModal(this.dataset.q)">${tr('События','Events')}</button><button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="doctorLogs(this.dataset.q)">${tr('Логи','Logs')}</button>`:'';
     return `<div class="flex flex-wrap items-center gap-2 py-2" style="border-bottom:1px solid var(--border)"><span style="color:var(--${color})">${icon}</span><div class="flex-1" style="min-width:min(160px,85%);overflow-wrap:anywhere">${escHtml(doctorTitle(c))}<span class="block muted text-xs">${escHtml(checkText(c.detail||''))}</span>${impact?`<span class="block text-xs mt-1">${escHtml(impact)}</span>`:''}${hint}</div>${fix}${node}${next}${related}</div>`;
@@ -2275,12 +2276,12 @@ function doctorView(checks){
   return v;
 }
 function doctorImpact(c){
+  if(doctorSitePort(c.id))return tr('Сайт может быть недоступен извне. Это не проверка UDP.','The site may be unreachable from outside. This is not a UDP check.');
   if(c.repair_hint?.code==='f2b_bans')return tr('Адреса из списка Fail2ban могут сохранять доступ к SSH.','Addresses banned by Fail2ban may still reach SSH.');
   switch(c.code||c.id){
     case 'ssh':return tr('Управление недоступно. VPN проверяется отдельно.','Management unavailable. VPN is checked separately.');
     case 'agent':return tr('Часть данных ноды недоступна. Проверьте агент.','Some node metrics are unavailable. Check the agent.');
     case 'paths':return tr('Проверьте адреса ноды. Это не проверка VPN.','Check node addresses. This is not a VPN test.');
-    case 'camo_tcp':return tr('Сайт может быть недоступен извне. Это не проверка UDP.','The site may be unreachable from outside. This is not a UDP check.');
     case 'nginx_config':return tr('Проверьте шаблон сайта перед применением настроек nginx.','Check the site template before applying nginx settings.');
     case 'nginx_response':return tr('Сайт и панель могут быть недоступны.','The site and panel may be unavailable.');
     case 'xray_response':case 'xray':return c.node_id?tr('Подключения через эту ноду могут не работать.','Connections via this node may fail.'):tr('Возможны перебои VPN и доступа к панели.','VPN and panel access may be disrupted.');
@@ -2299,8 +2300,10 @@ function doctorImpact(c){
   return tr('Повторите проверку и проверьте события.','Check again and review events.');
 }
 function doctorTitle(c){
+  const port=doctorSitePort(c.id);
+  if(port)return tr('Сайт Hysteria2 · TCP ','Hysteria2 site · TCP ')+port;
   switch(c.id){
-    case 'camo_tcp':return tr('Сайт Hysteria2 · TCP 8443','Hysteria2 site · TCP 8443');
+    case 'camo_legacy:8443':return tr('Дополнительный HTTPS · TCP 8443','Additional HTTPS · TCP 8443');
     case 'cert_renewal':return tr('Автопродление TLS','TLS auto-renewal')+(typeof c.domain==='string'&&c.domain?' · '+c.domain:'');
     case 'nginx_config':return tr('Настройки nginx','nginx configuration');
     case 'nginx_response':return tr('Ответ nginx','nginx response');
@@ -2308,8 +2311,12 @@ function doctorTitle(c){
     default:return checkText(c.name||c.title||c.id);
   }
 }
+function doctorSitePort(id){
+  const port=/^camo_tcp:([1-9]\d{0,4})$/.exec(id)?.[1];
+  return port<=65535?port:null;
+}
 function doctorMasterAction(id){
-  return ['camo_tcp','cert_renewal','nginx_config','nginx_response','xray_response'].includes(id);
+  return !!doctorSitePort(id)||['cert_renewal','nginx_config','nginx_response','xray_response'].includes(id);
 }
 function doctorMasterTimeLeft(){
   const ts=lastDoctor?.ts;
@@ -2330,10 +2337,11 @@ function doctorAction(c){
   if(c.node_id){
     if(!(id==='node-f2b:'+c.node_id&&c.code==='f2b')&&!(id.startsWith('node_')&&['agent','xray'].includes(c.code)&&id.endsWith('_'+c.code)))return;
   }else if(!['backup','geo','cert','f2b','ufw','nginx','xray','reality','reality_access'].includes(id)&&!/^hy2_.+/.test(id)){
+    const port=doctorSitePort(id);
+    if(port&&c.status==='warn')return {label:tr('Открыть TCP ','Open TCP ')+port,question:tr(
+      `Публично открыть TCP ${port} в UFW для всех адресов? Это отдельный статический сайт без панели. nginx перечитает настройки (reload). Возможен краткий перерыв связи. UDP не изменится. Доступ извне проверьте отдельно.`,
+      `Allow public access to TCP ${port} in UFW from any address? This is a separate static site without the panel. The panel will reload nginx. Access may pause briefly. UDP will not change. Check access from outside separately.`)};
     switch(id){
-      case 'camo_tcp':return {label:tr('Открыть TCP 8443','Open TCP 8443'),question:tr(
-        'Публично открыть только TCP 8443 в UFW для всех адресов? Сначала nginx перечитает проверенные настройки (reload). Возможен краткий перерыв связи. UDP не изменится. Доступ извне проверьте отдельно.',
-        'Allow public access to TCP 8443 only in UFW from any address? First, the panel will reload nginx with the verified configuration. Access may pause briefly. UDP will not change. Check access from outside separately.')};
       case 'cert_renewal':
         if(typeof c.domain!=='string'||c.domain.length>253||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+$/i.test(c.domain))return;
         return {label:tr('Настроить автопродление','Set up auto-renewal'),question:tr(
@@ -2846,6 +2854,7 @@ Object.assign(I18N.en,{clients:'Users',clients_title:'Users',backups:'Backups',e
 const screenOffsets=new Map();
 let screenVisit=0;
 Object.assign(I18N.en,{ncDisk:'Disk',ncHistory:'Resource history',ncArt:'Panel appearance',ncLocal:'Saved in this browser'});
+Object.assign(I18N.en,{fwSync:'Apply rules',fwHint:'Check ports and UFW rules. Hysteria2 uses UDP. Enable a separate TCP site on the protocol card.'});
 Object.assign(I18N.en,{dash_backup_k:'Verified backup',traffic_today:'Traffic · last 24h'});
 // Only expanded sections need fresh data. Never reload an unsaved exception list.
 function refreshOpenSettings(technicalOnly=false){
@@ -4341,15 +4350,116 @@ const protoLabel=p=>({vless:'VLESS',vmess:'VMess',trojan:'Trojan',shadowsocks:'S
 const nodeTunnelLabel=n=>({'tcp-reality':'TCP + REALITY','xhttp-reality':'XHTTP + REALITY','ws-tls':'WebSocket + TLS','grpc-tls':'gRPC + TLS','hysteria2':'Hysteria2 (UDP)','awg':locale==='en'?'AmneziaWG (cascade)':'AmneziaWG (каскад)'}[n.tunnel]||n.tunnel||'—');
 const netLabel=n=>({tcp:'TCP',ws:'WebSocket',grpc:'gRPC',xhttp:'XHTTP',httpupgrade:'HTTPUpgrade'}[n]||n||'TCP');
 const secLabel=s=>({reality:'REALITY',tls:'TLS',none:'None',ss2022:'SS2022 (AEAD)'}[s]||s);
+function isHysteria(p){return p.protocol==='hysteria2'||p.protocol==='hysteria';}
+function coverCard(p){
+  if(!p.enabled||!isHysteria(p)||!p.tag)return '';
+  return `<details data-expert style="display:none;flex-basis:100%" class="min-w-0 text-xs" data-tag="${escHtml(p.tag)}" data-port="${p.port}" ontoggle="if(this.open)loadCover(this.lastElementChild,this.dataset.tag,+this.dataset.port)">
+    <summary class="cursor-pointer">${tr('Дополнительный HTTPS-сайт на порту Hysteria2','Additional HTTPS site on the Hysteria2 port')} · TCP ${p.port}</summary>
+    <p class="muted mt-2">${tr(`Hysteria2 использует UDP ${p.port} с Salamander. Для него не нужно открывать TCP. По желанию можно открыть на TCP ${p.port} отдельный статический сайт без панели для всех адресов.`,
+      `Hysteria2 uses UDP ${p.port} with Salamander. It needs no TCP port. You can optionally serve a separate static site without the panel on TCP ${p.port} for all addresses.`)} ${hint('protocols',tr('Зачем нужен дополнительный сайт','When to use an additional site'))}</p>
+    <p class="muted mt-1">${tr('При выключении, удалении или смене порта протокола сайт отключится. На новом порту включите его заново.','Disabling, deleting or changing the port of this protocol turns the site off. Enable it again on the new port if needed.')}</p>
+    <div role="status" class="mt-2"></div>
+  </details>`;
+}
+async function readCover(tag,port){
+  const query=tag?'tag='+encodeURIComponent(tag):'legacy=1';
+  const r=await fetchWithTimeout(BASE+'/api/inbounds/cover?'+query,{cache:'no-store',redirect:'error'},15000);
+  if(r.status!==200||r.redirected||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
+  const d=await r.json();
+  if(d?.tag!==tag||d.port!==port||!Number.isInteger(port)||port<1||port>65535||(!tag&&port!==8443)||typeof d.enabled!=='boolean'||d.error)throw Error();
+  return d;
+}
+function coverNotice(d){
+  if(!d.tag)return tr('Удалить старое правило XKIT для TCP 8443? На этом адресе могут перестать работать альтернативный вход в панель, подписки и TGWeb. Сначала проверьте доступ через TCP 443.',
+    'Remove the old XKIT rule for TCP 8443? Alternate panel access, subscriptions and TGWeb may stop working at this address. Check access via TCP 443 first.');
+  const question=d.enabled?tr(`Отключить сайт на TCP ${d.port}? Будут удалены только настройки и правило этого сайта, созданные XKIT.`,
+    `Turn off the site on TCP ${d.port}? Only this site’s configuration and rule created by XKIT will be removed.`):
+    tr(`Открыть TCP ${d.port} для всех адресов? Отдельный статический HTTPS-сайт не даёт доступа к панели.`,
+    `Open TCP ${d.port} to all addresses? The separate static HTTPS site does not provide panel access.`);
+  return question+' '+tr('При перезагрузке настроек nginx возможен краткий перерыв. UDP не изменится.',
+    'Access may pause briefly when nginx reloads. UDP will not change.');
+}
+async function loadCover(box,tag,port){
+  if(!expertMode||box.busy)return;
+  const request=box.request={},current=()=>box.isConnected&&request===box.request&&expertMode;
+  const started=Date.now();
+  box.textContent=tr('Проверка…','Checking…');
+  try{
+    const d=await readCover(tag,port);
+    if(current())renderCover(box,d,started,current);
+  }catch(_){if(current())box.textContent=tr('Не удалось проверить сайт. Повторите проверку.','Could not check the site. Try again.');}
+}
+function renderCover(box,d,started,current){
+  const {tag,port,state,key}=d,legacy=!tag,enabled=!legacy&&!d.enabled;
+  if(legacy&&state==='off'){box.textContent='';return;}
+  const viaSite=()=>port===8443&&location.port==='8443';
+  const finish=!legacy&&d.enabled===true&&state==='unknown';
+  const known=legacy?state==='legacy'&&!d.enabled:d.enabled?state==='ready'||state==='missing':state==='off';
+  const message=finish?tr('Сайт выбран, но его работа не подтверждена.','Site selected, but its status is unconfirmed.'):
+    !known?tr('Состояние не подтверждено. Обновите данные.','Status unconfirmed. Refresh the data.'):
+    legacy?tr('Старое правило XKIT разрешает TCP 8443. Проверьте, нужен ли дополнительный вход.','An old XKIT rule allows TCP 8443. Check whether you still need alternate access.'):state==='missing'?tr('Сайт выбран, но доступ не подтверждён. Запустите Доктор.','Site selected, but access is unconfirmed. Run Doctor.'):
+    d.enabled?tr('Сайт включён. Проверьте доступ извне.','Site enabled. Check external access.'):tr('Сайт выключен.','Site off.');
+  const canChange=(known||finish)&&d.available===true&&typeof key==='string'&&key.trim()&&!viaSite();
+  if(!canChange){
+    box.textContent=message+' '+(viaSite()?tr('Сейчас вы подключены через 8443. Войдите через 443.','You are connected via 8443. Sign in via 443.'):
+      tr('Изменение сейчас недоступно.','Changes are unavailable right now.'));return;
+  }
+  const label=legacy?tr('Удалить старое правило TCP 8443','Remove old TCP 8443 rule'):enabled?tr('Включить сайт','Enable site'):
+    finish?tr('Завершить отключение','Finish disabling site'):tr('Отключить сайт','Disable site');
+  box.innerHTML=`${escHtml(message)} <button type="button" class="cell text-xs px-2 py-1 rounded">${label}</button>`;
+  const btn=box.querySelector('button');
+  const expired=()=>Date.now()-started>=300000;
+  const stale=tr('Проверка устарела или панель занята. Откройте раздел заново.','Check expired or panel busy. Reopen this section.');
+  const unknown=tr('Изменение не подтверждено. Проверьте сайт и события.','Change not confirmed. Check the site and events.');
+  btn.onclick=async()=>{
+    if(btn.disabled||!current()||viaSite())return;
+    btn.disabled=true;
+    if(expired()){box.textContent=stale;return;}
+    if(!await askPanel(coverNotice(d))){btn.disabled=false;return;}
+    if(!current()||viaSite())return;
+    if(expired()){box.textContent=stale;return;}
+    box.busy=true;box.textContent=tr('Применение…','Applying…');
+    let refused=false;
+    try{
+      const r=await fetchWithTimeout(BASE+'/api/inbounds/cover',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag,port,enabled,key,confirm:true})},15000);
+      refused=r.status===409&&!r.redirected;
+      if(r.status!==202||r.redirected)throw Error();
+      await confirmedApplyResult(r,'@cover','cover',300000,unknown);
+      const time=Date.now(),fresh=await readCover(tag,port);
+      const unverified=finish&&!fresh.enabled&&fresh.state==='unknown'&&fresh.available===false;
+      if(!unverified&&(fresh.enabled!==enabled||fresh.state!==(enabled?'ready':'off')))throw Error();
+      // Refresh only this row after our own change, never a pending confirmation or editor.
+      const card=!legacy&&current()&&box.closest?.('details')?.parentElement;
+      if(card){
+        let publication='';
+        if(enabled){
+          const r=await fetch(BASE+'/api/inbounds/get?tag='+encodeURIComponent(tag),{cache:'no-store',redirect:'error'});
+          const row=r.ok&&await r.json();
+          if(row.tag!==tag||row.port!==port||!row.enabled||!isHysteria(row)||!row.cover_id)throw Error();
+          publication=row.cover_id;
+        }
+        if(current())card.querySelectorAll('[data-publication]').forEach(el=>el.dataset.publication=publication);
+      }
+      if(current())renderCover(box,fresh,time,current);
+      if(legacy&&current())loadFirewall(false);
+      if(unverified){toast(tr('Выбор сайта снят. Доступ не подтверждён.','Site deselected. Access is unconfirmed.'));return;}
+      toast(legacy?tr('Старое правило удалено','Old rule removed'):enabled?tr('Сайт включён. Проверьте доступ извне.','Site enabled. Check external access.'):tr('Сайт отключён','Site disabled'));
+    }catch(_){
+      if(current())box.textContent=refused?stale:unknown;
+      toast(refused?stale:unknown,false);
+    }finally{box.busy=false;}
+  };
+}
 async function loadProtocols(){
   const en=locale==='en';
   try{
-    const d=await(await fetch(BASE+'/api/inbounds')).json();
+    const d=await(await fetch(BASE+'/api/inbounds',{cache:'no-store'})).json();
     const awg=await(await fetch(BASE+'/api/amnezia')).json().catch(()=>null);
     const tg=await(await fetch(BASE+'/api/tgproxy')).json().catch(()=>null);
     document.getElementById('protocols-list').innerHTML=d.map(p=>{
       const maskColor=p.mask==='green'?'var(--ok)':p.mask==='orange'?'var(--warn)':'var(--bad)';
       const maskIcon=p.mask==='green'?'🟢':p.mask==='orange'?'🟠':'🔴';
+      const coverPort=p.enabled&&isHysteria(p)?p.port:'';
       const portShown=p.hidden?p.public_port:p.port;
       const portNote=p.hidden?(en?' (behind 443)':' (за 443)'):'';
       return `
@@ -4362,18 +4472,19 @@ async function loadProtocols(){
             <span class="text-xs muted font-mono">:${portShown}${portNote}</span>
           </div>
           <div class="text-[11px] mt-0.5" style="color:${maskColor}">${maskIcon} ${en?p.mask_en:p.mask_ru}</div>
-          <div class="text-xs muted mt-0.5 break-all">${p.clients} ${en?'clients':'клиентов'} · ${p.tag}</div>
+          <div class="text-xs muted mt-0.5 break-all">${p.clients} ${en?'clients':'клиентов'} · ${escHtml(p.tag)}</div>
         </div>
         ${p.tag==='vless-reality'?`<span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(0,200,120,.12);color:var(--ok)">${en?'required':'обязательный'}</span>`:''}
         <label class="relative inline-flex items-center cursor-pointer shrink-0" title="${p.tag==='vless-reality'?(en?'Show/hide in subscriptions; required inbound always stays active':'Показывать/скрыть в подписках; обязательный протокол всегда работает'):(en?'Enable/disable this protocol':'Включить/выключить протокол')}">
-          <input type="checkbox" ${(p.tag==='vless-reality'?p.in_sub:p.enabled)?'checked':''} onchange="toggleProtocol('${p.tag}',this.checked)" class="sr-only peer">
+          <input type="checkbox" ${(p.tag==='vless-reality'?p.in_sub:p.enabled)?'checked':''} data-tag="${escHtml(p.tag)}" data-cover-port="${coverPort}" data-publication="${escHtml(p.cover_id||'')}" onchange="toggleProtocol(this.dataset.tag,this.checked,this.dataset.coverPort,this)" class="sr-only peer">
           <div class="w-11 h-6 rounded-full switch"></div>
           <div class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
         </label>
         ${p.tag!=='api-in'&&p.tag!=='api'?`<div class="action-group" data-expert style="display:none">
           ${actionTile('settings','openEditProtocol',{tag:p.tag},tr('Настройки протокола','Protocol settings'))}
-          ${actionTile('trash','deleteProtocol',{tag:p.tag},tr('Удалить протокол','Delete protocol'))}
+          ${actionTile('trash','deleteProtocol',{tag:p.tag,port:coverPort,publication:p.cover_id||''},tr('Удалить протокол','Delete protocol'))}
         </div>`:''}
+        ${coverCard(p)}
       </div>`;}).join('')+awgRow(awg)+tgRows(tg)||`<div class="muted text-sm">${en?'No protocols':'Протоколов нет'}</div>`;
   applyExpert();
   }catch(e){}
@@ -4471,21 +4582,22 @@ function updateSecOpts(netSel){
 async function openEditProtocol(tag){
   const stale=modal.beginRead?.();
   const en=locale==='en';
-  const r=await fetch(BASE+'/api/inbounds/get?tag='+encodeURIComponent(tag));
+  const r=await fetch(BASE+'/api/inbounds/get?tag='+encodeURIComponent(tag),{cache:'no-store'});
   if(!r.ok){toast((en?'Error: ':'Ошибка: ')+(await r.text()),false);return;}
   const d=await r.json();
   if(stale?.())return;
-  const netOpts=['tcp','xhttp','ws'].map(n=>`<option value="${n}" ${d.network===n?'selected':''}>${netLabel(n)}</option>`).join('')+(d.network==='grpc'?`<option value="grpc" selected>${netLabel('grpc')} (${locale==='en'?'deprecated':'устарел'})</option>`:'');
+  const hy=isHysteria(d);
+  const netOpts=hy?'<option value="hysteria">UDP · Salamander</option>':['tcp','xhttp','ws'].map(n=>`<option value="${n}" ${d.network===n?'selected':''}>${netLabel(n)}</option>`).join('')+(d.network==='grpc'?`<option value="grpc" selected>${netLabel('grpc')} (${locale==='en'?'deprecated':'устарел'})</option>`:'');
   // REALITY только tcp/xhttp (Xray-core code; grpc deprecated в 26.x — не предлагаем новым). WS → только TLS. SS → своё шифрование.
   const secAllowed = d.protocol==='shadowsocks' ? ['ss2022']
-    : d.protocol==='hysteria2' ? ['tls']
+    : hy ? ['tls']
     : (d.network==='ws'||d.network==='httpupgrade') ? ['tls']
     : ['reality','tls'];
   const secOpts=secAllowed.map(x=>`<option value="${x}" ${d.security===x?'selected':''}>${secLabel(x)}</option>`).join('');
-  modal(`<h2 data-panel-page class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-edit"/></svg> ${en?'Edit protocol':'Редактировать протокол'}: ${d.tag}</h2>
+  modal(`<h2 data-panel-page class="text-lg font-semibold mb-1"><svg class="icon icon-xs"><use href="#ic-edit"/></svg> ${en?'Edit protocol':'Редактировать протокол'}: ${escHtml(d.tag)}</h2>
   <p class="muted text-xs mb-4">${en?'Advanced settings. Clients are preserved; subscriptions update live.':'Продвинутые настройки. Клиенты сохраняются; подписки обновляются на лету.'}</p>
   ${d.hidden?`<div class="p-2 rounded-lg mb-3 text-xs" style="background:rgba(0,200,120,.08);border:1px solid var(--ok);color:var(--ok)">🟢 ${en?'This protocol is hidden behind 443 — clients always connect to domain:443. The internal port below is cosmetic and locked.':'Протокол спрятан за 443 — клиенты всегда подключаются к домен:443. Внутренний порт ниже — косметика, менять нельзя.'}</div>`:''}
-  <form onsubmit="saveEditProtocol(event,'${tag}')" class="space-y-3">
+  <form data-tag="${escHtml(tag)}" data-cover-port="${hy&&d.enabled?d.port:''}" data-cover-id="${escHtml(d.cover_id||'')}" onsubmit="saveEditProtocol(event,this.dataset.tag)" class="space-y-3">
     <div class="grid grid-cols-2 gap-3">
       <div><label class="block text-sm mb-1">${en?'Port':'Порт'}${d.hidden?(en?' (internal, cosmetic)':' (внутренний, косметика)'):''}</label><input name="port" type="number" value="${d.port}" class="panel-field ${d.hidden?'opacity-60':''}" ${d.hidden?'readonly':''}></div>
       <div><label class="block text-sm mb-1">${en?'Protocol':'Протокол'}</label><input value="${protoLabel(d.protocol)}" disabled class="panel-field opacity-60"></div>
@@ -4506,6 +4618,13 @@ async function openEditProtocol(tag){
 async function saveEditProtocol(e,tag){
   e.preventDefault();const f=new FormData(e.target);
   const body={tag,port:+f.get('port'),network:f.get('network'),security:f.get('security'),dest:f.get('dest'),sni:f.get('sni'),path:f.get('path'),regen_keys:f.get('regen')==='on',fingerprint:f.get('fingerprint')||''};
+  const old=+e.target.dataset.coverPort;
+  if(old&&body.port&&body.port!==old){
+    body.original_port=old;body.cover_id=e.target.dataset.coverId;
+    const question=tr(`Сменить порт Hysteria2 с UDP ${old} на UDP ${body.port}? Если включён дополнительный HTTPS-сайт на TCP ${old}, он отключится. На TCP ${body.port} сайт нужно включить отдельно с новым подтверждением.`,
+      `Move Hysteria2 from UDP ${old} to UDP ${body.port}? The optional HTTPS site on TCP ${old}, if enabled, will turn off. Enabling the site on TCP ${body.port} requires a new confirmation.`);
+    if(!await askPanel(question)||!e.target.isConnected||!expertMode)return;
+  }
   const r=await fetch(BASE+'/api/inbounds/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){closeModal();toast(locale==='en'?'Protocol updated — subscriptions live':'Протокол обновлён — подписки на лету');loadProtocols();}
   else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
@@ -4542,20 +4661,28 @@ async function toggleExpert(on){
     if(on&&typeof refreshOpenSettings==='function')refreshOpenSettings(true);
   }finally{--expertModePending;applyExpert();}
 }
-async function toggleProtocol(tag,enabled){
-  const r=await fetch(BASE+'/api/inbounds/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag,enabled})});
+async function toggleProtocol(tag,enabled,port,input){
+  const body={tag,enabled};
+  if(port&&!enabled){
+    body.original_port=+port;body.cover_id=input.dataset?.publication;
+    if(!await askPanel(tr(`Выключить Hysteria2? Дополнительный сайт на TCP ${port}, если он включён, тоже отключится.`,
+      `Disable Hysteria2? The optional site on TCP ${port}, if enabled, will also turn off.`))){input.checked=true;return;}
+  }
+  const r=await fetch(BASE+'/api/inbounds/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){toast(enabled?(locale==='en'?'Protocol enabled — subscriptions updated':'Протокол включён — подписки обновлены'):(locale==='en'?'Protocol disabled':'Протокол выключен'));loadProtocols();}
   else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);loadProtocols();}
 }
-async function deleteProtocol(tag){
+async function deleteProtocol(tag,port,publication){
   const en=locale==='en';
   const warn = tag==='vless-reality'
     ? (en?'⚠️ This is the REQUIRED masking anchor (:443). Deleting it will break ALL hidden protocols (WS/VMess behind 443) and REALITY subscriptions. Are you sure?':'⚠️ Это ОБЯЗАТЕЛЬНЫЙ якорь маскировки (:443). Удаление сломает ВСЕ скрытые протоколы (WS/VMess за 443) и REALITY-подписки. Вы уверены?')
     : (en?'DELETE protocol completely? Its daemon (if separate) will be removed to save resources. Use the toggle to just disable.':'УДАЛИТЬ протокол полностью? Его демон (если отдельный) будет удалён для экономии ресурсов. Чтобы просто выключить — используйте переключатель.');
-  if(!await askPanel(warn))return;
-  const r=await fetch(BASE+'/api/inbounds/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag})});
+  const site=port?tr(` Дополнительный сайт на TCP ${port}, если он включён, тоже отключится.`,` The optional site on TCP ${port}, if enabled, will also turn off.`):'';
+  if(!await askPanel(warn+site))return;
+  const body=port?{tag,original_port:+port,cover_id:publication}:{tag};
+  const r=await fetch(BASE+'/api/inbounds/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){toast(locale==='en'?'Deleted':'Удалено');loadProtocols();}
-  else toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);
+  else{toast((locale==='en'?'Error: ':'Ошибка: ')+(await r.text()),false);if(r.status===409)loadProtocols();}
 }
 
 async function openAddProtocol(realityTarget=''){
@@ -4673,7 +4800,7 @@ async function confirmedApplyResult(r,id,kind,timeout,unknown){
   const accepted=await receipt(r),job=accepted.job_id;
   if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
   if(kind==='mtu'&&(!job.trim()||accepted.ok!==true||accepted.error||accepted.done))throw Error(unknown);
-  if(kind==='doctor'&&(!job.trim()||accepted.error||accepted.done||accepted.ok===false))throw Error(unknown);
+  if((kind==='doctor'||kind==='cover')&&(!job.trim()||accepted.error||accepted.done||accepted.ok===false))throw Error(unknown);
   if(kind==='transport'&&(!job.trim()||accepted.kind!==kind||accepted.error||accepted.done||(accepted.ok!==undefined&&accepted.ok!==true)))throw Error(unknown);
   const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
   const deadline=Date.now()+timeout;
@@ -4685,7 +4812,7 @@ async function confirmedApplyResult(r,id,kind,timeout,unknown){
     catch(e){if(kind==='transport'&&e instanceof TypeError)continue;throw e;}
     if(!status.ok)throw Error('HTTP '+status.status);
     const d=await receipt(status);
-    if((kind==='mtu'||kind==='transport'||kind==='doctor')&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
+    if((kind==='mtu'||kind==='transport'||kind==='doctor'||kind==='cover')&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
     if(Date.now()>=deadline||d.id!==id||d.kind!==kind||d.job_id!==job)throw Error(unknown);
     if(d.status==='pending'&&d.done===false)continue;
     if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
@@ -5046,8 +5173,23 @@ async function deleteNodeUI(id,name){
 }
 const checkLabels={
   en:{
+    'Дополнительные сайты':'Additional sites',
+    'Не удалось прочитать настройки дополнительных сайтов':'Could not read additional site settings',
+    'Настройки изменились. Проверьте дополнительный сайт заново':'Settings changed. Check the additional site again',
+    'Изменение сайта не подтверждено. Проверьте nginx и UFW вручную':'Site change unconfirmed. Check nginx and UFW manually',
+    'Не удалось прочитать настройки или список клиентов':'Could not read settings or the client list',
+    'Нет активных клиентов с подпиской — выдача не проверялась':'No active clients with a subscription. Delivery was not tested',
+    'Не удалось проверить настройки защиты копий':'Could not check backup protection settings',
+    'Автоматическое создание копий отключено':'Automatic backups are off',
+    'Не используется':'Not in use',
+    'Использование BBR не подтверждено':'BBR use has not been confirmed',
     'Не удалось проверить UFW':'Could not inspect UFW',
     'UFW выключен. Правила не менялись':'UFW is off. No rules were changed',
+    'Дополнительный сайт отвечает локально. Доступ из интернета не проверялся':'The additional site responds locally. Internet access has not been tested',
+    'Сайт выбран, но не подтверждены настройки или работа входа':'The site was selected, but its configuration or the inbound could not be verified',
+    'Не подтверждён доступ к дополнительному сайту через UFW':'UFW access to the additional site could not be verified',
+    'Сайт отвечает локально, но в UFW нет разрешения для его TCP-порта':'The site responds locally, but UFW does not allow its TCP port',
+    'Старое правило XKIT разрешает TCP 8443. Проверьте, нужен ли дополнительный вход':'An old XKIT rule allows TCP 8443. Check whether you still need this alternate entry point',
     'Не подтверждено, что TCP 8443 обслуживает сайт XKIT':'Could not verify the XKIT site on TCP 8443',
     'Проверьте порт SSH перед изменением UFW':'Check the SSH port before changing UFW',
     'Проверьте правила UFW вручную: доступ ограничен или настройки нестандартны':'Review UFW rules manually: restricted access or custom configuration',
@@ -6028,7 +6170,9 @@ async function renderNodeQuality(period,id){
   body.innerHTML=html;
 }
 
-async function loadFirewall(){
+async function loadFirewall(checkLegacy=true){
+  const legacy=document.getElementById('fw-legacy');
+  if(checkLegacy&&legacy?.isConnected)loadCover(legacy,'',8443);
   const ports=document.getElementById('fw-ports'),st=document.getElementById('fw-status'),btn=document.getElementById('fw-sync');
   const request=loadFirewall.request={};if(btn)btn.disabled=true;
   if(ports)ports.innerHTML='';if(st)st.textContent=tr('Проверка…','Checking…');
@@ -6842,7 +6986,7 @@ async function doctorFix(id,btn){
   const expected=id==='reality_access'?'reality':id;
   const rows=fresh?.checks?.filter(c=>c&&c.node_id===node_id&&(c.id===expected||c.id===id||expected==='reality'&&c.id==='reality_access'));
   const verified=confirmed&&rows?.some(c=>c.id===expected)&&rows.every(c=>c.status==='ok'&&(id!=='cert_renewal'||c.domain===domain));
-  const success=id==='camo_tcp'?tr('Правило UFW проверено. Проверьте сайт извне.','UFW rule verified. Test the site from outside.'):tr('Исправление проверено','Repair verified');
+  const success=doctorSitePort(id)?tr('Правило UFW проверено. Проверьте сайт извне.','UFW rule verified. Test the site from outside.'):tr('Исправление проверено','Repair verified');
   btn.textContent=verified?'✓':'✗';toast(verified?success:unknown,!!verified);
 }
 // Old nginx configurations return an HTML page with 200 during restarts or on upstream errors.

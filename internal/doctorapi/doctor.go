@@ -248,16 +248,16 @@ func (a *API) Checks() []Check {
 	// старая проверка была фиктивной. Берём sub_id реального клиента и проверяем
 	// 200 + непустое тело; при отсутствии клиентов честно говорим, что проверить
 	// нечего.
-	subPrefix := a.Store.SubPrefix()
+	subPrefix, prefixErr := a.Store.GetSettingChecked("sub_prefix", "")
 	var subID string
-	if subPrefix != "" {
-		_ = a.Store.DB().QueryRow(`SELECT sub_id FROM clients WHERE enabled=1 AND sub_id<>'' ORDER BY created_at LIMIT 1`).Scan(&subID)
-	}
+	clientErr := a.Store.DB().QueryRow(`SELECT sub_id FROM clients WHERE enabled=1 AND sub_id<>'' ORDER BY created_at LIMIT 1`).Scan(&subID)
 	switch {
+	case prefixErr != nil || clientErr != nil && !errors.Is(clientErr, sql.ErrNoRows):
+		add("sub", "Подписки", "unknown", "Не удалось прочитать настройки или список клиентов", false, "")
+	case errors.Is(clientErr, sql.ErrNoRows):
+		add("sub", "Подписки", "info", "Нет активных клиентов с подпиской — выдача не проверялась", false, "")
 	case subPrefix == "":
 		add("sub", "Подписки", "warn", "Префикс не задан", false, "")
-	case subID == "":
-		add("sub", "Подписки", "info", "Префикс задан; активных клиентов нет — выдача не проверялась", false, "")
 	default:
 		testURL := "https://" + a.domain() + "/" + subPrefix + "/" + subID
 		if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", "--max-time", "5", testURL).Output(); err == nil {
@@ -280,12 +280,12 @@ func (a *API) Checks() []Check {
 	}
 
 	// 7. BBR
-	if congestion, err := a.congestion(); err != nil {
+	if congestion, err := a.congestion(); err != nil || congestion == "" {
 		add("bbr", "BBR", "unknown", "Не удалось проверить", false, "")
 	} else if congestion == "bbr" {
 		add("bbr", "BBR", "ok", "Включён", false, "")
 	} else {
-		add("bbr", "BBR", "warn", "Не включён", false, "")
+		add("bbr", "BBR", "info", "Не используется", false, "")
 	}
 
 	// 8. UFW
@@ -386,6 +386,10 @@ func (a *API) Checks() []Check {
 				// Старый агент подтверждал только активность UFW, а не доступ к портам.
 				if nc.ID == "ufw" || nc.ID == "f2b" || nc.ID == "fail2ban" {
 					continue
+				}
+				// Старый агент не отличает другой алгоритм от ошибки sysctl.
+				if nc.ID == "bbr" && nc.Status == "warn" && nc.Detail == "Не включён" {
+					nc.Status, nc.Detail = "info", "Использование BBR не подтверждено"
 				}
 				nodeCheck(nc.ID, nc.Name, nc.Status, nc.Detail)
 			}

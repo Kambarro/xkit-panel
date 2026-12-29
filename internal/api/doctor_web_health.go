@@ -114,9 +114,10 @@ type webSite struct {
 	size            int64
 	index           [32]byte
 	other           [32]byte
+	covers          *coverLayout
 }
 
-func (s *Server) webSite(ctx context.Context) *webSite {
+func (s *Server) webPanel() *webSite {
 	conf, mode, err := panelNginxFile(nginxConfPath)
 	if err != nil || s.HealthURL() != panelupdate.PanelHealthURL {
 		return nil
@@ -136,6 +137,15 @@ func (s *Server) webSite(ctx context.Context) *webSite {
 		}
 	}
 	next = strings.Replace(next, "    listen 127.0.0.1:8081;\n", "    listen 127.0.0.1:8081 bind;\n", 1)
+	return &webSite{conf: conf, next: next, mode: mode}
+}
+
+func (s *Server) webSite(ctx context.Context) *webSite {
+	w := s.webPanel()
+	if w == nil {
+		return nil
+	}
+	conf := w.conf
 	pid := webServicePID(ctx, "nginx")
 	if pid == "" {
 		return nil
@@ -150,9 +160,20 @@ func (s *Server) webSite(ctx context.Context) *webSite {
 		return nil
 	}
 	other := bytes.Replace(dump, section, nil, 1)
-	if bytes.Contains(webHTTPListener.ReplaceAll(webConfWithoutComments(other), nil), []byte("listen")) {
+	if coverFilesPresent() || bytes.Contains(other, []byte("# configuration file "+coverPrefix)) {
+		w.covers = coverFiles(ctx, s.domain, conf)
+		if w.covers == nil || w.covers.dump() != string(dump) || w.next != conf || coverPID() != pid || coverWorkers(pid, w.covers.latest) == "" {
+			return nil
+		}
+	} else if bytes.Contains(webHTTPListener.ReplaceAll(webConfWithoutComments(other), nil), []byte("listen")) {
 		return nil
 	}
+	w.pid, w.other = pid, sha256.Sum256(other)
+	return s.webContent(w)
+}
+
+func (s *Server) webContent(w *webSite) *webSite {
+	conf := w.conf
 	root := "/var/www/camo"
 	if strings.Contains(conf, "root /var/www/camo-custom;") {
 		root += "-custom"
@@ -191,7 +212,8 @@ func (s *Server) webSite(ctx context.Context) *webSite {
 	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: s.domain, Intermediates: intermediates}); err != nil {
 		return nil
 	}
-	return &webSite{conf: conf, next: next, mode: mode, pid: pid, index: [32]byte(h.Sum(nil)), size: fi.Size(), leaf: leaf, other: sha256.Sum256(other)}
+	w.index, w.size, w.leaf = [32]byte(h.Sum(nil)), fi.Size(), leaf
+	return w
 }
 
 func (w *webSite) stamp(id string) string {
@@ -209,17 +231,21 @@ const (
 // Only a refused connection or our own timeout is silence. A different page,
 // redirect, 403 or TLS error needs investigation, not a service restart.
 func (w *webSite) probe(parent context.Context, domain, port string) siteReply {
+	return w.probeAddress(parent, domain, "127.0.0.1", port, domain)
+}
+
+func (w *webSite) probeAddress(parent context.Context, domain, address, port, host string) siteReply {
 	ctx, stop := context.WithTimeout(parent, 1500*time.Millisecond)
 	defer stop()
 	scheme := "https"
 	if port == "8081" {
 		scheme = "http"
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", scheme+"://127.0.0.1:"+port+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", scheme+"://"+address+":"+port+"/", nil)
 	if err != nil {
 		return siteUnknown
 	}
-	req.Host = domain
+	req.Host = host
 	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, TLSClientConfig: &tls.Config{ServerName: domain}}
 	res, err := tr.RoundTrip(req)
 	if err != nil {
@@ -260,10 +286,7 @@ func ownsWebListeners(out []byte, pid, port string) bool {
 		if len(fields) < 5 || !strings.Contains(line, owner) {
 			return false
 		}
-		if port == "8443" && fields[3] != "0.0.0.0:8443" {
-			return false
-		}
-		if (port == "8081" || port == "62789") && fields[3] != "127.0.0.1:"+port {
+		if (port == "8443" || port == "8081" || port == "62789") && fields[3] != "127.0.0.1:"+port {
 			return false
 		}
 		if port == "62789" && strings.Count(line, "pid=") != strings.Count(line, owner) {
@@ -274,7 +297,19 @@ func ownsWebListeners(out []byte, pid, port string) bool {
 }
 
 func (w *webSite) ownsSockets(ctx context.Context) bool {
-	return webSocket(ctx, w.pid, "8081") && webSocket(ctx, w.pid, "8443")
+	if w.covers != nil {
+		return w.covers.sockets(ctx, w.pid, 8443)
+	}
+	if !webSocket(ctx, w.pid, "8081") {
+		return false
+	}
+	addr := "127.0.0.1:8443"
+	if strings.Contains(w.conf, "    listen 8443 ssl;\n") {
+		addr = "0.0.0.0:8443"
+	}
+	out, err := webListeners(ctx, "8443")
+	fields := strings.Fields(string(out))
+	return err == nil && len(fields) >= 5 && fields[3] == addr && strings.Count(strings.TrimSpace(string(out)), "\n") == 0 && ownsWebListeners(out, w.pid, "")
 }
 
 func (w *webSite) workers() []string {
@@ -311,14 +346,14 @@ func (s *Server) inspectWebHealth(parent context.Context) ([]DoctorCheck, map[st
 		return checks, stamps, nil
 	}
 	cfg, ng := &checks[0], &checks[1]
+	if !w.ownsSockets(ctx) {
+		ng.Detail = "Проверьте владельца HTTPS и локальную привязку порта 8081"
+		return checks, stamps, w
+	}
 	if w.next == w.conf {
 		cfg.Status, cfg.Detail = "ok", "Штатная конфигурация nginx актуальна"
 	} else {
 		cfg.Detail = "Обнаружен старый шаблон nginx. Сначала проверьте доступность сайта"
-	}
-	if !w.ownsSockets(ctx) {
-		ng.Detail = "Проверьте владельца HTTPS и локальную привязку порта 8081"
-		return checks, stamps, w
 	}
 	result := w.probe(ctx, s.domain, "8443")
 	if result == siteSilent && w.probe(ctx, s.domain, "8081") == siteSilent && w.probe(ctx, s.domain, "8443") == siteSilent && ctx.Err() == nil && webServicePID(ctx, "nginx") == w.pid {

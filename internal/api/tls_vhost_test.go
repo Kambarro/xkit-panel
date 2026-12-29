@@ -41,8 +41,8 @@ func TestMasterTLSListeners(t *testing.T) {
 	if _, err := splitNginxAPI(strings.Replace(fresh, "127.0.0.1:8081 bind;", "8081 bind;", 1), nginxTestPrefix, nginxTestDomain); err == nil {
 		t.Fatal("accepted public plaintext fallback")
 	}
-	if strings.Count(fresh, "listen 8443 ssl;") != 1 || strings.Count(fresh, "listen 127.0.0.1:8443 ssl;") != 1 {
-		t.Error("missing public HTTPS for Hysteria2 or local REALITY target")
+	if strings.Count(fresh, "listen 8443 ssl;") != 0 || strings.Count(fresh, "listen 127.0.0.1:8443 ssl;") != 1 {
+		t.Error("HTTPS for REALITY must be local by default")
 	}
 	dual := renderTLSVhost(t, "1")
 	if dual == fresh || dual != strings.Replace(fresh, "    listen 80;\n", "    listen 80;\n    listen [::]:80;\n", 1) {

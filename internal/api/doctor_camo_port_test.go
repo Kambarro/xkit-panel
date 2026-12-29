@@ -2,16 +2,16 @@ package api
 
 import (
 	"context"
-	"crypto/tls"
-	"io"
+	"encoding/json"
+	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 func TestDoctorCamoPort(t *testing.T) {
@@ -93,7 +93,22 @@ mkdir -p /var/lib/dpkg
  done
 } >/var/lib/dpkg/status
 /usr/sbin/nginx -c /etc/nginx/nginx.conf
-export XKIT_PORT_NS=1
+mkdir -p /run/bin
+cat >/run/bin/sshd <<'SSH'
+#!/bin/sh
+printf 'port 22000\nport 22\n'
+SSH
+cat >/run/bin/systemctl <<'UNIT'
+#!/bin/sh
+case "$1:$2" in
+ show:nginx) printf 'LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=%s\nFragmentPath=/usr/lib/systemd/system/nginx.service\nDropInPaths=\nNeedDaemonReload=no\n' "$(cat /run/nginx.pid)";;
+ reload:nginx) exec /usr/sbin/nginx -s reload;;
+ *) exit 1;;
+esac
+UNIT
+chmod 700 /run/bin/*
+ip addr add 192.0.2.44/32 dev lo
+export PATH=/run/bin:$PATH XKIT_DB=/run/panel.db XKIT_PORT_NS=1
 exec /proc/self/fd/3 -test.run '^TestDoctorCamoPort$' -test.v
 `, "lab", nginxTestDomain, renderTLSVhost(t, ""))...)
 	cmd.Env = []string{"HOST_NET=" + netns, "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "OPENSSL_CONF=/dev/null", "HOME=/run", "TMPDIR=/tmp"}
@@ -105,253 +120,149 @@ exec /proc/self/fd/3 -test.run '^TestDoctorCamoPort$' -test.v
 }
 
 func testCamoPortLab(t *testing.T) {
-	d := &Server{domain: nginxTestDomain, apiPrefix: nginxTestPrefix}
-	read := func(name string) string {
-		t.Helper()
-		b, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	ctx := t.Context()
-	v4, v6 := "/etc/ufw/user.rules", "/etc/ufw/user6.rules"
-	before := []string{read(v4), read(v6)}
-	c, stamp := d.doctorCamoPort(ctx)
-	if c.ID != "camo_tcp" || c.Name != "Сайт Hysteria2 · TCP 8443" || c.Status != "warn" || !c.Fixable || c.FixLabel != "Открыть порт" || stamp == "" {
-		t.Fatalf("no proposal: %+v", c)
-	}
-	if read(v4) != before[0] || read(v6) != before[1] {
-		t.Fatal("inspection wrote firewall")
-	}
-	if d.openCamoPort(ctx, "") == nil || d.openCamoPort(ctx, stamp+"x") == nil {
-		t.Fatal("accepted missing or corrupt stamp")
-	}
-	cmd := func(command string, args ...string) string {
-		t.Helper()
-		out, err := exec.Command(command, args...).Output()
-		if err != nil {
-			t.Fatalf("%s: %v", command, err)
-		}
-		return string(out)
-	}
-	write := func(name, data string) {
-		t.Helper()
-		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	refused := func(label string) {
-		t.Helper()
-		c, key := d.doctorCamoPort(ctx)
-		if c.Status == "ok" || c.Fixable || c.FixLabel != "" || key != "" || d.openCamoPort(ctx, stamp) == nil {
-			t.Fatalf("%s accepted: %+v", label, c)
-		}
-	}
-	for name, replacement := range map[string]string{
-		"/var/lib/xkit-panel/ssh_port": "8443\n",
-		"/etc/ufw/applications.d/lab":  strings.Replace(read("/etc/ufw/applications.d/lab"), "1500,1501", "1500,8443", 1),
-		"/etc/default/ufw":             strings.Replace(read("/etc/default/ufw"), "IPV6=yes", "IPV6=no", 1),
-		"/run/nginx.pid":               "1\n",
-		nginxConfPath:                  read(nginxConfPath) + "# custom\n",
-	} {
-		old := read(name)
-		write(name, replacement)
-		refused(name)
-		write(name, old)
-	}
-	cmd("ip6tables", "-I", "ufw6-before-input", "-p", "tcp", "--dport", "8443", "-j", "DROP")
-	refused("live drop")
-	cmd("ip6tables", "-D", "ufw6-before-input", "-p", "tcp", "--dport", "8443", "-j", "DROP")
-	cmd("iptables", "-I", "ufw-after-input", "-p", "tcp", "--dport", "8443", "-j", "DROP")
-	refused("post-user drop")
-	cmd("iptables", "-D", "ufw-after-input", "-p", "tcp", "--dport", "8443", "-j", "DROP")
-	alt, err := net.Listen("tcp6", "[::1]:8443")
+	// A valid website, active UFW and even an existing UDP rule do not imply
+	// a request to publish another public endpoint.
+	st, err := store.Open("/run/panel.db")
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused("second listener")
-	alt.Close()
-	other := "/etc/nginx/conf.d/z-other.conf"
-	pid := strings.TrimSpace(read("/run/nginx.pid"))
-	children := "/proc/" + pid + "/task/" + pid + "/children"
-	oldWorkers := read(children)
-	write(other, "server { listen 9001; }\n")
-	refused("pending unrelated site")
-	if read(children) != oldWorkers || cmd("ss", "-Hlnt", "sport = :9001") != "" {
-		t.Fatal("loaded an unrelated pending site")
+	defer st.Close()
+	if err = st.SetSetting("ssh_port", "22000"); err != nil {
+		t.Fatal(err)
 	}
-	write(other, "server { listen 8443 ssl; server_name other.example.com; "+
-		"ssl_certificate /etc/letsencrypt/live/"+nginxTestDomain+"/fullchain.pem; "+
-		"ssl_certificate_key /etc/letsencrypt/live/"+nginxTestDomain+"/privkey.pem; return 200 foreign; }\n")
-	cmd("nginx", "-t")
-	refused("shared nginx socket")
-	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
-		DisableKeepAlives: true, TLSClientConfig: &tls.Config{ServerName: nginxTestDomain},
-	}}
-	otherSite := func() string {
-		t.Helper()
-		req, err := http.NewRequest("GET", "https://127.0.0.2:8443/", nil)
-		if err != nil {
-			t.Fatal(err)
+	s := NewServer(st, startHy2SubServerXray(t), "lab", nginxTestDomain)
+	s.apiPrefix = nginxTestPrefix
+	read := func(name string) string {
+		b, e := os.ReadFile(name)
+		if e != nil {
+			t.Fatal(e)
 		}
-		req.Host = "other.example.com"
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != 200 {
-			t.Fatal("vhost response", resp.StatusCode, err)
-		}
-		return string(body)
+		return string(b)
 	}
-	waitForReload := func() {
-		t.Helper()
-		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
-			if next := read(children); len(strings.Fields(next)) == 1 && next != oldWorkers {
-				oldWorkers = next
-				return
+	snapshot := func() string { return read("/etc/ufw/user.rules") + read("/etc/ufw/user6.rules") + read(nginxConfPath) }
+	before := snapshot()
+	for _, mode := range []string{"none", "disabled", "enabled", "custom"} {
+		if mode != "none" {
+			ib := store.Inbound{Tag: "h2", Protocol: "hysteria2", Network: "hysteria", Security: "tls", Enabled: mode != "disabled", Listen: "0.0.0.0", Port: 8443, Settings: "{}", Stream: "{}"}
+			if mode == "custom" {
+				ib.Port = 10443
 			}
-			time.Sleep(50 * time.Millisecond)
+			if err := st.UpsertInbound(ib); err != nil {
+				t.Fatal(err)
+			}
 		}
-		t.Fatal("no worker rotation")
+		if rows := s.doctorCoverChecks(t.Context()); len(rows) != 0 {
+			t.Fatalf("%s: public site not requested: %+v", mode, rows)
+		}
+		if snapshot() != before {
+			t.Fatal("inspection changed system state")
+		}
 	}
-	cmd("nginx", "-s", "reload")
-	waitForReload()
-	if otherSite() != "foreign" {
-		t.Fatal("second vhost not served")
-	}
-	if err := os.Remove(other); err != nil {
+	if err := st.DeleteInbound("h2"); err != nil {
 		t.Fatal(err)
 	}
-	if check, key := d.doctorCamoPort(ctx); !check.Fixable || key != stamp || otherSite() != "foreign" {
-		t.Fatal("diagnosis should not reload nginx", check)
-	}
-	index := "/var/www/camo/index.html"
-	write(index, "different site")
-	if d.openCamoPort(ctx, stamp) == nil {
-		t.Fatal("accepted stale site stamp")
-	}
-	write(index, "XKIT site")
-	cmd("ufw", "allow", "from", "192.0.2.3", "to", "any", "port", "8443", "proto", "tcp")
-	refused("scoped ACL")
-	cmd("ufw", "delete", "allow", "from", "192.0.2.3", "to", "any", "port", "8443", "proto", "tcp")
-	cmd("ufw", "deny", "8400:8500/tcp")
-	refused("deny range")
-	cmd("ufw", "delete", "deny", "8400:8500/tcp")
-	cmd("ufw", "delete", "allow", "80/tcp")
-	refused("private web")
-	cmd("ufw", "prepend", "allow", "80/tcp")
-	if read(v4) != before[0] || read(v6) != before[1] {
-		t.Fatal("changed baseline")
-	}
-	if err := d.openCamoPort(ctx, stamp); err != nil {
-		t.Fatal(err)
-	}
-	if otherSite() != "XKIT site" || len(strings.Fields(read(children))) == 0 {
-		t.Fatal("opened 8443 with stale foreign vhost")
-	}
-	for _, worker := range strings.Fields(oldWorkers) {
-		if _, err := os.Stat("/proc/" + worker); !os.IsNotExist(err) {
-			t.Fatal("old worker still alive")
-		}
-	}
-	c, key := d.doctorCamoPort(ctx)
-	if c.Status != "ok" || c.Fixable || key != "" {
-		t.Fatalf("post: %+v", c)
-	}
-	for i, f := range []string{v4, v6} {
-		b := read(f)
-		if strings.Count(b, "--dport 8443 -j ACCEPT") != 2 || !strings.Contains(b, "-p tcp --dport 8443 -j ACCEPT") {
-			t.Fatalf("no distinct TCP and UDP: %s", f)
-		}
-		files, _ := filepath.Glob("/var/lib/xkit-panel/*/" + filepath.Base(f))
-		if len(files) != 1 || read(files[0]) != before[i] {
-			t.Fatal("no exact backup", files)
-		}
-		if info, e := os.Stat(files[0]); e != nil || info.Mode() != 0600 {
-			t.Fatal("backup permissions")
-		}
-	}
+	testCoverTogether(t, s)
+}
 
-	cmd("ufw", "--force", "delete", "allow", "8443/tcp")
-	oldWorkers = read(children)
-	cmd("kill", "-STOP", pid)
-	err = d.openCamoPort(ctx, stamp)
-	if err == nil || read(v4) != before[0] || read(v6) != before[1] || read(children) != oldWorkers {
-		t.Fatal("accepted reload without worker turnover")
+// Exercise the real firewall, TLS renderer and Xray with both default and
+// non-default ports. The second site's lifetime must not depend on the first.
+func testCoverTogether(t *testing.T, s *Server) {
+	ctx := t.Context()
+	if err := s.store.SetSetting("expert_mode", "1"); err != nil {
+		t.Fatal(err)
 	}
-	cmd("kill", "-CONT", pid)
-	waitForReload()
-	const action = "b.set_rule(r.dup_rule(), allow_reload=False)"
-	source := camoPortScript
-	// Stall the next site check after a real, visible IPv4 write. An independent
-	// process must still be locked out when compensation removes that rule.
-	const stall = `if not v:
-                require(file(users[0]) == after and len(live(b, False)) == len(active[0]) + 1)
-                def stall_check():
-                    Path('/run/v4-written').touch()
-                    subprocess.run(['sleep', '60'], check=True)
-                globals()['site'] = stall_check`
-	const undo = `current.set_rule(r, allow_reload=False)`
-	const checkLock = `subprocess.check_call(['/usr/bin/python3', '-IB', '-c', '''
-import fcntl
-from pathlib import Path
-with open('/run/ufw.lock', 'rb+') as f:
-    try:
-        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        Path('/run/rollback-locked').touch()
-'''])`
-	camoPortScript = strings.Replace(source, action, action+"\n            "+stall, 1)
-	camoPortScript = strings.Replace(camoPortScript, undo, undo+"\n            "+checkLock, 1)
-	result, _ := d.camoPort(ctx, stamp)
-	camoPortScript = source
-	if _, err := os.Stat("/run/v4-written"); err != nil {
-		t.Fatal("did not reach stall after IPv4")
-	}
-	if read(v4) != before[0] || read(v6) != before[1] ||
-		strings.Contains(cmd("iptables", "-S", "ufw-user-input"), "-p tcp -m tcp --dport 8443") ||
-		strings.Contains(cmd("ip6tables", "-S", "ufw6-user-input"), "-p tcp -m tcp --dport 8443") {
-		t.Fatalf("timeout left a public rule, result=%q", result)
-	}
-	if _, err := os.Stat("/run/rollback-locked"); err != nil || result != "restored" {
-		t.Fatalf("timeout rollback not verified under lock: %q, %v", result, err)
-	}
-	for _, tc := range []struct{ name, inject, want string }{
-		{"partial IPv4", `if not v: raise RuntimeError()`, "restored"},
-		{"after both", `if v: raise RuntimeError()`, "restored"},
-		{"missing IPv6 effect", `if v: subprocess.check_call([b.ip6tables, '-D', 'ufw6-user-input', '-p', 'tcp', '--dport', '8443', '-j', 'ACCEPT'])`, "restored"},
-		{"foreign marker", `if v:
-                users[v].write_bytes(after.replace(r.comment.encode(), b'61646d696e'))
-                raise RuntimeError()`, "manual"},
-	} {
-		t.Log(tc.name)
-		camoPortScript = strings.Replace(source, action, action+"\n            "+tc.inject, 1)
-		if camoPortScript == source {
-			t.Fatal("missing fault injection point")
+	sites := coverRegistry{}
+	cert, key := testCertPEM(t)
+	certJSON, _ := json.Marshal([]string{cert})
+	keyJSON, _ := json.Marshal([]string{key})
+	for _, port := range []int{8443, 10443} {
+		tag := "site-" + strconv.Itoa(port)
+		ib := store.Inbound{Tag: tag, Protocol: "hysteria2", Network: "hysteria", Security: "tls", Enabled: true, Listen: "0.0.0.0", Port: port, Settings: `{"version":2,"clients":[]}`,
+			Stream: fmt.Sprintf(`{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},"tlsSettings":{"serverName":"test.local","alpn":["h3"],"certificates":[{"certificate":%s,"key":%s}]}}`, certJSON, keyJSON)}
+		if err := s.store.UpsertInbound(ib); err != nil {
+			t.Fatal(err)
 		}
-		result, _ := d.camoPort(ctx, stamp)
-		if result != tc.want {
-			t.Fatalf("%s: got %q", tc.name, result)
+		if _, _, err := s.syncHysteria2Access(ctx, &ib); err != nil {
+			t.Fatal(err)
 		}
-		camoPortScript = source
-		if read(v4) != before[0] || strings.Contains(cmd("iptables", "-S", "ufw-user-input"), "-p tcp -m tcp --dport 8443") {
-			t.Fatal("IPv4 rollback")
+		addr := "192.0.2.44:" + strconv.Itoa(port)
+		if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			conn.Close()
+			t.Fatal("premature public listener")
 		}
-		if result == "manual" {
-			if !strings.Contains(read(v6), "comment=61646d696e\n-A ufw6-user-input -p tcp --dport 8443") {
-				t.Fatal("removed foreign rule")
+		plan := s.coverPlan(ctx, tag, sites)
+		if !plan.Available || plan.State != "off" {
+			t.Fatalf("port %d: unavailable, live=%t web=%s firewall=%s", port, plan.Live, plan.Web, plan.Firewall)
+		}
+		release, err := panelUpdateAcquireLock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.enableCover(ctx, sites, plan)
+		release()
+		if err != nil {
+			t.Fatalf("enable %d: %v", port, err)
+		}
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		if st, _, id := s.inspectCoverUFW(ctx, port); st != "owned" || id != sites[tag].Rule {
+			t.Fatal("public rule not verified")
+		}
+	}
+	rows := s.doctorCoverChecks(ctx)
+	if len(rows) != 2 || rows[0].Status != "ok" || rows[1].Status != "ok" {
+		t.Fatal("expected two verified sites")
+	}
+	// Simulate a missing rule without changing the configured site. Repair
+	// must pin the current nginx configuration and retire old workers first.
+	before := coverWorkers(coverPID(), time.Time{})
+	if err := exec.Command("ufw", "delete", "allow", "from", "0.0.0.0/0", "to", "any", "port", "10443", "proto", "tcp").Run(); err != nil {
+		t.Fatal(err)
+	}
+	rows = s.doctorCoverChecks(ctx)
+	if len(rows) != 2 || rows[0].Fixable || !rows[1].Fixable || rows[1].ID != "camo_tcp:10443" {
+		t.Fatal("wrong repair scope")
+	}
+	release, err := panelUpdateAcquireLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.repairMasterCheck(ctx, rows[1])
+	release()
+	if err != nil || before == "" || before == coverWorkers(coverPID(), time.Time{}) {
+		t.Fatalf("unverified nginx generation: %v", err)
+	}
+	for _, port := range []int{8443, 10443} {
+		tag := "site-" + strconv.Itoa(port)
+		ib, err := s.store.GetInbound(tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.withdrawCover(ctx, ib); err != nil {
+			t.Fatalf("withdraw %d: %v", port, err)
+		}
+		if st, _, _ := s.inspectCoverUFW(ctx, port); st != "missing" {
+			t.Fatal("TCP still open")
+		}
+		if conn, err := net.DialTimeout("tcp", "192.0.2.44:"+strconv.Itoa(port), time.Second); err == nil {
+			conn.Close()
+			t.Fatal("public listener remains")
+		}
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:8443", time.Second)
+		if err != nil {
+			t.Fatal("local TLS lost")
+		}
+		conn.Close()
+		if port == 8443 {
+			if rows = s.doctorCoverChecks(ctx); len(rows) != 1 || rows[0].ID != "camo_tcp:10443" || rows[0].Status != "ok" {
+				t.Fatal("other site lost")
 			}
-		} else if read(v6) != before[1] || strings.Contains(cmd("ip6tables", "-S", "ufw6-user-input"), "-p tcp -m tcp --dport 8443") {
-			t.Fatal("IPv6 rollback")
 		}
 	}
-	refused("partial allow")
-	cmd("ufw", "--force", "disable")
-	if c, key := d.doctorCamoPort(ctx); c.Status != "info" || key != "" || c.Fixable || d.openCamoPort(ctx, stamp) == nil || !strings.Contains(cmd("ufw", "status"), "inactive") {
-		t.Fatal("disabled firewall", c)
+	if err := exec.Command("iptables", "-C", "ufw-user-input", "-p", "udp", "--dport", "8443", "-j", "ACCEPT").Run(); err != nil {
+		t.Fatal("UDP changed")
 	}
 }

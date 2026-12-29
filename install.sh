@@ -26,7 +26,7 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
 # Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
-DEV_TAG='v2.1.4-dev.4'
+DEV_TAG='v2.1.4-dev.5'
 DEV_MAIN='v2.1.3'
 if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
   BRANCH=$DEV_TAG
@@ -119,7 +119,9 @@ case "$ARCH" in
 esac
 
 TMP=$(mktemp -d)
-trap 'rm -rf -- "$TMP"' EXIT
+SSH_ACCESS=''
+# При сбое после переноса выводим только подсказку SSH, без реквизитов панели.
+trap 'if [[ -n $SSH_ACCESS ]]; then echo "$SSH_ACCESS" >&2 || :; fi; rm -rf -- "$TMP"' EXIT
 # === проверка комплектов ===
 # === верификация релиза (SHA-256 + Ed25519 подпись, принцип «не доверяй — проверяй») ===
 # Публичный ключ подписи — в репо assets/allowed_signers. Не совпало → отказ установки.
@@ -804,14 +806,13 @@ echo "tunnel_uuid=$TUNNEL_UUID" > "$DATA_DIR/tunnel.env"
 
 # === nginx маскировка ===
 renderPanelVhost() {
-  # 8443/TCP — HTTPS-сайт маскировки Hysteria2 и локальная цель REALITY.
+  # 8443/TCP — только локальная цель REALITY. Внешний HTTPS идёт через 443.
   # 8443/UDP принадлежит самому транспорту и настраивается независимо.
   local ipv6=''
   if [[ $1 == 1 ]]; then ipv6=$'\n    listen [::]:80;'; fi
   cat << XEOF
 server {
     listen 127.0.0.1:8443 ssl;
-    listen 8443 ssl;
     server_name $DOMAIN;
     ssl_certificate $CERT_DIR/fullchain.pem;
     ssl_certificate_key $CERT_DIR/privkey.pem;
@@ -1470,7 +1471,7 @@ masterSSH() (
   if [[ $status == 'Status: inactive' ]]; then
     inactive=1
     if [[ " ${ports[*]} " == *' 8443 '* ]]; then
-      echo 'ОШИБКА: SSH использует 8443. Настройте UFW вручную, публичный доступ к 8443 не добавлен.' >&2
+      echo 'ОШИБКА: SSH использует локальный порт сайта 8443. SSH и UFW не изменены.' >&2
       exit 1
     fi
     if [[ " ${ports[*]} " == *' 22 '* && -z $peer ]]; then
@@ -1611,7 +1612,7 @@ masterSSH() (
   fi
   if ((inactive)); then
     local web
-    for web in 80:http 443:https 8443:camo-hy2; do
+    for web in 80:http 443:https; do
       port=${web%%:*}
       [[ " ${opened[*]} " != *" $port "* ]] || continue
       if ! grep -Eq "^ufw allow $port/tcp( comment |$)" <<< "$rules"; then
@@ -1624,20 +1625,35 @@ masterSSH() (
   else
     current=$(LC_ALL=C ufw status)
     [[ $current == 'Status: active'* ]] || { echo 'ОШИБКА: UFW не активен' >&2; exit 1; }
-    echo 'UFW уже активен: веб-правила не изменены. Проверьте доступ извне на TCP 80, 443 и 8443 (сайт Hysteria2).' >&2
+    echo 'UFW уже активен: веб-правила не изменены. Проверьте доступ извне на TCP 80 и 443.' >&2
   fi
+  # Формируем подсказку после проверки ключей и UFW, пока известна область правила.
+  {
+    if ((migrate)); then
+      echo "  Новый SSH-порт: $target"
+      if ((inactive)); then
+        echo '  UFW: резервный вход на 22 разрешён только с текущего IP.'
+      else
+        echo "  UFW: вход на $target разрешён только с текущего IP."
+      fi
+    else
+      echo "  SSH-порт: $target (без изменений)"
+    fi
+    echo '  Порт проверен локально, вход извне не проверялся.'
+    echo '  Не закрывайте текущую сессию. Во втором терминале замените имя пользователя и проверьте вход:'
+    echo "    ssh -p $target -o ControlPath=none пользователь@${DOMAIN:-адрес_сервера}"
+  } > "$TMP/ssh-access"
   mv -fT "$pending" "$SSH_PORT_FILE"
   exit 0
 )
 masterSSH
+SSH_ACCESS=$(<"$TMP/ssh-access")
 SSH_PORT=$(<"$SSH_PORT_FILE")
-echo "→ SSH-порт: $SSH_PORT (проверен локально). Проверьте вход извне в отдельной сессии."
 SSH_FALLBACK_22=0
 # masterSSH проверил все исходные порты после переноса; поздний снимок может отличаться.
 if [[ $SSH_PORT != 22 ]] && grep -qx 'port 22' <<< "$SSH_EFFECTIVE"; then
   SSH_FALLBACK_22=1
-  echo "  Не закрывайте текущую сессию. С того же IP во втором терминале: ssh -p $SSH_PORT пользователь@${DOMAIN:-адрес_сервера}"
-  echo '  Замените пользователя и проверьте вход. Порт 22 оставлен для резерва, автоматически не закрывается.'
+  SSH_ACCESS+=$'\n  Порт 22 оставлен для резерва, автоматически не закрывается.'
 fi
 
 # MPTCP disable (runtime + персистент в sysctl.d)
@@ -1692,12 +1708,11 @@ publishPanelVhost() (
   panelSockets() {
     local sockets
     sockets=$(ss -Hlnpt "$webPorts") || return 1
-    # При listen 8443 nginx обслуживает и 127.0.0.1 тем же IPv4-сокетом.
-    # 8081 без TLS должен остаться строго локальным.
+    # И TLS для REALITY, и открытый HTTP для диспетчера — только на loopback.
     # При откате проверяем владельца обоих портов даже при ошибочном wildcard.
     awk -v pid="${1:-}" '
       pid && !index($0,"pid=" pid ",") {next}
-      !pid && $4 != "0.0.0.0:8443" && $4 != "127.0.0.1:8081" {bad=1}
+      !pid && $4 != "127.0.0.1:8443" && $4 != "127.0.0.1:8081" {bad=1}
       $4 ~ /:8443$/ {tls++}
       $4 ~ /:8081$/ {plain++}
       END {exit (bad || !tls || !plain || (!pid && NR != 2))}' <<<"$sockets"
@@ -1886,7 +1901,6 @@ echo "║         XKIT Panel установлен!               ║"
 echo "╚══════════════════════════════════════════════╝"
 echo ""
 echo "  Панель:  https://$DOMAIN/$SECRET/"
-echo "  SSH:     ssh -p $SSH_PORT пользователь@$DOMAIN (проверен локально, вход извне не проверялся)"
 # Печатаем реквизиты ТОЛЬКО после подтверждения bootstrap — иначе здесь окажется
 # старый пароль прошлой установки (гонка first-login.txt).
 if [[ "$CREDS_READY" == "1" ]]; then
@@ -1897,6 +1911,9 @@ else
   echo "    Диагностика: journalctl -u xkit-panel -n 50; cat $DATA_DIR/first-login.txt"
 fi
 echo "  Забыли пароль? SSH: xkit-panel reset-password"
+echo ""
+echo "$SSH_ACCESS"
+SSH_ACCESS=''
 echo ""
 echo "  Xray:    $XRAY_VER"
 echo "  Маскировка: camo-сайт + секретный путь (по умолчанию)"

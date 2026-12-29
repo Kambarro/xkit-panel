@@ -29,11 +29,27 @@ func TestDoctorMasterBanMismatchReadOnly(t *testing.T) {
 	}
 }
 
+func TestDoctorRejectsUnscopedCover(t *testing.T) {
+	isolateRestoreLock(t)
+	s, _ := newAPITestServer(t)
+	for _, id := range []string{"camo_tcp", "camo_tcp:0", "camo_tcp:08443", "camo_tcp:65536", "camo_tcp:+123", "camo_legacy:8443"} {
+		legacy := DoctorCheck{ID: id, Status: "warn", Fixable: true, Stamp: "old", Key: "legacy"}
+		row := s.checkOnce(func() []DoctorCheck { return []DoctorCheck{legacy} }).Checks[0]
+		if masterOfferID(id) || row.Fixable || row.Key != "" {
+			t.Errorf("unexpected repair offer %s", id)
+		}
+		s.doctorLast.Store(&doctorSnapshot{TS: time.Now().Unix(), Checks: []DoctorCheck{legacy}})
+		if _, c := s.doctorOffer(id, "legacy"); c.ID != "" {
+			t.Errorf("stale or invalid site action %s", id)
+		}
+	}
+}
+
 func TestDoctorMasterOfferGuard(t *testing.T) {
 	isolateRestoreLock(t)
 	s, _ := newAPITestServer(t)
 	s.domain = "panel.example.org"
-	for _, id := range []string{"cert_renewal", "camo_tcp", "nginx_config", "nginx_response", "xray_response"} {
+	for _, id := range []string{"cert_renewal", "camo_tcp:10443", "nginx_config", "nginx_response", "xray_response"} {
 		t.Run(id, func(t *testing.T) {
 			row := DoctorCheck{ID: id, Status: "warn", Fixable: true, FixLabel: "test"}
 			issue := func() DoctorCheck { return s.checkOnce(func() []DoctorCheck { return []DoctorCheck{row} }).Checks[0] }

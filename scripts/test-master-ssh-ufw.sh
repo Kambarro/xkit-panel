@@ -27,7 +27,8 @@ ip link set lo up
 ip addr add 192.0.2.10/32 dev lo
 awk '/^genSSHPort\(\)/ {copy=1} /^# MPTCP disable/ {exit} copy' "$SRC/install.sh" > block
 grep -qx masterSSH block
-DATA_DIR=/tmp
+DATA_DIR=/tmp TMP=/tmp/work
+mkdir "$TMP"
 peer_addr=192.0.2.1
 local_addr=192.0.2.10
 if [[ $scenario == active6 || $scenario == inactive6 ]]; then
@@ -117,7 +118,7 @@ def inject(self, action, rule, ip_version, force=False):
         if case == 'inactive-disable-error':
             raise RuntimeError('lab: disable failed')
     result = _action(self, action, rule, ip_version, force)
-    if action == 'allow' and not rule.remove and rule.v6 and rule.dport == '8443' and rule.get_comment().startswith('XKIT:'):
+    if action == 'allow' and not rule.remove and rule.v6 and rule.dport == '443' and rule.get_comment().startswith('XKIT:'):
         mark('writer', str(os.getpid()))
         mark('applied', self.get_show_added())
         if case == 'inactive-foreign':
@@ -288,16 +289,19 @@ grep -qx 'Port 24123' "$cfg"
 added=$(ufw show added)
 if [[ $scenario == inactive || $scenario == inactive6 ]]; then
   cmp writer enabled
-  [[ $added == *'8443/tcp'* && $added != *udp* ]]
   after=$(ufw status verbose)
-  for port in 80 443 8443 24123; do
+  [[ $added != *8443* && $added != *udp* && $after != *8443* ]] || { echo 'FAIL unexpected 8443 or UDP rule'; exit 1; }
+  for port in 80 443 24123; do
     [[ $(grep -c "^$port/tcp .*ALLOW IN .*Anywhere" <<< "$after") == 2 ]]
   done
   grep -q '^ufw allow 443/tcp ' <<< "$added"
   grep -Fq "ufw allow from $peer_addr to any port 22 proto tcp " <<< "$added"
-  iptables -C ufw-user-input -p tcp --dport 8443 -j ACCEPT
-  ip6tables -C ufw6-user-input -p tcp --dport 8443 -j ACCEPT
-  echo "PASS: $scenario UFW, locked activation, TCP 8443 for camo, UDP managed separately"
+  v4=$(iptables -S ufw-user-input)
+  v6=$(ip6tables -S ufw6-user-input)
+  [[ $v4 != *8443* && $v6 != *8443* ]]
+  iptables -C ufw-user-input -p tcp --dport 443 -j ACCEPT
+  ip6tables -C ufw6-user-input -p tcp --dport 443 -j ACCEPT
+  echo "PASS: $scenario UFW, locked activation, web TCP 80/443 only, no 8443 rule"
 else
   after=$(ufw status verbose)
   [[ $(grep -v '24123' <<< "$added") == "$rules_before" ]]
