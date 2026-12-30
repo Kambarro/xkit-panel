@@ -30,6 +30,7 @@ import (
 	"github.com/kambarro/xkit-panel/internal/backup"
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/httpx"
+	"github.com/kambarro/xkit-panel/internal/masterssh"
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/notify"
 	"github.com/kambarro/xkit-panel/internal/panelupdate"
@@ -45,12 +46,24 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var Version = "2.1.4-dev.5"
+var Version = "2.1.4-dev.6"
 var BuildChannel = "dev"
 var BuildCommit = ""
 var BuildDirty = "true"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == masterssh.MigrationWorker {
+		if len(os.Args) != 2 || masterssh.RunMigrationWorker(os.Stdin) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && masterssh.IsCommand(os.Args[1]) {
+		if err := masterssh.Command(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == nodesapi.SurveyAWGWorker {
 		os.Exit(nodesapi.RunSurveyAWG(os.Stdin, os.Stdout))
 	}
@@ -89,7 +102,7 @@ func main() {
 			if _, err := os.Lstat("/var/lib/xkit-panel/panel.db"); !os.IsNotExist(err) || len(os.Args) != 3 {
 				os.Exit(2)
 			}
-			if err := securityapi.SetupMasterFail2ban(os.Args[2], false); err != nil {
+			if err := masterssh.Bootstrap(os.Args[2]); err != nil {
 				log.Fatal(err)
 			}
 			return

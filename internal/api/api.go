@@ -45,6 +45,7 @@ type Server struct {
 	storageMu     sync.Mutex
 	storageJob    storageTracker
 	cover         coverControl
+	doctorSSH     sshControl
 	doctorBusy    atomic.Bool
 	inboundRepair sync.RWMutex // Doctor owns the gate exclusively through rollback.
 	doctorLast    atomic.Pointer[doctorSnapshot]
@@ -211,6 +212,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/clients/activity", s.clientsActivity)
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
+	r.Get("/api/doctor/ssh", s.doctorSSHPreview)
+	r.Post("/api/doctor/ssh", s.doctorSSHMigrate)
 	r.Post("/api/doctor/fix", s.doctorRepair)
 	r.Post("/api/doctor/repair-ssh", s.repairMasterSSHProtection)
 	r.Get("/api/doctor/report", s.doctorReport)
@@ -610,7 +613,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
-		"doctor":        s.doctorLast.Load(),
+		"doctor":        s.doctorForRequest(r, s.doctorLast.Load()),
 		"master_expiry": s.store.MasterExpiry(),
 	})
 }

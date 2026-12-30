@@ -1,5 +1,4 @@
 """XKIT master only. The caller validates the domain and owns the nginx lock."""
-from contextlib import ExitStack
 import http.client
 import os
 from pathlib import Path
@@ -27,7 +26,8 @@ SCRIPT = f'''#!/bin/sh
 PEMS = ('cert', 'chain', 'fullchain', 'privkey')
 CUSTOM = 'Обнаружены пользовательские настройки Certbot или hook. Проверьте продление вручную'
 UNSAFE = 'Небезопасный путь, владелец или права файлов продления'
-TIMER = 'certbot.timer не активен или не включён; проверьте расписание вручную'
+MIXED = 'Обнаружен deploy hook XKIT без webroot XKIT. Проверьте продление вручную'
+TIMER = 'certbot.timer не активен или не включён'
 
 
 class Refuse(Exception):
@@ -59,11 +59,42 @@ def lines(path):
             yield line
 
 
-def settings():
+def certbot_version(value, reason):
+    require(value and re.fullmatch(r'[1-4](?:\.(?:0|[1-9][0-9]{0,2})){2}', value), reason)
+    return tuple(map(int, value.split('.')))
+
+
+def compatible(auth):
+    # The system Python also runs the packaged Certbot. Do not execute it or
+    # load any plugin just to decide whether to offer a migration.
+    from importlib import metadata
+    from shutil import which
+    command = which('certbot')
+    require(command and not Path(command).is_symlink(), 'Не найден штатный исполняемый файл Certbot')
+    try:
+        version = metadata.version('certbot')
+        plugins = [ep for group in ('certbot.plugins', 'letsencrypt.plugins')
+                   for ep in metadata.entry_points(group=group)]
+    except (ImportError, OSError, ValueError, TypeError):
+        raise Refuse('Не удалось проверить системный пакет Certbot')
+    # reconfigure first shipped in 2.3; reject unrecognised major versions.
+    minimum = (2, 0, 0) if auth == 'webroot' else (2, 3, 0)
+    reason = 'Не поддерживается установленная версия Certbot. Проверьте продление вручную'
+    installed = certbot_version(version, reason)
+    require(installed >= minimum, reason)
+    # "none" is a plugin name, not a reserved switch in Certbot 4.
+    require([ep.value for ep in plugins if ep.name == 'webroot'] ==
+            ['certbot._internal.plugins.webroot:Authenticator'] and
+            (auth != 'nginx' or not any(ep.name == 'none' for ep in plugins)),
+            'Не подтверждены штатные плагины Certbot для webroot')
+    return installed
+
+
+def settings(path=CONF):
     # Only the small ConfigObj subset written by certonly. No interpolation,
     # arbitrary hooks, alternative ACME servers, plugins or extra domains.
     sections = [{}]
-    for line in lines(CONF):
+    for line in lines(path):
         if (len(sections), line) in ((1, '[renewalparams]'), (2, '[[webroot_map]]')):
             sections.append({})
             continue
@@ -73,15 +104,20 @@ def settings():
         sections[-1][key] = value.strip()
     require(len(sections) >= 2)
     paths, params = sections[:2]
-    require(re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', paths.pop('version', '')))
+    written = paths.pop('version', '')
     expected = {key: str(LIVE / (key + '.pem')) for key in PEMS}
-    require(paths == dict(expected, archive_dir=str(ARCHIVE)))
+    require(paths == dict(expected, archive_dir=str(ARCHIVE)), 'Не совпадают пути сертификата Certbot для этого домена')
     auth = params.pop('authenticator', '')
+    installer = params.pop('installer', 'None')
+    require(auth in ('nginx', 'standalone', 'webroot') and
+            (installer == 'None' or (auth == 'nginx' and installer == 'nginx')),
+            'Не поддерживается пользовательская пара authenticator/installer Certbot')
     account = params.pop('account', '')
     key_type = params.pop('key_type', 'rsa')
-    require(re.fullmatch('[0-9a-f]{32}', account) and key_type in ('rsa', 'ecdsa') and
-            params.pop('installer', 'None') == 'None' and params.pop('autorenew', 'True') == 'True' and
-            params.pop('server', '') == 'https://acme-v02.api.letsencrypt.org/directory')
+    require(re.fullmatch('[0-9a-f]{32}', account), 'Не подтверждён аккаунт Certbot')
+    require(params.pop('server', '') == 'https://acme-v02.api.letsencrypt.org/directory',
+            'Не подтверждён основной сервер Let’s Encrypt')
+    require(key_type in ('rsa', 'ecdsa') and params.pop('autorenew', 'True') == 'True')
     if auth == 'webroot':
         require('webroot_path' in params, 'В конфигурации Certbot не задан webroot')
         require(params.pop('webroot_path') in (str(WEB) + ',', str(WEB) + '/,'))
@@ -89,8 +125,10 @@ def settings():
         # authorization can leave the generated webroot_map empty.
         require(len(sections) == 3 and sections[2] in ({}, {DOMAIN: str(WEB)}, {DOMAIN: str(WEB) + '/'}))
     else:
-        require(auth == 'standalone' and len(sections) == 2)
+        require(len(sections) == 2, 'Смешаны настройки webroot и другого плагина Certbot')
     require(not params)
+    reason = 'Не поддерживается версия файла продления Certbot'
+    require(certbot_version(written, reason) <= compatible(auth), reason)
     return auth, account, key_type
 
 
@@ -119,18 +157,6 @@ def inspect_files():
     return hook
 
 
-def timer_ready():
-    for option, expected in [('is-active', b'active'), ('is-enabled', b'enabled')]:
-        try:
-            out = subprocess.check_output(['systemctl', option, 'certbot.timer'],
-                                          timeout=2, stderr=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if out.strip() != expected:
-            return False
-    return True
-
-
 def port_busy():
     # No bind/connect probe in Doctor. A busy port is a conflict regardless
     # of whether its listener is nginx or a different service.
@@ -155,16 +181,23 @@ def inspect():
     if not trusted(CONF):
         return 'unknown:Схема продления неизвестна: нет одноимённой конфигурации Certbot'
     auth, _, _ = settings()
+    require(auth == 'webroot' or not hook, MIXED)
     warnings = []
     if auth == 'standalone':
         conflict = 'TCP 80 занят (например, nginx)' if port_busy() else 'при работающем nginx нужен свободный TCP 80'
         warnings.append('Certbot standalone без pre/post hooks: ' + conflict)
+    elif auth == 'nginx':
+        verify_names()
+        warnings.append('Certbot использует плагин nginx, а не webroot XKIT')
     elif not trusted(CHALLENGE, True):
         warnings.append('Нет каталога проверки webroot XKIT')
-    if not hook:
+    if not hook and auth != 'nginx':
         warnings.append('нет deploy hook для перезагрузки nginx')
-    if not timer_ready():
-        warnings.append(TIMER)
+    try:
+        if schedule() != ['enabled', 'active']:
+            warnings.append(TIMER)
+    except (Refuse, OSError, subprocess.SubprocessError):
+        warnings.append(SERVICE)
     if warnings:
         return 'warn:' + '; '.join(warnings)
     verify_names()
@@ -285,14 +318,7 @@ def checked_certificate(key_type):
         raise Refuse(CERT)
 
 
-def ensure_directory(path, undo):
-    if not trusted(path, True):
-        ensure_directory(path.parent, undo)
-        path.mkdir(mode=0o755)
-        undo.callback(path.rmdir)
-
-
-def challenge():
+def challenge(address='127.0.0.1'):
     error = 'nginx не отдал проверочный файл webroot на TCP 80 без перенаправления'
     with tempfile.NamedTemporaryFile(dir=CHALLENGE) as probe:
         value = os.urandom(32).hex().encode()
@@ -300,7 +326,7 @@ def challenge():
         probe.flush()
         os.fchmod(probe.fileno(), 0o644)
         for _ in range(3):
-            conn = http.client.HTTPConnection('127.0.0.1', 80, timeout=2)
+            conn = http.client.HTTPConnection(address, 80, timeout=2)
             try:
                 conn.request('GET', '/.well-known/acme-challenge/' + Path(probe.name).name,
                              headers={'Host': DOMAIN})
@@ -321,17 +347,19 @@ def cancel(*_):
     cancelled = True
 
 
-def certbot(auth):
+def certbot(auth, prefix=()):
     # reconfigure internally tests a copy against staging. Passing --staging
     # explicitly would ask Certbot to change the production ACME server.
-    if auth == 'standalone':
+    if auth in ('standalone', 'nginx'):
         args = ['reconfigure', '--cert-name', DOMAIN, '--webroot', '-w', str(WEB)]
+        if auth == 'nginx':
+            args += ['--installer', 'none']
     else:
         args = ['renew', '--cert-name', DOMAIN, '--dry-run', '--no-random-sleep-on-renew']
     args += ['--non-interactive', '--no-directory-hooks', '-q']
     fail = 'Certbot ' + args[0] + ': не пройдена проверка staging; проверьте версию Certbot, DNS и доступность TCP 80'
     require(not cancelled, CHANGED)
-    with subprocess.Popen(['certbot', *args], start_new_session=True, stdin=subprocess.DEVNULL,
+    with subprocess.Popen([*prefix, 'certbot', *args], start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         deadline = time.monotonic() + 180
         while proc.poll() is None:
@@ -345,117 +373,8 @@ def certbot(auth):
         require(not proc.returncode, fail)
 
 
-def deploy(undo):
-    ensure_directory(HOOK.parent, undo)
-    with tempfile.NamedTemporaryFile(dir=HOOK.parent.parent) as tmp:
-        tmp.write(SCRIPT)
-        tmp.flush()
-        os.fchmod(tmp.fileno(), 0o755)
-        os.fsync(tmp.fileno())
-        inode = os.fstat(tmp.fileno())
-        os.link(tmp.name, HOOK)  # Atomic no-clobber, even on a concurrent install.
-
-        def remove():
-            require(trusted(HOOK) and os.path.samestat(inode, HOOK.stat()) and HOOK.read_bytes() == SCRIPT, CHANGED)
-            HOOK.unlink()
-        undo.callback(remove)
-
-
 def snapshot():
     if not trusted(CONF):
         return None
     st = CONF.stat()
     return CONF.read_bytes(), stat.S_IMODE(st.st_mode), st.st_dev, st.st_ino, st.st_ctime_ns
-
-
-def offer():
-    # No key reads, temporary files, challenge or Certbot during diagnosis.
-    # Pin the lineage and the scope of consent, including a missing deploy hook.
-    import hashlib
-    hook = preflight()
-    original = snapshot()
-    require(original, BROKEN)
-    auth, _, _ = settings()
-    directory = trusted(CHALLENGE, True)
-    require(not hook or (auth == 'webroot' and not directory))
-    require(timer_ready(), TIMER)
-    version = verify_names()
-    leaf = (ARCHIVE / f'cert{version}.pem').read_bytes()
-    require(snapshot() == original, CHANGED)
-    return hashlib.sha256(repr((DOMAIN, original, version, leaf, hook, directory)).encode()).hexdigest()
-
-
-def configure(expected):
-    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, cancel)
-    os.umask(0o022)
-    require(os.geteuid() == 0, UNSAFE)
-    hook = preflight()
-    original = snapshot()
-    require(original, BROKEN)
-    auth, account, key_type = settings()
-    require(auth == 'webroot' or not hook)
-    before = checked_certificate(key_type)
-    require(timer_ready(), TIMER)
-    if expected:
-        require(offer() == expected and snapshot() == original and inspect_files() == hook, CHANGED)
-    with ExitStack() as undo:
-        ensure_directory(CHALLENGE, undo)
-        challenge()
-        require(checked_certificate(key_type) == before and inspect_files() == hook and
-                snapshot() == original and not cancelled, CHANGED)
-        # A post-Certbot snapshot proves neither authorship nor exclusive access.
-        # Never write back to CONF; retain the original for manual recovery.
-        with open(BACKUP, 'xb', opener=lambda p, flags: os.open(p, flags, 0o600)) as backup:
-            backup.write(original[0])
-            backup.flush()
-            os.fsync(backup.fileno())
-            saved = os.fstat(backup.fileno())
-
-        def check_backup():
-            require(trusted(BACKUP) and os.path.samestat(saved, BACKUP.stat()) and
-                    BACKUP.read_bytes() == original[0], CHANGED)
-
-        try:
-            require(snapshot() == original, CHANGED)
-            certbot(auth)
-            result = snapshot()
-            require(result and result[1] == original[1] and not cancelled
-                    and (result == original if auth == 'webroot' else result[2:4] != original[2:4])
-                    and inspect_files() == hook and settings() == ('webroot', account, key_type)
-                    and trusted(CHALLENGE, True), CHANGED)
-            if not hook:
-                deploy(undo)
-            require(timer_ready(), TIMER)
-            require(checked_certificate(key_type) == before and inspect_files() and snapshot() == result
-                    and not cancelled, CHANGED)
-            check_backup()
-            BACKUP.unlink()
-        except Exception:
-            try:
-                check_backup()
-                require(snapshot() == original, CHANGED)
-                BACKUP.unlink()
-            except Exception:
-                raise Refuse('Откат не выполнен: проверьте настройки Certbot и резерв renewal/.xkit-panel-backup вручную')
-            raise
-        undo.pop_all()
-    return 'ok:Проверка staging пройдена; настроено продление через webroot XKIT'
-
-
-try:
-    require((ACTION in ('inspect', 'configure', 'offer') or re.fullmatch('configure:[0-9a-f]{64}', ACTION)) and len(DOMAIN) <= 246 and
-            re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?', DOMAIN))
-    if ACTION == 'offer':
-        print('ok:' + offer())
-    elif ACTION == 'inspect':
-        print(inspect())
-    else:
-        print(configure(ACTION.partition(':')[2]))
-except Exception as exc:
-    message = str(exc) if isinstance(exc, Refuse) else 'Не удалось проверить файлы Certbot. Проверьте настройки вручную'
-    if ACTION == 'inspect':
-        print('warn:' + message)
-    else:
-        print('error:' + message)
-        sys.exit(1)

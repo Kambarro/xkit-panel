@@ -84,6 +84,10 @@ func splitNginxAPI(conf, prefix, domain string) (string, error) {
 // Pin the entire installer heredoc, not just two matching fragments in a
 // possibly custom vhost. Undo only substitutions made by XKIT itself.
 func stockPanelNginx(conf, prefix, domain string) bool {
+	const oldTG = "# XKIT-TGWEB\nlocation /"
+	if strings.Contains(conf, "$TGWEB") {
+		return false
+	}
 	if _, rest, ok := strings.Cut(conf, "# XKIT-TGWEB-LOC\nlocation ^~ /"); ok {
 		slug, _, _ := strings.Cut(rest, "/")
 		bare := removeTGWebBlock(conf)
@@ -91,6 +95,14 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 			return false
 		}
 		conf = bare
+	} else if _, rest, ok := strings.Cut(conf, oldTG); ok {
+		// Before 265a555: one TLS location, ten lowercase base64 characters
+		// from seven bytes, and an extra newline from the shell heredoc.
+		slug, _, _ := strings.Cut(rest, "/")
+		if !regexp.MustCompile(`^[a-z0-9]{9}[agqw]$`).MatchString(slug) {
+			return false
+		}
+		conf = strings.Replace(conf, oldTG+slug+"/", oldTG+"$TGWEB/", 1)
 	}
 	cert := "/etc/letsencrypt/live/" + domain
 	if strings.Contains(conf, "ssl_certificate /etc/xkit-panel/tls/") {
@@ -119,7 +131,9 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 	// into a concurrent wildcard. Only normalize the stock loopback address.
 	normalized = strings.Replace(normalized, "    listen 127.0.0.1:8081 bind;\n", "    listen 127.0.0.1:8081;\n", 1)
 	switch fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) {
-	case "1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
+	case "5bc53d5d0cb116d740ce083b7f4df4cc41abacea72d49f3fe88ce67994c54e6a", // 864c4c6 with original Telegram Web
+		"3cf9f676a14426d44f6be298a6555f7f9dcd2cecb5c33e6c82425086c4936456", // baf0b34..3cbd6d7 with original Telegram Web
+		"1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
 		"1a64fed7aee73938003052e522d9262b665283ecfc97cbf8755b2a0bfef489c3", // 1.9.5 (no explicit upload limit)
 		"489a0feb269a95fa2610bbd0ae850eeaabe5c3171d347fd74f3250df86562527": // DEV.8
 		return true
@@ -291,5 +305,30 @@ func (s *Server) migrateNginxAfterHealth(path string, run nginxRunFunc, wait tim
 		return err
 	}
 	defer release()
-	return migrateNginxAPI(path, s.apiPrefix, s.domain, run)
+	if path == nginxConfPath {
+		if err := s.recoverTLS(); err != nil {
+			return err
+		}
+	}
+	return resumeNginxAPI(path, s.apiPrefix, s.domain, run)
+}
+
+// A startup may finish an operation already journaled by an older panel,
+// but it must never initiate a new vhost migration without consent.
+func resumeNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
+	state, mode, err := panelNginxFile(path + ".api-state")
+	if err == nil && state == "applied\n" && mode == 0600 {
+		return nil
+	}
+	if os.IsNotExist(err) {
+		if _, e := os.Lstat(path + ".pre-api.bak"); os.IsNotExist(e) {
+			return nil
+		}
+		live, _, e := panelNginxFile(path)
+		target, verify := splitNginxAPI(live, prefix, domain)
+		if e != nil || verify != nil || target != live {
+			return errUnknownNginx
+		}
+	}
+	return migrateNginxAPI(path, prefix, domain, run)
 }

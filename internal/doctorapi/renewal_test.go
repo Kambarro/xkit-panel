@@ -2,6 +2,7 @@ package doctorapi
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,7 +13,9 @@ import (
 func TestRenewalInput(t *testing.T) {
 	for _, name := range []string{"192.0.2.1", "::1", "bad;host.example", "bad..example", "-a.example", "example.org\n", "/path", "x.*.com", "EXAMPLE.COM"} {
 		check := InspectRenewal(t.Context(), name)
-		if check.ID != "cert_renewal" || check.Fixable || check.Status != "unknown" || check.Detail == "" || ConfigureRenewal(t.Context(), name) == nil {
+		site := RenewalSite{Stamp: strings.Repeat("a", 64)}
+		if check.ID != "cert_renewal" || check.Fixable || check.Status != "unknown" || check.Detail == "" ||
+			site.Plan(t.Context(), name, &check) == nil || site.Apply(t.Context(), name, func(context.Context, Check) error { return nil }) == nil {
 			t.Errorf("invalid domain %q: %+v", name, check)
 		}
 	}
@@ -29,18 +32,32 @@ func TestRenewalWaitForCancellation(t *testing.T) {
 	// before the separate Certbot session has been reaped.
 	original := renewalWorker
 	defer func() { renewalWorker = original }()
-	renewalWorker = `
-import signal, sys, time
+	ready := t.TempDir() + "/ready"
+	renewalWorker = fmt.Sprintf(`
+import pathlib, signal, sys, time
 def cancel(*_):
     time.sleep(13)
     print('error:cleanup complete')
     sys.exit(1)
 signal.signal(signal.SIGTERM, cancel)
+pathlib.Path(%q).touch()
 time.sleep(20)
-`
-	status, detail := runRenewal(t.Context(), "configure", "panel.example.org", time.Second)
-	if status != "error" || detail != "cleanup complete" {
-		t.Fatalf("returned without worker confirmation: %s: %s", status, detail)
+`, ready)
+	// Cancel only after Python has installed its handler, even on a busy runner.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(ready); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	site := RenewalSite{Stamp: strings.Repeat("a", 64)}
+	if err := site.Apply(ctx, "panel.example.org", func(context.Context, Check) error { return nil }); err == nil || err.Error() != "cleanup complete" {
+		t.Fatalf("returned without worker confirmation: %v", err)
 	}
 }
 
@@ -59,7 +76,7 @@ func TestRenewalNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 130*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "unshare", append(flags, "/bin/sh", "-ec", `
  for d in /etc /var /run /tmp /root; do mount -t tmpfs -o mode=0755 none "$d"; done

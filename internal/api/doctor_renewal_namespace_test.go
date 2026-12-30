@@ -65,7 +65,7 @@ func TestDoctorRenewalNamespace(t *testing.T) {
 			t.Fatal("no terminal receipt")
 		}
 		c := preview()
-		if c.Key == "" || c.Domain != domain || !c.Fixable || c.Status != "warn" {
+		if c.Key == "" || c.Domain != domain || !c.Fixable || c.Status != "warn" || c.TLSTemplate || !c.TLSMethod || !c.TLSHook || !c.TLSWebroot || c.TLSTimer {
 			t.Fatal("no matching offer", c.Detail)
 		}
 		release, err := panelUpdateAcquireLock()
@@ -108,9 +108,69 @@ func TestDoctorRenewalNamespace(t *testing.T) {
 		if err != nil || strings.Count(string(calls), "\n") != 1 || !strings.HasPrefix(string(calls), "reconfigure --cert-name "+domain+" ") {
 			t.Fatal("unexpected Certbot action")
 		}
+		t.Run("nginx evidence", func(t *testing.T) {
+			// Check the full Doctor snapshot with a healthy Certbot and only the template left to migrate.
+			if err := os.Remove("/etc/nginx/conf.d/lab.conf"); err != nil {
+				t.Fatal(err)
+			}
+			write := func(path, text string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bound := nginxPreWebroot(string(conf))
+			legacy := strings.Replace(bound, "8081 bind;", "8081;", 1)
+			check := func(wantTLS bool, response, cause string) {
+				t.Helper()
+				rows := map[string]DoctorCheck{}
+				for _, c := range s.checkOnce(s.runDoctorChecks).Checks {
+					rows[c.ID] = c
+				}
+				tls, cfg, ng := rows["cert_renewal"], rows["nginx_config"], rows["nginx_response"]
+				if tls.Status != "warn" || tls.Fixable != wantTLS || (tls.Key != "") != wantTLS || (tls.Stamp != "") != wantTLS || tls.TLSTemplate != wantTLS {
+					t.Errorf("want TLS=%t, got %s fixable=%t: %s", wantTLS, tls.Status, tls.Fixable, tls.Detail)
+				}
+				if !wantTLS && (tls.RepairHint == nil || !strings.Contains(tls.RepairHint.RU, "nginx") || !strings.Contains(tls.RepairHint.EN, "nginx")) {
+					t.Error("missing nginx refusal advice")
+				}
+				if cfg.Fixable || cfg.Key != "" || cfg.Stamp != "" || cfg.FixLabel != "" {
+					t.Error("unexpected partial nginx offer")
+				}
+				if ng.Status != response || (cfg.Status != "info" && cfg.Status != "ok") || !strings.Contains(cfg.Detail, cause) {
+					t.Errorf("nginx: config=%s %s; response=%s %s", cfg.Status, cfg.Detail, ng.Status, ng.Detail)
+				}
+			}
+			write(nginxConfPath, legacy)
+			check(true, "ok", "TLS")
+			write(webBackup, "unrelated backup")
+			check(false, "ok", ".doctor.bak")
+			write(webBackup, legacy)
+			write(nginxConfPath, bound)
+			check(true, "ok", "") // Prior bind repair must not block adding ACME.
+			write("/etc/nginx/conf.d/broken.conf", "invalid_directive;\n")
+			check(false, "info", "не подтверждена")
+			if err := os.Remove("/etc/nginx/conf.d/broken.conf"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir("/var/www/camo-custom", 0755); err != nil {
+				t.Fatal(err)
+			}
+			write("/var/www/camo-custom/index.html", "different from live response")
+			write(nginxConfPath, strings.ReplaceAll(legacy, "root /var/www/camo;", "root /var/www/camo-custom;"))
+			check(false, "info", "доступность сайта")
+
+			// The vhost can change between the read-only diagnosis and the offer.
+			row := InspectMasterRenewal(t.Context(), s.apiPrefix, domain)
+			write(nginxConfPath, bound+"# custom\n")
+			s.offerRenewal(t.Context(), &row)
+			if row.Fixable || !strings.Contains(row.Detail, errUnknownNginx.Error()) {
+				t.Errorf("new refusal missing: %s", row.Detail)
+			}
+		})
 		return
 	}
-	for _, path := range []string{"/usr/sbin/nginx", "/usr/bin/openssl", "/usr/bin/python3", "/usr/bin/certbot", "/usr/bin/systemctl"} {
+	for _, path := range []string{"/usr/sbin/nginx", "/usr/bin/openssl", "/usr/bin/python3", "/usr/bin/certbot", "/usr/bin/systemctl", "/usr/bin/ss"} {
 		if _, err := os.Stat(path); err != nil {
 			t.Skip(err)
 		}
@@ -134,6 +194,8 @@ func TestDoctorRenewalNamespace(t *testing.T) {
 	if !ok || !found || !end {
 		t.Fatal("renewal fixture boundary changed")
 	}
+	header = strings.Replace(header, `case "$*" in`, `case "$*" in
+ 'show nginx --all '*) printf '%s\\n' LoadState=loaded ActiveState=active SubState=running "MainPID=$(cat /run/nginx.pid)" FragmentPath=/usr/lib/systemd/system/nginx.service DropInPaths= NeedDaemonReload=no;;`, 1)
 	config := strings.ReplaceAll(renderTLSVhost(t, ""), nginxTestDomain, domain)
 	ctx, stop := context.WithTimeout(t.Context(), 50*time.Second)
 	defer stop()
@@ -148,6 +210,8 @@ func TestDoctorRenewalNamespace(t *testing.T) {
  cp ca.pem /etc/ssl/certs/ca-certificates.crt
  for b in certbot systemctl; do mount --bind /run/bin/$b /usr/bin/$b;cmp /run/bin/$b /usr/bin/$b;done
  printf '%s' "$2" > /etc/nginx/conf.d/xkit-panel.conf
+ printf 'known-site' > /var/www/camo/index.html
+ printf '%s\n' 'server { listen 127.0.0.1:443 ssl; ssl_certificate /etc/letsencrypt/live/panel.example.org/fullchain.pem; ssl_certificate_key /etc/letsencrypt/live/panel.example.org/privkey.pem; root /var/www/camo; }' 'server { listen 127.0.0.1:8080; location = /api/health { return 200 "{\"panel\":\"ok\",\"domain\":\"panel.example.org\"}"; } }' > /etc/nginx/conf.d/lab.conf
  nginx -t -q;nginx;touch /run/doctor-fixture
  exec /proc/self/fd/3 -test.run '^TestDoctorRenewalNamespace$' -test.v
  `, "doctor-fixture", header+"# Real short-lived"+issue, config)...)

@@ -26,12 +26,13 @@ def executable(name, text):
 
 executable('systemctl', '''
 case "$*" in
+ 'show -p NextElapseUSecRealtime --value certbot.timer') echo 'Fri 2099-12-25 03:01:14 UTC';;
  'is-enabled certbot.timer')
    if [ -e /run/concurrent ] && [ -f /etc/letsencrypt/renewal-hooks/deploy/xkit-panel-nginx ]; then
       echo 'pre_hook = sensitive' >> /etc/letsencrypt/renewal/panel.example.org.conf
    fi
    echo enabled;;
- 'is-active certbot.timer') if [ -e /run/inactive ]; then exit 3; fi; echo active;;
+ 'is-active certbot.timer') if [ -e /run/inactive ]; then echo inactive; exit 3; fi; echo active;;
  *) echo "$*" >> /run/actions; exit 1;;
 esac
 ''')
@@ -52,15 +53,56 @@ standalone = base + 'standalone\n'
 webroot = base + 'webroot\nwebroot_path = /var/www/xkit-acme,\n[[webroot_map]]\n' + domain + ' = /var/www/xkit-acme\n'
 
 
-def run(action='inspect', name=domain, status='warn', parts=()):
-    cmd = ['/usr/bin/python3', '-IB', '-c', worker, action, name]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+def confirmed_run(cmd, body):
+    import select
+    cmd = [*cmd[:-2], 'prepare', cmd[-1]]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as p:
+        p.stdin.write(body + '\n')
+        p.stdin.flush()
+        if not select.select([p.stdout], [], [], 22)[0]:
+            p.kill()
+            raise AssertionError('no prepare response')
+        first = p.stdout.readline()
+        if first.startswith('prepared:'):
+            _, tx, status, _ = first.split(':', 3)
+            assert status == 'ok' and len(tx) == 32
+            p.stdin.write('commit:' + tx + '\n')
+            p.stdin.flush()
+            first = ''
+        out, err = p.communicate(timeout=22)
+        return subprocess.CompletedProcess(cmd, p.returncode, first + out, err)
+
+
+def run(action='inspect', status='warn', parts=(), stamp=''):
+    cmd = ['/usr/bin/python3', '-IB', '-c', worker, action, domain]
+    body = json.dumps(dict(old=site, new=site, stamp=stamp)) if action in ('plan', 'migrate') else ''
+    result = confirmed_run(cmd, body) if action == 'migrate' else subprocess.run(cmd, input=body, capture_output=True, text=True, timeout=12)
     line = result.stdout.strip()
-    assert line.startswith(status + ':') and result.returncode == (status == 'error'), (status, line, result.returncode)
+    assert line.startswith(status + ':') and result.returncode == (status == 'error'), (action, status, line, result.returncode)
     assert all(p in line for p in parts), (parts, line)
     assert 'sensitive' not in line and not result.stderr
+    return line.partition(':')[2]
 
 
+# The command double also needs isolated package metadata, even on a host
+# without Certbot. The offline integration test uses the real distribution.
+def package(version='4.0.0', plugins=('webroot',)):
+    return f"""
+import sys
+from importlib import metadata
+sys.modules['certbot'] = None
+metadata.version = lambda name: {version!r}
+metadata.entry_points = lambda group: [
+    metadata.EntryPoint(name, 'certbot._internal.plugins.webroot:Authenticator', group)
+    for name in {plugins!r} if group == 'certbot.plugins']
+""" + sys.argv[1]
+
+
+import json
+import ssl
+
+worker = package()
 run(status='unknown', parts=['Certbot'])
 conf.write_text(standalone)
 run(parts=['standalone', 'nginx', '80', 'hook'])
@@ -92,6 +134,9 @@ def issue(private, *names, cn=None):
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
                .public_key(private.public_key()).serial_number(x509.random_serial_number())
                .not_valid_before(now - timedelta(hours=1)).not_valid_after(now + timedelta(hours=2))
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(private.public_key()), False)
+               .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.public_key()), False)
+               .add_extension(x509.KeyUsage(True, False, False, False, False, not names, not names, False, False), True)
                .add_extension(x509.BasicConstraints(ca=not names, path_length=None), True))
     if names:
         builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]), False)
@@ -131,12 +176,41 @@ fi
 requests = []
 mode = 'ok'
 
+# The vhost is unchanged here. Exercise the real health gates on loopback.
+site = 'server { listen 80; server_name panel.example.org; }\n'
+vhost = Path('/etc/nginx/conf.d/xkit-panel.conf')
+vhost.parent.mkdir(parents=True)
+vhost.write_text(site)
+executable('nginx', '''
+case "$1" in
+ -t) exit 0;;
+ -T) echo '# configuration file /etc/nginx/conf.d/xkit-panel.conf:'; /bin/cat /etc/nginx/conf.d/xkit-panel.conf; echo;;
+ *) exit 1;;
+esac
+''')
+index = Path('/var/www/camo/index.html')
+index.parent.mkdir(parents=True)
+index.write_bytes(b'known-site')
+trust = Path('/etc/ssl/certs/ca-certificates.crt')
+trust.parent.mkdir(parents=True)
+trust.write_bytes(chain)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(live / 'fullchain.pem', live / 'privkey.pem')
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
+        port = self.connection.getsockname()[1]
+        if port != 80:
+            panel = port == 8080
+            assert self.path == ('/api/health' if panel else '/')
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(panel='ok', domain=domain)).encode() if panel else index.read_bytes())
+            return
         requests.append(self.path)
         assert self.headers['Host'] == domain and self.path.startswith('/.well-known/acme-challenge/')
         body = (web / self.path[1:]).read_bytes()
@@ -147,50 +221,123 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body + (b'!' if mode == 'wrong' else b''))
 
 
-server = HTTPServer(('127.0.0.1', 80), Handler)
-threading.Thread(target=server.serve_forever, daemon=True).start()
+for port in (80, 8080, 8081, 8443, 443):
+    server = HTTPServer(('127.0.0.1', port), Handler)
+    if port in (8443, 443):
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 hook = hooks / 'deploy/xkit-panel-nginx'
+pending = Path('/var/lib/xkit-tls/pending.json')
+pending.parent.mkdir(parents=True, mode=0o700)
 
-# Doctor previews must not contact ACME or write a probe. A confirmation
-# applies to exactly one unchanged renewal file, not just the domain name.
-def offer():
-    p = subprocess.run(['/usr/bin/python3', '-IB', '-c', worker, 'offer', domain],
-                       capture_output=True, text=True, timeout=12)
-    status, _, stamp = p.stdout.strip().partition(':')
-    assert p.returncode == 0 and status == 'ok' and len(stamp) == 64, status
+
+def preview():
+    stamp, flags = run('plan', status='ok').split(':')
+    assert len(stamp) == 64 and len(flags) == 5
     return stamp
 
 
-first = offer()
-assert offer() == first and not actions.exists() and not web.exists() and not requests
-conf.write_text(standalone + '# updated by operator\n')
-run('configure:' + first, status='error', parts=['изменил'])
-assert not actions.exists() and not web.exists() and not requests
-conf.write_text(standalone)
-Path('inactive').touch()
-run('offer', status='error')
-Path('inactive').unlink()
-conf.write_text(standalone + 'pre_hook = sensitive\n')
-run('offer', status='error')
-conf.write_text(standalone)
+def migrate(status='error', parts=()):
+    run('migrate', status=status, parts=parts, stamp=preview())
+    assert not pending.exists()
+
+
+first = preview()
+# Retired commands must be rejected at dispatch, even with an unfinished job.
+unknown = run('unsupported', status='error')
+for interrupted in (True, False):
+    if interrupted:
+        pending.write_text('sensitive')
+        pending.chmod(0o600)
+        run(parts=['прервана'])
+        run('plan', status='error', parts=['прервана'])
+        run('migrate', status='error', parts=['прервана'], stamp=first)
+    for action in ('configure', 'configure:' + first, 'offer'):
+        assert run(action, status='error') == unknown, action
+        assert not actions.exists() and not web.exists() and not requests and not hook.exists()
+        assert conf.read_text() == standalone and pending.exists() == interrupted
+    if interrupted:
+        assert pending.read_text() == 'sensitive'
+        pending.unlink()
+    assert not any(pending.parent.iterdir())
+
+assert preview() == first and not actions.exists() and not web.exists() and not requests
+# Legacy certonly --nginx can persist nginx as installer or omit it.
+nginx = standalone.replace('standalone', 'nginx').replace('installer = None', 'installer = nginx')
+# Reject mixtures before creating the challenge directory or running Certbot.
+def refused(reason):
+    previous = conf.read_bytes()
+    run(parts=[reason])
+    run('plan', status='error', parts=[reason])
+    assert conf.read_bytes() == previous and not actions.exists() and not web.exists() and not requests
+
+
+# Compatibility checks must use package metadata only, never import Certbot.
+for source, version in ((nginx, '2.2.0'), (standalone, '2.2.0'), (webroot, '1.0.0'),
+                        (nginx, '4.0.0rc1'), (nginx, '99.0.0')):
+    conf.write_text(source.replace('4.0.0', '1.20.0'))
+    worker = package(version)
+    refused('версия Certbot')
+for source in (standalone, nginx, webroot):
+    conf.write_text(source.replace('4.0.0', '1.20.0'))
+    worker = package('2.0.0' if source == webroot else '2.3.0')
+    preview()
+conf.write_text(nginx)
+worker = package('2.9.0')
+refused('версия файла')
+for plugins in ((), ('webroot', 'none'), ('webroot', 'webroot')):
+    worker = package(plugins=plugins)
+    refused('плагины')
+worker = package()
+Path('bin/certbot').rename('disabled')
+refused('Certbot')
+Path('disabled').rename('bin/certbot')
+for suspect in (standalone, webroot, nginx.replace('installer = nginx', 'installer = sensitive')):
+    conf.write_text(suspect.replace('installer = None', 'installer = nginx'))
+    refused('authenticator/installer')
+for extra in ('pre_hook', 'post_hook', 'renew_hook', 'deploy_hook', 'nginx_server_root', 'webroot_path'):
+    conf.write_text(nginx + extra + ' = sensitive\n')
+    refused('hook' if extra.endswith('_hook') else 'пользовательск')
+for old, new, reason in [('4.0.0', '99.0.0', 'версия'), ('4.0.0', '4.0rc1', 'версия'),
+                         ('/live/', '/other/', 'пути'), ('acme-v02', 'acme-staging-v02', 'сервер'),
+                         ('a' * 32, 'sensitive', 'аккаунт')]:
+    conf.write_text(nginx.replace(old, new))
+    refused(reason)
+conf.write_text(nginx + '[[webroot_map]]\n')
+refused('webroot')
+conf.write_text(nginx)
 set_leaf(issue(key, domain, 'other.example.org'))
-run('offer', status='error')
+refused('SAN')
 set_leaf(leaf)
-assert not actions.exists() and not requests
-run('configure:' + offer(), status='ok')
-run('offer', status='error')
-assert conf.read_text() == webroot and hook.stat().st_mode & 0o100
-assert requests and not any((web / '.well-known/acme-challenge').iterdir())
-assert actions.read_text().splitlines() == ['reconfigure --cert-name panel.example.org --webroot -w /var/www/xkit-acme --non-interactive --no-directory-hooks -q']
-run(status='ok', parts=['webroot', 'hook', 'timer', 'не проверялось'])
-actions.unlink()
-run('configure', status='ok')
-assert actions.read_text().splitlines() == ['renew --cert-name panel.example.org --dry-run --no-random-sleep-on-renew --non-interactive --no-directory-hooks -q']
-assert len(set(requests)) == 2
+for installer in ('installer = nginx\n', 'installer = None\n', ''):
+    conf.write_text(nginx.replace('installer = nginx\n', installer))
+    run(parts=['плагин nginx', 'webroot XKIT'])
+    preview()
+assert not actions.exists() and not web.exists() and not requests
+common = ' --non-interactive --no-directory-hooks -q'
+reconfigure = 'reconfigure --cert-name panel.example.org --webroot -w /var/www/xkit-acme'
+renew = 'renew --cert-name panel.example.org --dry-run --no-random-sleep-on-renew'
+for source, args in ((nginx, reconfigure + ' --installer none'), (standalone, reconfigure), (webroot, renew)):
+    conf.write_text(source)
+    migrate(status='ok')
+    assert actions.read_text().splitlines() == [args + common]
+    assert conf.read_text() == webroot and hook.stat().st_mode & 0o100
+    assert len(set(requests)) == 2 and not any((web / '.well-known/acme-challenge').iterdir())
+    run(status='ok', parts=['webroot', 'hook', 'timer', 'не проверялось'])
+    assert run('plan', status='ok').endswith(':00000')
+    actions.unlink()
+    requests.clear()
+    if source != webroot:
+        hook.unlink()
+for legacy in (standalone, nginx):
+    conf.write_text(legacy)
+    run(parts=['deploy hook', 'webroot'])
+    run('plan', status='error', parts=['deploy hook', 'webroot'])
+    assert not actions.exists() and not requests
+conf.write_text(webroot)
 assert 'stop' not in hook.read_text()
 assert 'nginx -t && /usr/bin/systemctl reload nginx' in hook.read_text()
-actions.unlink()
-# Inspect must veto the same names as configure without challenge, key or Certbot.
+# Inspect and plan check names without a challenge, private key or Certbot.
 keyfile = archive / 'privkey1.pem'
 private = keyfile.read_bytes()
 keyfile.write_bytes(b'not a key')
@@ -198,6 +345,7 @@ for cert in (issue(key, 'other.example.org'), issue(key, domain, 'other.example.
              issue(key, domain, cn='other.example.org')):
     set_leaf(cert)
     run(parts=['SAN'])
+    run('plan', status='error', parts=['SAN'])
 set_leaf(leaf)
 (live / 'fullchain.pem').write_bytes(issue(key, 'other.example.org') + chain)
 run(parts=['SAN'])
@@ -214,83 +362,90 @@ for cert in (issue(key, alias.stem, domain), issue(key, alias.stem, cn=domain)):
     run(parts=['дубли'])
 other_cert.write_bytes(issue(key, alias.stem))
 run(status='ok')
-assert not actions.exists() and len(set(requests)) == 2 and conf.read_text() == webroot
+preview()
+assert not actions.exists() and not requests and conf.read_text() == webroot
 assert keyfile.read_bytes() == b'not a key' and not (conf.parent / '.xkit-panel-backup').exists()
 keyfile.write_bytes(private)
 for path in (alias, other_link, other_cert):
     path.unlink()
-original_hook = hook.read_bytes()
+# A missing live file must not get a green Doctor result.
+link = live / 'cert.pem'
+target = os.readlink(link)
+link.unlink()
+run(parts=['Certbot'])
+link.symlink_to(target)
+original_hook = hook.read_text()
 hook.unlink()
 backup = conf.parent / '.xkit-panel-backup'
 certbot_script = Path('bin/certbot').read_text()
-# A dry-run never owns a .conf edit, even if it exits successfully.
+# A dry-run can only corrupt its private copy, even on a successful exit.
 for status in (0, 1):
     executable('certbot', f'''
 echo "$*" >> /run/actions
 echo 'pre_hook = sensitive' >> {conf}
 exit {status}
 ''')
-    run('configure', status='error', parts=['резерв', 'вручную'])
+    migrate()
     assert actions.read_text().startswith('renew ') and not hook.exists()
-    assert conf.read_text() == webroot + 'pre_hook = sensitive\n'
-    assert backup.read_text() == webroot and backup.stat().st_mode & 0o777 == 0o600
-    run(parts=['резерв'])
+    assert conf.read_text() == webroot and not backup.exists()
     actions.unlink()
-    backup.unlink()
-    conf.write_text(webroot)
 # A worker signalled by a lost SSH session must reap the separate session
-# leader before returning to the lock holder. An unchanged .conf needs no backup.
+# leader before returning to the lock holder.
 for sig in ('HUP', 'TERM', 'INT'):
     executable('certbot', f'''
 echo $$ > /run/certbot-pid
 kill -{sig} "$PPID"
 exec /bin/sleep 20
 ''')
-    run('configure', status='error')
-    assert not Path('/proc', Path('certbot-pid').read_text().strip()).exists()
+    migrate(parts=['staging'])
+    pid = int(Path('certbot-pid').read_text())
+    assert pid > 1 and not Path('/proc', str(pid)).exists()
+    Path('certbot-pid').unlink()
     assert conf.read_text() == webroot and not backup.exists() and not hook.exists()
 Path('bin/certbot').write_text(certbot_script)
 conf.write_text(standalone)
 for mode in ('redirect', 'wrong'):
-    run('configure', status='error', parts=['nginx'])
+    requests.clear()
+    migrate(parts=['nginx'])
+    assert requests
     assert not actions.exists() and not any((web / '.well-known/acme-challenge').iterdir())
 mode = 'ok'
-# The replacement could be another writer's, including before the first readback.
+# Never publish broken, failed or interrupted staging output.
 for bad in (standalone, standalone.replace('standalone', 'dns-secret'), webroot + 'pre_hook = sensitive\n', webroot):
     Path('new').write_text(bad)
     if bad == webroot:
         Path('fail').touch()
-    run('configure', status='error', parts=['резерв', 'вручную'])
-    assert actions.exists() and conf.read_text() == bad and not hook.exists()
-    assert backup.read_text() == standalone and backup.stat().st_mode & 0o777 == 0o600
-    backup.unlink()
-    conf.write_text(standalone)
+    migrate()
+    assert actions.exists() and conf.read_text() == standalone and not hook.exists()
     actions.unlink()
 Path('fail').unlink()
 Path('interrupt').touch()
-run('configure', status='error', parts=['резерв', 'вручную'])
-assert actions.exists() and conf.read_text() == webroot and not hook.exists()
-assert backup.read_text() == standalone
-backup.unlink()
-conf.write_text(standalone)
+migrate(parts=['staging'])
+assert actions.exists() and conf.read_text() == standalone and not hook.exists()
 actions.unlink()
 Path('interrupt').unlink()
 requests.clear()
 
 
 def blocked():
-    run('configure', status='error')
+    run('plan', status='error')
     assert not actions.exists() and not requests
 
 
+# Activating an inactive timer requires proof of unit ownership, absent here.
+Path('inactive').touch()
+run('plan', status='error', parts=['расписание'])
+assert actions.read_text().splitlines() == ['show --all -p LoadState,FragmentPath,DropInPaths,NeedDaemonReload certbot.timer']
+actions.unlink()
+Path('inactive').unlink()
 for path in (hook, hooks / 'deploy/other', le / 'cli.ini', Path('/root/.config/letsencrypt/cli.ini'),
-             conf.with_name(domain + '-0001.conf'), Path('inactive'), Path(str(conf) + '.new')):
+             conf.with_name(domain + '-0001.conf'), Path(str(conf) + '.new')):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('pre-hook = sensitive')
     blocked()
     assert path.read_text() == 'pre-hook = sensitive'
     path.unlink()
-for suspect in [standalone.replace('key_type = ecdsa', 'key_type = rsa'), standalone + 'post_hook = sensitive\n', standalone + 'authenticator = standalone\n',
+for suspect in [standalone + 'post_hook = sensitive\n', standalone + 'authenticator = standalone\n',
                 standalone.replace('archive/', 'live/'), standalone.replace('acme-v02', 'acme-staging-v02'),
                 webroot.replace('/var/www/', '/var/'), webroot + 'other.example.org = /var/www/xkit-acme\n']:
     conf.write_text(suspect)
@@ -301,15 +456,16 @@ for path in [conf, web, archive, live / 'privkey.pem']:
     path.chmod(0o777)
     blocked()
     path.chmod(saved)
-for cert in (issue(key, domain, 'other.example.org'), issue(ca, domain), issue(key, domain, cn='other.example.org')):
-    set_leaf(cert)
-    blocked()
+# Only execution verifies the chain, key and system trust store.
+conf.write_text(standalone.replace('key_type = ecdsa', 'key_type = rsa'))
+migrate(parts=['цепочка'])
+conf.write_text(standalone)
+set_leaf(issue(ca, domain))
+migrate(parts=['цепочка'])
 set_leaf(leaf)
 Path('ca.pem').rename('untrusted')
-blocked()
+migrate(parts=['цепочка'])
 Path('untrusted').rename('ca.pem')
-link = live / 'cert.pem'
-target = os.readlink(link)
 link.unlink()
 link.symlink_to('./' + target)
 blocked()
@@ -323,7 +479,8 @@ blocked()
 alias.unlink()
 (live / 'fullchain.pem').write_bytes(leaf + chain + b'sensitive')
 (live / 'chain.pem').write_bytes(chain + b'sensitive')
-blocked()
+migrate(parts=['цепочка'])
+assert not actions.exists() and not requests
 (live / 'chain.pem').write_bytes(chain)
 set_leaf(leaf)
 # A stale backup signals interruption. No retry before an operator examines it.
@@ -334,20 +491,13 @@ assert backup.read_text() == 'sensitive'
 backup.unlink()
 # Confirm after timer probing too. Never roll over a later administrator edit.
 Path('concurrent').touch()
-run('configure', status='error', parts=['резерв'])
+run('migrate', stamp=preview(), status='error', parts=['резерв'])
 assert conf.read_text().endswith('pre_hook = sensitive\n') and not hook.exists()
+backup = pending.parent / json.loads(pending.read_bytes())['id'] / 'certbot'
 assert backup.read_text() == standalone and backup.stat().st_mode & 0o777 == 0o600
-backup.unlink()
-Path('concurrent').unlink()
-# A missing live file must not get a green Doctor result.
-conf.write_text(webroot)
-hook.write_bytes(original_hook)
-hook.chmod(0o755)
-link.unlink()
-run(parts=['Certbot'])
-link.symlink_to(target)
+run(parts=['прервана'])
 # A deploy for another lineage must never reload nginx; bad nginx -t stops the hook.
-script = hook.read_text().replace('/usr/sbin/nginx', '/run/bin/nginx').replace('/usr/bin/systemctl', '/run/bin/systemctl')
+script = original_hook.replace('/usr/sbin/nginx', '/run/bin/nginx').replace('/usr/bin/systemctl', '/run/bin/systemctl')
 executable('nginx', 'echo "nginx $*" >> /run/actions; [ ! -e /run/fail ]\n')
 executable('systemctl', 'echo "$*" >> /run/actions\n')
 for lineage, fail, expect in [('other', False, []), (str(live), True, ['nginx -t']),

@@ -703,6 +703,8 @@ body:has(dialog[open]){overflow:hidden}
 .dir-reverse{display:inline-flex;align-items:center;gap:8px;color:var(--text)}
 .directory-tools~.snapshot input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px}
 dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:auto;padding:22px}
+#doctor-ssh-steps:not(:empty){padding:12px;border:1px solid var(--warn);line-height:1.6}
+#doctor-results:has(#doctor-ssh-steps:not(:empty)) button[data-id="ssh_fallback"]{display:none!important}
 .decision p{margin:14px 0;white-space:pre-line;font-size:15px;line-height:1.55}
 .decision footer{display:flex;gap:10px;margin-top:22px}
 .decision button{flex:1;background:var(--cell);border:1px solid var(--border);padding:8px}
@@ -2229,20 +2231,24 @@ function renderDoctorDetails(){
     const busy=doctorRepairs.has(c.id),action=doctorAction(c),can=!!action,label=action?.label;
     const safe=['backup','geo'].includes(c.id)&&!c.node_id;
     const fix=can&&safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-key="${escHtml(c.key||'')}" data-id="${escHtml(c.id)}" onclick="doctorFix(this.dataset.id,this)" ${busy?'disabled':''}>${escHtml(label)}</button>`:can?`<button data-expert style="display:none;color:var(--acc)" onclick="doctorFix(this.dataset.id,this)" data-id="${escHtml(c.id)}" data-key="${escHtml(c.key||'')}" ${busy?'disabled':''} class="text-[11px] px-2 py-1 rounded cell border bd">${busy?'…':escHtml(label)}</button>`:'';
-    const reason=!fix&&status!=='ok'&&c.repair_hint?tr(c.repair_hint.ru,c.repair_hint.en):'';
+    const reason=!fix&&status!=='ok'&&status!=='info'&&(tr(c.repair_hint?.ru,c.repair_hint?.en)||
+      (c.id==='cert_renewal'&&tr('Проверьте настройки Certbot и повторите диагностику.','Check Certbot settings and run Doctor again.')));
     const hint=left<=0&&master.includes(c)?`<span class="block text-[11px] mt-1">${tr('Результат устарел. Повторите проверку.','Result expired. Run Doctor again.')}</span>`:
       reason?`<span class="block text-[11px] mt-1">${tr('Автоисправление недоступно. ','Automatic repair unavailable. ')}${escHtml(reason)}</span>`:
       fix&&!safe?`<span data-noexpert class="block muted text-[11px]">${tr('Для исправления включите экспертный режим.','Enable expert mode to repair.')}</span>`:'';
-    const issue=!['ok','info'].includes(status),impact=issue?doctorImpact(c):'';
+    const issue=!['ok','info'].includes(status),impact=issue?doctorImpact(c,can):'';
+    const renewal=can&&c.id==='cert_renewal',links=issue&&!renewal;
+    const detail=renewal&&c.tls_timer===true?String(c.detail||'').replace('; проверьте расписание вручную',''):c.detail;
     const node=issue&&c.node_id?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-id="${escHtml(c.node_id)}" onclick="openNodeHub(this.dataset.id)">${tr('Открыть ноду','Open node')}</button>`:'';
     const route=c.id==='disk'?['disk',tr('Расход диска','Disk usage')]:c.id==='camo'?['camo',tr('Сайт','Site')]:c.id==='sub'?['clients',tr('Подписки','Subscriptions')]:doctorSitePort(c.id)||c.id.startsWith('hy2_')||c.id.startsWith('reality')?['protocols',tr('Протоколы','Protocols')]:['settings',tr('Настройки','Settings')];
-    const next=issue&&!c.node_id&&!safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-screen-id="${route[0]}" onclick="doctorNext(this.dataset.screenId)">${route[1]}</button>`:'';
-    const related=issue?`<button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="openEventsModal(this.dataset.q)">${tr('События','Events')}</button><button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="doctorLogs(this.dataset.q)">${tr('Логи','Logs')}</button>`:'';
-    return `<div class="flex flex-wrap items-center gap-2 py-2" style="border-bottom:1px solid var(--border)"><span style="color:var(--${color})">${icon}</span><div class="flex-1" style="min-width:min(160px,85%);overflow-wrap:anywhere">${escHtml(doctorTitle(c))}<span class="block muted text-xs">${escHtml(checkText(c.detail||''))}</span>${impact?`<span class="block text-xs mt-1">${escHtml(impact)}</span>`:''}${hint}</div>${fix}${node}${next}${related}</div>`;
+    const next=links&&!c.node_id&&!safe?`<button type="button" class="cell px-2 py-1 rounded text-xs" data-screen-id="${route[0]}" onclick="doctorNext(this.dataset.screenId)">${route[1]}</button>`:'';
+    const related=links?`<button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="openEventsModal(this.dataset.q)">${tr('События','Events')}</button><button class="cell px-2 py-1 rounded text-xs" data-q="${escHtml(c.node_id||code)}" onclick="doctorLogs(this.dataset.q)">${tr('Логи','Logs')}</button>`:'';
+    return `<div class="flex flex-wrap items-center gap-2 py-2" style="border-bottom:1px solid var(--border)"><span style="color:var(--${color})">${icon}</span><div class="flex-1" style="min-width:min(160px,85%);overflow-wrap:anywhere">${escHtml(doctorTitle(c))}<span class="block muted text-xs">${escHtml(checkText(detail||''))}</span>${impact?`<span class="block text-xs mt-1">${escHtml(impact)}</span>`:''}${hint}</div>${fix}${node}${next}${related}</div>`;
   };
   const group=c=>c.node_id?tr('Ноды','Nodes'):c.id==='backup'?tr('Резервные копии','Backups'):/^(ufw|f2b)/.test(c.id)?tr('Безопасность','Security'):tr('Мастер','Master');
   const groups=list=>{const buckets=new Map();for(const c of list){const k=group(c);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(c)}return Array.from(buckets,([name,items])=>`<div class="text-xs muted mt-2">${name}</div>`+items.map(row).join('')).join('')};
-  box.innerHTML=groups(v.issues)+(v.partial?`<div class="muted py-2">${tr('Не все результаты получены. Повторите проверку.','Some results are missing. Check again.')}</div>`:'')+groups(v.pending)+
+  const steps=box.querySelector?.('#doctor-ssh-steps')?.textContent||'';
+  box.innerHTML=`<div id="doctor-ssh-steps" role="status" class="cell rounded-lg" style="white-space:pre-line;overflow-wrap:anywhere">${escHtml(steps)}</div>`+groups(v.issues)+(v.partial?`<div class="muted py-2">${tr('Не все результаты получены. Повторите проверку.','Some results are missing. Check again.')}</div>`:'')+groups(v.pending)+
     (v.advice.length?`<div class="text-sm mt-3" style="color:var(--warn)">${tr('Рекомендации','Recommendations')}</div>`+groups(v.advice):'')+
     (v.details.length?`<details ${open?'open':''} class="mt-3"><summary class="cursor-pointer text-xs muted">${tr('Пройдено и справочно','Passed and informational')} · ${v.details.length}</summary>${groups(v.details)}</details>`:'')+
     `<div class="mt-2"><button class="text-xs cell px-2 py-1 rounded" onclick="openEventsModal('Доктор:')">${tr('История исправлений','Repair history')}</button></div>`+
@@ -2275,17 +2281,19 @@ function doctorView(checks){
   if(!v.issues.length&&!v.advice.length&&!v.details.some(c=>c.status==='ok'))v.partial=true;
   return v;
 }
-function doctorImpact(c){
+function doctorImpact(c,can){
   if(doctorSitePort(c.id))return tr('Сайт может быть недоступен извне. Это не проверка UDP.','The site may be unreachable from outside. This is not a UDP check.');
   if(c.repair_hint?.code==='f2b_bans')return tr('Адреса из списка Fail2ban могут сохранять доступ к SSH.','Addresses banned by Fail2ban may still reach SSH.');
   switch(c.code||c.id){
+    case 'ssh_primary':return tr('Проверьте основной порт и правила SSH на мастере. Не закрывайте текущий вход.','Check the primary SSH port and rules on the master. Keep your current session open.');
+    case 'ssh_fallback':return tr('Проверьте, кому доступен порт 22. Обновление панели и смена IP не меняют правила SSH.','Check who can reach port 22. Panel updates and IP changes do not change SSH rules.');
     case 'ssh':return tr('Управление недоступно. VPN проверяется отдельно.','Management unavailable. VPN is checked separately.');
     case 'agent':return tr('Часть данных ноды недоступна. Проверьте агент.','Some node metrics are unavailable. Check the agent.');
     case 'paths':return tr('Проверьте адреса ноды. Это не проверка VPN.','Check node addresses. This is not a VPN test.');
     case 'nginx_config':return tr('Проверьте шаблон сайта перед применением настроек nginx.','Check the site template before applying nginx settings.');
     case 'nginx_response':return tr('Сайт и панель могут быть недоступны.','The site and panel may be unavailable.');
     case 'xray_response':case 'xray':return c.node_id?tr('Подключения через эту ноду могут не работать.','Connections via this node may fail.'):tr('Возможны перебои VPN и доступа к панели.','VPN and panel access may be disrupted.');
-    case 'cert_renewal':return tr('Автопродление TLS не подтверждено. Проверьте способ продления и доступ по TCP 80. Инструкция по SSH — в справке Доктора.','TLS renewal is unconfirmed. Check the renewal method and TCP port 80. See Doctor help for SSH instructions.');
+    case 'cert_renewal':return can?tr('Проверьте DNS и доступность TCP 80 извне.','Check DNS and external access to TCP port 80.'):'';
     case 'cert':case 'nginx':case 'camo':return tr('Проверьте домен, сертификат и доступность сайта.','Check the domain, certificate and website.');
     case 'reality_access':case 'reality':return tr('Под угрозой доступ к панели и подключения по REALITY.','Panel and REALITY access may be affected.');
     case 'sub':return tr('Клиенты могут не получить обновления. Проверьте HTTPS и выдачу подписки.','Clients may miss updates. Check HTTPS and subscription delivery.');
@@ -2303,6 +2311,11 @@ function doctorTitle(c){
   const port=doctorSitePort(c.id);
   if(port)return tr('Сайт Hysteria2 · TCP ','Hysteria2 site · TCP ')+port;
   switch(c.id){
+    case 'ssh_primary':{
+      const port=/^SSH · основной порт (\d+)\/TCP$/.exec(c.name)?.[1];
+      return tr('Основной вход SSH','Primary SSH access')+(port?' · TCP '+port:'');
+    }
+    case 'ssh_fallback':return tr('Резервный вход SSH · TCP 22','Fallback SSH access · TCP 22');
     case 'camo_legacy:8443':return tr('Дополнительный HTTPS · TCP 8443','Additional HTTPS · TCP 8443');
     case 'cert_renewal':return tr('Автопродление TLS','TLS auto-renewal')+(typeof c.domain==='string'&&c.domain?' · '+c.domain:'');
     case 'nginx_config':return tr('Настройки nginx','nginx configuration');
@@ -2322,9 +2335,28 @@ function doctorMasterTimeLeft(){
   const ts=lastDoctor?.ts;
   return Number.isFinite(ts)?Math.min(300000,ts*1000+300000-Date.now()):Infinity;
 }
+function doctorRenewalPlan(c){
+  const steps=[tr('Сохранит резерв настроек.','Save a backup of the settings.')];
+  if(c.tls_template===true)steps.push(tr(
+    'Обновит шаблон nginx. При необходимости добавит проверку ACME (HTTP-01), задаст явную привязку к 127.0.0.1:8081 и разделит ошибки API и страницы панели. Применит настройки (reload) без перезапуска.',
+    'Update the nginx template. As needed, add ACME validation (HTTP-01), explicitly bind the local listener to 127.0.0.1:8081 and separate API errors from panel page errors. Reload nginx without restarting it.'));
+  if(c.tls_webroot===true)steps.push(tr('Подготовит каталог webroot.','Prepare the webroot directory for domain validation.'));
+  if(c.tls_method===true)steps.push(tr('Переведёт Certbot на webroot.','Switch Certbot to webroot.'));
+  if(c.tls_hook===true)steps.push(tr(
+    'Добавит hook для nginx: reload после продления без перезапуска.',
+    'Add a hook to reload nginx after renewal without restarting it.'));
+  steps.push(c.tls_timer===true?tr('Проверит certbot.timer и при необходимости включит и запустит его. При откате XKIT не остановит таймер: его мог запустить администратор.','Check and, if needed, enable and start certbot.timer. During rollback, XKIT will not stop the timer because an administrator may have started it.'):
+    tr('Проверит штатный таймер certbot.timer.','Check the standard timer, certbot.timer.'));
+  steps.push(tr("Проверит продление на тестовом сервере Let's Encrypt (staging) без замены рабочего сертификата и ключа.",
+    "Test renewal against Let's Encrypt staging without replacing the live certificate or key."));
+  return tr('Что сделает XKIT:','Set up auto-renewal? XKIT will:')+'\n• '+steps.join('\n• ')+tr(
+    '\n\nЕсли состояние неоднозначно, XKIT остановит настройку. При ошибке попытается отменить только свои изменения. Чужие правки не перезапишет.',
+    '\n\nIf the state is ambiguous, XKIT will stop setup. On failure, it will try to undo only its own changes. It will not overwrite other edits.');
+}
 function doctorAction(c){
   if(!c||c.fixable!==true||!['warn','error'].includes(c.status))return;
   const id=c.id;
+  if(id==='ssh_fallback'&&!c.node_id)return {label:tr('Настроить безопасный доступ SSH','Set up secure SSH access')};
   if(doctorMasterAction(id)&&doctorMasterTimeLeft()<=0)return;
   if(c.repairable){
     if(c.status!=='warn')return;
@@ -2344,9 +2376,7 @@ function doctorAction(c){
     switch(id){
       case 'cert_renewal':
         if(typeof c.domain!=='string'||c.domain.length>253||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+$/i.test(c.domain))return;
-        return {label:tr('Настроить автопродление','Set up auto-renewal'),question:tr(
-          'Настроить webroot и проверить продление на тестовом сервере (staging)? Рабочий сертификат не заменится. XKIT сохранит резервную копию настроек Certbot. При ошибке может понадобиться ручной откат.',
-          'Set up webroot and test renewal on the staging server? The live certificate will not change. XKIT will save a backup of Certbot settings. You may need to restore them manually if this fails.')};
+        return {label:tr('Настроить автопродление','Set up auto-renewal'),question:doctorRenewalPlan(c)};
       case 'nginx_config':return {label:tr('Исправить шаблон','Fix template'),question:tr(
         'Исправить только распознанный устаревший шаблон XKIT? Панель сохранит резервную копию, проверит настройки и применит их в nginx (reload). При ошибке может понадобиться ручной откат.',
         'Fix only the recognized outdated XKIT template? The panel will save a backup, check the configuration and reload nginx. You may need to restore settings manually if this fails.')};
@@ -2361,10 +2391,24 @@ function doctorAction(c){
   }
   return {label:c.fix_label||tr('Исправить','Repair')};
 }
+async function resumeDoctorSSH(){
+  const box=document.getElementById('doctor-results');
+  if(!box||box.classList.contains('hidden')||doctorRepairs.has('ssh_fallback'))return;
+  // A second legacy preview replaces the first one-use key. Share only the in-flight read.
+  const request=resumeDoctorSSH.pending??=readDoctorSSH();
+  try{
+    const d=await request;
+    const panel=document.getElementById('doctor-ssh-steps');
+    if(panel&&!box.classList.contains('hidden')&&!doctorRepairs.has('ssh_fallback')){
+      panel.textContent=d.state==='pending'?doctorSSHSteps(d):'';
+    }
+  }catch(_){/* Keep the instructions if a refresh fails. */}
+  finally{if(request===resumeDoctorSSH.pending)resumeDoctorSSH.pending=null;}
+}
 function toggleDoctorDetails(){
   const box=document.getElementById('doctor-results'),tg=document.getElementById('dash-doc-toggle');
   if(!box)return;
-  if(box.classList.contains('hidden')){renderDoctorDetails();box.classList.remove('hidden');if(tg)tg.textContent=tr('свернуть ▴','collapse ▴');}
+  if(box.classList.contains('hidden')){renderDoctorDetails();box.classList.remove('hidden');resumeDoctorSSH();if(tg)tg.textContent=tr('свернуть ▴','collapse ▴');}
   else{box.classList.add('hidden');if(tg)tg.textContent=tr('развернуть ▾','expand ▾');}
 }
 async function loadDash(){
@@ -4789,7 +4833,7 @@ async function migrateNode(id,button,site){
   }
 }
 const sshMigrations=new Set(),siteMigrations=new Set();
-async function confirmedApplyResult(r,id,kind,timeout,unknown){
+async function confirmedApplyResult(r,id,kind,timeout,unknown,{onAccepted,onPending}={}){
   // SyntaxError from Response.json() can include part of a proxy's HTML page.
   const receipt=async response=>{
     if(/text\/html/i.test(response.headers.get('content-type')||''))throw Error(unknown);
@@ -4798,10 +4842,12 @@ async function confirmedApplyResult(r,id,kind,timeout,unknown){
     return data;
   };
   const accepted=await receipt(r),job=accepted.job_id;
-  if(accepted.id!==id||accepted.status!=='pending'||typeof job!=='string'||!job||job===id)throw Error(unknown);
+  if(accepted.id!==id||(accepted.status!=='pending'&&!(kind==='ssh'&&accepted.status===undefined))||typeof job!=='string'||!job||job===id)throw Error(unknown);
   if(kind==='mtu'&&(!job.trim()||accepted.ok!==true||accepted.error||accepted.done))throw Error(unknown);
-  if((kind==='doctor'||kind==='cover')&&(!job.trim()||accepted.error||accepted.done||accepted.ok===false))throw Error(unknown);
+  if((kind==='doctor'||kind==='cover'||kind==='ssh')&&(!job.trim()||accepted.error||accepted.done||accepted.ok===false))throw Error(unknown);
   if(kind==='transport'&&(!job.trim()||accepted.kind!==kind||accepted.error||accepted.done||(accepted.ok!==undefined&&accepted.ok!==true)))throw Error(unknown);
+  if(kind==='ssh'&&(accepted.kind!==kind||(accepted.ok!==undefined&&accepted.ok!==true)))throw Error(unknown);
+  onAccepted?.(job);
   const url=BASE+'/api/nodes/apply-status?id='+encodeURIComponent(id)+'&job_id='+encodeURIComponent(job);
   const deadline=Date.now()+timeout;
   while(Date.now()<deadline){
@@ -4812,9 +4858,12 @@ async function confirmedApplyResult(r,id,kind,timeout,unknown){
     catch(e){if(kind==='transport'&&e instanceof TypeError)continue;throw e;}
     if(!status.ok)throw Error('HTTP '+status.status);
     const d=await receipt(status);
-    if((kind==='mtu'||kind==='transport'||kind==='doctor'||kind==='cover')&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
+    if((kind==='mtu'||kind==='transport'||kind==='doctor'||kind==='cover'||kind==='ssh')&&(status.status!==200||status.redirected||d.error||(d.ok!==undefined&&d.ok!==true)))throw Error(unknown);
     if(Date.now()>=deadline||d.id!==id||d.kind!==kind||d.job_id!==job)throw Error(unknown);
-    if(d.status==='pending'&&d.done===false)continue;
+    if(d.status==='pending'&&d.done===false){
+      if(onPending)await onPending(deadline);
+      continue;
+    }
     if(d.status!=='applied'||d.done!==true||d.error)throw Error(d.error||unknown);
     return d;
   }
@@ -5191,6 +5240,14 @@ const checkLabels={
     'Сайт отвечает локально, но в UFW нет разрешения для его TCP-порта':'The site responds locally, but UFW does not allow its TCP port',
     'Старое правило XKIT разрешает TCP 8443. Проверьте, нужен ли дополнительный вход':'An old XKIT rule allows TCP 8443. Check whether you still need this alternate entry point',
     'Не подтверждено, что TCP 8443 обслуживает сайт XKIT':'Could not verify the XKIT site on TCP 8443',
+    'UFW разрешает вход только с одного адреса':'UFW allows access from one address only',
+    'UFW разрешает вход с любого адреса':'UFW allows access from any address',
+    'Ожидается подтверждение входа по SSH':'Waiting for SSH login confirmation',
+    'Изменение доступа ещё не завершено':'The access change is still in progress',
+    'Доступ настроен вручную':'Access is configured manually',
+    'Резервным доступом панель не управляет':'The panel does not manage fallback access',
+    'Не удалось проверить основной вход':'Could not verify primary access',
+    'Не удалось проверить резервный вход':'Could not verify fallback access',
     'Проверьте порт SSH перед изменением UFW':'Check the SSH port before changing UFW',
     'Проверьте правила UFW вручную: доступ ограничен или настройки нестандартны':'Review UFW rules manually: restricted access or custom configuration',
     'Сайт отвечает локально. UFW разрешает TCP 8443. Доступ из интернета не проверялся':'Site responds locally. UFW allows TCP 8443. Internet access has not been tested',
@@ -5212,6 +5269,12 @@ const checkLabels={
     'Автопродление TLS':'TLS renewal','Сертификат TLS':'TLS certificate',
     'Установка по IP: автопродление домена не применяется':'IP installation: domain renewal does not apply',
     'Штатный сайт XKIT с проверкой ACME не подтверждён.':'The standard XKIT website with an ACME challenge route was not confirmed.',
+    'Шаблон nginx будет обновлён при настройке автопродления TLS':'The nginx template will be updated during TLS auto-renewal setup',
+    'Обнаружена устаревшая схема автопродления TLS. Рекомендуется переход на актуальную схему XKIT.':'TLS auto-renewal uses an outdated setup. Switch to the current XKIT setup.',
+    'Требуется обновить штатный шаблон nginx для TLS.':'The standard nginx template needs an update for TLS.',
+    'Certbot использует плагин nginx, а не webroot XKIT':'Certbot uses the nginx plugin instead of the XKIT webroot',
+    'Настройка TLS прервана. Не удалось подтвердить откат. Проверьте защищённый резерв /var/lib/xkit-tls и изменения вручную':'TLS setup was interrupted. Rollback could not be verified. Manually review the protected backup in /var/lib/xkit-tls and the changes',
+    'Откат TLS не подтверждён. XKIT не остановил certbot.timer. Проверьте расписание и резерв /var/lib/xkit-tls':'TLS rollback could not be verified. XKIT left certbot.timer running. Check the schedule and the backup in /var/lib/xkit-tls',
     'Не удалось проверить настройки Certbot':'Could not inspect Certbot settings',
     'Не указан канонический домен Certbot':'Certbot requires a canonical domain',
     'Схема продления неизвестна: нет одноимённой конфигурации Certbot':'Renewal method unknown: no matching Certbot configuration',
@@ -5323,9 +5386,10 @@ function checkText(value){
   const text=String(value??'');
   const labels=locale==='en'?checkLabels.en:checkLabels.ru;
   if(Object.hasOwn(labels,text))return labels[text];
-  if(locale==='en'&&text.startsWith('Штатный сайт XKIT с проверкой ACME не подтверждён. ')){
-    const prefix='Штатный сайт XKIT с проверкой ACME не подтверждён.';
-    return labels[prefix]+' '+checkText(text.slice(prefix.length+1));
+  if(locale==='en'){
+    for(const prefix of ['Штатный сайт XKIT с проверкой ACME не подтверждён.','Обнаружена устаревшая схема автопродления TLS. Рекомендуется переход на актуальную схему XKIT.','Требуется обновить штатный шаблон nginx для TLS.']){
+      if(text.startsWith(prefix+' '))return labels[prefix]+' '+checkText(text.slice(prefix.length+1));
+    }
   }
   if(locale==='en'&&text.includes('; ')&&Object.hasOwn(labels,text.split('; ',1)[0]))return text.split('; ').map(part=>Object.hasOwn(labels,part)?labels[part]:part).join('; ');
   if(locale==='en'&&text.endsWith(': агент'))return text.replace(/: агент$/,': agent');
@@ -6908,11 +6972,14 @@ async function runDoctor(){
     lastDoctor=st;
     renderDoctorStrip();
     const box=document.getElementById('doctor-results');
-    if(box&&!box.classList.contains('hidden'))renderDoctorDetails();return st;
+    if(box&&!box.classList.contains('hidden')){renderDoctorDetails();resumeDoctorSSH();}return st;
   }catch(e){lastDoctor=null;renderDoctorStrip();const box=document.getElementById('doctor-results');if(box)box.textContent='';toast(tr('Нет свежих данных. Повторите проверку позже.','No fresh results. Check again later.'),false);}
   finally{if(btn){btn.disabled=false;btn.textContent=tr('Проверить','Check');}}
 }
 async function doctorFix(id,btn){
+  if(id==='ssh_fallback')return setupDoctorSSH(btn);
+  const renewal=id==='cert_renewal';
+  if(renewal&&!btn.dataset?.key)return;
   const check=lastDoctor?.checks?.find(c=>c?.id===id&&(!btn.dataset?.key||btn.dataset.key===c.key));
   if(id.startsWith('node-ufw:')||(id==='f2b'&&check?.repairable)){
     if(!expertMode||!check?.fixable||!check.repairable||check.status!=='warn'||btn.disabled||doctorRepairs.has(id))return;
@@ -6961,8 +7028,9 @@ async function doctorFix(id,btn){
   const {key,node_id,domain,status}=check;
   if(!await askPanel(doctorTitle(check)+'\n'+question)||doctorRepairs.has(id))return;
   const current=lastDoctor?.checks?.find(x=>x?.id===id&&x.key===key);
-  if(!doctorAction(current)||current.repairable||current.status!==status||current.node_id!==node_id||
-     (id==='cert_renewal'&&current.domain!==domain)||!permitted()){
+  const next=doctorAction(current);
+  if(!next||current.repairable||current.status!==status||current.node_id!==node_id||
+     (renewal&&(current.domain!==domain||next.question!==question))||!permitted()){
     toast(tr('Результат устарел. Повторите проверку.','Results changed. Run Doctor again.'),false);return;
   }
   doctorRepairs.add(id);btn.disabled=true;btn.textContent='…';
@@ -6974,7 +7042,7 @@ async function doctorFix(id,btn){
     if(id==='ufw'){if(r.status!==200||!(await mutationReceipt(r)).ok)throw Error(unknown);}
     else{
       if(r.status!==202||r.redirected)throw Error(unknown);
-      await confirmedApplyResult(r,'@doctor'+(node_id?'/'+node_id:''),'doctor',300000,unknown);
+      await confirmedApplyResult(r,'@doctor'+(node_id?'/'+node_id:''),'doctor',renewal?480000:300000,unknown);
     }
     confirmed=true;
   }catch(_){confirmed=false;}
@@ -6998,6 +7066,86 @@ async function mutationReceipt(r,propagateBodyError=false){
   if(r.ok&&d?.ok===true)return d;
   const reason=typeof d?.error==='string'&&d.error;
   return {ok:false,error:reason||(!r.ok?'HTTP '+r.status:tr('Нет подтверждения от API','No confirmation from the API'))};
+}
+async function readDoctorSSH(){
+  const r=await fetchWithTimeout(BASE+'/api/doctor/ssh',{cache:'no-store',redirect:'error'},15000);
+  if(r.status!==200||r.redirected||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
+  const d=await r.json();
+  if(d?.state==='manual'||d?.state==='unknown')return d;
+  if(!['legacy','pending','ready'].includes(d?.state)||!Number.isInteger(d.port)||d.port<=0||d.port===22||d.port>65535||
+     typeof d.peer!=='string'||!/^[\da-f:.]{2,45}$/i.test(d.peer))throw Error();
+  return d;
+}
+function doctorSSHSteps({port,peer}){
+  return tr(
+    `Порт готов. Не закрывайте текущую SSH-сессию. Откройте новый терминал и подключитесь к мастеру с IP ${peer} без ControlMaster. Замените HOST адресом мастера.`,
+    `The port is ready. Keep your current SSH session open. Open a new terminal and connect to the master from ${peer} without ControlMaster. Replace HOST with the master address.`)+
+    `\nssh -o ControlMaster=no -S none -p ${port} root@HOST\n`+
+    tr('Во второй SSH-сессии выполните от root:','In the second SSH session, run as root:')+
+    '\nxkit-panel ssh-confirm\n'+tr('Без подтверждения за 5 минут начнётся откат. Затем проверьте доступ в Докторе.',
+      'Rollback starts if you do not confirm within 5 minutes. Then check access in Doctor.');
+}
+async function setupDoctorSSH(btn){
+  const id='ssh_fallback',visit=screenVisit;
+  const allowed=()=>expertMode&&visit===screenVisit&&btn.isConnected!==false&&doctorAction(lastDoctor?.checks?.find(c=>c?.id===id));
+  if(btn.disabled||doctorRepairs.has(id)||!allowed())return;
+  doctorRepairs.add(id);btn.disabled=true;
+  const unknown=tr('Доступ SSH не подтверждён. Не закрывайте текущую сессию. Повторите проверку в Докторе.',
+    'SSH access is unconfirmed. Keep your current session open and run Doctor again.');
+  const showSteps=text=>{
+    const panel=document.getElementById('doctor-ssh-steps');if(!panel)return;
+    panel.textContent=text;
+    if(text&&screenVisit===visit)panel.scrollIntoView?.({block:'nearest'});
+  };
+  let started=false;
+  try{
+    const {state,port,peer,key}=await (resumeDoctorSSH.pending||readDoctorSSH());
+    if(!allowed())return;
+    if(state==='manual'){
+      toast(tr('Доступ настроен вручную. Панель не изменит правила SSH.','Access is managed manually. The panel will not change SSH rules.'),false);return;
+    }
+    if(state!=='legacy'&&state!=='pending')throw Error();
+    if(state==='pending'){showSteps(doctorSSHSteps({port,peer}));return;}
+    if(typeof key!=='string'||!key.trim())throw Error();
+    const question=tr(
+      `Настроить безопасный доступ SSH?\nСейчас: порт ${port} доступен только с ${peer}, порт 22 публичный.\nПосле изменения: порт ${port} станет публичным, порт 22 — только с ${peer}.\nСверьте IP из прежнего правила XKIT. Если ваш адрес изменился, отмените действие.`,
+      `Set up secure SSH access?\nNow: only ${peer} can reach port ${port}. Port 22 is public.\nAfter the change: port ${port} will be public. Only ${peer} will be able to reach port 22.\nCheck the IP from the existing XKIT rule. Cancel if your IP has changed.`);
+    const warning=tr('Не закрывайте текущую SSH-сессию. Дождитесь команды в Докторе. На подтверждение во второй SSH-сессии будет 5 минут, затем начнётся откат.',
+      'Keep your current SSH session open. Wait for the command in Doctor. You will have 5 minutes to confirm in a second SSH session before rollback starts.');
+    if(!await askPanel(question+'\n\n'+warning)||!allowed())return;
+    started=true;
+    const r=await fetchWithTimeout(BASE+'/api/doctor/ssh',{method:'POST',cache:'no-store',redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,key,port,peer})},15000);
+    if(r.status===409&&!r.redirected){
+      toast(tr('Настройка SSH не запущена. Повторите проверку в Докторе.','SSH setup was not started. Run Doctor again.'),false);return;
+    }
+    if(r.status!==202||r.redirected)throw Error();
+    let shown=false;
+    await confirmedApplyResult(r,'@ssh','ssh',370000,unknown,{
+      onAccepted(job){
+        if(job.includes(key)||job.includes(peer))throw Error();
+        showSteps(tr('Готовим порт SSH. Не закрывайте текущую сессию. Дождитесь команды для входа.',
+          'Preparing the SSH port. Keep your current session open and wait for the login command.'));
+      },
+      async onPending(deadline){
+        if(shown)return;
+        // The job starts before the server records the earliest valid SSH login.
+        const view=await readDoctorSSH();
+        if(view.state==='pending'&&view.port===port&&view.peer===peer&&Date.now()<deadline){
+          showSteps(doctorSSHSteps(view));shown=true;
+        }
+      }
+    });
+    const fresh=await readDoctorSSH();
+    if(fresh.state!=='ready'||fresh.port!==port||fresh.peer!==peer)throw Error();
+    toast(tr('Доступ SSH подтверждён','SSH access confirmed'));
+  }catch(_){toast(unknown,false);}
+  finally{
+    // Keep the guard through refresh: automatic resume has no target to compare against.
+    try{if(started){showSteps('');await runDoctor();}}
+    finally{doctorRepairs.delete(id);btn.disabled=false;}
+    if(started&&lastDoctor&&document.getElementById('doctor-results')?.classList?.contains('hidden')===false)renderDoctorDetails();
+  }
 }
 async function doctorReport(){
   let d;try{const r=await fetchWithTimeout(BASE+'/api/doctor/report',{cache:'no-store'},80000);if(!r.ok)throw Error();d=await r.json();if(!Array.isArray(d?.doctor_checks))throw Error();}catch(_){toast(tr('Отчёт недоступен. Повторите позже.','Report unavailable. Try again later.'),false);return;}

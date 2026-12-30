@@ -47,6 +47,7 @@ type API struct {
 	RestoreXray  func(context.Context) error
 	RealityReady func(context.Context) bool
 
+	MasterSecurity    func() (securityapi.Fail2banState, []Check)
 	CheckMasterCamo   func(string) (status, detail string)
 	CheckRenewal      func(context.Context, string) Check
 	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
@@ -112,11 +113,16 @@ func (a *API) congestion() (string, error) {
 
 type Check struct {
 	// Never send the local evidence to clients or include it in shared reports.
-	Stamp    string `json:"-"`
-	Domain   string `json:"domain,omitempty"` // set only on the owner's TLS offer
-	Key      string `json:"key,omitempty"`
-	NodeHost string `json:"-"`
-	NodePort int    `json:"-"`
+	Stamp       string `json:"-"`
+	TLSTemplate bool   `json:"tls_template,omitempty"`
+	TLSMethod   bool   `json:"tls_method,omitempty"`
+	TLSHook     bool   `json:"tls_hook,omitempty"`
+	TLSWebroot  bool   `json:"tls_webroot,omitempty"`
+	TLSTimer    bool   `json:"tls_timer,omitempty"`
+	Domain      string `json:"domain,omitempty"` // set only on the owner's TLS offer
+	Key         string `json:"key,omitempty"`
+	NodeHost    string `json:"-"`
+	NodePort    int    `json:"-"`
 
 	NodeID string `json:"node_id,omitempty"`
 	Code   string `json:"code,omitempty"` // assigned by the panel, not by a remote action
@@ -295,7 +301,13 @@ func (a *API) Checks() []Check {
 		add("ufw", "Firewall (UFW)", "warn", "Проверка недоступна", false, "")
 	}
 
-	checks = append(checks, fail2banCheck(a.Store))
+	if a.MasterSecurity != nil {
+		state, ssh := a.MasterSecurity()
+		checks = append(checks, masterSecurityCheck(state))
+		checks = append(checks, ssh...)
+	} else {
+		checks = append(checks, fail2banCheck(a.Store))
+	}
 
 	// 10. Disk space
 	if out, err := exec.Command("df", "--output=avail", "-B1", "/").Output(); err == nil {
@@ -670,10 +682,7 @@ func (a *API) Report(w http.ResponseWriter, r *http.Request) {
 		}
 		report["inbounds"] = ibList
 	}
-	// UFW status
-	if out, e := exec.Command("ufw", "status", "numbered").Output(); e == nil {
-		report["ufw_status"] = strings.TrimSpace(string(out))
-	}
+	// В отчёт идут проверки UFW, а не адреса и метки из списка правил.
 	// cert expiry
 	certPath := "/etc/letsencrypt/live/" + a.domain() + "/fullchain.pem"
 	if out, e := exec.Command("openssl", "x509", "-enddate", "-noout", "-in", certPath).Output(); e == nil {
@@ -715,6 +724,7 @@ func sanitizeStr(v string) string {
 func sanitizeReport(m map[string]any) {
 	// xray_log_tail: содержит IP клиентов + посещённые домены — убираем целиком
 	delete(m, "xray_log_tail")
+	delete(m, "ufw_status")
 	// nodes: host убираем, имена оставляем (пользователь сам их называл, но лучше обобщить)
 	if nodes, ok := m["nodes"].([]map[string]any); ok {
 		for i, n := range nodes {
@@ -741,7 +751,14 @@ func sanitizeReport(m map[string]any) {
 	// doctor_checks: имена нод в ID/name/detail → обобщить
 	if checks, ok := m["doctor_checks"].([]Check); ok {
 		for i, c := range checks {
-			c.NodeID, c.Code, c.Key = "", "", ""
+			c.NodeID, c.Code, c.Key, c.Domain, c.Stamp = "", "", "", "", ""
+			if c.ID == "cert_renewal" {
+				c.TLSTemplate, c.TLSMethod, c.TLSHook, c.TLSWebroot, c.TLSTimer = false, false, false, false, false
+				c.Fixable, c.FixLabel = false, ""
+			}
+			if c.ID == "ssh_fallback" || c.ID == "ssh_primary" {
+				c.Fixable, c.FixLabel = false, ""
+			}
 			c.ID = reDomainInID.ReplaceAllString(c.ID, "<domain>")
 			c.ID = reIPv6.ReplaceAllString(c.ID, "<ip>")
 			c.ID = reIPv4.ReplaceAllString(c.ID, "<ip>")

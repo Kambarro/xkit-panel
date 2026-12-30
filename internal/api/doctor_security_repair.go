@@ -56,6 +56,11 @@ func (s *Server) startMaintenance(id, kind, label string, run func() error) (str
 	if err != nil {
 		return "", "Не удалось получить блокировку обслуживания панели"
 	}
+	return s.startLockedMaintenance(id, kind, label, release, run)
+}
+
+// The caller transfers the lock, including on dispatch conflict.
+func (s *Server) startLockedMaintenance(id, kind, label string, release func(), run func() error) (string, string) {
 	job, started := s.startApplyJob(id, kind, func() error {
 		defer release()
 		err := run()

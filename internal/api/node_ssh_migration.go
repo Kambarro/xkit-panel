@@ -20,7 +20,7 @@ func (s *Server) completedSSHPort(id string) (int, error) {
 }
 
 func confirmedApply(kind string) bool {
-	return kind == "cover" || kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b" || kind == "doctor" || kind == "node_toggle"
+	return kind == "ssh" || kind == "cover" || kind == "transport" || kind == "mtu" || kind == "node_ssh" || kind == "node_site" || kind == "node_ufw" || kind == "master_f2b" || kind == "doctor" || kind == "node_toggle"
 }
 
 func migrationJobStatus(id, jobID string) map[string]any {

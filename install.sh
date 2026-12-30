@@ -26,7 +26,7 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
 # Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
-DEV_TAG='v2.1.4-dev.5'
+DEV_TAG='v2.1.4-dev.6'
 DEV_MAIN='v2.1.3'
 if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
   BRANCH=$DEV_TAG
@@ -120,8 +120,21 @@ esac
 
 TMP=$(mktemp -d)
 SSH_ACCESS=''
+SSH_STAGE=''
+SSH_ABORT=()
 # При сбое после переноса выводим только подсказку SSH, без реквизитов панели.
-trap 'if [[ -n $SSH_ACCESS ]]; then echo "$SSH_ACCESS" >&2 || :; fi; rm -rf -- "$TMP"' EXIT
+cleanupInstall() {
+  trap '' HUP INT TERM
+  if ((${#SSH_ABORT[@]})); then
+    if ! "${SSH_ABORT[@]}" </dev/null; then
+      echo 'ОШИБКА: откат SSH и UFW не подтверждён. Не закрывайте текущую сессию. Проверьте доступ и состояние watchdog через консоль сервера.' >&2 || :
+    fi
+  fi
+  if [[ -n $SSH_ACCESS ]]; then echo "$SSH_ACCESS" >&2 || :; fi
+  if [[ -n $SSH_STAGE ]]; then rm -rf -- "$SSH_STAGE"; fi
+  rm -rf -- "$TMP"
+}
+trap cleanupInstall EXIT
 # === проверка комплектов ===
 # === верификация релиза (SHA-256 + Ed25519 подпись, принцип «не доверяй — проверяй») ===
 # Публичный ключ подписи — в репо assets/allowed_signers. Не совпало → отказ установки.
@@ -996,12 +1009,6 @@ PY
 }
 
 # === SSH HARDENING (мастер) ===
-# На минимальных образах ufw может отсутствовать: без установки сервер останется без файервола.
-if ! command -v ufw >/dev/null 2>&1; then
-  echo "→ UFW не найден, устанавливаем…"
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null 2>&1 || {
-    echo "ОШИБКА: не удалось установить ufw"; exit 1; }
-fi
 mkdir -p "$DATA_DIR"
 # genSSHPort: случайный 10000–65535, исключая системные/панель и занятые (ss/ufw).
 # Список исключений совпадает с nodesapi.ReservedSSHPorts (контракт общий).
@@ -1095,9 +1102,7 @@ sys.exit(1)' "$SSH_CONNECTION" <<< "$sockets"
 # show added объединяет IPv4 и IPv6. Доступ подтверждает только реальная
 # строка ALLOW IN того же семейства, без условий на интерфейс или назначение.
 masterSSHKnownACL() {
-  if [[ -z $peer ]] || ! masterSSHSession; then
-    echo 'не подтверждена текущая SSH-сессия' >&2; return 1
-  fi
+
   masterSSHDefaults || { echo 'нестандартная политика или выключен IPv6' >&2; return 1; }
   local line name info app='^[0-9,:]+(/(tcp|udp))?[[:space:]]+\(([a-zA-Z0-9][a-zA-Z0-9._+ -]{0,63})( \(v6\))?\)[[:space:]]+ALLOW[[:space:]]+IN '
   local -a reports=()
@@ -1110,12 +1115,11 @@ masterSSHKnownACL() {
     reports+=("$name" "$info")
     seen[$name]=1
   done <<< "$status"
-  python3 -I - "$peer" "$target" "$status" "$rules" "${reports[@]}" <<'PY'
+  python3 -I - "$target" "$status" "$rules" "${reports[@]}" <<'PY'
 import ipaddress, json, re, sys
-peer = ipaddress.ip_address(sys.argv[1])
-target = int(sys.argv[2])
-status, rules = sys.argv[3:5]
-profiles = dict(zip(sys.argv[5::2], sys.argv[6::2]))
+target = int(sys.argv[1])
+status, rules = sys.argv[2:4]
+profiles = dict(zip(sys.argv[4::2], sys.argv[5::2]))
 apps = {}
 for name, info in profiles.items():
     parts = re.split(r"\nPorts?:\n", info)
@@ -1199,8 +1203,8 @@ for row in rules.splitlines()[1:]:
             expected.append(f"{dst} ALLOW IN {src}" + (f" # {comment}" if comment else ""))
 if sorted(actual) != sorted(expected):
     sys.exit("не совпадают status verbose и show added" + (": " + ", ".join(apps) if apps else ""))
-if not any(peer in net for net in ssh):
-    sys.exit("IP текущей сессии не входит в разрешённую область")
+if sorted((net.version, net.prefixlen) for net in ssh) != [(4, 0), (6, 0)]:
+    sys.exit("доступ на 22 ограничен: открывать новый порт всем нельзя")
 print(json.dumps(profiles, sort_keys=True))
 PY
 }
@@ -1216,229 +1220,26 @@ masterSSHDefaults() {
     END {exit bad || v!=1 || i!=1 || o!=1}' /etc/default/ufw
 }
 
-# Как в worker ноды: CLI не умеет «удалить, только если комментарий тот же».
-# Проверяем снимок под штатным lock UFW, до создания frontend не читаем кеш.
-masterSSHActiveWrite() {
-  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, json, sys
-from ufw.frontend import UFWFrontend, parse_command
-from ufw.util import create_lock, release_lock
-sys.argv[0] = "/usr/sbin/ufw"
-gettext.install("ufw")
-lock = create_lock(lockfile="/run/ufw.lock", dryrun=False)
-if lock is None:
-    sys.exit("не удалось заблокировать UFW")
-try:
-    ui = UFWFrontend(False)
-    if (ui.do_action("status-verbose", "", "", False).rstrip("\n") != sys.argv[2] or
-            ui.get_show_added().rstrip("\n") != sys.argv[3]):
-        sys.exit("правила UFW изменились")
-    if sys.argv[4] == "allow":
-        for name, info in json.loads(sys.argv[1]).items():
-            if ui.get_application_info(name).rstrip("\n") != info:
-                sys.exit(f"профиль {name} изменился")
-    cmd = parse_command([sys.argv[0], *sys.argv[4:]])
-    if cmd.action != "allow" or cmd.data["iptype"] not in ("v4", "v6") or cmd.force or cmd.dryrun:
-        sys.exit("неожиданный формат команды UFW")
-    ui.do_action(cmd.action, cmd.data["rule"], cmd.data["iptype"], False)
-finally:
-    release_lock(lock)' "$profiles" "$@"
-}
-
-# Между записью и enable нельзя отпускать lock: чужой reset закроет оба SSH-порта.
-masterSSHInactiveWrite() {
-  LC_ALL=C /usr/bin/python3 -I -c 'import gettext, ipaddress, json, os, subprocess, sys
-from pathlib import Path
-from ufw.common import UFWRule
-from ufw.frontend import UFWFrontend, parse_command
-from ufw.util import cmd, create_lock, release_lock
-sys.argv[0] = "/usr/sbin/ufw"
-gettext.install("ufw")
-op = sys.argv[1]
-
-def stock_filters():
-    # Эталон строим из пакета в отдельной сети: формат -S зависит от версии iptables.
-    probe = r"""
-import gettext, json, os, shutil, subprocess, sys
-from pathlib import Path
-if os.readlink("/proc/self/ns/net") == sys.argv[1]:
-    sys.exit("нет изоляции сети")
-for path in ("/run", "/tmp", "/etc/default", "/etc/ufw"):
-    subprocess.run(["mount", "-t", "tmpfs", "-o", "mode=755", "tmpfs", path], check=True)
-Path("/etc/default/ufw").write_text("IPV6=yes\nDEFAULT_INPUT_POLICY=DROP\nDEFAULT_OUTPUT_POLICY=ACCEPT\n"
-    "DEFAULT_FORWARD_POLICY=DROP\nDEFAULT_APPLICATION_POLICY=SKIP\nMANAGE_BUILTINS=no\n"
-    "IPT_SYSCTL=/etc/ufw/sysctl.conf\nIPT_MODULES=\n")
-Path("/etc/ufw/sysctl.conf").touch()
-Path("/etc/ufw/applications.d").mkdir()
-shutil.copy("/usr/share/ufw/ufw.conf", "/etc/ufw/")
-for path in Path("/usr/share/ufw/iptables").glob("*.rules"):
-    shutil.copy(path, "/etc/ufw/")
-sys.argv[0] = "/usr/sbin/ufw"
-gettext.install("ufw")
-from ufw.frontend import UFWFrontend, parse_command
-ui = UFWFrontend(False)
-def tables():
-    return [subprocess.check_output([tool, "-S"], text=True).splitlines()
-            for tool in (ui.backend.iptables, ui.backend.ip6tables)]
-empty = tables()
-# После первой записи UFW дополняет служебные цепочки user-limit, в том числе в IPv6.
-for remove in (False, True):
-    rule = parse_command([sys.argv[0], "allow", "80/tcp"]).data["rule"]
-    rule.remove = remove
-    ui.set_rule(rule, "both")
-ui.set_enabled(True)
-enabled = tables()
-ui.set_enabled(False)
-print(json.dumps([empty, enabled, tables()]))
-"""
-    try:
-        return json.loads(subprocess.check_output([
-            "/usr/bin/unshare", "-mn", "--propagation", "private", sys.executable, "-IB", "-c", probe,
-            os.readlink("/proc/self/ns/net")], env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}))
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        sys.exit("не удалось проверить эталон UFW в изолированной сети")
-
-def snapshot():
-    for base in ("before", "after"):
-        for suffix in (".init", ".rules", "6.rules"):
-            path = Path("/etc/ufw", base + suffix)
-            package = Path("/usr/share/ufw", "" if suffix == ".init" else "iptables", path.name)
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != package.read_bytes():
-                sys.exit(f"нестандартный файл UFW: {path}")
-    ui = UFWFrontend(False)
-    defaults = ui.backend.defaults
-    if (not ui.backend.use_ipv6() or defaults.get("default_input_policy") != "drop" or
-            defaults.get("default_output_policy") != "accept" or defaults.get("default_forward_policy") != "drop" or
-            defaults.get("manage_builtins") != "no" or defaults.get("loglevel") != "low"):
-        sys.exit("политика UFW изменилась")
-    return ui
-
-def check_rules(ui, expected):
-    saved = ui.backend.get_rules()
-    # get_rules возвращает сначала IPv4, затем IPv6; match учитывает и владельца.
-    ordered = sorted(expected, key=lambda r: r.v6)
-    if len(saved) != len(ordered) or any(UFWRule.match(a, b) != 0 for a, b in zip(saved, ordered)):
-        sys.exit("не подтверждены правила UFW")
-
-def check_state(ui, active):
-    status = ui.do_action("status", "", "", False).strip()
-    enabled = ui.backend.defaults.get("enabled")
-    if active:
-        valid = enabled == "yes" and status.partition("\n")[0] == "Status: active"
-    else:
-        valid = enabled == "no" and status == "Status: inactive"
-    if not valid:
-        sys.exit("состояние UFW изменилось")
-    if not active:
-        check_live(ui, [])
-
-def check_live(ui, expected, partial=False):
-    # status читает правила из файлов, а не из загруженных цепочек.
-    for v6, tool, prefix in ((False, ui.backend.iptables, "ufw"), (True, ui.backend.ip6tables, "ufw6")):
-        rc, output = cmd([tool, "-S"])
-        lines = output.splitlines()
-        if rc or not lines:
-            sys.exit(f"не удалось прочитать фильтр {prefix}")
-        if (not expected or partial) and lines in (empty[v6], stopped[v6]):
-            continue
-        chain = f"-A {prefix}-user-input "
-        actual = [line for line in lines if line.startswith(chain)]
-        if (not expected or "-P INPUT DROP" not in lines or f"-A INPUT -j {prefix}-before-input" not in lines or
-                f"-A {prefix}-before-input -j {prefix}-user-input" not in lines or
-                [line for line in lines if not line.startswith(chain)] != enabled[v6]):
-            sys.exit(f"не подтверждены политика или цепочки фильтра {prefix}")
-        want = []
-        for r in expected:
-            if r.v6 == v6:
-                src = "" if r.src in ("0.0.0.0/0", "::/0") else f" -s {ipaddress.ip_network(r.src)}"
-                want.append(f"-A {prefix}-user-input{src} -p tcp -m tcp --dport {r.dport} -j ACCEPT")
-        if partial:
-            want = [row for row in want if row in actual]
-        if actual != want:
-            sys.exit("не подтверждены действующие правила UFW")
-
-lock = create_lock(lockfile="/run/ufw.lock", dryrun=False)
-if lock is None:
-    sys.exit("не удалось заблокировать UFW")
-try:
-    expected = []
-    for spec in sys.argv[2:]:
-        action = parse_command([sys.argv[0], "allow", *spec.split()])
-        rule, family = action.data["rule"], action.data["iptype"]
-        if action.action != "allow" or family not in ("v4", "v6", "both") or not rule.comment:
-            sys.exit("неожиданный формат команды UFW")
-        for ip in ("v4", "v6") if family == "both" else (family,):
-            r = rule.dup_rule()
-            r.set_v6(ip == "v6")
-            r.normalize()
-            expected.append(r)
-    empty, enabled, stopped = stock_filters()
-    ui = snapshot()
-    if op == "allow":
-        check_state(ui, False)
-        check_rules(ui, [])
-        print("writing", flush=True)
-        for r in expected:
-            ui.do_action("allow", r.dup_rule(), "v6" if r.v6 else "v4", False)
-        ui = snapshot()
-        check_state(ui, False)
-        check_rules(ui, expected)
-        print("enabling", flush=True)
-        ui.do_action("enable", "", "", True)
-        ui = snapshot()
-        check_state(ui, True)
-        check_rules(ui, expected)
-        check_live(ui, expected)
-    elif op in ("delete", "rollback", "partial"):
-        if op != "delete":
-            # После подтверждения enable исчезновение даже одного ALLOW — уже чужое изменение.
-            check_rules(ui, expected)
-            if op == "rollback":
-                check_state(ui, True)
-            check_live(ui, expected, partial=op == "partial")
-            ui.do_action("disable", "", "", True)
-            ui = snapshot()
-        check_state(ui, False)
-        drift = False
-        for r in reversed(expected):
-            matches = [UFWRule.match(old, r) for old in ui.backend.get_rules()]
-            if any(m < 0 for m in matches) or matches.count(0) > 1:
-                drift = True
-            elif 0 in matches:
-                r.remove = True
-                ui.do_action("allow", r, "v6" if r.v6 else "v4", False)
-        saved = snapshot().backend.get_rules()
-        if drift or any(UFWRule.match(old, r) == 0 for old in saved for r in expected):
-            sys.exit("не подтверждён откат правил UFW")
-    else:
-        sys.exit("неизвестное действие UFW")
-finally:
-    release_lock(lock)' "$@"
-}
-
-# После записи разрешена ровно одна новая строка; проверяем и сохранённые
-# правила, и активный вход. При чужих изменениях ничего не удаляем.
-masterSSHCheckRule() {
-  current=$(LC_ALL=C ufw status verbose) && added=$(LC_ALL=C ufw show added) || return 1
-  python3 -I -c 'import sys
-status, current, rules, added, peer, port, owner = sys.argv[1:]
-def inserted(before, after, row):
-    lines = after.splitlines()
-    if lines.count(row) != 1:
-        return False
-    lines.remove(row)
-    return lines == before.splitlines()
-verbose = "\n".join(" ".join(l.split()) for l in current.splitlines())
-original = "\n".join(" ".join(l.split()) for l in status.splitlines())
-sys.exit(not (inserted(original, verbose, f"{port}/tcp ALLOW IN {peer} # {owner}") and
-              inserted(rules, added, f"ufw allow from {peer} to any port {port} proto tcp comment {owner!r}")))' \
-    "$status" "$current" "$rules" "$added" "$peer" "$target" "$owner"
+# Неизвестная подкоманда старой MAIN может запустить сервер вместо проверки.
+masterSSHMain() {
+  "$INSTALL_DIR/xkit-panel" --build-info </dev/null | python3 -I -c 'import json, re, sys
+b = json.load(sys.stdin)
+v = b.get("version", "")
+if (b.get("channel") != "main" or b.get("dirty") is not False or b.get("protocol") != 1 or
+    not re.fullmatch("[0-9a-f]{40}", b.get("commit", "")) or
+    not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", v)):
+    sys.exit(1)
+if tuple(map(int, v.split("."))) >= (2, 1, 4):
+    print("supported")
+elif v == "2.1.3":
+    print("single")'
 }
 
 SSH_PORT_FILE="$DATA_DIR/ssh_port"
 SSH_CONFIG=/etc/ssh/sshd_config
 sshd -t -f "$SSH_CONFIG"
 SSH_EFFECTIVE=$(sshd -T -f "$SSH_CONFIG")
-masterSSH() (
+masterSSH() {
   local cfg=$SSH_CONFIG effective="$SSH_EFFECTIVE" saved='' port target=''
   local -a ports
   mapfile -t ports < <(awk '$1=="port" {print $2}' <<< "$effective" | sort -un)
@@ -1454,51 +1255,83 @@ masterSSH() (
   if [[ -n ${SSH_CONNECTION:-} ]]; then
     [[ " ${ports[*]} " == *" ${SSH_CONNECTION##* } "* ]] || exit 1
   fi
-  local unit action keys current status rules profiles peer='' inactive=0
-  local -a opened=() plan=()
-  if systemctl is-active --quiet ssh.socket; then unit=ssh.socket; action=restart
-  elif systemctl is-active --quiet sshd.socket; then unit=sshd.socket; action=restart
-  elif systemctl is-active --quiet ssh.service; then unit=ssh.service; action=reload
-  elif systemctl is-active --quiet sshd.service; then unit=sshd.service; action=reload
+  local unit keys current status rules profiles peer='' inactive=0
+  local panel=${DEV_PANEL:-} pending backup candidate owner interrupted=0
+  if systemctl is-active --quiet ssh.socket; then unit=ssh.socket
+  elif systemctl is-active --quiet sshd.socket; then unit=sshd.socket
+  elif systemctl is-active --quiet ssh.service; then unit=ssh.service
+  elif systemctl is-active --quiet sshd.service; then unit=sshd.service
   else echo 'ОШИБКА: не найден активный SSH unit' >&2; exit 1; fi
   keys=$(masterSSHKeys "${ports[0]}")
-  status=$(LC_ALL=C ufw status verbose)
-  rules=$(LC_ALL=C ufw show added)
-  [[ ${status%%$'\n'*} == 'Status: active' || $status == 'Status: inactive' ]] || {
-    echo 'ОШИБКА: состояние UFW неизвестно. SSH и UFW не изменены.' >&2; exit 1; }
-  [[ $rules == 'Added user rules'* ]] || { echo 'ОШИБКА: неизвестный формат ufw show added' >&2; exit 1; }
-  if [[ " ${ports[*]} " == *' 22 '* ]]; then peer=$(masterSSHPeer) || peer=''; fi
-  if [[ $status == 'Status: inactive' ]]; then
-    inactive=1
-    if [[ " ${ports[*]} " == *' 8443 '* ]]; then
-      echo 'ОШИБКА: SSH использует локальный порт сайта 8443. SSH и UFW не изменены.' >&2
-      exit 1
-    fi
-    if [[ " ${ports[*]} " == *' 22 '* && -z $peer ]]; then
-      echo 'ОШИБКА: нет проверенного IP сессии для резервного входа на 22. SSH и UFW не изменены.' >&2
-      exit 1
-    fi
-    if ! masterSSHDefaults || ! awk 'NR==2 && $0=="(None)" {next} NR>1 && NF {exit 1}' <<< "$rules"; then
-      echo 'ОШИБКА: нестандартные политики или правила неактивного UFW. Настройте его вручную.' >&2
-      exit 1
+  if [[ " ${ports[*]} " == *' 8443 '* ]]; then
+    echo 'ОШИБКА: SSH использует локальный порт сайта 8443. SSH и UFW не изменены.' >&2
+    exit 1
+  fi
+  if [[ $F2B_FRESH == 1 && -z $panel ]]; then
+    local support=''
+    if [[ $PANEL_VERIFIED == 1 ]]; then support=$(masterSSHMain) || support=''; fi
+    case $support in
+      supported) panel=$INSTALL_DIR/xkit-panel ;;
+      single) if ((${#ports[@]} > 1)); then SSH_SKIP_BOOTSTRAP=1; fi ;;
+      *) SSH_SKIP_BOOTSTRAP=1 ;;
+    esac
+    if [[ -z $panel ]]; then
+      echo '⚠️ MAIN: нет подтверждённой поддержки безопасного переноса SSH. SSH и UFW не изменены. Проверьте доступ и Fail2ban вручную.' >&2
     fi
   fi
-  local migrate=0
-  if [[ -z $target ]]; then
+  if [[ -z $target && $F2B_FRESH == 1 && -n $panel ]]; then
+    [[ $PANEL_VERIFIED == 1 ]] || exit 1
+    if ! peer=$(masterSSHPeer) || ! masterSSHSession; then
+      echo 'ОШИБКА: не подтверждена текущая SSH-сессия на 22. SSH и UFW не изменены.' >&2
+      exit 1
+    fi
+    if ! command -v ufw >/dev/null 2>&1; then
+      echo "→ UFW не найден, устанавливаем…"
+      apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null 2>&1 || {
+        echo "ОШИБКА: не удалось установить ufw"; exit 1; }
+    fi
+    status=$(LC_ALL=C ufw status verbose)
+    rules=$(LC_ALL=C ufw show added)
+    [[ ${status%%$'\n'*} == 'Status: active' || $status == 'Status: inactive' ]] || {
+      echo 'ОШИБКА: состояние UFW неизвестно. SSH и UFW не изменены.' >&2; exit 1; }
+    [[ $rules == 'Added user rules'* ]] || { echo 'ОШИБКА: неизвестный формат ufw show added' >&2; exit 1; }
+    if [[ $status == 'Status: inactive' ]]; then inactive=1; fi
     if masterSSHValidTarget "$saved"; then
       target=$saved
     else
       target=$(genSSHPort)
     fi
     [[ -n $target ]] || { echo 'ОШИБКА: нет свободного SSH-порта' >&2; exit 1; }
-    if ((!inactive)) && ! profiles=$(masterSSHKnownACL 2>&1); then
-      echo "⚠️ UFW: ${profiles:-не удалось проверить доступ}. Оставлен SSH на 22, правила не изменены. Проверьте SSH и веб-порты вручную." >&2
-      target=22
+    current=$(ss -H -ltn "sport = :$target")
+    [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+    "$panel" ssh-preflight "$target" "$peer" </dev/null
+    if ((inactive)); then
+      masterSSHDefaults && awk 'NR==2 && $0=="(None)" {next} NR>1 && NF {exit 1}' <<< "$rules" || {
+        echo 'ОШИБКА: нестандартная политика или правила неактивного UFW.' >&2; exit 1; }
     else
-      migrate=1
-      current=$(ss -H -ltn "sport = :$target")
-      [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+      profiles=$(masterSSHKnownACL)
     fi
+  else
+    target=${target:-22}
+    for port in "${ports[@]}"; do
+      current=$(masterSSHKeys "$port")
+      [[ $current == "$keys" ]] || { echo "ОШИБКА: другой ключ SSH на $port" >&2; exit 1; }
+    done
+    if [[ $saved != "$target" ]]; then
+      pending=$(mktemp "$DATA_DIR/.ssh_port.XXXXXX")
+      printf '%s\n' "$target" > "$pending"
+      chmod 600 "$pending"
+      mv -fT "$pending" "$SSH_PORT_FILE"
+    fi
+    SSH_PORT=$target
+    SSH_ACCESS="  SSH-порт: $target (без изменений)
+  Порт проверен локально, вход извне не проверялся.
+  Не закрывайте текущую сессию. Во втором терминале замените имя пользователя и проверьте вход:
+    ssh -p $target -o ControlPath=none пользователь@${DOMAIN:-адрес_сервера}"
+    if ! status=$(LC_ALL=C ufw status 2>/dev/null) || [[ ${status%%$'\n'*} != 'Status: active' ]]; then
+      SSH_ACCESS+=$'\n  Внимание: активный UFW не подтверждён. Проверьте сетевой экран и настройте его вручную.'
+    fi
+    return 0
   fi
 
   # Перед заменой конфига и после reload: профиль и сессия могут измениться независимо от правил.
@@ -1507,6 +1340,7 @@ masterSSH() (
     [[ $current == "$rules" ]] || { echo 'Правила UFW изменились во время проверки SSH' >&2; exit 1; }
     current=$(LC_ALL=C ufw status verbose)
     [[ $current == "$status" ]] || { echo 'Состояние UFW изменилось во время проверки SSH' >&2; exit 1; }
+    masterSSHSession || { echo 'Не подтверждена текущая SSH-сессия' >&2; exit 1; }
     if ((inactive)); then
       masterSSHDefaults || { echo 'Политика неактивного UFW изменилась' >&2; exit 1; }
     else
@@ -1514,144 +1348,70 @@ masterSSH() (
       [[ $current == "$profiles" ]] || { echo 'Профили UFW изменились во время проверки SSH' >&2; exit 1; }
     fi
   }
-  local pending='' backup='' candidate='' owner='' changed=0 attempted='' confirmed=0
-  # При откате повторяем точную форму allow, не удаляем по номеру.
-  sshFirewallRule() {
-    local added
-    local -a spec=("$2/tcp")
-    if [[ $2 == 22 || ( $inactive == 0 && $2 == "$target" ) ]]; then
-      spec=(from "$peer" to any port "$2" proto tcp)
-    fi
-    if ((!inactive)); then
-      if [[ $1 == delete ]]; then
-        masterSSHCheckRule && masterSSHActiveWrite "$current" "$added" delete allow "${spec[@]}" &&
-          current=$(LC_ALL=C ufw status verbose) && [[ $current == "$status" ]] &&
-          current=$(LC_ALL=C ufw show added) && [[ $current == "$rules" ]]
-      else
-        # Даже при ненулевом exit правило могло попасть в UFW.
-        owner="XKIT:ssh-${pending##*.}"
-        opened+=("$2")
-        masterSSHActiveWrite "$status" "$rules" allow "${spec[@]}" comment "$owner" && masterSSHCheckRule
-      fi
-    else
-      plan+=("${spec[*]} comment XKIT:$1-${pending##*.}")
-      opened+=("$2")
-    fi
-  }
-  rollbackSSH() {
-    local rc=$? undo=delete
-    trap - EXIT INT TERM HUP
-    set +e
-    if ((rc)); then
-      echo 'ОШИБКА: настройка SSH не завершена. Не закрывайте текущую сессию.' >&2
-      if ((changed)); then
-        # Резерв удаляем только после подтверждения старого входа.
-        if ! { cp -p "$backup" "$candidate" && mv -fT "$candidate" "$cfg" &&
-               systemctl daemon-reload && systemctl "$action" "$unit" &&
-               systemctl is-active --quiet "$unit" && [[ $(masterSSHKeys 22) == "$keys" ]]; }; then
-          echo "ОШИБКА: старый SSH на 22 после отката не подтверждён. Резерв конфига: $backup" >&2
-          backup=''
-        fi
-      fi
-      if ((inactive)); then
-        if ((confirmed)); then undo=rollback
-        elif [[ $attempted == *enabling ]]; then undo=partial; fi
-        if [[ -n $attempted ]] && ! masterSSHInactiveWrite "$undo" "${plan[@]}"; then
-          echo 'ОШИБКА: откат UFW не подтверждён. Проверьте правило UFW для каждого SSH-порта вручную.' >&2
-        fi
-      elif ((${#opened[@]})); then
-        sshFirewallRule delete "$target" || echo "Проверьте правило UFW для $target" >&2
-      fi
-    fi
-    rm -f -- "$pending" "$candidate" "$backup"
-    exit "$rc"
-  }
-  trap rollbackSSH EXIT
-  trap 'exit 1' INT TERM HUP
-  pending=$(mktemp "$DATA_DIR/.ssh_port.XXXXXX")
-  if ((migrate)); then
-    [[ -f $cfg && ! -L $cfg ]] || exit 1
-    backup=$(mktemp "$cfg.orig.XXXXXX")
-    candidate=$(mktemp "$cfg.new.XXXXXX")
-    cp -p "$cfg" "$backup"
-    cp -p "$backup" "$candidate"
-    # Явный Port отменяет неявный 22; уже заданный 22 не дублируем.
-    { printf 'Port %s\n' "$target"; cat "$backup"; } > "$candidate"
-    current=$(sshd -T -f "$candidate")
-    if ! grep -qx 'port 22' <<< "$current"; then
-      { printf 'Port %s\nPort 22\n' "$target"; cat "$backup"; } > "$candidate"
-    fi
-    sshd -t -f "$candidate"
-    current=$(sshd -T -f "$candidate")
-    grep -qx 'port 22' <<< "$current"
-    grep -qx "port $target" <<< "$current"
-    effective=$current
-    recheckSSHFirewall
-    cmp -s "$cfg" "$backup"
-    changed=1
-    mv -fT "$candidate" "$cfg"
-    systemctl daemon-reload
-    systemctl "$action" "$unit"
+  [[ -f $cfg && ! -L $cfg ]] || exit 1
+  SSH_STAGE=$(mktemp -d "$cfg.xkit.XXXXXX")
+  backup=$SSH_STAGE/original
+  candidate=$SSH_STAGE/candidate
+  cp -p "$cfg" "$backup"
+  cp -p "$backup" "$candidate"
+  # Явный Port отменяет неявный 22; уже заданный 22 не дублируем.
+  { printf 'Port %s\n' "$target"; cat "$backup"; } > "$candidate"
+  current=$(sshd -T -f "$candidate")
+  if ! grep -qx 'port 22' <<< "$current"; then
+    { printf 'Port %s\nPort 22\n' "$target"; cat "$backup"; } > "$candidate"
   fi
-  systemctl is-active --quiet "$unit"
+  sshd -t -f "$candidate"
+  current=$(sshd -T -f "$candidate")
+  grep -qx 'port 22' <<< "$current"
+  grep -qx "port $target" <<< "$current"
+  effective=$current
+  recheckSSHFirewall
+  cmp -s "$cfg" "$backup"
+  # Не прерываем промежуток между успешным arm и регистрацией аварийного выхода.
+  trap 'interrupted=1' HUP INT TERM
+  owner=$("$panel" ssh-arm "$target" "$peer" "$backup" "$candidate" "$unit" </dev/null) || interrupted=1
+  # Без квитанции только watchdog вправе откатывать операцию.
+  [[ $owner =~ ^[0-9a-f]{24}$ ]] || exit 1
+  SSH_ABORT=("$panel" ssh-abort "$target" "$peer" "$owner")
+  trap 'exit 1' HUP INT TERM
+  ((interrupted == 0)) || exit 1
+  # Без активного UFW новый порт доступен уже при запуске слушателя.
+  if ! "$panel" ssh-bootstrap "$target" "$peer" "$owner" </dev/null; then
+    echo 'ОШИБКА: Fail2ban не подтвердил защиту обоих SSH-портов. Не закрывайте текущую сессию.' >&2
+    exit 1
+  fi
+  recheckSSHFirewall
+  current=$(ss -H -ltn "sport = :$target")
+  [[ -z $current ]] || { echo "ОШИБКА: порт $target занят" >&2; exit 1; }
+  current=$(sshd -T -f "$candidate")
+  [[ $current == "$effective" && ! -L $cfg ]] && cmp -s "$cfg" "$backup" || {
+    echo 'ОШИБКА: конфигурация SSH изменилась во время установки.' >&2; exit 1; }
+  "$panel" ssh-listen "$target" "$peer" "$owner" "$candidate" </dev/null
   for port in "${ports[@]}" "$target"; do
     current=$(masterSSHKeys "$port")
     [[ $current == "$keys" ]] || { echo "ОШИБКА: другой ключ SSH на $port" >&2; exit 1; }
   done
-  printf '%s\n' "$target" > "$pending"
-  chmod 600 "$pending"
-  if ((inactive || migrate)); then recheckSSHFirewall; fi
-  if ((inactive)); then
-    for port in "${ports[@]}"; do
-      [[ $port != "$target" ]] || continue
-      sshFirewallRule ssh-fallback "$port"
-    done
-  fi
-  if ((inactive || migrate)); then
-    sshFirewallRule ssh "$target" || { echo "ОШИБКА: не подтверждено правило UFW для SSH на $target" >&2; exit 1; }
-  fi
-  if ((inactive)); then
-    local web
-    for web in 80:http 443:https; do
-      port=${web%%:*}
-      [[ " ${opened[*]} " != *" $port "* ]] || continue
-      if ! grep -Eq "^ufw allow $port/tcp( comment |$)" <<< "$rules"; then
-        sshFirewallRule "${web#*:}" "$port"
-      fi
-    done
-    attempted=$(masterSSHInactiveWrite allow "${plan[@]}") || exit 1
-    [[ $attempted == *enabling ]] || exit 1
-    confirmed=1
-  else
-    current=$(LC_ALL=C ufw status)
-    [[ $current == 'Status: active'* ]] || { echo 'ОШИБКА: UFW не активен' >&2; exit 1; }
-    echo 'UFW уже активен: веб-правила не изменены. Проверьте доступ извне на TCP 80 и 443.' >&2
-  fi
-  # Формируем подсказку после проверки ключей и UFW, пока известна область правила.
-  {
-    if ((migrate)); then
-      echo "  Новый SSH-порт: $target"
-      if ((inactive)); then
-        echo '  UFW: резервный вход на 22 разрешён только с текущего IP.'
-      else
-        echo "  UFW: вход на $target разрешён только с текущего IP."
-      fi
-    else
-      echo "  SSH-порт: $target (без изменений)"
-    fi
-    echo '  Порт проверен локально, вход извне не проверялся.'
-    echo '  Не закрывайте текущую сессию. Во втором терминале замените имя пользователя и проверьте вход:'
-    echo "    ssh -p $target -o ControlPath=none пользователь@${DOMAIN:-адрес_сервера}"
-  } > "$TMP/ssh-access"
-  mv -fT "$pending" "$SSH_PORT_FILE"
-  exit 0
-)
+  recheckSSHFirewall
+  # wait прерывается по HUP, даже пока панель ждёт вторую сессию.
+  "$panel" ssh-activate "$target" "$peer" "$owner" </dev/null &
+  wait "$!"
+  [[ -f $SSH_PORT_FILE && ! -L $SSH_PORT_FILE && $(stat -c %a "$SSH_PORT_FILE") == 600 &&
+     $(<"$SSH_PORT_FILE") == "$target" ]] || {
+    echo 'ОШИБКА: не подтверждена запись SSH-порта. Не закрывайте текущую сессию.' >&2; exit 1; }
+  SSH_ABORT=()
+  trap - HUP INT TERM
+  SSH_PORT=$target
+  SSH_BOOTSTRAPPED=1
+  SSH_ACCESS="  Новый SSH-порт: $target. Вход во второй сессии подтверждён.
+  UFW: основной порт открыт для IPv4 и IPv6. Резервный порт 22 — только с IP $peer.
+  Fail2ban: настройка обоих SSH-портов проверена. До первого бана правило может ожидать создания.
+    ssh -p $target -o ControlPath=none пользователь@${DOMAIN:-адрес_сервера}"
+}
+SSH_BOOTSTRAPPED=0
+SSH_SKIP_BOOTSTRAP=0
 masterSSH
-SSH_ACCESS=$(<"$TMP/ssh-access")
-SSH_PORT=$(<"$SSH_PORT_FILE")
 SSH_FALLBACK_22=0
-# masterSSH проверил все исходные порты после переноса; поздний снимок может отличаться.
-if [[ $SSH_PORT != 22 ]] && grep -qx 'port 22' <<< "$SSH_EFFECTIVE"; then
+if [[ $SSH_BOOTSTRAPPED == 0 && $SSH_PORT != 22 ]] && grep -qx 'port 22' <<< "$SSH_EFFECTIVE"; then
   SSH_FALLBACK_22=1
   SSH_ACCESS+=$'\n  Порт 22 оставлен для резерва, автоматически не закрывается.'
 fi
@@ -1663,7 +1423,7 @@ net.mptcp.enabled=0
 MPTCPEOF
 
 # Fail2ban: bootstrap
-if [[ "$F2B_FRESH" == 1 && "$PANEL_VERIFIED" == 1 ]]; then
+if [[ "$F2B_FRESH" == 1 && "$PANEL_VERIFIED" == 1 && ${SSH_BOOTSTRAPPED:-0} == 0 && ${SSH_SKIP_BOOTSTRAP:-0} == 0 ]]; then
   # Оба порта до запуска: reload не обязательно перестраивает правило первого бана.
   jail_ports=$SSH_PORT
   if [[ ${SSH_FALLBACK_22:-0} == 1 ]]; then jail_ports+=,22; fi
@@ -1815,7 +1575,7 @@ if [[ $CERT_DIR == "/etc/letsencrypt/live/$DOMAIN" && $PANEL_VERIFIED == 1 ]]; t
     # Только для сертификата, который был создан в текущем запуске.
     "$tls_panel" --repair-tls-renewal --confirm "$DOMAIN" || TLS_RENEWAL_FAILED=1
   elif ! "$tls_panel" --check-tls-renewal; then
-    echo '⚠️ Продление TLS не подтверждено. Настройки существующего сертификата не менялись. Проверьте раздел «Доктор».' >&2
+    echo '⚠️ Продление TLS не подтверждено. Настройки существующего сертификата не менялись. Откройте «Доктор» → «Автопродление TLS» и проверьте предложенный план.' >&2
   fi
 fi
 # TLS renewal: end

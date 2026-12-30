@@ -5,14 +5,14 @@ cd "$(dirname "$0")/.."
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 trap 'echo "FAIL: ${scenario:-extract}, строка $LINENO" >&2' ERR
-awk '/^genSSHPort\(\)/ {copy=1} /^# MPTCP disable/ {exit} copy' install.sh > "$root/block"
+awk '/^# === SSH HARDENING/ {copy=1} /^# MPTCP disable/ {exit} copy' install.sh > "$root/block"
 grep -q '^genSSHPort()' "$root/block"
 awk '/^TMP=\$\(mktemp -d\)/ {copy=1} /^# === проверка комплектов/ {exit} copy' install.sh > "$root/cleanup"
 awk '/^echo .*XKIT Panel установлен/ {copy=1} copy' install.sh > "$root/banner"
 grep -q 'Панель:' "$root/banner"
 awk '/^# Fail2ban: bootstrap/ {copy=1} /^# === запуск/ {exit} copy' install.sh > "$root/bootstrap"
 mkdir "$root/bin"
-for cmd in awk cat chmod cmp cp cut grep mkdir mktemp mv rm seq sort tr sleep python3; do
+for cmd in awk cat chmod cmp cp cut grep mkdir mktemp mv rm seq sort tr stat sleep python3; do
   ln -s "$(command -v "$cmd")" "$root/bin/$cmd"
 done
 fixture() {
@@ -35,23 +35,30 @@ fixture() {
   printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n' > "$DATA_DIR/defaults"
   if [[ $scenario == policy ]]; then echo 'DEFAULT_OUTPUT_POLICY="DROP"' >> "$DATA_DIR/defaults"; fi
   if [[ $scenario == noIPv6 ]]; then echo 'IPV6=no' >> "$DATA_DIR/defaults"; fi
-  # Подменяем нативную запись до исполнения блока, даже под root.
-  sed -E -e '/^masterSSH(Active|Inactive)Write\(\) \{/,/^}/d' -e "s|/etc/ssh/sshd_config|$cfg|g" -e "s|/etc/default/ufw|$DATA_DIR/defaults|g" \
-      -e "s|/etc/fail2ban|$DATA_DIR/f2b|g" "$root/block" "$root/bootstrap" > "$DATA_DIR/run"
-  if grep -q 'ufw.frontend' "$DATA_DIR/run"; then exit 1; fi
+  sed -e "s|/etc/ssh/sshd_config|$cfg|g" -e "s|/etc/default/ufw|$DATA_DIR/defaults|g" \
+      "$root/block" "$root/bootstrap" > "$DATA_DIR/run"
+  if grep -q 'ufw.frontend' "$DATA_DIR/run"; then echo 'FAIL: shell still owns UFW writer'; exit 1; fi
 }
 SECRET=fixture-private XRAY_VER=test CREDS_READY=1
 run_block() (
   PATH=$root/bin
   DOMAIN=vps.example.org
-  F2B_FRESH=0 PANEL_VERIFIED=1 INSTALL_DIR=$DATA_DIR
-  if [[ $scenario == jail* || $scenario == active-jail* ]]; then F2B_FRESH=1; fi
+  F2B_FRESH=1 PANEL_VERIFIED=1 INSTALL_DIR=$DATA_DIR DEV_PANEL=panel RESTORE_ARCHIVE=
+  if [[ $scenario == *main-* ]]; then DEV_PANEL=''; fi
+  if [[ $scenario == repeat* || $scenario == restore* ]]; then F2B_FRESH=0; fi
+  if [[ $scenario == restore* ]]; then RESTORE_ARCHIVE=archive; fi
+  if [[ $scenario == unverified ]]; then PANEL_VERIFIED=0; fi
   SSH_CONNECTION='192.0.2.1 55555 192.0.2.10 22'
   case $scenario in
     custom|multiple|console|active-console|jail-single) unset SSH_CONNECTION ;;
     invalidIP) SSH_CONNECTION='0.0.0.0/0 12345 192.0.2.10 22' ;;
-    active-v6|bind-\[*) SSH_CONNECTION='2001:db8::1 55555 2001:db8::10 22' ;;
+    active-v6|active-wide-v6|bind-\[*) SSH_CONNECTION='2001:db8::1 55555 2001:db8::10 22' ;;
   esac
+  if [[ -f $DATA_DIR/repeat ]]; then F2B_FRESH=0; SSH_CONNECTION='198.51.100.2 55555 192.0.2.10 22'; fi
+  if [[ $scenario == *-no-ufw ]]; then unset -f ufw; fi
+  apt-get() { echo "apt $*" >> "$log"; return 1; }
+  installer_pid=$BASHPID
+  cp "$cfg" "$DATA_DIR/original"
   source "$root/cleanup"
   source "$DATA_DIR/run"
   case $scenario in
@@ -66,17 +73,23 @@ check_access() {
     echo "FAIL: $scenario, SSH access missing or duplicated" >&2; exit 1; }
   grep -Fq "SSH-порт: $port" "$output"
   grep -Fq "ssh -p $port -o ControlPath=none пользователь@vps.example.org" "$output"
-  grep -q 'проверен локально.*извне не проверялся' "$output"
-  grep -q 'Не закрывайте текущую сессию.*втором терминале' "$output"
+  if [[ $2 == moved ]]; then
+    grep -q 'Новый SSH-порт: .*подтверждён' "$output"
+    grep -q 'основной порт.*IPv4 и IPv6.*22.*только с IP' "$output"
+    grep -q 'Fail2ban:.*обоих.*проверена' "$output"
+    if grep -q 'извне не проверялся' "$output"; then exit 1; fi
+  else
+    grep -q 'SSH-порт: .*без изменений' "$output"
+    grep -q 'проверен локально.*извне не проверялся' "$output"
+    grep -q 'Не закрывайте текущую сессию.*втором терминале' "$output"
+    if [[ $3 == fallback ]]; then grep -q 'Порт 22 оставлен для резерва' "$output"
+    elif grep -q 'Порт 22 оставлен' "$output"; then exit 1; fi
+  fi
   if [[ $scenario == stop || $scenario == hup ]]; then
     if grep -Eq 'fixture-private|Панель:|установлен!' "$output"; then exit 1; fi
   else
     awk '/Панель:/ {banner=1} /SSH-порт:/ && !banner {exit 1}' "$output"
   fi
-  if [[ $2 == moved ]]; then grep -q 'Новый SSH-порт:' "$output"
-  else grep -q 'SSH-порт: .*без изменений' "$output"; fi
-  if [[ $3 == fallback ]]; then grep -q 'Порт 22 оставлен для резерва' "$output"
-  elif grep -q 'Порт 22 оставлен' "$output"; then exit 1; fi
 }
 sshd() {
   echo "sshd $*" >> "$log"
@@ -92,6 +105,7 @@ sshd() {
     esac
   fi
   awk 'tolower($1)=="port" {print "port",$2; found=1} END{if(!found) print "port 22"}' "$3"
+  if [[ $scenario == late-invalid ]] && grep -q '^cli ssh-bootstrap' "$log"; then return 1; fi
   if [[ $scenario == bind* ]]; then
     awk -v addr="$bind" '/^Port / {print "listenaddress",addr":"$2; found=1} END{if(!found) print "listenaddress",addr":22"}' "$3"
   fi
@@ -101,7 +115,9 @@ systemctl() {
   case $1 in
     is-active) [[ ${*: -1} == ssh.service || ( $scenario == socket* && ${*: -1} == ssh.socket ) ]] ;;
     reload|restart|daemon-reload)
+      [[ ${FUNCNAME[1]} == panel ]] || { echo 'FAIL: shell reload' >&2; exit 93; }
       if [[ $scenario == active-rollback && $1 == reload ]]; then return 1; fi
+      if [[ $scenario == hup-reload && $1 == reload ]]; then kill -HUP "$installer_pid"; fi
       [[ ${scenario#socket-} != "$1" || ! -f $DATA_DIR/fired ]] || return 0
       if [[ ${scenario#socket-} == "$1" ]]; then : > "$DATA_DIR/fired"; return 1; fi ;;
     *) return 1 ;;
@@ -119,23 +135,24 @@ ss() {
   if [[ $* == *established* ]]; then
     local src sport dst port
     read -r src sport dst port <<< "${SSH_CONNECTION:-}"
-    if [[ $scenario == active-stale || ( $scenario == active-disconnected && -f $DATA_DIR/probed ) ]]; then sport=44444; fi
+    if [[ -f $DATA_DIR/disconnected || $scenario == stale || $scenario == active-stale || ( $scenario == active-disconnected && -f $DATA_DIR/probed ) ]]; then sport=44444; fi
     : > "$DATA_DIR/probed"
     printf '0 0 [%s]:%s [%s]:%s users:(("sshd",pid=%s,fd=4))\n' "$dst" "$port" "$src" "$sport" "$$"
-  elif [[ $scenario == busy ]]; then echo LISTEN; fi
+  elif [[ $scenario == busy || ( $scenario == late-busy && -f $DATA_DIR/candidate ) ]]; then echo LISTEN; fi
 }
 mv() {
-  if [[ $scenario == foreign-mv && ${*: -1} == "$state" ]]; then
-    echo admin > "$DATA_DIR/rule-24123"
+  if [[ ${*: -1} == "$cfg" ]]; then
+    [[ ${FUNCNAME[1]} == panel ]] || { echo 'FAIL: shell config change' >&2; exit 93; }
+    echo 'apply config' >> "$log"
+    [[ $scenario != config-mv ]] || return 1
   fi
-  if [[ $scenario == *-mv && ${*: -1} == "$state" ]]; then return 1; fi
   command mv "$@"
 }
 # Оба представления UFW 0.36.2, включая формат профиля в status verbose.
 active_rules() {
   local service=22/tcp source=192.0.2.1 scope='22/tcp' app=22/tcp
   case $scenario in
-    active-isp*|active-extra*|active-wide|active-jail*|active-stale|active-console|active-mixed|active-conflict) source=Anywhere ;;
+    active-isp*|active-extra*|active-wide*|active-jail*|active-stale|active-console|active-mixed|active-conflict|active-main-*|active-rollback|active-drift|active-partial|active-mv|active-noop) source=Anywhere ;;
     active-bare) service=22; source=Anywhere; scope=22 ;;
     active-profile*) service=OpenSSH; source=Anywhere; scope='22/tcp (OpenSSH)'; app='22/tcp (OpenSSH (v6))' ;;
     active-cidr) source=192.0.2.0/24 ;;
@@ -187,43 +204,6 @@ active_rules() {
   fi
   if [[ -f $DATA_DIR/$1 ]]; then cat "$DATA_DIR/$1"; fi
 }
-masterSSHActiveWrite() { shift 2; ufw "$@"; }
-masterSSHInactiveWrite() {
-  local op=$1 spec port
-  local -a args
-  shift
-  if [[ $op == rollback || $op == partial ]]; then
-    for spec in "$@"; do
-      read -ra args <<< "$spec"
-      port=${args[0]%/tcp}
-      if [[ $port == from ]]; then port=${args[5]}; fi
-      [[ $(<"$DATA_DIR/rule-$port") == "$spec" ]] || return 1
-    done
-    ufw --force disable || return 1
-    op=delete
-  fi
-  [[ ! -e $DATA_DIR/enabled ]] || return 1
-  if [[ $op == allow ]]; then echo writing; fi
-  for spec in "$@"; do
-    read -ra args <<< "$spec"
-    port=${args[0]%/tcp}
-    if [[ $port == from ]]; then port=${args[5]}; fi
-    if [[ $op == delete ]]; then
-      [[ -f $DATA_DIR/rule-$port ]] || continue
-      [[ $(<"$DATA_DIR/rule-$port") == "$spec" ]] || return 1
-      ufw delete allow "${args[@]:0:${#args[@]}-2}" || return 1
-      rm "$DATA_DIR/rule-$port"
-    else
-      ufw allow "${args[@]}" || return 1
-      echo "$spec" > "$DATA_DIR/rule-$port"
-    fi
-  done
-  if [[ $op == allow ]]; then
-    echo enabling
-    ufw --force enable || return 1
-    [[ $(ufw status) == 'Status: active' ]]
-  fi
-}
 ufw() {
   echo "ufw $*" >> "$log"
   case $1 in
@@ -235,7 +215,7 @@ ufw() {
         *) return 1 ;;
       esac
       case $scenario in
-        active-isp-before) if grep -Fq "sshd -t -f $cfg.new." "$log"; then reported=1501/tcp; fi ;;
+        active-isp-before) if grep -Fq "sshd -t -f $cfg.xkit." "$log"; then reported=1501/tcp; fi ;;
         active-isp-drift) if grep -qx 'reload ssh.service' "$log"; then reported=1501/tcp; fi ;;
         active-isp-other) reported=1500/udp ;;
         active-isp-missing) return 1 ;;
@@ -256,38 +236,200 @@ ufw() {
         owner8443) echo 'ufw allow 8443/tcp'; echo 'ufw allow 8443/udp' ;;
         active*) active_rules show ;;
       esac ;;
-    --force) if [[ $2 == disable ]]; then rm -f "$DATA_DIR/enabled"; return; fi
-      [[ $scenario != enable ]] || return 1
-      if [[ $scenario != silent ]]; then : > "$DATA_DIR/enabled"; fi
-      [[ $scenario != partial ]] ;;
-    delete) rm -f "$DATA_DIR/show" "$DATA_DIR/status" ;;
-    allow) if [[ $scenario == active* ]]; then
-        if [[ $scenario == active-noop ]]; then return 0; fi
-        local owner=${!#}
-        if [[ $scenario == active-drift ]]; then owner=admin; fi
-        echo "ufw allow from $3 to any port $7 proto tcp comment '$owner'" > "$DATA_DIR/show"
-        echo "$7/tcp ALLOW IN $3 # $owner" > "$DATA_DIR/status"
-        [[ $scenario != active-partial ]] || return 1
-      fi
-      [[ $scenario != firewall || $2 == from ]] && [[ $scenario != webfail || $2 != 443/tcp ]] ;;
+    *) echo 'FAIL: shell must not write UFW' >&2; exit 93 ;;
   esac
 }
 sleep() { :; }
+# Заглушка протокола панели. Тестирует только решения shell, не защиту и не откат worker.
+arm_id=1234567890abcdefabcdef12
+panel() {
+  echo "cli $*" >> "$log"
+  local addr=${SSH_CONNECTION:-} unit_want=ssh.service
+  addr=${addr%% *}
+  if [[ $scenario == socket* ]]; then unit_want=ssh.socket; fi
+  case $1 in
+    ssh-preflight)
+      [[ $# == 3 && $3 == "$addr" && $scenario != preflight ]] ;;
+    ssh-arm)
+      [[ $# == 6 && $3 == "$addr" && $6 == "$unit_want" && $scenario != arm ]] || return 1
+      cmp "$4" "$cfg" && cmp "$4" "$DATA_DIR/original" || return 1
+      grep -qx "Port $2" "$5" && grep -qx 'Port 22' "$5" || return 1
+      cp "$5" "$DATA_DIR/candidate"
+      if [[ $scenario == bad-owner ]]; then echo invalid; return; fi
+      echo "$arm_id"
+      if [[ $scenario == hup-arm-fail ]]; then kill -HUP "$installer_pid"; return 1; fi
+      if [[ $scenario == hup-arm ]]; then kill -HUP "$installer_pid"; fi ;;
+    ssh-bootstrap|--bootstrap-fail2ban)
+      if [[ $1 == ssh-bootstrap ]]; then
+        [[ $# == 4 && $3 == "$addr" && $4 == "$arm_id" ]] || return 1
+      else
+        [[ $# == 2 ]] || return 1
+      fi
+      if [[ -f $DATA_DIR/candidate ]]; then cmp "$cfg" "$DATA_DIR/original" || return 1; fi
+      if [[ $scenario == drift-config ]]; then echo '# admin' >> "$cfg"; fi
+      if [[ $scenario == drift-session ]]; then : > "$DATA_DIR/disconnected"; fi
+      if [[ $scenario == drift-acl ]]; then : > "$DATA_DIR/enabled"; fi
+      if [[ $scenario == hup-jail ]]; then kill -HUP "$installer_pid"; fi
+      if [[ $scenario == jail* || $scenario == active-jail* ]]; then "$DATA_DIR/xkit-panel" "$@"; fi ;;
+    ssh-listen)
+      [[ $# == 5 && $3 == "$addr" && $4 == "$arm_id" && $scenario != listen-refused ]] || return 1
+      cmp "$5" "$DATA_DIR/candidate" && cmp "$cfg" "$DATA_DIR/original" || return 1
+      mv -fT "$5" "$cfg" || return 1
+      systemctl daemon-reload || return 1
+      if [[ $unit_want == *.socket ]]; then systemctl restart "$unit_want"; else systemctl reload "$unit_want"; fi ;;
+    ssh-activate)
+      [[ $# == 4 && $3 == "$addr" && $4 == "$arm_id" ]] || return 1
+      cmp "$cfg" "$DATA_DIR/candidate"
+      case $scenario in
+        hup-activate) kill -HUP "$installer_pid"; return 1 ;;
+        activate|active-partial|active-noop|active-drift|active-mv|partial|webfail|firewall|silent|enable|fresh-mv|foreign-mv|abort-failed) return 1 ;;
+        wrong-port) echo 22 > "$state"; return ;;
+        wrong-mode) chmod 644 "$state"; return ;;
+      esac
+      printf '%s\n' "$2" > "$state"; chmod 600 "$state" ;;
+    ssh-abort)
+      [[ $# == 4 && $3 == "$addr" && $4 == "$arm_id" && $scenario != abort-failed ]] || return 1
+      # Не имитируем восстановление SSH в CLI: тест обнаружит второй откат в shell.
+      ;;
+    *) return 1 ;;
+  esac
+}
+expected_host=127.0.0.1
+reject() {
+  local rc
+  trap - ERR
+  set +e
+  (set -e; run_block) > "$DATA_DIR/output" 2>&1
+  rc=$?
+  set -e
+  trap 'echo "FAIL: $scenario, строка $LINENO" >&2' ERR
+  if [[ $rc == 0 ]]; then echo "unexpected success: $scenario"; cat "$log"; exit 1; fi
+  if grep -Eq 'SSH-порт:|защита обоих .*проверена|Панель:|fixture-private' "$DATA_DIR/output"; then exit 1; fi
+  if grep -Eq '^ufw (allow|--force|default|delete)' "$log"; then exit 1; fi
+  if [[ $1 == before ]]; then
+    cmp "$cfg" "$DATA_DIR/original"
+    if grep -Eq '^cli (ssh-abort|--bootstrap|ssh-bootstrap|ssh-listen|ssh-activate)|^(apply|daemon-reload|reload|restart)' "$log"; then exit 1; fi
+  else
+    [[ $(grep -cx "cli ssh-abort 24123 192.0.2.1 $arm_id" "$log") == 1 ]]
+    [[ $(grep -c '^apply config' "$log") -le 1 && $(grep -Ec '^(reload|restart) ' "$log") -le 1 ]]
+    if [[ $1 == applied ]]; then cmp "$cfg" "$DATA_DIR/candidate"
+    elif [[ $scenario == drift-config ]]; then grep -qx '# admin' "$cfg"
+    else cmp "$cfg" "$DATA_DIR/original"; fi
+  fi
+}
+for reason in active active-cidr active-v6 active-other active-isp-ssh active-isp-range active-isp-list active-isp-malformed active-isp-proto active-isp-v6 active-isp-unpaired active-isp-dup active-isp-other active-isp-missing active-extra-bare active-extra-tcp active-autoprofiles activeUnknown active-conflict active-bare active-mixed active-profile-mixed active-profile-other active-console active-stale active-isp-before active-disconnected read-error policy noIPv6 webdeny owner owner8443 ssh8443 console invalidIP busy limited invalid candidate denied stale preflight unverified arm; do
+  fixture "$reason"
+  if [[ $reason == ssh8443 ]]; then printf 'Port 22\nPort 8443\n' > "$cfg"; fi
+  echo 24123 > "$state"
+  reject before
+  [[ $(<"$state") == 24123 ]]
+  if [[ $scenario != arm ]] && grep -q '^cli ssh-arm' "$log"; then exit 1; fi
+  case $reason in
+    active-isp-ssh) grep -q 'ispmanager.*22' "$DATA_DIR/output" ;;
+    active-isp-list|active-isp-range|active-extra-*) grep -q '24123' "$DATA_DIR/output" ;;
+    active-isp-before|active-isp-missing|active-isp-malformed|active-isp-proto) grep -q 'ispmanager' "$DATA_DIR/output" ;;
+    stale|active-stale|console|active-console|unverified) if grep -q '^cli ' "$log"; then exit 1; fi ;;
+    preflight) grep -qx 'cli ssh-preflight 24123 192.0.2.1' "$log" ;;
+    arm) grep -q '^cli ssh-arm' "$log" ;;
+  esac
+done
+echo 'PASS: no writes before arm (session, UFW, profiles, candidate, CLI refusal)'
+fixture bad-owner
+echo 24123 > "$state"
+reject before
+for reason in late-invalid late-busy hup-arm-fail hup-arm hup-jail drift-config drift-acl drift-session config-mv listen-refused; do
+  fixture "$reason"
+  echo 24123 > "$state"
+  reject armed
+  if grep -Eq '^cli ssh-activate|^daemon-reload' "$log"; then exit 1; fi
+done
+for reason in active-isp-drift active-rollback socket-restart daemon-reload reload noSSH wrong lostOld hup-reload hup-activate activate abort-failed wrong-port wrong-mode foreign-mv fresh-mv active-noop active-partial active-drift active-mv partial webfail silent enable firewall; do
+  fixture "$reason"
+  echo 24123 > "$state"
+  reject applied
+  case $reason in
+    active-isp-drift|active-rollback|socket-restart|daemon-reload|reload|noSSH|wrong|lostOld|hup-reload)
+      if grep -q '^cli ssh-activate' "$log"; then exit 1; fi ;;
+    *) grep -qx "cli ssh-activate 24123 192.0.2.1 $arm_id" "$log" ;;
+  esac
+  if [[ $reason == abort-failed ]]; then grep -q 'доступ.*watchdog' "$DATA_DIR/output"; fi
+done
+echo 'PASS: CLI abort only on lost listener, failed activation, drift, signal and unconfirmed rollback'
+fixture transaction
+echo 24123 > "$state"
+cp "$cfg" "$DATA_DIR/original"
+run_block > "$DATA_DIR/output"
+[[ $(awk '/^cli / {print $2}' "$log") == $'ssh-preflight\nssh-arm\nssh-bootstrap\nssh-listen\nssh-activate' ]] || {
+  echo 'FAIL: expected preflight, arm, Fail2ban before publication, activation after both listeners' >&2
+  cat "$log" >&2; exit 1; }
+echo 'PASS: SSH installer CLI order (stub)'
+# MAIN 2.1.3: незнакомая подкоманда может запустить сервер. Только известные флаги.
+for mode in old malformed dirty prerelease wrong-channel next; do
+  for prefix in '' active-; do
+    fixture "${prefix}main-$mode"
+    cp "$cfg" "$DATA_DIR/original"
+    echo 24123 > "$state"
+    cat > "$DATA_DIR/xkit-panel" <<'MAIN'
+#!/bin/bash
+set -eu
+base=${0%/*}
+echo "main $*" >> "$base/events"
+if [[ $1 == --build-info ]]; then
+  version=2.1.3 channel=main dirty=false
+  case $base in
+    *malformed) version=2.1.04 ;;
+    *dirty) version=2.1.4 dirty=true ;;
+    *prerelease) version=2.1.4-dev.5 ;;
+    *wrong-channel) channel=dev version=2.1.4 ;;
+    *next) version=2.1.4 ;;
+  esac
+  printf '{"version":"%s","channel":"%s","dirty":%s,"protocol":1,"commit":"0123456789abcdef0123456789abcdef01234567"}\n' "$version" "$channel" "$dirty"
+  exit
+fi
+if [[ $base != *next ]]; then [[ $* == '--bootstrap-fail2ban 22' ]]; exit; fi
+case $1 in
+  ssh-arm) echo 1234567890abcdefabcdef12 ;;
+  ssh-preflight|ssh-bootstrap) exit 0 ;;
+  ssh-listen) mv -fT "$5" "$base/sshd_config" ;;
+  ssh-activate) printf '%s\n' "$2" > "$base/ssh_port"; chmod 600 "$base/ssh_port" ;;
+  *) exit 98 ;;
+esac
+MAIN
+    chmod +x "$DATA_DIR/xkit-panel"
+    run_block > "$DATA_DIR/output" 2>&1
+    if [[ $mode == next ]]; then
+      grep -qx 'main ssh-preflight 24123 192.0.2.1' "$log"
+      grep -qx "main ssh-activate 24123 192.0.2.1 $arm_id" "$log"
+      grep -qx 'Port 24123' "$cfg"
+    else
+      grep -qx 'main --build-info' "$log"
+      if grep -Eq '^main ssh-|^(daemon-reload|reload|restart|ufw (allow|--force|delete))' "$log"; then exit 1; fi
+      if [[ $mode == old ]]; then grep -qx 'main --bootstrap-fail2ban 22' "$log"
+      elif grep -q '^main --bootstrap' "$log"; then exit 1; fi
+      grep -q 'MAIN.*SSH.*UFW' "$DATA_DIR/output"
+      cmp "$cfg" "$DATA_DIR/original"
+      [[ $(<"$state") == 22 ]]
+    fi
+  done
+done
+echo 'PASS: signed MAIN version gate (stub)'
 for bind in 192.0.2.10 '[2001:db8::10]'; do
   fixture "bind-$bind"
   expected_host=${bind#\[}; expected_host=${expected_host%\]}
   run_block > "$DATA_DIR/output"
   grep -qx "probe $(<"$state")" "$log"
-  if [[ $bind == *:* ]]; then grep -q '^ufw allow from 2001:db8::1 to any port 22 proto tcp ' "$log"; fi
+  if [[ $bind == *:* ]]; then grep -qx "cli ssh-activate $(<"$state") 2001:db8::1 $arm_id" "$log"; fi
 done
 expected_host=127.0.0.1
 for caseid in active-jail-isp jail-late-error active-jail-late-change jail-single active-jail active-jail-owner jail jail-empty jail-empty-dropin jail-owner jail-link jail-noop jail-error; do
   fixture "$caseid"
   echo 24123 > "$state"
   expected_ports=24123,22
+  expected_call="ssh-bootstrap 24123 192.0.2.1 $arm_id"
   if [[ $caseid == jail-single ]]; then
     echo 'Port 24123' > "$cfg"
     expected_ports=24123
+    expected_call='--bootstrap-fail2ban 24123'
   fi
   mkdir -p "$DATA_DIR/f2b/jail.d"
   jail=$DATA_DIR/f2b/jail.d/xkit-sshd.local
@@ -300,22 +442,29 @@ for caseid in active-jail-isp jail-late-error active-jail-late-change jail-singl
   esac
   cat > "$DATA_DIR/xkit-panel" <<'MOCK'
 #!/bin/bash
-printf 'bootstrap %s %s %s\n' "$#" "$1" "$2" >> "${0%/*}/events"
-[[ $1 == --bootstrap-fail2ban && ( $2 == 24123,22 || $2 == 24123 ) ]] || exit 1
+printf 'bootstrap %s\n' "$*" >> "${0%/*}/events"
+ports=$2
+if [[ $1 == ssh-bootstrap ]]; then ports+=,22; fi
 dir=${0%/*}/f2b
 [[ $dir != */jail-error/f2b ]] || exit 1
 [[ $dir != */jail-noop/f2b ]] || exit 0
 [[ ! -e $dir/jail.d/xkit-sshd.local && ! -L $dir/jail.d/xkit-sshd.local ]] || exit 0
 mkdir -p "$dir/jail.d"
-printf '[sshd]\nport = %s\n' "$2" > "$dir/jail.d/xkit-sshd.local"
+printf '[sshd]\nport = %s\n' "$ports" > "$dir/jail.d/xkit-sshd.local"
 MOCK
   chmod +x "$DATA_DIR/xkit-panel"
   fail2ban-client() { echo "client $*" >> "$log"; [[ $scenario != jail-error ]]; }
-  run_block > "$DATA_DIR/output"
-  if [[ $caseid == jail-single ]]; then check_access 24123 kept single
-  else check_access 24123 moved fallback; fi
+  if [[ $caseid == jail-error ]]; then
+    reject armed
+    grep -q 'Fail2ban' "$DATA_DIR/output"
+    if grep -Eq '^cli ssh-activate|^daemon-reload' "$log"; then exit 1; fi
+  else
+    run_block > "$DATA_DIR/output"
+    if [[ $caseid == jail-single ]]; then check_access 24123 kept single
+    else check_access 24123 moved fallback; fi
+  fi
   actual=$(grep '^bootstrap ' "$log")
-  if [[ $actual != "bootstrap 2 --bootstrap-fail2ban $expected_ports" ]]; then
+  if [[ $actual != "bootstrap $expected_call" ]]; then
     echo "FAIL: $caseid: $actual, ожидались порты $expected_ports" >&2
     exit 1
   fi
@@ -337,38 +486,55 @@ MOCK
   fi
   unset -f fail2ban-client
 done
-fixture custom
-printf 'Port 2222\n' > "$cfg"
-run_block > "$DATA_DIR/output"
-check_access 2222 kept single
-[[ $(<"$state") == 2222 ]]
-grep -Eq '^(reload|restart) ' "$log" && exit 1
-for caseid in fresh socket; do
+echo 'PASS: Fail2ban arguments, refusal before reload, no duplicate bootstrap'
+for caseid in custom multiple repeat restore repeat-no-ufw restore-no-ufw; do
   fixture "$caseid"
-  cp "$cfg" "$DATA_DIR/original"
+  case $caseid in
+    custom) printf 'Port 2222\n' > "$cfg"; chosen=2222 ;;
+    multiple) printf 'Port 2022\nPort 25001\n' > "$cfg"; echo 25001 > "$state"; chosen=25001 ;;
+    *) chosen=22 ;;
+  esac
+  run_block > "$DATA_DIR/output"
+  check_access "$chosen" kept single
+  cmp "$cfg" "$DATA_DIR/original"
+  [[ $(<"$state") == "$chosen" ]]
+  if grep -Eq '^(reload|restart|cli ssh-|ufw (allow|delete|default|--force))' "$log"; then exit 1; fi
+  if [[ $caseid == repeat* || $caseid == restore* ]] && grep -Eq '^(cli |apt )' "$log"; then exit 1; fi
+done
+for caseid in fresh socket active-isp active-extra active-wide active-profile active-wide-v6; do
+  fixture "$caseid"
+  ip=192.0.2.1
+  if [[ $caseid == active-wide-v6 ]]; then ip=2001:db8::1; fi
   run_block > "$DATA_DIR/output"
   chosen=$(<"$state")
   check_access "$chosen" moved fallback
-  grep -q '22.*только с текущего IP' "$DATA_DIR/output"
+  grep -Fq "22 — только с IP $ip" "$DATA_DIR/output"
   [[ $chosen =~ ^[1-9][0-9]{4}$ && $chosen -le 65535 && $(stat -c %a "$state") == 600 ]]
   grep -qx "Port $chosen" "$cfg"
   grep -qx 'Port 22' "$cfg"
   tail -n +3 "$cfg" | cmp - "$DATA_DIR/original"
   if [[ $caseid == socket ]]; then grep -qx 'restart ssh.socket' "$log"; else grep -qx 'reload ssh.service' "$log"; fi
-  awk -v p="$chosen" '/^probe / && $2==p {seen=1} /^ufw allow / && !seen {exit 1} END{if(!seen) exit 1}' "$log"
-  grep -q '^ufw allow from 192.0.2.1 to any port 22 proto tcp ' "$log"
-  grep -q '^ufw allow 22/tcp' "$log" && exit 1
-  grep -q "^ufw allow $chosen/tcp " "$log"
-  grep -Eq '^ufw allow 443/tcp comment XKIT:https-[[:alnum:]]{6}$' "$log"
-  grep -Eq '^ufw allow 80/tcp comment XKIT:http-[[:alnum:]]{6}$' "$log"
-  if grep -Eq '^ufw (allow|delete) (.* )?(8443(/tcp)?|[^ ]*/udp|udp)( |$)' "$log"; then echo 'FAIL unexpected 8443 or UDP rule'; exit 1; fi
+  grep -qx "cli ssh-preflight $chosen $ip" "$log"
+  grep -qx "cli ssh-activate $chosen $ip $arm_id" "$log"
+  awk -v p="$chosen" '
+    /^cli ssh-arm / {arm=NR}
+    /^cli ssh-bootstrap / && $3==p {jail=NR; n++}
+    /^cli ssh-listen / && $3==p {listen=NR}
+    /^apply config/ {apply=NR}
+    /^(reload|restart) / {reload=NR}
+    /^probe / && $2==22 {old=NR}
+    /^probe / && $2==p {newport=NR}
+    /^cli ssh-activate / {activate=NR}
+    END {exit !(arm && n==1 && arm<jail && jail<listen && listen<apply && apply<reload && reload<old && reload<newport && old<activate && newport<activate)}' "$log"
+  if grep -Eq '^ufw (allow|delete|default|--force)' "$log"; then exit 1; fi
   cp "$cfg" "$DATA_DIR/first"
-  : > "$log"
-  run_block > "$DATA_DIR/output"
+  inode=$(stat -c %i "$state")
+  : > "$log"; : > "$DATA_DIR/repeat"
+  run_block > "$DATA_DIR/output" 2>&1
   check_access "$chosen" kept fallback
   cmp "$cfg" "$DATA_DIR/first"
-  [[ $(<"$state") == "$chosen" ]]
-  grep -Eq '^(reload|restart) ' "$log" && exit 1
+  [[ $(<"$state") == "$chosen" && $(stat -c %i "$state") == "$inode" ]]
+  if grep -Eq '^(reload|restart|cli|ufw (allow|delete|default|--force)) ' "$log"; then exit 1; fi
 done
 for bad in 443 8443 9999 10250 62789 65536; do
   fixture "saved-$bad"
@@ -376,115 +542,6 @@ for bad in 443 8443 9999 10250 62789 65536; do
   run_block > "$DATA_DIR/output"
   chosen=$(<"$state")
   ((chosen >= 10000 && chosen <= 65535 && chosen != 10250 && chosen != 62789))
-done
-for caseid in active-isp active-extra active-wide active-profile active active-cidr active-v6; do
-  fixture "$caseid"
-  ip=192.0.2.1
-  if [[ $caseid == active-v6 ]]; then ip=2001:db8::1; fi
-  run_block > "$DATA_DIR/output"
-  chosen=$(<"$state")
-  [[ $chosen != 22 ]]
-  grep -qx "Port $chosen" "$cfg"
-  grep -qx 'Port 22' "$cfg"
-  grep -q "^ufw allow from $ip to any port $chosen proto tcp comment XKIT:ssh" "$log"
-  [[ $(grep -Ec '^ufw (allow|delete|default|--force)' "$log") == 1 ]]
-  check_access "$chosen" moved fallback
-  grep -q "$chosen.*только с текущего IP" "$DATA_DIR/output"
-  cp "$cfg" "$DATA_DIR/first"
-  : > "$log"
-  run_block > "$DATA_DIR/output"
-  check_access "$chosen" kept fallback
-  cmp "$cfg" "$DATA_DIR/first"
-  [[ $(<"$state") == "$chosen" ]]
-  grep -Eq '^(reload|restart|ufw (allow|delete|default|--force)) ' "$log" && exit 1
-done
-check_skipped() {
-  fixture "$1"
-  echo 24123 > "$state"
-  cp "$cfg" "$DATA_DIR/original"
-  run_block > "$DATA_DIR/output" 2> "$DATA_DIR/warning"
-  check_access 22 kept single
-  if grep -q 8443 "$DATA_DIR/warning"; then exit 1; fi
-  cmp "$cfg" "$DATA_DIR/original"
-  [[ $(<"$state") == 22 ]]
-  if [[ $scenario == active-isp* ]]; then grep -qx 'ufw app info ispmanager' "$log"; fi
-  grep -q '⚠️ .*UFW.*22' "$DATA_DIR/warning"
-  if grep -Eq '^(daemon-reload|reload|restart|ufw (allow|default|--force|delete))' "$log"; then exit 1; fi
-}
-for reason in active-isp-ssh active-isp-range active-isp-list active-isp-malformed active-isp-proto active-isp-v6 active-isp-unpaired active-isp-dup active-isp-other active-isp-missing active-extra-bare active-extra-tcp; do
-  check_skipped "$reason"
-  case $reason in
-    active-isp-ssh) grep -q 'ispmanager.*22' "$DATA_DIR/warning" ;;
-    active-isp-list|active-isp-range|active-extra-*) grep -q '24123' "$DATA_DIR/warning" ;;
-    active-isp-missing|active-isp-malformed|active-isp-proto) grep -q 'ispmanager' "$DATA_DIR/warning" ;;
-  esac
-done
-for reason in active-autoprofiles activeUnknown active-conflict active-bare active-mixed active-profile-mixed active-profile-other active-other active-console active-stale; do
-  check_skipped "$reason"
-done
-fixture multiple
-printf 'Port 2022\nPort 25001\n' > "$cfg"
-echo 25001 > "$state"
-run_block > "$DATA_DIR/output"
-check_access 25001 kept single
-[[ $(<"$state") == 25001 ]]
-grep -q '^ufw allow 2022/tcp ' "$log"
-for reason in foreign-mv active-isp-before active-isp-drift read-error active-disconnected active-rollback fresh-mv active-noop active-partial active-drift active-mv partial webfail policy noIPv6 webdeny owner owner8443 ssh8443 console invalidIP silent busy socket-restart enable limited invalid candidate daemon-reload reload noSSH wrong lostOld denied firewall; do
-  fixture "$reason"
-  if [[ $reason == ssh8443 ]]; then printf 'Port 22\nPort 8443\n' > "$cfg"; fi
-  cp "$cfg" "$DATA_DIR/original"
-  echo 24123 > "$state"
-  trap - ERR
-  set +e
-  (set -e; run_block) > "$DATA_DIR/output" 2>&1
-  rc=$?
-  set -e
-  trap 'echo "FAIL: $scenario, строка $LINENO" >&2' ERR
-  if [[ $rc == 0 ]]; then echo "unexpected success: $reason"; exit 1; fi
-  cmp "$cfg" "$DATA_DIR/original"
-  [[ $(<"$state") == 24123 ]]
-  grep -q 'SSH-порт:' "$DATA_DIR/output" && exit 1
-  case $reason in
-    foreign-mv)
-      [[ -e $DATA_DIR/enabled && $(<"$DATA_DIR/rule-24123") == admin && -e $DATA_DIR/rule-22 ]]
-      if grep -Eq '^ufw (--force disable|delete)' "$log"; then exit 1; fi ;;
-    active-isp-before)
-      grep -q 'ispmanager' "$DATA_DIR/output"
-      if grep -Eq '^(daemon-reload|reload|restart|ufw (allow|delete|--force))' "$log"; then echo 'SSH changed despite profile drift'; exit 1; fi ;;
-    active-isp-drift)
-      [[ $(grep -cx 'reload ssh.service' "$log") == 2 ]]
-      grep -q 'ispmanager' "$DATA_DIR/output"
-      grep -Eq '^ufw (allow|delete|--force)' "$log" && exit 1 ;;
-    active-rollback)
-      backups=("$cfg".orig.*)
-      cmp "${backups[0]}" "$DATA_DIR/original"
-      grep -Fq "${backups[0]}" "$DATA_DIR/output"
-      [[ $(grep -cx 'reload ssh.service' "$log") == 2 ]] ;;
-    socket-restart) [[ $(grep -cx 'restart ssh.socket' "$log") == 2 ]] ;;
-    reload|lostOld|wrong|noSSH) [[ $(grep -cx 'reload ssh.service' "$log") == 2 ]] ;;
-    silent|enable|partial|fresh-mv)
-      [[ ! -e $DATA_DIR/enabled ]]
-      grep -qx 'ufw delete allow from 192.0.2.1 to any port 22 proto tcp' "$log"
-      for p in 24123 80 443; do grep -qx "ufw delete allow $p/tcp" "$log"; done
-      [[ $(grep -c '^ufw delete ' "$log") == 4 ]] ;;
-    active-noop|active-drift)
-      grep -q '^ufw allow from 192.0.2.1 to any port 24123 proto tcp ' "$log"
-      grep -q '^ufw delete ' "$log" && exit 1
-      if [[ $reason == active-drift ]]; then grep -q '# admin' "$DATA_DIR/status"; fi ;;
-    active-mv|active-partial)
-      [[ ! -e $DATA_DIR/show && ! -e $DATA_DIR/status ]]
-      grep -qx 'ufw delete allow from 192.0.2.1 to any port 24123 proto tcp' "$log"
-      [[ $(grep -c '^ufw delete ' "$log") == 1 ]]
-      grep -q '^ufw --force' "$log" && exit 1 ;;
-    webfail)
-      grep -Eq '^ufw allow 443/tcp comment XKIT:https-[[:alnum:]]{6}$' "$log"
-      grep -qx 'ufw delete allow from 192.0.2.1 to any port 22 proto tcp' "$log"
-      for p in 24123 80; do grep -qx "ufw delete allow $p/tcp" "$log"; done
-      [[ $(grep -c '^ufw delete ' "$log") == 3 ]] ;;
-    firewall) grep -qx 'ufw delete allow from 192.0.2.1 to any port 22 proto tcp' "$log" ;;
-    *) grep -Eq '^ufw (allow|delete|--force)' "$log" && exit 1 ;;
-  esac
-  if grep -q '^ufw default' "$log"; then exit 1; fi
 done
 for caseid in stop hup; do
   fixture "$caseid"

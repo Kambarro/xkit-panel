@@ -31,6 +31,7 @@ func (s *Server) doctorAPI() *doctorapi.API {
 		CheckRenewal: func(ctx context.Context, domain string) DoctorCheck {
 			return InspectMasterRenewal(ctx, s.apiPrefix, domain)
 		},
+		MasterSecurity:    s.doctorSSHChecks,
 		CheckMasterCamo:   nodes.CheckMasterCamo,
 		CheckNodeSecurity: s.securityAPI().CheckNodeSecurity,
 		CheckNodeCamo:     nodes.CheckNodeCamo,
@@ -78,7 +79,7 @@ func (s *Server) doctorRun(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Doctor-Time", strconv.FormatInt(report.TS, 10))
-	writeJSON(w, report.Checks)
+	writeJSON(w, s.doctorForRequest(r, report).Checks)
 }
 
 type doctorSnapshot struct {
@@ -98,6 +99,10 @@ func (s *Server) checkOnce(run func() []DoctorCheck) *doctorSnapshot {
 	}
 	for i := range checks {
 		c := &checks[i]
+		if c.ID == "ssh_fallback" || c.ID == "ssh_primary" {
+			c.Key = "" // Only the owner preview can issue an SSH confirmation.
+			continue
+		}
 		if c.Code == "agent" && c.Fixable && !s.agentRepairSafe(c.NodeID) {
 			c.Fixable, c.FixLabel, c.Key = false, "", ""
 			c.Detail += ". Переустановка может прервать AWG. Проверьте каскад в настройках ноды."

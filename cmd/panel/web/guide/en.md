@@ -718,6 +718,10 @@ On the dashboard, select Check and expand Doctor. The master repairs below requi
 
 Hysteria2 site. Doctor checks only additional sites explicitly enabled for active protocols. If a UFW rule is missing, Doctor offers to open that specific site port, for example “Open TCP 8443”. This allows public access from all addresses. An nginx reload may briefly interrupt access. UDP does not change. Check the result for the same port and open the site from another network. There is no action if the state is unknown. An old XKIT rule for TCP 8443 is informational only. Review it under Firewall.
 
+Master SSH. Doctor checks the primary login and fallback port 22 separately. If port 22 is public and an old XKIT rule limits the primary port to one IP, select “Set up secure SSH access”. Check the IP shown: it comes from the rule, not your browser. Select Cancel if you cannot connect from that IP. After confirmation the primary port will be public and only that IP will be able to reach port 22.
+
+Keep your current SSH session open. Wait for Doctor to show the login command. You cannot confirm from a session opened before the port was ready. Open a new terminal and run `ssh -o ControlMaster=no -S none -p PORT root@HOST` from the specified IP. Replace PORT with the primary port shown in Doctor and HOST with your master address. In the second SSH session, run `xkit-panel ssh-confirm` as root. This command is for the installed panel. Without confirmation within 5 minutes, rollback starts. If you closed Doctor, expand it again to see the instructions while confirmation is pending. Do not start the change again. Check both logins before ending your current session.
+
 SSH bans. If the Fail2ban and nftables lists differ, some addresses on the Fail2ban list may still reach SSH. Doctor displays a warning without adding or lifting bans. Run the check again. If the mismatch persists, keep your SSH session open and ask the administrator to check management addresses and the IPv4 and IPv6 rules.
 
 nginx configuration. “Fix template” changes only a recognized outdated XKIT template. The panel backs up the settings, checks the configuration and asks nginx to reload it. Review custom configurations manually.
@@ -728,13 +732,23 @@ Wait for the operation result and a fresh Doctor check. If the result is unconfi
 
 Certificate validity and TLS renewal are separate checks. An active timer is not enough: standalone Certbot may need port 80 while nginx is using it. Doctor inspects the configuration without contacting the certificate authority. Domain renewal does not apply to IP-only installations.
 
-For auto-renewal, verify the domain shown in the confirmation dialog, DNS and external access to TCP 80. Select “Set up auto-renewal” to test renewal on a staging server and configure Certbot to validate the domain using a website directory (webroot). It does not replace the live certificate or renew it early.
+Select “Set up auto-renewal”. Verify the domain in the confirmation dialog, DNS and external access to TCP port 80. If Doctor offers setup, you do not need SSH access. If the button is missing, read the reason and recommendation in the renewal row. For example, if Certbot has custom settings, first ask your administrator how the certificate is renewed.
+
+Doctor lists the changes in the confirmation dialog. XKIT backs up the settings in `/var/lib/xkit-tls/<id>/`, where `<id>` identifies this operation. When updating the nginx template, Doctor adds ACME domain validation (HTTP-01), explicitly binds the local listener to `127.0.0.1:8081` and separates API errors from panel page errors as needed.
+
+As needed, XKIT prepares a directory for challenge files, switches Certbot to webroot and adds a hook to reload nginx after renewal without restarting it. Doctor checks the standard `certbot.timer` and enables and starts it if needed.
+
+During rollback, XKIT does not stop a running timer because an administrator may have started it. If the timer was inactive before setup but is now running, XKIT keeps the journal and backup, undoes other changes where safe and reports that rollback could not be verified. Check the schedule before retrying. Do not disable the timer without checking it first.
+
+When undoing timer enablement, XKIT moves its own link to the private directory `/etc/systemd/.xkit-tls-retired/`. A link there does not activate the timer. If the link was replaced, XKIT keeps the journal for review.
+
+A test renewal against Let's Encrypt staging does not replace the live certificate or key. The panel waits up to 8 minutes for the result. Wait for Doctor to recheck the same domain. If the result is unconfirmed, open Repair history and repeat the check, not the setup.
+
+If the nginx state is ambiguous, Doctor will not offer to change the template automatically. Check the nginx configuration and response, then run Doctor again. On failure, XKIT tries to undo only its own changes without overwriting other edits. If rollback is unconfirmed, compare the current settings with the backup in `/var/lib/xkit-tls/<id>/`. The file `/etc/letsencrypt/renewal/.xkit-panel-backup` is only a possible remnant of an earlier migration of Certbot settings. Do not restore a backup blindly.
 
 The panel backs up affected settings before changing them. This is not a full server snapshot. On failure, Doctor tries to undo only its own changes to UFW or the nginx template. If the configuration has changed in the meantime, review it manually. Dropped connections are not automatically restored.
 
-To check over SSH instead of using the panel, first run `xkit-panel --check-tls-renewal` as root. Back up the Certbot configuration, verify DNS and check external TCP 80 access. Only for a dedicated certificate on the standard XKIT website with no third-party automation, run `xkit-panel --repair-tls-renewal --confirm example.com` with your master domain. This tests renewal against staging and configures webroot and certificate deployment in nginx. If refused, review the reason instead of reinstalling. Run Doctor again.
-
-If the Certbot configuration changes during the operation and verification fails, XKIT does not overwrite the changes. Compare the current settings with `/etc/letsencrypt/renewal/.xkit-panel-backup` before retrying. Do not restore it blindly.
+As an alternative to the panel, check the settings over SSH as root with `xkit-panel --check-tls-renewal`. For a dedicated certificate on the standard XKIT website with no third-party automation, you can run `xkit-panel --repair-tls-renewal --confirm example.com` with your master domain. Do not run this command while setup is in progress in the panel. Run Doctor again when it finishes.
 
 ### Connected but no internet <!-- no-internet -->
 
@@ -748,7 +762,11 @@ Store the panel address and provider console access separately. Use a unique pas
 
 Keep the current session open until a second login succeeds. If denied, check address, port, firewall and Fail2ban blocks.
 
-Check the installation summary for the actual SSH port on the master. Port 22 is listed as a fallback only if available. Open a second independent connection on the primary port and verify that you can run a command. Keep fallback access until then. Updating the panel alone does not move SSH.
+On a fresh DEV installation, check the installer prompt for the actual SSH port. If the installer prepares a new public port, fallback port 22 will only be accessible from the installation IP. Keep the first session open. Wait for the port readiness prompt, then open a new terminal and run `ssh -o ControlMaster=no -S none -p PORT root@HOST` from the same IP. Replace PORT with the new port and HOST with the master address.
+
+In the second SSH session, run `/var/lib/xkit-ssh/xkit-panel ssh-confirm` as root. This is a temporary verified DEV copy: the system command may still run the previous MAIN version during installation. Without confirmation within 5 minutes, rollback starts. If verification fails, keep the working session open and check both logins from the provider console.
+
+Panel updates and IP changes do not automatically change SSH rules. Existing private access rules are not widened. If your IP changes, review the allowed IPs manually. For an older XKIT configuration, open Doctor: it requires separate approval and uses the installed panel command.
 
 ### Firewall: ports and UFW rules <!-- firewall -->
 

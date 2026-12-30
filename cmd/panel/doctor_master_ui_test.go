@@ -43,7 +43,13 @@ func TestDoctorMasterGuide(t *testing.T) {
 			}
 		}
 		article, _, _ := strings.Cut(rest, "\n### ")
-		for _, term := range []string{"TCP 8443", "UDP", "UFW", "Fail2ban", "webroot", "staging", "nginx", "reload", "Xray"} {
+		terms := []string{"TCP 8443", "UDP", "UFW", "Fail2ban", "webroot", "Let's Encrypt", "staging", "HTTP-01", "certbot.timer", "hook", "nginx", "reload", "Xray", "ACME", "127.0.0.1:8081", "API", "/var/lib/xkit-tls/<id>/", ".xkit-panel-backup"}
+		if lang == "ru" {
+			terms = append(terms, "прежней миграции", "неоднозначн")
+		} else {
+			terms = append(terms, "earlier migration", "ambiguous")
+		}
+		for _, term := range terms {
 			if !strings.Contains(article, term) {
 				t.Errorf("%s: Doctor guide lacks %q", lang, term)
 			}
@@ -135,12 +141,15 @@ func TestDoctorMasterVerification(t *testing.T) {
  const toast=(text,ok=true)=>notice={text,ok},askPanel=async()=>{lastDoctor.checks=lastDoctor.checks.map(c=>({...c}));return true};
  const fetchWithTimeout=async(url,opt)=>{
    posts++;body=[url,opt.method,JSON.parse(opt.body)];
+   if(mode==='refused')return new Response('PRIVATE',{status:409});
+   if(mode==='badAck')return Response.json({status:'pending',id:'@doctor',job_id:'job'},{status:200});
    if(mode==='html')return new Response('PRIVATE',{status:202,headers:{'Content-Type':'text/html'}});
    return Response.json({status:'pending',id:'@doctor',job_id:'job'},{status:202});
  };
  const fetch=async(url,opt)=>{
    polls++;assert.equal(url,BASE+'/api/nodes/apply-status?id=%40doctor&job_id=job');assert.equal(opt.cache,'no-store');
-   const wait=mode==='slow'&&now<298000;
+   if(mode==='pollError')return new Response('PRIVATE',{status:409});
+   const wait=mode==='timeout'||mode==='slow'&&now<478000;
    return Response.json({id:'@doctor',kind:'doctor',job_id:mode==='stale'?'other':'job',status:wait?'pending':'applied',done:!wait&&mode!=='early'});
  };
  const runDoctor=async()=>{
@@ -156,11 +165,15 @@ func TestDoctorMasterVerification(t *testing.T) {
  };
  (async()=>{
  for(const id of ['camo_tcp:9443','cert_renewal','nginx_config','nginx_response','xray_response']){
-   for(mode of ['ok','html','stale','early','missing','conflict','wrong','node',...(id==='cert_renewal'?['domain','slow']:[])]){
+   for(mode of ['ok','html','stale','early','missing','conflict','wrong','node',...(id==='cert_renewal'?['domain','slow','timeout','refused','badAck','pollError']:[])]){
      posts=probes=polls=now=0;notice=null;const c=offer(id);render(c);await click(c);
      assert.equal(posts,1);assert.deepEqual(body,[BASE+'/api/doctor/fix','POST',{id,confirm:true,key:c.key}]);
      assert.equal(probes,1);assert.equal(doctorRepairs.size,0);
      assert.equal(notice.ok,mode==='ok'||mode==='slow',id+' '+mode);assert.doesNotMatch(notice.text,/PRIVATE/);
+     if(mode==='timeout')assert.equal(now,480000);
+     if(mode==='refused'||mode==='badAck')assert.equal(polls,0);
+     if(mode==='refused')assert.match(notice.text,/не запущен/);
+     if(mode==='pollError')assert.doesNotMatch(notice.text,/не запущен/);
      if(id==='camo_tcp:9443'&&mode==='ok')assert.match(notice.text,/извне/);
    }
  }
@@ -173,7 +186,7 @@ func TestDoctorMasterOffers(t *testing.T) {
  (async()=>{
  for(const [id,ru,en] of [
    ['camo_tcp:9443',/публично.*TCP 9443.*UFW.*nginx.*reload.*UDP.*извне/is,/public.*TCP 9443.*UFW.*reload nginx.*UDP.*outside/is],
-   ['cert_renewal',/panel\.example\.org.*webroot.*staging.*рабочий сертификат.*резерв/is,/panel\.example\.org.*webroot.*staging.*live certificate.*backup/is],
+   ['cert_renewal',/panel\.example\.org.*резерв.*staging.*сертификата.*ключа/is,/panel\.example\.org.*backup.*staging.*live certificate.*key/is],
    ['nginx_config',/распознанн.*устаревш.*резерв.*reload/is,/recognized.*outdated.*backup.*reload/is],
    ['nginx_response',/nginx.*не отвеча.*недоступ/is,/nginx.*not respond.*unavailable/is],
    ['xray_response',/Xray.*не отвеча.*подключения.*прерв/is,/Xray.*not respond.*connections.*drop/is]]){

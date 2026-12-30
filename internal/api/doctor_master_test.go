@@ -6,7 +6,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/doctorapi"
 )
+
+func TestDoctorRenewalRequiresSameNginx(t *testing.T) {
+	for _, tc := range []struct{ name, old, next, companions, config, response string }{
+		{"changed source", "other", "new", "", "warn", "ok"},
+		{"different update", "old", "other", "", "warn", "ok"},
+		{"changed includes", "old", "new", "different", "warn", "ok"},
+		{"removed companions", "old", "new", "", "warn", "ok"},
+		{"failed config", "old", "new", "", "error", "ok"},
+		{"no response", "old", "new", "", "warn", "error"},
+		{"unknown response", "old", "new", "", "warn", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &webSite{conf: "old", next: "new"}
+			if tc.name == "removed companions" {
+				w.covers = &coverLayout{}
+			}
+			plan := doctorapi.RenewalSite{Old: tc.old, New: tc.next, Companions: tc.companions}
+			c := DoctorCheck{ID: "cert_renewal", Status: "warn", Fixable: true, Stamp: "tls", TLSTemplate: true}
+			cfg := DoctorCheck{ID: "nginx_config", Status: tc.config, Detail: "original", Fixable: true, Stamp: "web"}
+			ng := DoctorCheck{ID: "nginx_response", Status: tc.response, Detail: "probe"}
+			rows := []DoctorCheck{ng, cfg}
+			mergeRenewalTemplate(&c, plan, w, rows)
+			if c.Fixable || c.Stamp != "" || c.RepairHint == nil || rows[0] != ng || rows[1] != cfg {
+				t.Fatal("ambiguous nginx evidence replaced or TLS repair offered")
+			}
+		})
+	}
+}
 
 func TestDoctorMasterBanMismatchReadOnly(t *testing.T) {
 	isolateRestoreLock(t)

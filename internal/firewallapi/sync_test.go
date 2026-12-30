@@ -350,3 +350,29 @@ func TestInstalledSSHPortCannotBeCleaned(t *testing.T) {
 		t.Fatalf("stale DB: %v %s", err, calls())
 	}
 }
+func TestDoctorSSHSyncPreservesBoth(t *testing.T) {
+	for _, acl := range []string{
+		"22/tcp ALLOW IN Anywhere\n22/tcp (v6) ALLOW IN Anywhere (v6)\n31001/tcp ALLOW IN 192.0.2.1 # XKIT:ssh-legacy\n",
+		"22/tcp ALLOW IN 192.0.2.1 # XKIT:ssh-fallback-x\n31001/tcp ALLOW IN Anywhere # XKIT:ssh-primary-x\n31001/tcp (v6) ALLOW IN Anywhere (v6) # XKIT:ssh-primary-x\n",
+		"22/tcp ALLOW IN Anywhere # XKIT:auto\n31001/tcp ALLOW IN Anywhere # XKIT:auto\n",
+	} {
+		a, st := newAPI(t)
+		a.InstalledSSH = func() string { return "31001" }
+		if err := st.SetSetting("ssh_port", "31001"); err != nil {
+			t.Fatal(err)
+		}
+		calls := stub(t, active+site+acl)
+		t.Setenv("SSH_CONFIGURED", "port 31001\nport 22")
+		for _, sync := range []func() error{a.Init, a.Sync} {
+			if err := sync(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.Owner = func(*http.Request) bool { return true }
+		w := httptest.NewRecorder()
+		a.SyncNow(w, httptest.NewRequest("POST", "/api/doctor/fix", nil))
+		if w.Code != 200 || calls() != "" {
+			t.Fatalf("repair=%d %s writes=%q", w.Code, w.Body, calls())
+		}
+	}
+}

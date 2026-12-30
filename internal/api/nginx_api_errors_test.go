@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -405,6 +407,12 @@ func TestNginxAPIHealthAndRecovery(t *testing.T) {
 		t.Error("recovery config overwritten")
 	}
 	// Recovery can restore a different snapshot before releasing its descriptor.
+	// Only resume a transaction for which a previous panel recorded intent.
+	next := insertTGWebBlock(nginxInstall(t), "test01")
+	pending := fmt.Sprintf("pending %o %x\n", 0600, sha256.Sum256([]byte(next)))
+	if e := os.WriteFile(path+".api-state", []byte(pending), 0600); e != nil {
+		t.Fatal(e)
+	}
 	withTG := insertTGWebBlock(nginxLegacy(), "test01")
 	if err := os.WriteFile(path, []byte(withTG), 0600); err != nil {
 		t.Error(err)

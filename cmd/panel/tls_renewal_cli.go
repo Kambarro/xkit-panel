@@ -38,7 +38,7 @@ func tlsRenewalCLI(args []string) error {
 	if domain == "" || secret == "" || (repair && args[2] != domain) {
 		return errors.New("домен не совпадает с установленной панелью или настройки не подтверждены")
 	}
-	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 7*time.Minute)
 	defer cancel()
 	if repair {
 		if err := api.ConfigureMasterRenewal(ctx, "/"+secret, domain); err != nil {

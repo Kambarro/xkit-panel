@@ -26,6 +26,10 @@ func SetupMasterFail2ban(port string, manual bool) error {
 }
 
 func setupMasterFail2ban(dir, port string, manual bool) error {
+	return setupWithReceipt(dir, port, manual, "")
+}
+
+func setupWithReceipt(dir, port string, manual bool, witness string) error {
 	primary, fallback := strings.CutSuffix(port, ",22")
 	n, err := strconv.ParseUint(primary, 10, 16)
 	if err != nil || n == 0 || strconv.FormatUint(n, 10) != primary || fallback && (manual || n == 22) {
@@ -81,25 +85,34 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 			}
 		}
 		path := filepath.Join(dir, "jail.d", "xkit-sshd.local")
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		stage := path
+		if witness != "" {
+			stage = witness
+		}
+		f, err := os.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}
-		_, writeErr := fmt.Fprintf(f, `[sshd]
-enabled = true
-port = %s
-backend = systemd
-mode = aggressive
-maxretry = 5
-findtime = 10m
-bantime = 5m
-bantime.increment = true
-bantime.factor = 12
-`, port)
-		if err := errors.Join(writeErr, f.Close()); err != nil {
-			return errors.Join(err, os.Remove(path))
+		body := masterJailBody(port)
+		_, writeErr := f.WriteString(body)
+		if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+			return errors.Join(err, os.Remove(stage))
+		}
+		if witness != "" {
+			if err = os.Link(witness, path); err != nil {
+				return errors.Join(err, os.Remove(witness))
+			}
+			if !jailOwned(path, witness, body) {
+				return errors.New("политика Fail2ban изменилась")
+			}
 		}
 		if err := run("fail2ban-client", "-t"); err != nil {
+			if witness != "" {
+				if !jailOwned(path, witness, body) {
+					return err
+				}
+				return errors.Join(err, os.Remove(path), os.Remove(witness))
+			}
 			return errors.Join(err, os.Remove(path))
 		}
 		if err := run("systemctl", "enable", "fail2ban"); err != nil {
