@@ -47,6 +47,30 @@ func (a *API) restart() error {
 // Node names also appear in generated action labels. Apply the same rule on rename and add.
 const invalidNodeNameChars = "'\"<>&;|`$"
 
+// LockNodeEdit excludes both a running DNS change and an unresolved one.
+// Reconciliation and access checks must still use LockNodeChange.
+func (a *API) LockNodeEdit(id string) (func(), error) {
+	unlock, err := a.LockNodeChange(id)
+	if err != nil {
+		return nil, err
+	}
+	if pending, err := a.Store.PendingExitDNS(id); err != nil || pending {
+		unlock()
+		return nil, ErrDNSUnconfirmed
+	}
+	return unlock, nil
+}
+
+func (a *API) allowNodeEdits(w http.ResponseWriter, ids ...string) bool {
+	for _, id := range ids {
+		if pending, err := a.Store.PendingExitDNS(id); err != nil || pending {
+			http.Error(w, ErrDNSUnconfirmed.Error(), http.StatusConflict)
+			return false
+		}
+	}
+	return true
+}
+
 func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID         string   `json:"id"`
@@ -70,6 +94,9 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != n.Name && strings.ContainsAny(req.Name, invalidNodeNameChars) {
 		http.Error(w, "имя ноды содержит недопустимые символы", http.StatusBadRequest)
+		return
+	}
+	if req.Name != "" && !a.allowNodeEdits(w, req.ID) {
 		return
 	}
 	if req.ExpiryDate != nil {
@@ -100,12 +127,15 @@ func (a *API) Settings(w http.ResponseWriter, r *http.Request) {
 		priority=COALESCE(?,priority),price=COALESCE(?,price),name=COALESCE(NULLIF(?,''),name),
 		expiry=COALESCE(?,expiry),note=COALESCE(?,note),capacity=COALESCE(?,capacity),
 		country=COALESCE(?,country),country_code=COALESCE(?,country_code),updated_at=strftime('%s','now')
-		WHERE id=?`, req.Priority, req.Price, req.Name, req.Expiry, req.Note, req.Capacity, country, countryCode, req.ID)
+		WHERE id=? AND (?='' OR `+store.NodeDNSWritableSQL+`)`, req.Priority, req.Price, req.Name, req.Expiry, req.Note, req.Capacity, country, countryCode, req.ID, req.Name)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	if count, err := res.RowsAffected(); err != nil || count != 1 {
+		if !a.allowNodeEdits(w, req.ID) {
+			return
+		}
 		http.Error(w, "нода не найдена", 404)
 		return
 	}
@@ -140,7 +170,7 @@ func (a *API) setNodeEnabled(id string, enabled bool) (bool, error) {
 func (a *API) changeEnabled(ctx context.Context, id string, enabled bool, original *store.Node) (bool, error) {
 	query := `UPDATE nodes SET enabled=?,
 		health=CASE WHEN health='provisioning' THEN 'down' ELSE health END
-		WHERE id=? AND (?=0 OR (health!='provisioning' AND NOT (health='down' AND tunnel_cfg='')))`
+		WHERE id=? AND (?=0 OR (health!='provisioning' AND NOT (health='down' AND tunnel_cfg=''))) AND ` + store.NodeDNSWritableSQL
 	args := []any{enabled, id, enabled}
 	if n := original; n != nil {
 		// Recheck the confirmed endpoint and the reserve in the same write, not a prior COUNT.
@@ -181,7 +211,7 @@ func (a *API) afterToggle(ctx context.Context, id string, enabled, check bool) e
 }
 
 func (a *API) ToggleConfirmed(ctx context.Context, n store.Node) bool {
-	unlock, err := a.LockNodeChange(n.ID)
+	unlock, err := a.LockNodeEdit(n.ID)
 	if err != nil {
 		return false
 	}
@@ -217,6 +247,9 @@ func (a *API) Toggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "toggle node: "+err.Error(), 500)
 		return
 	} else if !changed {
+		if !a.allowNodeEdits(w, body.ID) {
+			return
+		}
 		http.Error(w, "нода ещё не подключена к мастеру", http.StatusConflict)
 		return
 	}
@@ -267,6 +300,9 @@ func (a *API) BulkDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ids required", 400)
 		return
 	}
+	if !a.allowNodeEdits(w, body.IDs...) {
+		return
+	}
 	// удаляем ноды + их outbounds мастера + назначения
 	for _, id := range body.IDs {
 		a.removeOutb(id)
@@ -292,6 +328,9 @@ func (a *API) BulkEnable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ids required", 400)
 		return
 	}
+	if !a.allowNodeEdits(w, body.IDs...) {
+		return
+	}
 	n := 0
 	for _, id := range body.IDs {
 		changed, err := a.setNodeEnabled(id, body.Enabled)
@@ -301,6 +340,8 @@ func (a *API) BulkEnable(w http.ResponseWriter, r *http.Request) {
 		}
 		if changed {
 			n++
+		} else if !a.allowNodeEdits(w, id) {
+			return
 		}
 	}
 	a.Store.AddEvent("node", "ok", fmt.Sprintf("bulk %d нод enabled=%v", n, body.Enabled), "{}")
@@ -319,6 +360,10 @@ func (a *API) DeleteExpired(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(ids) == 0 {
 		httpx.WriteJSON(w, map[string]any{"ok": true, "deleted": 0})
+		return
+	}
+	// The request body is not the source of the expired set.
+	if !a.allowNodeEdits(w, ids...) {
 		return
 	}
 	for _, id := range ids {

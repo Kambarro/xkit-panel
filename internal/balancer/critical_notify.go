@@ -39,11 +39,13 @@ func (c *Controller) notifyPool(ctx context.Context, nodes []store.Node) {
 	}
 	in := routingInputs{nodes: nodes, mode: mode}
 	recovered := mode == "solo"
+	allDown := true
 	for _, n := range nodes {
 		if !n.Enabled {
 			continue
 		}
 		in.hasNodes = true
+		allDown = allDown && n.Health == "down"
 		if !n.Billing.Limited() && n.Health == "alive" {
 			recovered = true
 			break
@@ -53,7 +55,7 @@ func (c *Controller) notifyPool(ctx context.Context, nodes []store.Node) {
 	// Unknown or degraded alone is neither an outage nor a confirmed recovery.
 	if !in.hasNodes || recovered {
 		c.notifyIncident(ctx, "vpn_down", false, "")
-	} else if in.allDown() && !in.budgetBlocked() {
+	} else if allDown && !in.budgetBlocked() {
 		c.notifyIncident(ctx, "vpn_down", true, "🔴 VPN: все включённые ноды недоступны, резерва нет. Проверьте ноды и Доктор. Связь по SSH может сохраняться.")
 	}
 }

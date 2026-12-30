@@ -654,6 +654,13 @@ func (s *Server) panelUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		updateConflict(w, err.Error())
 		return
 	}
+	// Legacy --check-db confirms the schema, not the meaning of new health
+	// states. Do not hand an unresolved route or an open DNS vote to it.
+	if s.store == nil || !s.store.DNSUpdateReady(r.Context()) {
+		s.panelUpdateMu.Unlock()
+		updateConflict(w, "Сначала завершите сверку DNS и дождитесь подтверждения состояния нод")
+		return
+	}
 	s.panelUpdate.Status = "installing"
 	s.panelUpdateMu.Unlock()
 	job, err := panelUpdateJobStart(s, state)

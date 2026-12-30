@@ -132,7 +132,7 @@ func (s *Store) CurrentAssignmentsContext(ctx context.Context) ([]CurrentAssignm
 			if a.Country == cl.Country || a.NodeID == base.NodeID {
 				continue
 			}
-			if n, ok := nodes[a.NodeID]; !ok || !n.enabled || n.health == "down" {
+			if n, ok := nodes[a.NodeID]; !ok || !n.enabled || RouteUnavailable(n.health) {
 				continue
 			}
 			if updatedAt[[2]string{a.Email, a.Country}] <= updatedAt[[2]string{base.Email, base.Country}] {

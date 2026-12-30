@@ -77,9 +77,11 @@ func StartJob(c RecoveryConfig, p JobPlan) (string, error) {
 	if e := c.Validate(); e != nil {
 		return "", e
 	}
-	if e := RecoveryReady(c); e != nil {
+	worker, cleanup, e := guardedWorker(c, CurrentBuild().Channel == "dev")
+	if e != nil {
 		return "", e
 	}
+	defer cleanup()
 	if !ValidTag(p.Tag, p.Channel) {
 		return "", fmt.Errorf("invalid selected release/channel")
 	}
@@ -130,7 +132,9 @@ func StartJob(c RecoveryConfig, p JobPlan) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if e = LaunchWorker("--quiet", "--collect", "--property=Type=exec", "--unit=xkit-panel-update-"+p.ID, "python3", filepath.Join(c.Root, "update_worker.py"), "apply", filepath.Join(d, "plan.json")); e != nil {
+	args := []string{"--quiet", "--collect", "--property=Type=exec", "--unit=xkit-panel-update-" + p.ID, "python3"}
+	args = append(args, worker...)
+	if e = LaunchWorker(append(args, "apply", filepath.Join(d, "plan.json"))...); e != nil {
 		return "", e
 	}
 	deadline := time.Now().Add(8 * time.Second)

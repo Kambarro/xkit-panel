@@ -6,6 +6,8 @@ import (
 	"html"
 	"sync"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/store"
 )
 
 type capacityEpisode struct {
@@ -26,7 +28,7 @@ func (c *Controller) capacityAlertsLocked(in *routingInputs, measured map[string
 	active := make(map[string]*capacityEpisode)
 	for _, n := range in.nodes {
 		l := measured[n.ID]
-		if l.Load <= 1 || !n.Enabled || n.Health == "down" || n.Billing.Limited() || in.mode == "solo" {
+		if l.Load <= 1 || !n.Enabled || store.RouteUnavailable(n.Health) || n.Billing.Limited() || in.mode == "solo" {
 			continue
 		}
 		episode := c.overCapacity[n.ID]

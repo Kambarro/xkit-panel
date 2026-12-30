@@ -79,6 +79,7 @@ type workerHarness struct {
 
 func newWorkerHarness(t *testing.T) *workerHarness {
 	t.Helper()
+	t.Setenv("H_DNS_STOP", "")
 	spec, _ := snapshotFixture(t)
 	old := nativeFixture(t, "old")
 	if err := BackupBinary(old, spec.BinPath); err != nil {
@@ -102,6 +103,13 @@ op=args[0];state=pathlib.Path(os.environ['H_STATE'])
 if op=='is-active':
  val=state.read_text();print(val);sys.exit(0 if val=='active' else 3)
 if op=='stop':
+ if state.read_text()=='active' and os.environ.get('H_DNS_STOP'):
+  import sqlite3
+  with sqlite3.connect(os.environ['H_DB']) as db:
+   if os.environ['H_DNS_STOP']=='unverified':
+    assert db.execute("UPDATE nodes SET health='unverified' WHERE id='route'").rowcount==1
+   else:
+    db.execute("INSERT INTO settings(key,value) VALUES('exit_dns_decision_v1:','pending')")
  state.write_text('inactive')
  if os.environ.get('H_FAIL_STOP')=='1' and not state.with_suffix('.stop-once').exists():
   state.with_suffix('.stop-once').touch();sys.exit(23)

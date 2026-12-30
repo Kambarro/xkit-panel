@@ -25,18 +25,22 @@ func (c *Controller) SetPathProbe(fn func(context.Context, store.Node) (handled,
 // ProbeObservation keeps a local skip distinct from a network failure.
 // Route is an opaque identity, never sent to the browser or written to disk.
 type ProbeObservation struct {
-	Known, OK bool
-	RTT       float64
-	Skip      string
-	Route     [32]byte
+	Known, OK  bool
+	RTT        float64
+	Skip       string
+	Route      [32]byte
+	LeaseUntil time.Time // only selected DNS paths, not legacy or AWG
+	Lease      *store.AssignmentLease
 }
 
 const (
-	RulesBusy        = "rules_busy"
-	PathBusy         = "path_busy"
-	PathChanged      = "path_changed"
-	CheckUnavailable = "checking_unavailable"
-	CheckCancelled   = "cancelled"
+	RulesBusy         = "rules_busy"
+	PathBusy          = "path_busy"
+	PathChanged       = "path_changed"
+	CheckUnavailable  = "checking_unavailable"
+	CheckCancelled    = "cancelled"
+	DNSEndpoint       = "dns_endpoint"
+	DNSPathUnverified = "dns_path_unverified"
 )
 
 func (c *Controller) SetCascadeProbe(fn func(context.Context, store.Node) ProbeObservation) {
@@ -46,12 +50,14 @@ func (c *Controller) SetCascadeProbe(fn func(context.Context, store.Node) ProbeO
 }
 
 type probeResult struct {
-	node      store.Node
-	known, ok bool
-	latency   float64
-	skip      string
-	route     [32]byte
-	run       *recoveryRun
+	node       store.Node
+	leaseUntil time.Time
+	lease      *store.AssignmentLease
+	known, ok  bool
+	latency    float64
+	skip       string
+	route      [32]byte
+	run        *recoveryRun
 }
 
 func (c *Controller) probeOne(ctx context.Context, n store.Node, awg bool, timeout int) probeResult {
@@ -66,6 +72,8 @@ func (c *Controller) probeOne(ctx context.Context, n store.Node, awg bool, timeo
 	defer cancel()
 	if probe != nil {
 		obs := probe(child, n)
+		r.leaseUntil = obs.LeaseUntil
+		r.lease = obs.Lease
 		r.known, r.ok, r.latency, r.skip, r.route = obs.Known, obs.OK, obs.RTT, obs.Skip, obs.Route
 	} else if awg && c.ProbeAWG != nil {
 		r.known = true
@@ -108,7 +116,7 @@ func (c *Controller) probeResults(ctx context.Context, nodes []store.Node, awg m
 				if ctx.Err() != nil {
 					// The cancelled worker won't publish. Record only its in-memory skip.
 					if r.run != nil && r.skip == CheckCancelled {
-						_, _ = c.bal.recordProbe(ctx, r, false, 0)
+						_, _ = c.bal.recordProbe(ctx, &r, false, 0)
 					}
 					return
 				}

@@ -146,6 +146,9 @@ func (b *Balancer) PickNode(country string, loads map[string]NodeLoad) (*store.N
 	if err != nil {
 		return nil, err
 	}
+	if err := b.checkAssignmentPaths(context.Background(), &routingInputs{nodes: ns}); err != nil {
+		return nil, err
+	}
 	return pick(ns, country, loads, bs, false), nil
 }
 func assignment(email, country string, n *store.Node) store.Assignment {
@@ -173,7 +176,7 @@ func (b *Balancer) assignLocked(ctx context.Context, email, country string, load
 	if n == nil {
 		// Re-publishing an existing sticky route is not a new placement.
 		old := in.base[email]
-		if cur := in.target(old); b.xray != nil && cur != nil && (cur.Health == "unknown" || cur.Health == "degraded") && store.SameCountry(old.Country, country) {
+		if cur := in.target(old); b.xray != nil && cur != nil && (cur.Health == "unknown" || cur.Health == "degraded" || cur.Health == store.HealthUnverified) && store.SameCountry(old.Country, country) {
 			if err := b.applyBatch(ctx, in, nil, nil); err != nil {
 				return nil, err
 			}
@@ -197,7 +200,7 @@ func (b *Balancer) assignLocked(ctx context.Context, email, country string, load
 	// changes create a different key; speculative quality moves belong to reevaluate.
 	var check func() error
 	if old != nil && old.NodeID != n.ID {
-		if cur := in.nodeByID[old.NodeID]; cur != nil && cur.Enabled && cur.Health != "down" && !cur.Billing.Limited() {
+		if cur := in.target(old); cur != nil {
 			allowed := online != nil && !online[email] && !in.unobserved[strings.ToLower(email)] && (loads[cur.ID].Load >= in.policy.LoadThreshold || cur.Country != country && n.Country == country)
 			if !allowed {
 				n = cur
@@ -256,11 +259,11 @@ func (b *Balancer) RecordProbe(ctx context.Context, nodeID string, ok bool) (boo
 	if err := b.store.DB().QueryRowContext(ctx, `SELECT host,port,tunnel,tunnel_cfg,health,health_fails FROM nodes WHERE id=? AND enabled=1`, nodeID).Scan(&n.Host, &n.Port, &n.Tunnel, &n.TunnelCfg, &n.Health, &n.HealthFails); err != nil {
 		return false, err
 	}
-	state, err := b.recordProbe(ctx, probeResult{node: n, run: b.probeRun(n.ID), known: true, ok: ok}, false, 0)
+	state, err := b.recordProbe(ctx, &probeResult{node: n, run: b.probeRun(n.ID), known: true, ok: ok}, false, 0)
 	return state == "down" && n.Health != "down", err
 }
 
-func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled bool, window time.Duration) (string, error) {
+func (b *Balancer) recordProbe(ctx context.Context, result *probeResult, stalled bool, window time.Duration) (string, error) {
 	b.recoveryMu.Lock()
 	defer b.recoveryMu.Unlock()
 	n, ok, run := result.node, result.ok, result.run
@@ -268,17 +271,43 @@ func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled 
 		return "", errors.New("probe: node toggled")
 	}
 	if !run.same(n) {
+		run.lease.Revoke()
 		*run = recoveryRun{host: n.Host, transport: n.Tunnel, port: n.Port, config: sha256.Sum256([]byte(n.TunnelCfg))}
 	}
 	now := time.Now()
+	// An observation can expire in the worker queue. A busy slot must not
+	// preserve the previous lease indefinitely or turn expiry into a sample.
+	if result.known || dnsSkip(result.skip) {
+		run.lease.Revoke()
+		run.lease = nil
+		run.LeaseUntil = result.leaseUntil
+	}
+	if ctx.Err() == nil && (!result.known || ok) && !run.LeaseUntil.IsZero() && !now.Before(run.LeaseUntil) {
+		result.known, result.ok, result.skip = false, false, DNSPathUnverified
+	}
+	if result.known && ok && n.Health == store.HealthUnverified && result.route == [32]byte{} {
+		run.skip(n, CheckUnavailable)
+		return "", errors.New("probe: missing route identity")
+	}
 	// Only confirmed probes extend freshness. A busy tick neither counts nor
 	// erases fresh successes. Never join evidence across two different paths.
-	if n.Health != "down" || (!run.expires.IsZero() && !now.Before(run.expires)) {
+	if !store.RouteUnavailable(n.Health) || (!run.expires.IsZero() && !now.Before(run.expires)) {
 		run.Recovery = 0
+	}
+	// Keep only a recently verified copy of this exact outbound. Contention
+	// cannot renew trust, and real failures or route changes revoke it.
+	if result.known && (!ok || stalled || result.route != run.route) ||
+		result.skip == DNSEndpoint && result.route != run.route {
+		run.stickyUntil = time.Time{}
 	}
 	if !result.known {
 		run.skip(n, result.skip)
-		return n.Health, nil
+		if !dnsSkip(result.skip) || store.RouteUnavailable(n.Health) {
+			return n.Health, nil
+		}
+		// Withhold admission immediately, but never count a missing DNS
+		// answer as either a failed or successful tunnel exchange.
+		return b.saveHealth(ctx, n, run, store.HealthUnverified, n.HealthFails)
 	}
 	if !stalled || !ok {
 		run.Skip, run.SkippedAt = "", 0
@@ -286,18 +315,21 @@ func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled 
 	state, fails := "alive", 0
 	if stalled && ok {
 		state = "degraded"
-		if n.Health == "down" {
-			state = "down"
+		if store.RouteUnavailable(n.Health) {
+			state = n.Health
 		}
 		run.skip(n, "session_stalled")
 	} else if !ok {
 		fails = n.HealthFails + 1
 		state = "degraded"
+		if n.Health == store.HealthUnverified {
+			state = n.Health
+		}
 		if n.Health == "down" || fails >= b.policy().FailsToDown {
 			state = "down"
 		}
 		run.Recovery = 0
-	} else if n.Health == "down" {
+	} else if store.RouteUnavailable(n.Health) {
 		if run.route != result.route {
 			run.Recovery = 0
 		}
@@ -307,11 +339,30 @@ func (b *Balancer) recordProbe(ctx context.Context, result probeResult, stalled 
 			run.expires = now.Add(window)
 		}
 		if run.Recovery < 3 {
-			state = "down"
+			state = n.Health
 		} else {
 			run.Recovery = 0
 		}
 	}
+	state, err := b.saveHealth(ctx, n, run, state, fails)
+	if err == nil && state == "alive" && result.route != [32]byte{} && !result.leaseUntil.IsZero() {
+		run.lease = result.lease
+		if run.lease == nil {
+			paths, e := b.store.AssignmentPaths(ctx, n.ID)
+			if e != nil {
+				return state, e
+			}
+			run.lease = paths[n.ID].Lease(result.leaseUntil)
+		}
+	}
+	if err == nil && state == "alive" && result.route != [32]byte{} && window > 0 && result.leaseUntil.IsZero() {
+		run.route = result.route
+		run.stickyUntil = now.Add(min(window, time.Minute))
+	}
+	return state, err
+}
+
+func (b *Balancer) saveHealth(ctx context.Context, n store.Node, run *recoveryRun, state string, fails int) (string, error) {
 	// A response for the superseded tunnel must not mark its replacement up or down.
 	res, err := b.store.DB().ExecContext(ctx, `UPDATE nodes SET health=?,health_fails=?,updated_at=strftime('%s','now') WHERE id=? AND enabled=1 AND host=? AND port=? AND tunnel=? AND tunnel_cfg=? AND health=? AND health_fails=? AND health!='provisioning'`, state, fails, n.ID, n.Host, n.Port, n.Tunnel, n.TunnelCfg, n.Health, n.HealthFails)
 	if err != nil {

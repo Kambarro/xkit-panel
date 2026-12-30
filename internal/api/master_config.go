@@ -25,7 +25,10 @@ import (
 // writeMasterConfigAtomic — единая точка записи config.json мастера для пакета api.
 // Сама реализация живёт в balancer.WriteConfigAtomic (temp→fsync→rename): один
 // код на оба пакета, без дублей (кросс-ревью 2026-12-04, Low).
-func writeMasterConfigAtomic(data []byte) error {
+func (s *Server) writeMasterConfigAtomic(data []byte) error {
+	if err := balancer.MasterConfigFence(masterConfigPath, s.store); err != nil {
+		return err
+	}
 	return writeMasterConfigAtomicWithPath(masterConfigPath, data)
 }
 
@@ -39,7 +42,7 @@ func writeMasterConfigAtomicWithPath(cfgPath string, data []byte) error {
 // мог обновить клиентов, маршруты или соседний outbound.
 func (s *Server) restoreMasterOutbound(id string, before []byte, expected map[string]any) error {
 	balancer.LockMasterConfig()
-	changed, err := restoreOutboundLocked(id, before, expected)
+	changed, err := s.restoreOutboundLocked(id, before, expected)
 	balancer.UnlockMasterConfig()
 	if err != nil || !changed {
 		return err
@@ -47,7 +50,7 @@ func (s *Server) restoreMasterOutbound(id string, before []byte, expected map[st
 	return s.restartXrayAndSync()
 }
 
-func restoreOutboundLocked(id string, before []byte, expected map[string]any) (bool, error) {
+func (s *Server) restoreOutboundLocked(id string, before []byte, expected map[string]any) (bool, error) {
 	current, err := os.ReadFile(masterConfigPath)
 	if err != nil || bytes.Equal(current, before) {
 		return false, err
@@ -88,7 +91,7 @@ func restoreOutboundLocked(id string, before []byte, expected map[string]any) (b
 			return false, err
 		}
 	}
-	return true, writeMasterConfigAtomic(before)
+	return true, s.writeMasterConfigAtomic(before)
 }
 
 // rewriteMasterOutbound — единое ядро перестройки outbound ноды в config мастера.
@@ -138,7 +141,7 @@ func (s *Server) rewriteOutboundIf(nodeID string, mob map[string]any, before []b
 	}
 	cfg["outbounds"] = filtered
 	s.rebuildConfigClients(cfg)
-	writeErr := writeMasterConfigAtomic(marshalJSONIndentLogged(cfg))
+	writeErr := s.writeMasterConfigAtomic(marshalJSONIndentLogged(cfg))
 	balancer.UnlockMasterConfig()
 	if writeErr != nil {
 		return writeErr

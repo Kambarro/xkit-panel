@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
 // A single Xray can keep QUIC / XHTTP transport state between requests.
@@ -47,8 +49,38 @@ func CheckCascade(ctx context.Context, ob map[string]any, port int, attempt Casc
 	if raw == nil {
 		return 0, ErrProbeUnavailable
 	}
-	return cascadeWorkers.probe(ctx, raw, attempt, fresh)
+	// Only the cold retry needs corroboration. A worker speaks over a Unix
+	// socket and cannot return a typed resolver error to the panel. Check the
+	// same name concurrently; never feed a different IP to the worker.
+	if !attempt.Fallback || !fresh {
+		return cascadeWorkers.probe(ctx, raw, attempt, fresh)
+	}
+	ep, _ := tunnel.FlatOutbound(ob)["settings"].(map[string]any)
+	host, _ := ep["address"].(string)
+	if !camoDomainOK(host) {
+		return cascadeWorkers.probe(ctx, raw, attempt, fresh)
+	}
+	lookup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resolved := make(chan error, 1)
+	go func() {
+		_, err := net.DefaultResolver.LookupNetIP(lookup, "ip", host)
+		resolved <- err
+	}()
+	d, err := cascadeWorkers.probe(ctx, raw, attempt, fresh)
+	if err == nil || errors.Is(err, ErrProbeUnavailable) || ctx.Err() == context.Canceled {
+		return d, err
+	}
+	var dns *net.DNSError
+	if e := <-resolved; errors.As(e, &dns) && dns.Name == host && !errors.Is(e, context.Canceled) {
+		return 0, ErrCascadeEndpointDNS
+	}
+	return d, err
 }
+
+// ErrCascadeEndpointDNS says only that the master could not resolve the
+// tunnel endpoint during a failed check, not that every resolver is down.
+var ErrCascadeEndpointDNS = errors.New("cascade endpoint lookup failed")
 
 func (p *cascadePool) probe(ctx context.Context, raw []byte, attempt CascadeAttempt, fresh bool) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

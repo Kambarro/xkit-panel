@@ -21,12 +21,10 @@ import (
 
 // The saved preference is local to this master. Never write an endpoint into
 // nodes.host: it is the control-plane identity, not a transport preference.
-type pathPreference struct {
-	Mode, Active, Host, Transport string
-	Port                          int
-}
+type pathPreference = store.NodePathPreference
 type pathSlot struct {
 	agentMu    sync.Mutex // AWG start and agent replacement must not overlap
+	dns        dnsPathCache
 	history    *pathHistory
 	mu         sync.Mutex
 	policy     pathpolicy.State
@@ -40,6 +38,7 @@ type pathSlot struct {
 	nextTarget int // alternate providers independently per node
 }
 type pathOperations struct {
+	resolve  func(context.Context, string, string) map[string]time.Time
 	discover func(context.Context, string, string) nodesapi.NodePaths
 	test     func(context.Context, store.Node, string) (map[string]any, time.Duration, error)
 	install  func(context.Context, string, map[string]any) error
@@ -132,7 +131,7 @@ func (s *Server) pathOperations() *pathOperations {
 		return s.pathOps
 	}
 	a := s.nodesAPI()
-	return &pathOperations{discover: a.CurrentPaths, install: s.ctrl.SetPathOutbound, test: func(ctx context.Context, n store.Node, ip string) (map[string]any, time.Duration, error) {
+	return &pathOperations{resolve: resolveDNSPath, discover: a.CurrentPaths, install: s.ctrl.SetPathOutbound, test: func(ctx context.Context, n store.Node, ip string) (map[string]any, time.Duration, error) {
 		ob, e := s.snapshotPathOutbound(n.ID, ip)
 		if e != nil {
 			return nil, 0, e
@@ -175,6 +174,10 @@ func (s *Server) nodePath(w http.ResponseWriter, r *http.Request) {
 		s.pathGuard.Lock()
 		defer s.pathGuard.Unlock()
 		fresh := s.pathNode(n.ID)
+		if pending, err := s.store.PendingExitDNS(n.ID); err != nil || pending {
+			http.Error(w, nodesapi.ErrDNSUnconfirmed.Error(), http.StatusConflict)
+			return
+		}
 		if nodesapi.SiteMigrationPending(s.store, n.ID) {
 			http.Error(w, "Сначала подтвердите результат миграции сайта ноды", http.StatusConflict)
 			return
@@ -295,7 +298,8 @@ func (s *Server) installedPath(id, mode string) {
 	s.pathGuard.Lock()
 	defer s.pathGuard.Unlock()
 	n := s.pathNode(id)
-	if n == nil || !n.Enabled || n.Tunnel == "" || (s.ctrl == nil && s.pathOps == nil) || !s.startNodePath(*n, mode) {
+	pending, err := s.store.PendingExitDNS(id)
+	if err != nil || pending || n == nil || !n.Enabled || n.Tunnel == "" || (s.ctrl == nil && s.pathOps == nil) || !s.startNodePath(*n, mode) {
 		s.pathEvent(id, "warn", "После установки не удалось запустить проверку маршрута")
 	}
 }
@@ -331,6 +335,10 @@ func (s *Server) guardPathChange(next http.HandlerFunc, reconcileSite bool) http
 		if body.ID != "" {
 			body.IDs = append(body.IDs, body.ID)
 		}
+		// DeleteNode gives the query parameter precedence over the JSON body.
+		if id := r.URL.Query().Get("id"); id != "" && (len(body.IDs) != 0 || r.URL.Path == "/api/nodes/delete") {
+			body.IDs = append(body.IDs, id)
+		}
 		if len(body.IDs) == 0 {
 			nodes, e := s.store.AllNodesFull()
 			if e != nil {
@@ -342,7 +350,7 @@ func (s *Server) guardPathChange(next http.HandlerFunc, reconcileSite bool) http
 			}
 		}
 		for _, id := range body.IDs {
-			if message := s.pathChangeBlock(id, reconcileSite); message != "" {
+			if message := s.pathMaintenanceBlock(id, reconcileSite, r.URL.Path == "/api/nodes/repair-ufw"); message != "" {
 				http.Error(w, message, 409)
 				return
 			}
@@ -352,6 +360,15 @@ func (s *Server) guardPathChange(next http.HandlerFunc, reconcileSite bool) http
 }
 
 func (s *Server) pathChangeBlock(id string, reconcileSite bool) string {
+	return s.pathMaintenanceBlock(id, reconcileSite, false)
+}
+
+func (s *Server) pathMaintenanceBlock(id string, reconcileSite, repairAccess bool) string {
+	if !repairAccess {
+		if pending, err := s.store.PendingExitDNS(id); err != nil || pending {
+			return nodesapi.ErrDNSUnconfirmed.Error()
+		}
+	}
 	if !reconcileSite && nodesapi.SiteMigrationPending(s.store, id) {
 		return "Сначала подтвердите результат миграции сайта ноды"
 	}

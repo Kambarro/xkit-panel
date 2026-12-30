@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -75,7 +76,11 @@ func TestDevTransitionFrom193(t *testing.T) {
 	old := LaunchWorker
 	defer func() { LaunchWorker = old }()
 	LaunchWorker = func(args ...string) error {
-		out, e := exec.Command("python3", args[len(args)-3:]...).CombinedOutput()
+		i := slices.Index(args, "python3")
+		if i < 0 {
+			t.Fatal("missing python worker")
+		}
+		out, e := exec.Command("python3", args[i+1:]...).CombinedOutput()
 		if e != nil {
 			t.Logf("transaction: %s", out)
 		}

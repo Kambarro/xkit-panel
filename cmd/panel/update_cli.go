@@ -37,7 +37,10 @@ func runUpdateCLI(args []string) bool {
 			fmt.Println("Update started, not yet confirmed:", id)
 		}
 	case "--build-info":
-		err = json.NewEncoder(os.Stdout).Encode(panelupdate.CurrentBuild())
+		err = json.NewEncoder(os.Stdout).Encode(struct {
+			panelupdate.BuildInfo
+			DNSState bool `json:"dns_state_v1"`
+		}{panelupdate.CurrentBuild(), true})
 	case "--recovery-file":
 		if len(args) != 2 {
 			err = fmt.Errorf("recovery file operation required")
@@ -56,6 +59,12 @@ func runUpdateCLI(args []string) bool {
 		} else {
 			err = store.SnapshotFile(args[1], args[2])
 		}
+	case "--recover-offline":
+		if len(args) != 1 || os.Geteuid() != 0 {
+			err = fmt.Errorf("--recover-offline requires root and takes no arguments")
+			break
+		}
+		err = panelupdate.RecoverOffline(panelupdate.RecoveryRoot)
 	case "--install-recovery":
 		fs := flag.NewFlagSet("--install-recovery", flag.ContinueOnError)
 		db := fs.String("db", env("XKIT_DB", "/var/lib/xkit-panel/panel.db"), "effective SQLite path")

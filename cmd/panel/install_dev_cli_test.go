@@ -19,7 +19,7 @@ func TestInstallDevCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range []string{"", "2.1.3", "2.1.3 2.1.4-dev.6", "2.1.3 2.1.4-dev.6 extra"} {
+	for _, args := range []string{"", "2.1.4", "2.1.4 2.1.5-dev.1", "2.1.4 2.1.5-dev.1 extra"} {
 		cmd := exec.Command(exe, "-test.run=^TestInstallDevCLI$")
 		cmd.Env = []string{"TEST_INSTALL_CLI=1", "TEST_INSTALL_ARGS=" + args}
 		cmd.Dir = t.TempDir()

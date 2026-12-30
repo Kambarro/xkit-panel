@@ -55,6 +55,9 @@ func (s *Server) clientsAPI() *clientsapi.API {
 		},
 		TGProxyLinks: s.tgProxyLinksOrEmpty,
 		FailoverFn: func(ctx context.Context, nodeID string, loads map[string]balancer.NodeLoad) (int, error) {
+			if s.ctrl != nil {
+				return s.ctrl.FailoverNode(ctx, nodeID, loads)
+			}
 			return s.bal.FailoverNode(ctx, nodeID, loads)
 		},
 		NewUUID:        newUUID,

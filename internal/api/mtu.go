@@ -36,6 +36,16 @@ func (s *Server) getMTU(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Reapplying either transport also replaces the master's outbound.
+func (s *Server) mtuDNSReady(id string) error {
+	for _, target := range []string{id, ""} {
+		if pending, err := s.store.PendingExitDNS(target); err != nil || pending {
+			return nodesapi.ErrDNSUnconfirmed
+		}
+	}
+	return nil
+}
+
 // POST /api/mtu/default {client?, node?} — дефолты MTU по туннелям (0=сброс к 1280).
 func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -56,16 +66,29 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("mtu: %d..%d (0=сброс)", store.MTUMin, store.MTUMax), 400)
 		return
 	}
-	if req.Node != nil && *req.Node != s.store.DefaultNodeMTU() {
+	if req.Node != nil {
 		s.pathGuard.Lock()
 		defer s.pathGuard.Unlock()
+		if *req.Node == 0 {
+			*req.Node = store.MTUDefault
+		}
+	}
+	changeNode := req.Node != nil && *req.Node != s.store.DefaultNodeMTU()
+	if changeNode {
 		nodes, err := s.nodesForDefaultMTU()
 		if err != nil {
 			http.Error(w, "Не удалось проверить маршруты", 503)
 			return
 		}
 		for _, n := range nodes {
-			if !n.Enabled || n.MTU != 0 {
+			if n.MTU != 0 {
+				continue
+			}
+			if err := s.mtuDNSReady(n.ID); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if !n.Enabled {
 				continue
 			}
 			p, e := s.preference(n.ID)
@@ -83,7 +106,7 @@ func (s *Server) setMTUDefault(w http.ResponseWriter, r *http.Request) {
 	if req.Client != nil {
 		s.store.SetDefaultClientMTU(*req.Client)
 	}
-	if req.Node != nil && *req.Node != s.store.DefaultNodeMTU() {
+	if changeNode {
 		s.store.SetDefaultNodeMTU(*req.Node)
 		// A-31: применить новый дефолт к наследующим туннелям (nodes.mtu=0).
 		// Прежде /api/mtu/default менял настройку и сразу возвращал ok, но не
@@ -170,6 +193,10 @@ func (s *Server) setNodeMTU(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "идёт проверка транспортов ноды — дождитесь её завершения", 409)
 		return
 	}
+	if err := s.mtuDNSReady(req.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	var previous int
 	if err := s.store.DB().QueryRow(`SELECT mtu FROM nodes WHERE id=?`, req.ID).Scan(&previous); err != nil {
 		http.Error(w, "нода не найдена", 404)
@@ -187,6 +214,9 @@ func (s *Server) setNodeMTU(w http.ResponseWriter, r *http.Request) {
 	// Reserve the job before changing the value read by both tunnel builders.
 	jobID, ok := s.startApplyJob(req.ID, "mtu", func() error {
 		id := req.ID
+		if err := s.mtuDNSReady(id); err != nil {
+			return err
+		}
 		current, c, err := s.activeNodeMTU(id)
 		if err != nil || current != tr || c != active || c != nil && !c.client.Running() {
 			return fmt.Errorf("подключение изменилось")
@@ -201,11 +231,9 @@ func (s *Server) setNodeMTU(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			effective = s.store.NodeMTU(id)
-			if applyErr = s.reapplyNodeTunnel(id); applyErr != nil {
+			if applyErr = s.reapplyNodeTunnel(id); applyErr != nil && !errors.Is(applyErr, nodesapi.ErrMTUOutcomeUnknown) {
 				if err := s.store.CompareAndSetNodeMTU(id, mtu, previous); err != nil {
 					applyErr = fmt.Errorf("%w; возврат MTU не подтверждён", applyErr)
-				} else {
-					_ = s.reapplyNodeTunnel(id)
 				}
 			}
 		}
@@ -504,6 +532,9 @@ func (s *Server) reapplyNodeTunnel(nodeID string) error {
 		return err
 	}
 	defer unlock()
+	if err := s.mtuDNSReady(nodeID); err != nil {
+		return err
+	}
 	var host, tr, tunnelCfg string
 	var port int
 	if err := s.store.DB().QueryRow(`SELECT host,port,tunnel,tunnel_cfg FROM nodes WHERE id=?`, nodeID).Scan(&host, &port, &tr, &tunnelCfg); err != nil {
@@ -517,22 +548,7 @@ func (s *Server) reapplyNodeTunnel(nodeID string) error {
 	}
 	tp := s.paramsFromCfg(tr, host, port, tunnelCfg)
 	tp.MTU = s.store.NodeMTU(nodeID)
-	if err := s.applyTunnelBothEnds(nodeID, host, tp); err != nil {
-		return err
-	}
-	out, err := s.sshToNode(host, `cat /usr/local/etc/xray/config.json`)
-	if err != nil {
-		return fmt.Errorf("нода: config не перечитан: %w", err)
-	}
-	// A-01: Hysteria2 (UDP) не применяет MTU через конфиг — верификация tcpMaxSeg
-	// к нему неприменима. Транспорт применён корректно; MTU честно помечен ниже.
-	if !tp.MTUSupported() {
-		return nil
-	}
-	if err := verifyConfigMTU([]byte(out), "inbounds", "vless-tunnel", tp); err != nil {
-		return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
-	}
-	return nil
+	return s.applyTunnelBothEnds(nodeID, host, tp)
 }
 
 // paramsFromCfg — собрать tunnel.Params из сохранённого tunnel_cfg (без перегенерации ключей).
@@ -574,49 +590,99 @@ func (s *Server) readNodeRealityPriv(host string) string {
 }
 
 // applyTunnelBothEnds — применить конфиг туннеля на ОБА конца (нода inbound + мастер outbound)
-// атомарно, с проверкой is-active и откатом ноды к last_good_cfg при провале.
+// с проверкой is-active и откатом к исходному файлу ноды при провале.
 func (s *Server) applyTunnelBothEnds(nodeID, host string, tp tunnel.Params) error {
 	// guard: REALITY без privateKey = crash-loop ноды (empty privateKey). Не применяем.
 	if (tp.Transport == tunnel.TCPReality || tp.Transport == tunnel.XHTTPReality) && tp.PrivateKey == "" {
 		return fmt.Errorf("REALITY privateKey неизвестен (старая нода) — включите «Перегенерировать ключи»")
 	}
-	nodeCfg := s.buildNodeConfig(tp)
-	if nodeCfg == "" {
-		return fmt.Errorf("не удалось собрать конфиг ноды")
+	if err := s.mtuDNSReady(nodeID); err != nil {
+		return err
 	}
-	prev := s.store.NodeLastGoodCfg(nodeID)
-	if err := s.deliverNodeConfig(nodeID, host, nodeCfg); err != nil {
-		if prev != "" {
-			s.deliverNodeConfig(nodeID, host, prev)
-		} // откат
-		return fmt.Errorf("нода: конфиг не применился (откат): %w", err)
+	// last_good_cfg may predate a separately confirmed DNS change.
+	prev, err := s.sshToNode(host, `cat /usr/local/etc/xray/config.json`)
+	if err != nil {
+		return errors.New("не удалось сохранить конфигурацию ноды")
+	}
+	a := s.nodesAPI()
+	servers, err := a.NodeExitDNS(nodeID, host, prev)
+	if err != nil {
+		return err
+	}
+	nodeCfg := s.buildNodeConfig(tp, servers...)
+	if nodeCfg == "" {
+		return errors.New("не удалось собрать конфиг ноды")
+	}
+	var original map[string]json.RawMessage
+	if json.Unmarshal([]byte(prev), &original) != nil {
+		return errors.New("не удалось проверить DNS ноды")
+	}
+	if original["dns"] == nil {
+		// A legacy node without a DNS section must remain without one.
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(nodeCfg), &cfg); err != nil {
+			return err
+		}
+		delete(cfg, "dns")
+		raw, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		nodeCfg = string(raw)
+	}
+	before, err := a.MasterSnapshot()
+	if err != nil {
+		return err
+	}
+	mob, err := tp.MasterOutbound(nodeID)
+	if err != nil {
+		return err
+	}
+	masterAttempted := false
+	err = a.ExchangeNodeMTU(nodeID, host, prev, nodeCfg, func() error {
+		current, err := s.sshToNode(host, `cat /usr/local/etc/xray/config.json`)
+		if err != nil {
+			return errors.New("конфигурация ноды не перечитана")
+		}
+		if tp.MTUSupported() {
+			if err := verifyConfigMTU([]byte(current), "inbounds", "vless-tunnel", tp); err != nil {
+				return fmt.Errorf("проверка входящего подключения на ноде: %w", err)
+			}
+		}
+		if current != nodeCfg || s.store.NodeMTU(nodeID) != tp.MTU {
+			return errors.New("изменение конфигурации ноды не подтверждено")
+		}
+		masterAttempted = true
+		if err := s.rewriteOutboundIf(nodeID, mob, before); err != nil {
+			return fmt.Errorf("мастер: %w", err)
+		}
+		written, err := a.MasterSnapshot()
+		if err != nil {
+			return err
+		}
+		if tp.MTUSupported() {
+			return verifyConfigMTU(written, "outbounds", nodeID, tp)
+		}
+		return nil
+	})
+	if err != nil {
+		if masterAttempted && !errors.Is(err, nodesapi.ErrMTUOutcomeUnknown) {
+			if restoreErr := s.restoreMasterOutbound(nodeID, before, mob); restoreErr != nil {
+				return errors.Join(err, errors.New("откат мастера не подтверждён"))
+			}
+		}
+		return err
 	}
 	s.store.SetNodeLastGoodCfg(nodeID, nodeCfg)
-	if err := s.replaceMasterOutbound(nodeID, tp); err != nil {
-		if prev != "" {
-			_ = s.deliverNodeConfig(nodeID, host, prev)
-			s.store.SetNodeLastGoodCfg(nodeID, prev)
-		}
-		return fmt.Errorf("мастер: %w", err)
-	}
 	s.syncFirewall()
 	return nil
 }
 
-// buildNodeConfig — JSON конфига ноды из params.
-func (s *Server) buildNodeConfig(tp tunnel.Params) string {
-	ib, err := tp.NodeInbound()
+func (s *Server) buildNodeConfig(tp tunnel.Params, servers ...string) string {
+	b, err := nodesapi.BuildNodeConfig(tp, servers)
 	if err != nil {
 		return ""
 	}
-	cfg := map[string]any{
-		"log":       map[string]any{"loglevel": "warning"},
-		"dns":       ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
-		"inbounds":  []any{ib},
-		"outbounds": []any{freedomIPv4("direct"), map[string]any{"tag": "blackhole", "protocol": "blackhole"}},
-		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
-	}
-	b := marshalJSONIndentLogged(cfg)
 	return string(b)
 }
 

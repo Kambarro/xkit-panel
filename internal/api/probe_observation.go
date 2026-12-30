@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
+	"github.com/kambarro/xkit-panel/internal/nodesapi"
 	"github.com/kambarro/xkit-panel/internal/store"
 	"github.com/kambarro/xkit-panel/internal/util"
 	"github.com/kambarro/xkit-panel/internal/xray"
@@ -16,23 +17,62 @@ import (
 
 func skipped(reason string) balancer.ProbeObservation { return balancer.ProbeObservation{Skip: reason} }
 
-func (s *Server) observeNodePath(ctx context.Context, n store.Node) balancer.ProbeObservation {
+// After restart a persisted ALIVE is not a lease. While another operation
+// owns the slot, consult only the last observation and the saved path mode.
+func (s *Server) busyObservation(n store.Node, reason string) balancer.ProbeObservation {
+	if _, err := netip.ParseAddr(n.Host); err != nil && s.store != nil && !time.Now().Before(s.ctrl.ProbeStatus(n).LeaseUntil) {
+		if p, err := s.preference(n.ID); err == nil && p.Mode != "legacy" {
+			if current := s.pathNode(n.ID); current != nil && current.Tunnel != "awg" {
+				return skipped(balancer.DNSPathUnverified)
+			}
+		}
+	}
+	return skipped(reason)
+}
+
+func (s *Server) observeNodePath(ctx context.Context, n store.Node) (out balancer.ProbeObservation) {
 	slot := s.pathSlot(n.ID)
 	if !util.LockProbe(ctx, &slot.mu) {
 		if ctx.Err() != nil {
 			return skipped(balancer.CheckCancelled)
 		}
-		return skipped(balancer.PathBusy)
+		return s.busyObservation(n, balancer.PathBusy)
 	}
 	defer slot.mu.Unlock()
 	job := lookupApplyJob(n.ID)
 	if status, _, _, _ := applyJobStatus(n.ID); status == "pending" {
-		return skipped(balancer.PathChanged)
+		return s.busyObservation(n, balancer.PathChanged)
 	}
 	current := s.pathNode(n.ID)
 	p, e := s.preference(n.ID)
 	if e != nil || current == nil {
 		return skipped(balancer.CheckUnavailable)
+	}
+	if _, err := netip.ParseAddr(current.Host); err != nil && p.Mode != "legacy" && current.Tunnel != "awg" {
+		// Recheck after installation and live matching, still under the slot lock.
+		// A failed exchange revokes the lease too, but is real network evidence.
+		defer func() {
+			if out.Known && !out.OK || ctx.Err() == context.Canceled {
+				return
+			}
+			entry := slot.dns.entries[slot.active]
+			if !entry.valid(time.Now()) || entry.IP != slot.endpoint || errors.Is(e, errDNSPath) {
+				slot.dns.lease.Revoke()
+				out = skipped(balancer.DNSPathUnverified)
+			} else if out.OK {
+				paths, err := s.store.AssignmentPaths(ctx, n.ID)
+				path, found := paths[n.ID]
+				p.Active = slot.active
+				if err != nil || !found || path != s.store.BoundAssignmentPath(*current, slot.dns.mtu, p) || !entry.valid(time.Now()) {
+					slot.dns.lease.Revoke()
+					out = skipped(balancer.DNSPathUnverified)
+					return
+				}
+				out.LeaseUntil = entry.until.Add(-time.Duration(entry.until.Nanosecond()))
+				out.Lease = path.Lease(out.LeaseUntil)
+				slot.dns.lease = out.Lease
+			}
+		}()
 	}
 	if !current.Enabled || current.Host != n.Host || current.Port != n.Port || (current.Tunnel != "awg" && current.Tunnel != n.Tunnel) || current.TunnelCfg != n.TunnelCfg {
 		return skipped(balancer.PathChanged)
@@ -42,7 +82,7 @@ func (s *Server) observeNodePath(ctx context.Context, n store.Node) balancer.Pro
 	}
 	var peer *awgCascade
 	var before netip.AddrPort
-	if n.Health == "down" && current.Tunnel == "awg" {
+	if store.RouteUnavailable(n.Health) && current.Tunnel == "awg" {
 		cascadesMu.Lock()
 		peer = cascades[n.ID]
 		cascadesMu.Unlock()
@@ -78,6 +118,10 @@ func (s *Server) observeNodePath(ctx context.Context, n store.Node) balancer.Pro
 		return skipped(balancer.RulesBusy)
 	case errors.Is(e, errPathBusy):
 		return skipped(balancer.PathBusy)
+	case errors.Is(e, nodesapi.ErrCascadeEndpointDNS):
+		out.Skip = balancer.DNSEndpoint
+	case errors.Is(e, errAWGExitDNS):
+		out.Skip = balancer.DNSExit
 	case errors.Is(e, errHealthUnknown):
 		return skipped(balancer.CheckUnavailable)
 	case e != nil:
@@ -86,10 +130,11 @@ func (s *Server) observeNodePath(ctx context.Context, n store.Node) balancer.Pro
 		}
 		slot.lastErr = e.Error()
 		return balancer.ProbeObservation{Known: true}
+	default:
+		slot.lastErr = ""
+		out = balancer.ProbeObservation{Known: true, OK: true, RTT: float64(d) / float64(time.Millisecond)}
 	}
-	slot.lastErr = ""
-	out := balancer.ProbeObservation{Known: true, OK: true, RTT: float64(d) / float64(time.Millisecond)}
-	if n.Health == "down" {
+	if store.RouteUnavailable(n.Health) || current.Tunnel != "awg" && (p.Mode == "legacy" || slot.dns.entries[slot.active].IP != "") {
 		// The management address alone does not identify a live outbound. Bind
 		// recovery to the tested endpoint without retaining the credentials.
 		endpoint := slot.endpoint

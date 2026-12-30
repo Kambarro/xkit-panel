@@ -40,6 +40,13 @@ func TestPreviouslySealedWorkerNeedsRefresh(t *testing.T) {
 	if RecoveryReady(h.cfg) == nil {
 		t.Fatal("previously installed worker masks current timeline support")
 	}
+	original := CurrentBuild()
+	defer SetCurrentBuild(original)
+	SetCurrentBuild(BuildInfo{Channel: "dev", Version: "2.1.5-dev.1"})
+	if RecoveryReady(h.cfg) == nil {
+		t.Fatal("DEV accepted an unknown re-sealed worker")
+	}
+	SetCurrentBuild(original)
 	if err = InstallRecovery(h.cfg, nativeFixture(t, "old"), "fixture key"); err != nil {
 		t.Fatal(err)
 	}

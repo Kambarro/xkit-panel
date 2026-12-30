@@ -148,7 +148,7 @@ def prepare_reality(domain, network, expected_sha256, undo, operation):
     return prepare_xray(original, new, undo, operation)
 
 
-def prepare_xray(original, new, undo, operation):
+def prepare_xray(original, new, undo, operation, on_staged=None):
     pending, done = reality_paths(operation)
     pid = xray_unit()
 
@@ -209,6 +209,8 @@ def prepare_xray(original, new, undo, operation):
                 raise CamoError('Xray ноды не принял конфигурацию REALITY') from None
             if xray_unit() != pid:
                 raise CamoError('не подтверждён штатный запуск Xray ноды')
+            if on_staged is not None:
+                on_staged(candidate)
             replace(original, candidate)
             undo.callback(rollback)
         try:

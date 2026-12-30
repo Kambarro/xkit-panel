@@ -490,6 +490,22 @@ INCY does not need ProviderID. In Happ this field is for subscription-managed ap
 
 After saving, refresh through the subscription page and check exclusions. If you do not need them, leave this option alone.
 
+### Server DNS <!-- server-dns -->
+
+Open Settings → Server DNS → Check DNS. The master looks up example.com through the system and separately on the resolvers in resolv.conf. This does not change settings, routes or node health.
+
+The system may use cached or local records. Direct checks request IPv4 (A) and IPv6 (AAAA) records over UDP and TCP. An empty AAAA response is not a DNS outage. If UDP times out but TCP works, connections by name may be delayed. This does not prove a node outage.
+
+Master Xray checks the resolvers in the file directly. It does not identify which resolver the running core used. In Node DNS, select a node. The node runs its own checks over the management channel. The AWG check runs inside the active tunnel. If the node is unreachable, the result is unknown. Use Subscription DNS separately for client profiles.
+
+System DNS changes require a supported static resolv.conf. If another service manages the file or ownership is uncertain, only diagnostics are available. Enter public IPs for the primary and backup, then check their order and the test results. After a trial change, verify that the panel is reachable. Confirm before the timer expires or revert. Without confirmation, an independent service attempts a rollback. If another program has modified the file, do not overwrite it blindly.
+
+The common list is a template, not a bulk command. Check and confirm each node separately. A custom list replaces the template for the selected exit. Xray supports IP, tcp://IP and https://IP/dns-query. Changing Xray DNS restarts that core and may interrupt connections. AWG only accepts IPv4 addresses without schemes or ports. Tunnel DNS does not replace the node’s Xray settings. If the result is unknown, reconcile it before attempting another change.
+
+If the change was interrupted, select the same server and choose Reconcile Xray. Once confirmed, reconciliation may restore a verified backup and restart Xray. If you restored the database and the DNS list on the node differs from the panel record, compare both lists. Do not approve the replacement if you do not know who changed the file.
+
+Connectivity unconfirmed does not mean the node is disabled. If the endpoint name cannot be resolved, check the master DNS. For a domain on a supported managed Xray path, open Node → Connection → Show addresses. Refresh addresses checks candidates without switching the active path. Confirmations expire with DNS records and do not survive a restart. The original route does not use this cache.
+
 ### Subscription DNS <!-- dns -->
 
 DNS resolves site names into IP addresses. Subscription settings separate direct and tunneled queries. Use an IP address, DoH with https:// or DoT with tls://.

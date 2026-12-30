@@ -47,6 +47,8 @@ type Server struct {
 	cover         coverControl
 	doctorSSH     sshControl
 	doctorBusy    atomic.Bool
+	dnsBusy       atomic.Bool
+	dnsPlans      dnsPolicyPlans
 	inboundRepair sync.RWMutex // Doctor owns the gate exclusively through rollback.
 	doctorLast    atomic.Pointer[doctorSnapshot]
 	store         *store.Store
@@ -222,6 +224,13 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/health", s.health)
 	r.Get("/api/system/versions", s.systemVersions)
 	r.Get("/api/server/info", s.serverInfo)
+	r.Post("/api/server/dns/check", s.checkServerDNS)
+	r.Post("/api/server/dns/targets", s.dnsTargets)
+	r.Post("/api/server/dns/system", s.systemDNS)
+	r.Post("/api/server/dns/node", s.diagnoseNodeDNS)
+	r.Post("/api/server/dns/policy", s.dnsPolicy)
+	r.Post("/api/nodes/dns-path", s.nodeDNSPath)
+	r.Post("/api/server/dns/resolvers", s.checkConfiguredResolvers)
 	r.Get("/api/rental", s.rental)
 	r.Post("/api/rental", s.rental)
 	r.Get("/api/system/bbr", s.systemBBR)
@@ -934,7 +943,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	if key == coverSetting || key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
+	if strings.HasPrefix(key, "exit_dns_") || key == coverSetting || key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
 		http.NotFound(w, r)
 		return
 	}

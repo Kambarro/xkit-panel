@@ -256,6 +256,11 @@ func (s *Server) rollbackNode(snap RollbackSnapshot) error {
 	if id == "" {
 		return fmt.Errorf("в сохранённом состоянии нет идентификатора")
 	}
+	unlock, err := s.nodesAPI().LockNodeEdit(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	n := s.getNode(id)
 	if n == nil {
 		return fmt.Errorf("нода %s не найдена", id)

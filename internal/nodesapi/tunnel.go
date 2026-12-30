@@ -115,7 +115,7 @@ func (a *API) UpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id обязателен", 400)
 		return
 	}
-	unlock, err := a.LockNodeChange(body.ID)
+	unlock, err := a.LockNodeEdit(body.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return

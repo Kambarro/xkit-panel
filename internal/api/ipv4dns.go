@@ -6,8 +6,10 @@ package api
 // dns.queryStrategy=UseIPv4 + публичные резолверы + freedom.domainStrategy=UseIPv4.
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"os"
+	"strings"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
 )
@@ -18,12 +20,6 @@ func ipv4OnlyDNS() map[string]any {
 		"servers":       []any{"1.1.1.1", "8.8.8.8"},
 		"queryStrategy": "UseIPv4",
 	}
-}
-
-// freedomIPv4 — freedom-outbound с IPv4-only резолвом доменов.
-func freedomIPv4(tag string) map[string]any {
-	return map[string]any{"tag": tag, "protocol": "freedom",
-		"settings": map[string]any{"domainStrategy": "UseIPv4"}}
 }
 
 // masterConfigPath — путь config.json мастера (var для подмены в тестах).
@@ -46,14 +42,17 @@ func ensureMasterIPv4DNS(path string) (bool, error) {
 		return false, err
 	}
 	var cfg map[string]any
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return false, err
+	if jsonv2.Unmarshal(data, &cfg) != nil || cfg == nil {
+		return false, errors.New("неоднозначная конфигурация Xray")
 	}
-	changed := false
-	if _, ok := cfg["dns"].(map[string]any); !ok {
-		cfg["dns"] = ipv4OnlyDNS()
-		changed = true
+	// Existing DNS (including owner-defined DNS) and its freedom strategy are
+	// changed only by the explicit DNS transaction, never by startup repair.
+	for k, v := range cfg {
+		if strings.EqualFold(k, "dns") && (k != "dns" || v != nil) {
+			return false, nil
+		}
 	}
+	cfg["dns"] = ipv4OnlyDNS()
 	if obs, ok := cfg["outbounds"].([]any); ok {
 		for _, o := range obs {
 			om, ok := o.(map[string]any)
@@ -67,12 +66,8 @@ func ensureMasterIPv4DNS(path string) (bool, error) {
 			if st["domainStrategy"] != "UseIPv4" {
 				st["domainStrategy"] = "UseIPv4"
 				om["settings"] = st
-				changed = true
 			}
 		}
-	}
-	if !changed {
-		return false, nil
 	}
 	out := marshalJSONIndentLogged(cfg)
 	// ЕДИНАЯ атомарная запись config.json мастера (temp→fsync→rename).

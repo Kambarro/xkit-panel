@@ -60,6 +60,14 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 		return err
 	}
 	sameDisk := bytes.Equal(bytes.TrimSpace(old), next)
+	if !sameDisk {
+		if err := MasterConfigFence(masterConfigPath, b.store); err != nil {
+			if !sameRouting(old, next) {
+				return err
+			}
+			sameDisk = true
+		}
+	}
 	changedUsers := len(changes) > 0 && !proto.Equal(&router.Config{Rule: oldPB}, &router.Config{Rule: pb})
 	previous, err := parseRoutingSnapshot(old)
 	if err != nil {
@@ -96,7 +104,9 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 			old, previous, diskChanged = safe, snapshot, true
 		}
 		if diskChanged {
-			if err := WriteConfigAtomic(masterConfigPath, old); err != nil {
+			if err := MasterConfigFence(masterConfigPath, b.store); err != nil {
+				cause = errors.Join(cause, err)
+			} else if err := WriteConfigAtomic(masterConfigPath, old); err != nil {
 				cause = errors.Join(cause, fmt.Errorf("restore previous config: %w", err))
 			}
 		}
@@ -116,6 +126,9 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 		}
 	}
 	// With no assignment transaction, keep the deny on disk even if Xray is offline.
+	if err := b.checkLeaseWrites(in, writes); err != nil {
+		return err
+	}
 	persistGuard := guarded && len(writes) == 0
 	if persistGuard && !sameDisk {
 		if err := WriteConfigAtomic(masterConfigPath, next); err != nil {
@@ -140,7 +153,7 @@ func (b *Balancer) applyBatch(ctx context.Context, in *routingInputs, changes []
 			return restore(err, true)
 		}
 	}
-	if err := b.store.SetAssignmentBatch(ctx, writes); err != nil {
+	if err := b.commitAssignments(ctx, in, writes); err != nil {
 		return restore(err, !sameDisk)
 	}
 	b.checkGuard = guarded
@@ -199,7 +212,7 @@ func (in *routingInputs) guardedWrites(changes []store.Assignment) []store.Assig
 	}
 	writes := make([]store.AssignmentChange, 0, len(changes))
 	for _, a := range changes {
-		w := store.AssignmentChange{Assignment: a, ClientCountry: in.countryByEmail[a.Email]}
+		w := store.AssignmentChange{Assignment: a, ClientCountry: in.countryByEmail[a.Email], Lease: in.leases[a.NodeID]}
 		rows := in.byEmail[a.Email]
 		for _, prev := range rows {
 			if a.Country == prev.Country {
@@ -208,8 +221,9 @@ func (in *routingInputs) guardedWrites(changes []store.Assignment) []store.Assig
 			}
 		}
 		if prev := in.base[a.Email]; prev != nil {
-			if n := in.nodeByID[prev.NodeID]; n != nil && (!n.Enabled || n.Health == "down" || n.Billing.Limited()) {
+			if in.nodeByID[prev.NodeID] != nil && in.target(prev) == nil {
 				w.FailedSource = prev.NodeID
+				w.UnverifiedSource = in.withheld[prev.NodeID]
 			}
 		}
 		writes = append(writes, w)

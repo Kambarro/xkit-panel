@@ -57,8 +57,6 @@ type API struct {
 	MasterSnapshot        func() ([]byte, error)
 	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, tp tunnel.Params) error
-	IPv4OnlyDNS           func() map[string]any
-	FreedomIPv4           func(tag string) map[string]any
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
@@ -108,8 +106,6 @@ type Deps struct {
 	MasterSnapshot        func() ([]byte, error)
 	RestoreMasterOutbound func(string, []byte, map[string]any) error
 	VerifyMTU             func(cfg []byte, section, tag string, tp tunnel.Params) error
-	IPv4OnlyDNS           func() map[string]any
-	FreedomIPv4           func(tag string) map[string]any
 	StopAWGPersist        func(nodeID string)
 	StartApplyJob         func(nodeID, kind string, run func() error) (string, bool)
 	SetJobTransport       func(nodeID, transport string)
@@ -138,7 +134,6 @@ func NewDeps(d Deps) *API {
 		ParamsFromCfg: d.ParamsFromCfg, ApplyBothEnds: d.ApplyBothEnds, SurveyRunning: d.SurveyRunning,
 		GenKeys: d.GenKeys, ValidTunnelField: d.ValidTunnelField, SyncFirewall: d.SyncFirewall,
 		CheckRoute: d.CheckRoute, MasterSnapshot: d.MasterSnapshot, RestoreMasterOutbound: d.RestoreMasterOutbound, VerifyMTU: d.VerifyMTU,
-		IPv4OnlyDNS: d.IPv4OnlyDNS, FreedomIPv4: d.FreedomIPv4,
 		StopAWGPersist: d.StopAWGPersist, StartApplyJob: d.StartApplyJob,
 		SetJobTransport: d.SetJobTransport, DeliverNodeConfig: d.DeliverNodeConfig,
 		RewriteMasterOutbound: d.RewriteMasterOutbound, UserProto: d.UserProto,

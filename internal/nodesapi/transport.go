@@ -34,20 +34,6 @@ func (a *API) verifyMTU(cfg []byte, section, tag string, tp tunnel.Params) error
 	return a.VerifyMTU(cfg, section, tag, tp)
 }
 
-func (a *API) ipv4OnlyDNS() map[string]any {
-	if a.IPv4OnlyDNS == nil {
-		return map[string]any{}
-	}
-	return a.IPv4OnlyDNS()
-}
-
-func (a *API) freedomIPv4(tag string) map[string]any {
-	if a.FreedomIPv4 == nil {
-		return map[string]any{"tag": tag, "protocol": "freedom"}
-	}
-	return a.FreedomIPv4(tag)
-}
-
 func (a *API) stopAWGPersist(nodeID string) {
 	if a.StopAWGPersist != nil {
 		a.StopAWGPersist(nodeID)
@@ -120,6 +106,9 @@ func (a *API) ChangeTransport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "неизвестный транспорт: "+req.Transport, 400)
 		return
 	}
+	if !a.allowNodeEdits(w, req.ID) {
+		return
+	}
 	// survey транспортов этой ноды уже крутится — смена транспорта сломает замеры
 	if err := a.CheckTransportChange(req.ID); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -162,7 +151,7 @@ func (a *API) existingTunnelCertificate(host, sni string) error {
 // обновляет nodes.tunnel/tunnel_cfg, открывает порт на ноде. Ключи транспортов
 // генерируются заново. Для диагностики этот путь использовать нельзя.
 func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
-	unlock, err := a.LockNodeChange(nodeID)
+	unlock, err := a.LockNodeEdit(nodeID)
 	if err != nil {
 		return err
 	}
@@ -222,28 +211,24 @@ func (a *API) ApplyTransport(nodeID string, tr tunnel.Transport) error {
 		tp.Hy2Pass = util.RandomHex(16)
 		tp.Hy2Obfs = util.RandomHex(8)
 	}
-	// 1) новый inbound ноды
-	nodeIB, err := tp.NodeInbound()
-	if err != nil {
-		return fmt.Errorf("tunnel config: %w", err)
-	}
-	nodeCfgMap := map[string]any{
-		"log":       map[string]any{"loglevel": "warning"},
-		"dns":       a.ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
-		"inbounds":  []any{nodeIB},
-		"outbounds": []any{a.freedomIPv4("direct"), map[string]any{"tag": "blackhole", "protocol": "blackhole"}},
-		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
-	}
-	nodeCfgBytes := httpx.MarshalIndentLogged(nodeCfgMap)
-	if err := a.EnsureTunnelAccess(nodeID, host, port, tr); err != nil {
-		return err
-	}
+
 	// Старые установки могут не иметь last_good_cfg. Для отката нужна
 	// именно текущая конфигурация до первой записи, не кэш прошлой операции.
 	const readConfig = `cat /usr/local/etc/xray/config.json`
 	previous, err := a.SSH(host, readConfig)
 	if err != nil || !json.Valid([]byte(previous)) {
 		return fmt.Errorf("не удалось сохранить конфигурацию ноды перед сменой транспорта")
+	}
+	servers, err := a.NodeExitDNS(nodeID, host, previous)
+	if err != nil {
+		return err
+	}
+	nodeCfgBytes, err := BuildNodeConfig(tp, servers)
+	if err != nil {
+		return err
+	}
+	if err := a.EnsureTunnelAccess(nodeID, host, port, tr); err != nil {
+		return err
 	}
 	masterSnap, err := a.masterSnapshot()
 	if err != nil || !json.Valid(masterSnap) || a.RestoreMasterOutbound == nil {

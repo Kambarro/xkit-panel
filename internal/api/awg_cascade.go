@@ -25,12 +25,14 @@ import (
 
 type awgCascade struct {
 	pathMu      sync.Mutex
+	dnsServers  []string // immutable under mu; pathMu serializes changes
 	pathTarget  awgPathTarget
 	originalIP  netip.Addr
 	mu          sync.Mutex
 	client      *amnezia.Client
 	socksLn     net.Listener
 	socksPort   int
+	probes      sync.Map // loopback peer address -> *awgProbeDial, only during CONNECT
 	nodeID      string
 	nodePub     string
 	nodePort    int
@@ -60,6 +62,12 @@ func (s *Server) awgCascadeHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id обязателен", 400)
 		return
 	}
+	unlock, err := s.nodesAPI().LockNodeEdit(req.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	defer unlock()
 	var host string
 	if err := s.store.DB().QueryRow(`SELECT host FROM nodes WHERE id=?`, req.ID).Scan(&host); err != nil {
 		http.Error(w, "нода не найдена", 404)
@@ -103,7 +111,7 @@ func (s *Server) awgCascadeTest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	start := time.Now()
-	conn, err := c.client.DialContext(ctx, "tcp", addr)
+	conn, err := c.dialAWG(ctx, "tcp", addr, false)
 	if err != nil {
 		writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "ms": time.Since(start).Milliseconds()})
 		return
@@ -256,6 +264,10 @@ func (s *Server) startAWGCascade(nodeID, host string, awgPort int) (*awgCascade,
 	if awgPort < 1 || awgPort > 65535 {
 		return nil, fmt.Errorf("некорректный порт AWG")
 	}
+	// Refuse unsupported DNS before even requesting tunnel access on the node.
+	if _, err := s.savedAWGDNS(nodeID); err != nil {
+		return nil, err
+	}
 	// Do not stop a working cascade when the new UDP path is blocked.
 	target, err := s.nodesAPI().AWGEnsureTunnelAccess(nodeID, host, awgPort)
 	if err != nil {
@@ -278,7 +290,16 @@ func (s *Server) startCascade(nodeID string, target nodesapi.AWGTarget, addr net
 	gate := &s.pathSlot(nodeID).agentMu
 	gate.Lock()
 	defer gate.Unlock()
+	// Re-read under the same gate as a live DNS change. MTU restarts and
+	// rollbacks also enter here, without going through startAWGCascade.
+	servers, err := s.savedAWGDNS(nodeID)
+	if err != nil {
+		return nil, err
+	}
 	endpoint, awgPort := addr.String(), int(addr.Port())
+	if pending, err := s.store.PendingExitDNS(""); err != nil || pending && (changingMTU || !s.canResumeDNSCascade(nodeID, awgPort)) {
+		return nil, errXrayDNSBusy
+	}
 	// ключи мастера-клиента
 	mPriv, mPub, err := amnezia.GenKeyPair()
 	if err != nil {
@@ -332,7 +353,7 @@ func (s *Server) startCascade(nodeID string, target nodesapi.AWGTarget, addr net
 		return nil, fmt.Errorf("master AWG client: %w", err)
 	}
 	// 3) локальный SOCKS5 сервер → форвардинг через AWG-туннель
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, reuseOutbound, err := s.masterSOCKSListener(nodeID)
 	if err != nil {
 		client.Stop()
 		return nil, fmt.Errorf("socks listen: %w", err)
@@ -341,14 +362,17 @@ func (s *Server) startCascade(nodeID string, target nodesapi.AWGTarget, addr net
 	c := &awgCascade{client: client, socksLn: ln, socksPort: socksPort, nodeID: nodeID,
 		nodePub: nodePub, nodePort: awgPort, params: params, mtuOverride: saved.MTUOverride, masterPriv: mPriv, masterPub: mPub,
 		masterIP: masterIP, subnet: subnet, running: true}
+	c.installDNS(servers)
 	go c.socksServe()
 	cascadesMu.Lock()
 	cascades[nodeID] = c
 	cascadesMu.Unlock()
 
 	// Не заменяем сохранённый MTU, пока мастер не подтвердил маршрут через SOCKS.
-	if err := s.setMasterOutboundSOCKS(nodeID, socksPort); err != nil {
-		return c, fmt.Errorf("не удалось подтвердить маршрут каскада AWG")
+	if !reuseOutbound {
+		if err := s.setMasterOutboundSOCKS(nodeID, socksPort); err != nil {
+			return c, fmt.Errorf("не удалось подтвердить маршрут каскада AWG")
+		}
 	}
 	paramsJSON := marshalJSONLogged(saved)
 	if err := s.store.UpsertAWGCascade(store.AWGCascade{NodeID: nodeID, Port: awgPort, MasterPriv: mPriv, MasterPub: mPub,
@@ -523,7 +547,17 @@ func (c *awgCascade) handleSocks(conn net.Conn) {
 	// dial через AWG-туннель
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	target, err := c.client.DialContext(ctx, "tcp", addr)
+	var target net.Conn
+	var err error
+	if p, ok := c.probes.Load(conn.RemoteAddr().String()); ok && p.(*awgProbeDial).addr == addr {
+		probe := p.(*awgProbeDial)
+		target, err = c.dialAWG(probe.ctx, "tcp", addr, true)
+		if err == errAWGProbeDNS {
+			probe.dnsFailed.Store(true)
+		}
+	} else {
+		target, err = c.dialAWG(ctx, "tcp", addr, false)
+	}
 	if err != nil {
 		log.Printf("AWG socks dial %s: %v", addr, err)
 		conn.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})

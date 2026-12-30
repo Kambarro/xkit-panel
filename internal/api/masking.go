@@ -407,7 +407,7 @@ func (s *Server) patchRealityDestLocked(dest string) (bool, error) {
 	s.rebuildConfigClients(cfg)
 	out := marshalJSONIndentLogged(cfg)
 	// ЕДИНАЯ атомарная запись config.json мастера (temp→fsync→rename).
-	if err := writeMasterConfigAtomic(out); err != nil {
+	if err := s.writeMasterConfigAtomic(out); err != nil {
 		return false, err
 	}
 	return true, nil

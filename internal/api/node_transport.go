@@ -28,7 +28,7 @@ func (s *Server) transportSwitch() *nodesapi.TransportSwitch {
 	return &nodesapi.TransportSwitch{
 		API:           s.nodesAPI(),
 		ReadLocked:    func() ([]byte, error) { return os.ReadFile(masterConfigPath) },
-		RestoreLocked: restoreOutboundLocked,
+		RestoreLocked: s.restoreOutboundLocked,
 		Restart:       s.restartSwitchMaster,
 		RollbackCandidate: func(ctx context.Context, id string, file map[string]any, plan tunnel.Params, digest string) (bool, error) {
 			if s.xray == nil {

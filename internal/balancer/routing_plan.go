@@ -34,6 +34,10 @@ type routingInputs struct {
 	managedAWG     bool
 	recovering     bool
 	unobserved     map[string]bool
+	dnsSticky      map[string]bool
+	paths          map[string]store.AssignmentPath
+	leases         map[string]*store.AssignmentLease
+	withheld       map[string]store.AssignmentPath
 }
 
 func loadRoutingInputs(st *store.Store) (*routingInputs, error) {
@@ -132,21 +136,21 @@ func (in *routingInputs) budgetBlocked() bool {
 			limited = true
 			continue
 		}
-		if n.Health != "down" {
+		if !store.RouteUnavailable(n.Health) {
 			return false
 		}
 	}
 	return limited
 }
 
-func (in *routingInputs) allDown() bool {
+func (in *routingInputs) allUnavailable() bool {
 	if in.mode == "solo" {
 		return false
 	}
 	down := false
 	for _, n := range in.nodes {
 		if n.Enabled {
-			if n.Health != "down" {
+			if !store.RouteUnavailable(n.Health) {
 				return false
 			}
 			down = true
@@ -164,7 +168,11 @@ func (in *routingInputs) target(a *store.Assignment) *store.Node {
 		return nil
 	}
 	n := in.nodeByID[a.NodeID]
-	if n == nil || !n.Enabled || n.Health == "down" || n.Billing.Limited() {
+	if n == nil || !n.Enabled || n.Billing.Limited() || n.Health == "down" {
+		return nil
+	}
+	// Never apply the grace period to a new country or a proposed placement.
+	if n.Health == store.HealthUnverified && (!in.dnsSticky[n.ID] || a != in.base[a.Email] || !store.SameCountry(a.Country, in.countryByEmail[a.Email])) {
 		return nil
 	}
 	return n
@@ -172,14 +180,25 @@ func (in *routingInputs) target(a *store.Assignment) *store.Node {
 
 // A sync or point assignment can precede the recovery tick. Keep the live
 // fallback behind valid routes until the last stranded client has a target.
-func (b *Balancer) routingInputs(_ context.Context) (*routingInputs, error) {
+func (b *Balancer) routingInputs(ctx context.Context) (*routingInputs, error) {
 	in, err := loadRoutingInputs(b.store)
+	if err == nil {
+		err = b.checkAssignmentPaths(ctx, in)
+	}
 	if err != nil || b.xray == nil || in.mode == "solo" {
 		return in, err
 	}
+	for _, n := range in.nodes {
+		if _, explicit := in.paths[n.ID]; !explicit && b.dnsSticky(n) {
+			if in.dnsSticky == nil {
+				in.dnsSticky = make(map[string]bool)
+			}
+			in.dnsSticky[n.ID] = true
+		}
+	}
 	// Never require a live RPC before saving a guard for an offline restart.
 	// Retry through recovery even if the original sticky row is usable again.
-	in.recovering = b.checkGuard || in.budgetBlocked() || in.allDown() || slices.ContainsFunc(in.clients, func(cl store.Client) bool {
+	in.recovering = b.checkGuard || in.budgetBlocked() || in.allUnavailable() || slices.ContainsFunc(in.clients, func(cl store.Client) bool {
 		return cl.Enabled && in.target(in.base[cl.Email]) == nil
 	})
 	return in, nil
@@ -272,7 +291,7 @@ func (in *routingInputs) userRules(proposed []store.Assignment) ([]*router.Routi
 		}
 	}
 	budget := in.budgetBlocked()
-	if budget || in.allDown() || pending && in.mode != "solo" && in.hasNodes {
+	if budget || in.allUnavailable() || pending && in.mode != "solo" && in.hasNodes {
 		prefix := "node-deny-"
 		if budget {
 			prefix = "budget-deny-"

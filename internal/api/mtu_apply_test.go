@@ -15,6 +15,19 @@ import (
 	"github.com/kambarro/xkit-panel/internal/tunnel"
 )
 
+func legacyMTUConfig(t *testing.T, tp tunnel.Params) string {
+	t.Helper()
+	ib, err := tp.NodeInbound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"inbounds": []any{ib}, "outbounds": []any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func setupMTUApplyTest(t *testing.T, nodeMTU int) (*Server, *store.Store, string) {
 	t.Helper()
 	st := testStoreAPI(t)
@@ -55,17 +68,49 @@ esac
 	if err := os.WriteFile(masterCfg, []byte(`{"inbounds":[],"outbounds":[{"tag":"direct","protocol":"freedom"}]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// A-01: readback-мок node config теперь содержит sockopt.tcpMaxSeg (= MTU-40),
-	// как реальный генератор (поле sockopt.mtu ядром не читается).
-	var sockoptPart string
-	if nodeMTU > 0 {
-		sockoptPart = fmt.Sprintf(`,"sockopt":{"tcpMaxSeg":%d}`, nodeMTU-40)
-	}
-	cfg := fmt.Sprintf(`{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"ws"%s}}],"outbounds":[]}`, sockoptPart)
+	s := NewServer(st, nil, "test", "vpn.example.com")
+	n := s.getNode("node-mtu")
+	tp := s.paramsFromCfg(n.Tunnel, n.Host, n.Port, n.TunnelCfg)
+	tp.MTU = nodeMTU
+	cfg := legacyMTUConfig(t, tp)
 	if err := os.WriteFile(nodeCfg, []byte(cfg), 0644); err != nil {
 		t.Fatal(err)
 	}
-	return NewServer(st, nil, "test", "vpn.example.com"), st, masterCfg
+	mtuTestWorker(t, nodeCfg)
+	return s, st, masterCfg
+}
+
+func TestMTULegacyInboundOwnership(t *testing.T) {
+	const id = "node-mtu"
+	s, st, master := setupMTUApplyTest(t, 1340)
+	n := s.getNode(id)
+	tp := s.paramsFromCfg(n.Tunnel, n.Host, n.Port, n.TunnelCfg)
+	tp.MTU = 1340
+	if servers, err := s.nodesAPI().NodeExitDNS(id, n.Host, legacyMTUConfig(t, tp)); err != nil || len(servers) != 0 {
+		t.Fatal("отклонён штатный прежний вход с другим MSS", err)
+	}
+	tp.Path = "/changed-before-apply"
+	foreign := legacyMTUConfig(t, tp)
+	path := os.Getenv("MTU_NODE_CONFIG")
+	if err := os.WriteFile(path, []byte(foreign), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetNodeMTU(id, 1340)
+	if err := s.reapplyNodeTunnel(id); err == nil {
+		t.Error("принят чужой WS path без секции DNS")
+	}
+	for file, want := range map[string]string{path: foreign, master: string(before)} {
+		if got, e := os.ReadFile(file); e != nil || string(got) != want {
+			t.Error("изменён файл", file)
+		}
+	}
+	if st.NodeLastGoodCfg(id) != "" {
+		t.Error("опубликован некорректный резерв")
+	}
 }
 
 // pollApplyDone — подождать завершения фоновой операции применения ноды
@@ -96,7 +141,13 @@ func TestMTUTCPOriginalIPv6(t *testing.T) {
 	if err := s.reapplyNodeTunnel(id); err == nil || !strings.Contains(err.Error(), "tcpMaxSeg=1357") {
 		t.Errorf("unexpected node readback result: %v", err)
 	}
-	if err := os.WriteFile(os.Getenv("MTU_NODE_CONFIG"), []byte(st.NodeLastGoodCfg(id)), 0600); err != nil {
+	if st.NodeLastGoodCfg(id) != "" {
+		t.Fatal("failed readback published a new backup")
+	}
+	n := s.getNode(id)
+	tp := s.paramsFromCfg(n.Tunnel, n.Host, n.Port, n.TunnelCfg)
+	tp.MTU = 1397
+	if err := os.WriteFile(os.Getenv("MTU_NODE_CONFIG"), []byte(s.buildNodeConfig(tp)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.reapplyNodeTunnel(id); err != nil {
@@ -143,6 +194,10 @@ func TestSetNodeMTUVerifiesBothConfigs(t *testing.T) {
 	}
 	if failed, _ := pollApplyDone(t, "node-mtu"); failed {
 		t.Fatal("apply завершилась ошибкой на корректных конфигах")
+	}
+	legacy, err := os.ReadFile(os.Getenv("MTU_NODE_CONFIG"))
+	if err != nil || strings.Contains(string(legacy), `"dns"`) || string(legacy) != st.NodeLastGoodCfg("node-mtu") {
+		t.Fatal("смена MTU добавила DNS в прежний конфиг или потеряла резерв")
 	}
 	data, err := os.ReadFile(masterCfg)
 	if err != nil {
@@ -275,7 +330,7 @@ func TestTransportInheritsOneMTUSnapshot(t *testing.T) {
 			}
 			oldMaster := read(master)
 			node := os.Getenv("AWG_TEST_NODE")
-			const oldNode = `{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria"}}],"outbounds":[]}`
+			oldNode := legacyMTUConfig(t, srv.paramsFromCfg(before.Tunnel, before.Host, before.Port, before.TunnelCfg))
 			if err := os.WriteFile(node, []byte(oldNode), 0600); err != nil {
 				t.Fatal(err)
 			}

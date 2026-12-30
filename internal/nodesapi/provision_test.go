@@ -55,6 +55,25 @@ func fixturePanelKey(t *testing.T) {
 	}
 }
 
+// Match AddNode: a disabled row exists before the installer consults DNS.
+// The SSH trace must still include key installation and independent verification.
+func pendingBootstrapNode(t *testing.T, st *store.Store, port int) {
+	t.Helper()
+	if err := st.UpsertNode(store.Node{ID: "n", Name: "node", Host: "198.51.100.1", SSHPort: port, Port: 23456, Tunnel: "reality", Health: "provisioning"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvisionWithoutNodeCannotWrite(t *testing.T) {
+	st := provisionFixture(t, `case "$*" in *'echo OK; hostname'*) exit 0;; *) echo unexpected >> "$TRACE"; exit 1;; esac`)
+	if New(st).provisionNode("n", "198.51.100.1", 2222, 23456, "reality", "root", "", "custom", "node", "auto") {
+		t.Fatal("accepted missing installation row")
+	}
+	if _, err := os.Stat(os.Getenv("TRACE")); !os.IsNotExist(err) {
+		t.Fatal("continued after the node disappeared")
+	}
+}
+
 func TestProvisionRootKeyBootstrap(t *testing.T) {
 	for _, mode := range []string{"custom", "password", "unknown-source", "install-failed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -79,6 +98,7 @@ case "$*" in
    case "$*" in *"-i $PANEL_KEY "*) echo "${0##*/}" >> "$TRACE";; *) echo unsafe >> "$TRACE";; esac
    exit 1;;
 esac`)
+			pendingBootstrapNode(t, st, 2222)
 			key, pass := "custom", ""
 			if mode == "password" {
 				key, pass = "", "fixture"
@@ -115,6 +135,7 @@ case "$*" in *"-i $PANEL_KEY "*'root@198.51.100.1'*)
   exit 1;;
 esac
 exit 0`)
+	pendingBootstrapNode(t, st, 22)
 	var msg string
 	a := NewDeps(Deps{Store: st, ProvisionError: func(_, m string) { msg = m }})
 	if a.provisionNode("n", "198.51.100.1", 22, 23456, "reality", "root", "", "custom", "node", "auto") {

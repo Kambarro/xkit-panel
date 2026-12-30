@@ -45,9 +45,12 @@ def helper(op, obj):
     return json.loads(result) if result.strip() else None
 
 
-def load_config():
+def load_config(expected_seal=None):
     global CFG
-    seal = json.loads((ROOT / 'installed.json').read_text())
+    raw = (ROOT / 'installed.json').read_bytes()
+    if expected_seal is not None and hashlib.sha256(raw).hexdigest() != expected_seal:
+        raise RuntimeError('independent recovery bundle changed')
+    seal = json.loads(raw)
     for name in ('xkit-panel-tool', 'update_worker.py', 'allowed_signers', 'config.json', 'xkit-panel-recovery.sh'):
         if digest(ROOT / name) != seal.get(name):
             raise RuntimeError('independent recovery helper damaged: ' + name)
@@ -130,6 +133,29 @@ def restore_services(previous):
         command(['systemctl', 'reload', '--', 'nginx'])
 
 
+def check_dns(want, rollback, data_source):
+    # Only the verified executable (never a plan, tag or baseline manifest)
+    # can declare support for carrying an unresolved DNS state forward.
+    if want.get('dns_state_v1') is True and data_source == rollback:
+        return
+    for directory in {rollback, data_source}:
+        try:
+            import sqlite3
+            uri = (directory / 'panel.db.snapshot').as_uri() + '?mode=ro'
+            db = sqlite3.connect(uri, uri=True)
+            try:
+                blocked, = db.execute("""
+                    SELECT EXISTS(SELECT 1 FROM nodes WHERE enabled=1 AND health='unverified')
+                        OR EXISTS(SELECT 1 FROM settings WHERE key GLOB 'exit_dns_decision_v1:*')
+                """).fetchone()
+            finally:
+                db.close()
+        except Exception as error:
+            raise RuntimeError('Не удалось проверить состояние DNS в снимке БД') from error
+        if blocked:
+            raise RuntimeError('Сначала завершите сверку DNS и дождитесь подтверждения состояния нод')
+
+
 def transaction(job):
     # The descriptor stays owned by the independent worker across panel restart.
     lock = open(CFG['db'] + '.restore.lock', 'a+b')
@@ -180,6 +206,7 @@ def transaction(job):
             data_source = baseline
         step(job, 'database')
         state(job, 'preparing')
+        check_dns(want, rollback, data_source)
         # Probe a snapshot, never the live DB; candidate cannot migrate user data.
         try:
             command([candidate, '--check-db', data_source / 'panel.db.snapshot'])
@@ -191,6 +218,7 @@ def transaction(job):
         command(['systemctl', 'stop', '--', CFG['service']])
         step(job, 'snapshot')
         snapshot(rollback, old, bool(job.get('recovery')))  # refresh after quiesce: preserve final committed writes
+        check_dns(want, rollback, data_source)
         if job['channel'] == 'dev':
             if old['channel'] == 'main':
                 snapshot(baseline, old)
@@ -312,14 +340,22 @@ def recover(args):
 
 
 def main():
+    global ROOT, TOOL
     parser = argparse.ArgumentParser(description='Independent XKIT Panel recovery; no HTTP API or primary binary required')
+    if Path(__file__).name == 'guarded_worker.py':
+        parser.add_argument('--bundle', nargs=2, required=True, help=argparse.SUPPRESS)
     parser.add_argument('action', choices=('recover', 'apply'))
     parser.add_argument('plan', nargs='?')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--restore-data', action='store_true', help='restore pre-dev DB/config; post-snapshot changes will be lost')
     parser.add_argument('--yes', action='store_true', help='confirm data loss when --restore-data is selected')
     args = parser.parse_args()
-    load_config()
+    if getattr(args, 'bundle', None):
+        ROOT = Path(args.bundle[0])
+        TOOL = ROOT / 'xkit-panel-tool'
+        load_config(args.bundle[1])
+    else:
+        load_config()
     if args.action == 'apply':
         if not args.plan:
             raise RuntimeError('job plan required')

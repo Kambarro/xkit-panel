@@ -34,7 +34,7 @@ case "$*" in
     printf '%s' "$remote" | cut -d "'" -f2 | head -1 | base64 -d > "$AWG_TEST_NODE" || exit 1
     echo active ;;
   *"systemctl restart xray"*) echo active ;;
-  *"cat /usr/local/etc/xray/config.json"*) if [ -f "$AWG_TEST_NODE" ];then cat "$AWG_TEST_NODE";else echo '{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"hysteria","sockopt":{"mtu":1280}}}],"outbounds":[]}';fi ;;
+  *"cat /usr/local/etc/xray/config.json"*) if [ -f "$AWG_TEST_NODE" ];then cat "$AWG_TEST_NODE";else printf '%s' "$AWG_LEGACY_CONFIG";fi ;;
   *) echo OK ;;
 esac
 `,
@@ -74,7 +74,10 @@ esac
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return NewServer(st, nil, "test", "vpn.example.com"), cfgPath
+	s := NewServer(st, nil, "test", "vpn.example.com")
+	n := s.getNode(awgRegressionNode)
+	t.Setenv("AWG_LEGACY_CONFIG", legacyMTUConfig(t, s.paramsFromCfg(n.Tunnel, n.Host, n.Port, n.TunnelCfg)))
+	return s, cfgPath
 }
 
 func writeAWGRegressionConfig(t *testing.T, path string, outbound map[string]any) {

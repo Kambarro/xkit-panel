@@ -45,7 +45,7 @@ func (p *placement) plan(failed map[string]bool, frozen map[string]bool, promote
 			if cur != nil {
 				n = p.in.nodeByID[cur.NodeID]
 			}
-			emergency := n != nil && (!n.Enabled || n.Health == "down" || n.Billing.Limited())
+			emergency := n != nil && p.in.target(cur) == nil
 			if failed != nil && (!emergency || !failed[n.ID]) {
 				continue
 			}

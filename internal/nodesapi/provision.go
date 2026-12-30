@@ -131,10 +131,19 @@ func (a *API) AddNode(w http.ResponseWriter, r *http.Request) {
 	n := store.Node{ID: nodeID, Name: body.Name, Country: body.Country, CountryCode: code,
 		Priority: body.Priority, Price: body.Price, Host: body.Host, Port: body.Port, SSHPort: sshPort,
 		Tunnel: body.Tunnel, Health: "provisioning", Expiry: expiry, Enabled: false}
-	// AUDIT-4a (Critical): UpsertNode ошибка игнорировалась — goroutine запускалась
-	// даже при провале INSERT → фантомная нода в UI, SSH без записи для отката.
-	if err := a.Store.UpsertNode(n); err != nil {
+	// A second ID for this host would invalidate the first node's DNS proof.
+	// Check in the INSERT, not before it; never replace a concurrent install.
+	result, err := a.Store.DB().ExecContext(r.Context(), `INSERT INTO nodes
+		(id,name,country,country_code,priority,price,host,port,ssh_port,tunnel,tunnel_cfg,health,expiry,enabled,capacity,note)
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+			SELECT 1 FROM nodes WHERE lower(host)=lower(?) AND NOT `+store.NodeDNSWritableSQL+`)`,
+		n.ID, n.Name, n.Country, n.CountryCode, n.Priority, n.Price, n.Host, n.Port, n.SSHPort, n.Tunnel, n.TunnelCfg, n.Health, n.Expiry, n.Enabled, n.Capacity, n.Note, n.Host)
+	if err != nil {
 		http.Error(w, "save node: "+err.Error(), 500)
+		return
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		http.Error(w, ErrDNSUnconfirmed.Error(), http.StatusConflict)
 		return
 	}
 	// SSH-оркестрация установки ноды (асинхронно, статус в events)
@@ -168,10 +177,11 @@ func (a *API) provisionNode(nodeID, host string, sshPort, port int, tunnelType, 
 	}
 	// SSH команда helper
 	checking := "accept-new"
+	var existing bool
 	if pathMode == "" {
 		// The legacy SSH installer rebuilds the entire config. Only the
 		// transactional ApplyTransport path may change a managed site.
-		unlock, err := a.LockNodeChange(nodeID)
+		unlock, err := a.LockNodeEdit(nodeID)
 		if err != nil {
 			logEvent("error", err.Error())
 			return false
@@ -189,6 +199,7 @@ func (a *API) provisionNode(nodeID, host string, sshPort, port int, tunnelType, 
 			logEvent("error", "Повторная установка недоступна: проверьте ноду и используйте смену транспорта без переустановки")
 			return false
 		}
+		existing = cfg != ""
 		checking = "yes"
 	}
 	connectionArgs := func(flag string) []string {
@@ -247,6 +258,24 @@ func (a *API) provisionNode(nodeID, host string, sshPort, port int, tunnelType, 
 		return
 	}
 	checking = "yes"
+	// A repair may replace the whole file. Check ownership before the first
+	// write and pin the same receipt for generation, not a mutable template.
+	servers, err := a.Store.EffectiveExitDNS(nodeID)
+	if err != nil || (!existing && len(servers) > 0) {
+		logEvent("error", "не подтверждены настройки DNS ноды")
+		return false
+	}
+	var previous string
+	if existing {
+		previous, err = sshCmd(`cat /usr/local/etc/xray/config.json`)
+		if err == nil {
+			servers, err = a.NodeExitDNS(nodeID, host, previous)
+		}
+		if err != nil {
+			logEvent("error", "не подтверждены конфигурация Xray и DNS ноды")
+			return false
+		}
+	}
 	// До записи ключей, hardening и остановки действующего Xray.
 	if _, err := sshCmd(`command -v ss >/dev/null && command -v ip >/dev/null && ss -Hln >/dev/null || exit 1
 if command -v ufw >/dev/null || [ -x /usr/sbin/ufw ]; then python3 -I -c 'import ipaddress'; fi`); err != nil {
@@ -440,20 +469,18 @@ if command -v ufw >/dev/null || [ -x /usr/sbin/ufw ]; then python3 -I -c 'import
 		tp.Hy2Obfs = util.RandomHex(8)
 	}
 	step(4, "Конфигурация Xray")
-	// конфиг ноды через пакет tunnel (inbound + outbounds + routing)
-	nodeIB, err := tp.NodeInbound()
+	if existing {
+		current, e := sshCmd(`cat /usr/local/etc/xray/config.json`)
+		if e != nil || current != previous {
+			logEvent("error", "конфигурация ноды изменилась во время установки")
+			return false
+		}
+	}
+	nodeCfgBytes, err := BuildNodeConfig(tp, servers)
 	if err != nil {
-		logEvent("error", "tunnel config: "+err.Error())
-		return
+		logEvent("error", "не удалось собрать конфигурацию Xray")
+		return false
 	}
-	nodeCfgMap := map[string]any{
-		"log":       map[string]any{"loglevel": "warning"},
-		"dns":       a.ipv4OnlyDNS(), // аудит #10: IPv6 ноды мёртв — только A-записи
-		"inbounds":  []any{nodeIB},
-		"outbounds": []any{a.freedomIPv4("direct"), map[string]any{"tag": "blackhole", "protocol": "blackhole"}},
-		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": []any{map[string]any{"type": "field", "port": "0-65535", "outboundTag": "direct"}}},
-	}
-	nodeCfgBytes := httpx.MarshalIndentLogged(nodeCfgMap)
 	nodeCfg := string(nodeCfgBytes)
 
 	// заливаем конфиг через SSH base64-обёрткой (SEC-04: не heredoc — SNI/path
@@ -463,6 +490,13 @@ if command -v ufw >/dev/null || [ -x /usr/sbin/ufw ]; then python3 -I -c 'import
 	if out, err := sshCmd(cfgCmd); err != nil {
 		logEvent("error", "config: "+out)
 		return
+	}
+	if existing {
+		current, e := sshCmd(`cat /usr/local/etc/xray/config.json`)
+		if e != nil || strings.TrimSpace(current) != strings.TrimSpace(nodeCfg) {
+			logEvent("error", "не подтверждена запись конфигурации Xray ноды")
+			return false
+		}
 	}
 	// systemd unit
 	unit := `[Unit]

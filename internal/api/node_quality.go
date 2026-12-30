@@ -47,8 +47,6 @@ func (s *Server) nodesAPI() *nodesapi.API {
 		},
 		RestoreMasterOutbound: s.restoreMasterOutbound,
 		VerifyMTU:             verifyConfigMTU,
-		IPv4OnlyDNS:           ipv4OnlyDNS,
-		FreedomIPv4:           freedomIPv4,
 		StopAWGPersist:        s.stopAWGCascadePersist,
 		StartApplyJob:         s.startApplyJob,
 		SetJobTransport: func(nodeID, tr string) {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -130,14 +129,9 @@ func TestSyncNodeMTUsSkipsAWGAndNoMTU(t *testing.T) {
 
 // TestSyncNodeMTUsErrorEventOnApplyFailure — провал apply → событие error, без зацикливания.
 func TestSyncNodeMTUsErrorEventOnApplyFailure(t *testing.T) {
-	srv, st, masterCfg := setupMTUApplyTest(t, 1340)
+	// Штатный inbound, но при проверке нода по-прежнему отдаёт MTU 1280.
+	srv, st, masterCfg := setupMTUApplyTest(t, 1280)
 	st.SetNodeMTU("node-mtu", 1340)
-	// мастер-конфиг без mtu + сделаем node inbound config несовместимым (mtu=1280),
-	// чтобы verifyConfigMTU провалился → reapplyNodeTunnel вернёт ошибку.
-	nodeCfg := filepath.Join(os.Getenv("MTU_NODE_CONFIG"))
-	if err := os.WriteFile(nodeCfg, []byte(`{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"ws","sockopt":{"tcpMaxSeg":1240}}}]}`), 0644); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(masterCfg, []byte(mtuWithoutMSS), 0644); err != nil {
 		t.Fatal(err)
 	}

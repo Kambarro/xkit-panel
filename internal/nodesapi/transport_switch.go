@@ -45,7 +45,7 @@ func probeSwitch(ctx context.Context, ob map[string]any, tr tunnel.Transport, po
 }
 
 func (a *TransportSwitch) applySwitch(req TransportPlan, write switchWriter, baseline func() error, probe func(context.Context, map[string]any) error) error {
-	unlock, err := a.LockNodeChange(req.ID)
+	unlock, err := a.LockNodeEdit(req.ID)
 	if err != nil {
 		return err
 	}

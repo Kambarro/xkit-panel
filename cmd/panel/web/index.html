@@ -1147,6 +1147,82 @@ dialog.decision{width:min(420px,calc(100vw - 24px));max-height:90dvh;overflow:au
       </div>
       <button class="cell" onclick="showPanelSection('logs')" data-i18n="logs">Журнал</button>
       </details>
+      <details class="category" data-group="server-dns"><summary data-i18n="serverDNS">DNS серверов</summary>
+        <div class="card p-5 mt-4">
+          <h2 class="font-semibold mb-2"><span data-i18n="masterDNS">DNS мастера</span> <span class="hint-q" tabindex="0" role="button" data-guide="server-dns" data-tip="Как отличить задержку DNS от отказа ноды" data-ru-tip="Как отличить задержку DNS от отказа ноды" data-en-tip="Distinguish a DNS delay from a node outage">?</span></h2>
+          <p class="muted text-xs" data-i18n="masterDNSHint">Проверка имени example.com через систему и отдельно по UDP и TCP. Не меняет настройки и не проверяет доступность нод.</p>
+          <button type="button" id="server-dns-check" class="cell px-3 py-2 mt-3 rounded-lg text-sm" onclick="checkServerDNS()" data-i18n="checkMasterDNS">Проверить DNS</button>
+          <div id="server-dns-result" class="text-sm mt-2" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></div>
+          <details id="sysdns" class="net-tune text-sm" style="overflow-wrap:anywhere" ontoggle="if(this.open)systemDNS.run('status')">
+            <summary data-i18n="sysDNSTitle">DNS ОС мастера</summary>
+            <div id="sysdns-info" style="white-space:pre-line"></div>
+            <div id="sysdns-time" class="mt-2 font-semibold" style="color:var(--warn)"></div>
+            <div id="sysdns-vote" hidden>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg" id="sysdns-confirm" onclick="systemDNS.run('confirm')" data-i18n="sysDNSKeep">Подтвердить DNS</button>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg" id="sysdns-rollback" onclick="systemDNS.run('rollback')" data-i18n="sysDNSUndo">Откатить сейчас</button>
+            </div>
+            <button type="button" class="cell px-3 py-2 mt-2 rounded-lg" id="sysdns-status" onclick="systemDNS.run('status')" data-i18n="sysDNSRefresh">Обновить статус</button>
+            <button type="button" class="cell px-3 py-2 mt-2 rounded-lg" id="sysdns-check" onclick="systemDNS.run('check')" data-i18n="sysDNSCheck" hidden>Проверить систему и резерв</button>
+            <div id="sysdns-results" class="text-xs mt-2" style="white-space:pre-line"></div>
+            <details id="sysdns-probes" class="mt-2 text-xs" hidden><summary data-i18n="sysDNSProbes">Ответы UDP и TCP</summary><div style="white-space:pre-line"></div></details>
+            <fieldset id="sysdns-fields" class="min-w-0 mt-3" hidden>
+              <legend class="text-xs muted"><span data-i18n="sysDNSHint">Укажите 2–3 разных публичных IP без портов и URL. Первый — основной, остальные — резерв.</span> <span class="hint-q" tabindex="0" role="button" data-guide="server-dns" data-tip="Как проверить резерв и вернуть прежние DNS" data-ru-tip="Как проверить резерв и вернуть прежние DNS" data-en-tip="Check the backup and restore the old DNS settings">?</span></legend>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg text-xs" onclick="systemDNS.fill(['1.1.1.1','1.0.0.1'])">Cloudflare</button>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg text-xs" onclick="systemDNS.fill(['8.8.8.8','8.8.4.4'])">Google</button>
+              <label class="block mt-2 text-xs" for="sysdns-ip0" data-i18n="sysDNSPrimary">Основной</label>
+              <input id="sysdns-ip0" class="cell w-full px-3 py-2 rounded-lg" autocomplete="off" spellcheck="false" maxlength="39">
+              <label class="block mt-2 text-xs" for="sysdns-ip1" data-i18n="sysDNSBackup">Резерв</label>
+              <div class="flex items-center gap-2"><input id="sysdns-ip1" class="cell min-w-0 w-full px-3 py-2 rounded-lg" autocomplete="off" spellcheck="false" maxlength="39"><button type="button" class="cell px-2 py-2 rounded-lg text-xs" onclick="systemDNS.up(1)" data-i18n="sysDNSUp">Выше</button></div>
+              <label class="block mt-2 text-xs" for="sysdns-ip2" data-i18n="sysDNSExtra">Второй резерв (необязательно)</label>
+              <div class="flex items-center gap-2"><input id="sysdns-ip2" class="cell min-w-0 w-full px-3 py-2 rounded-lg" autocomplete="off" spellcheck="false" maxlength="39"><button type="button" class="cell px-2 py-2 rounded-lg text-xs" onclick="systemDNS.up(2)" data-i18n="sysDNSUp">Выше</button></div>
+              <button type="button" class="cell px-3 py-2 mt-3 rounded-lg" style="color:var(--acc)" id="sysdns-preview" onclick="systemDNS.run('preview')" data-i18n="sysDNSPreview">Проверить и сравнить</button>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg text-xs" id="sysdns-previous" onclick="systemDNS.run('preview','previous')" data-i18n="sysDNSPrevious" hidden>Вернуть предыдущие</button>
+              <button type="button" class="cell px-3 py-2 mt-2 rounded-lg text-xs" id="sysdns-original" onclick="systemDNS.run('preview','original')" data-i18n="sysDNSOriginal" hidden>Вернуть исходные до XKIT</button>
+            </fieldset>
+            <div id="sysdns-message" class="mt-2 text-sm" role="status" style="white-space:pre-line"></div>
+          </details>
+          <p class="muted text-xs mt-3" data-i18n="serverDNSSeparate">DNS подписок задаётся отдельно в экспертном режиме.</p>
+          <button type="button" class="cell px-3 py-2 mt-2 rounded-lg text-sm" data-expert style="display:none" onclick="openSubscriptionDNS()" data-i18n="routeDNS">DNS подписок</button>
+        </div>
+        <div class="card p-5 mt-4">
+          <h2 class="font-semibold mb-2" data-i18n="dnsCoreTitle">Xray мастера</h2>
+          <p class="muted text-xs" data-i18n="dnsCoreHint">Прямые запросы с мастера к DNS из файла Xray. Это не проверка маршрута через ядро.</p>
+          <button type="button" class="cell px-3 py-2 mt-3 rounded-lg text-sm" id="dns-xray-test" onclick="probeDNSView(this,'xray')" data-i18n="dnsCoreTest">Проверить адреса Xray</button>
+          <div id="dns-xray-result" data-dns-report class="text-sm mt-2" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></div>
+        </div>
+        <div class="card p-5 mt-4">
+          <h2 class="font-semibold mb-2" data-i18n="dnsExitTitle">DNS нод</h2>
+          <p class="muted text-xs" data-i18n="dnsExitHint">Нода проверяет свои DNS сама. Для активного AWG можно отдельно проверить DNS внутри туннеля.</p>
+          <button type="button" class="cell px-3 py-2 mt-3 rounded-lg text-sm" id="dns-targets-load" onclick="loadDNSNodes(this)" data-i18n="dnsNodesLoad">Показать ноды</button>
+          <div id="dns-targets" class="text-sm mt-2" style="overflow-wrap:anywhere"></div>
+        </div>
+        <div id="exit-dns" class="card p-5 mt-4 text-sm" style="overflow-wrap:anywhere">
+          <h2 class="font-semibold mb-2"><span data-i18n="exitDNSTitle">DNS выходов · Xray и AWG</span> <span class="hint-q" tabindex="0" role="button" data-guide="server-dns" data-ru-tip="Шаблон применяется к каждой ноде отдельно" data-en-tip="Apply the template to each node separately">?</span></h2>
+          <p class="muted text-xs" data-i18n="exitDNSHint">Настройки панели, а не проверка работающего ядра. Не меняют DNS системы и подписок.</p>
+          <button type="button" class="cell px-3 py-2 mt-2 rounded-lg" id="exit-dns-load" onclick="exitDNS.load()">Настроить DNS</button>
+          <div id="exit-dns-fields" hidden>
+            <label for="exit-dns-target" class="block mt-3 mb-1" data-i18n="exitDNSTarget">Где изменить DNS</label>
+            <select id="exit-dns-target" class="cell rounded-lg py-2 px-2 w-full"></select>
+            <p id="exit-dns-current" class="text-xs muted mt-2" style="white-space:pre-line"></p>
+            <div id="exit-dns-edit" hidden>
+              <label for="exit-dns-mode" class="block mt-3 mb-1" data-i18n="exitDNSMode">Что применить</label>
+              <select id="exit-dns-mode" class="cell rounded-lg py-2 px-2 w-full"></select>
+              <div id="exit-dns-custom" hidden>
+                <div class="flex flex-wrap gap-2 mt-2">
+                  <button type="button" class="cell px-3 py-2 rounded-lg text-xs" onclick="exitDNS.preset('1.1.1.1','1.0.0.1')">Cloudflare</button>
+                  <button type="button" class="cell px-3 py-2 rounded-lg text-xs" onclick="exitDNS.preset('8.8.8.8','8.8.4.4')">Google</button>
+                </div>
+                <label for="exit-dns-servers" class="block text-xs mt-2 mb-1" id="exit-dns-format"></label>
+                <textarea id="exit-dns-servers" rows="3" class="w-full cell px-2 py-2 rounded-lg font-mono text-xs" spellcheck="false" autocomplete="off" autocapitalize="none"></textarea>
+              </div>
+              <button type="button" class="cell px-3 py-2 rounded-lg mt-2" style="color:var(--acc)" id="exit-dns-preview" onclick="exitDNS.preview()" data-i18n="exitDNSPreview">Проверить изменения</button>
+            </div>
+          </div>
+          <div id="exit-dns-msg" class="text-sm mt-2" role="status"></div>
+          <button type="button" class="cell px-3 py-2 rounded-lg mt-2" id="exit-dns-reconcile" onclick="exitDNS.reconcile()" data-i18n="exitDNSReconcile" hidden>Сверить Xray</button>
+          <button type="button" class="cell px-3 py-2 rounded-lg mt-2" id="exit-dns-result" onclick="exitDNS.result()" data-i18n="exitDNSResult" hidden>Проверить результат</button>
+        </div>
+      </details>
       <details class="category" data-group="network"><summary data-i18n="ncNetwork">Сеть и маршрутизация</summary>
       <div class="card p-5 mt-4" id="route-guide">
         <div class="flex items-center justify-between gap-2"><h2 class="font-semibold" data-i18n="routeExit">Куда идёт трафик</h2><button type="button" class="cell px-3 py-2 rounded-lg text-xs" onclick="loadRoutingMode()" data-i18n="routeReload">Обновить</button></div>
@@ -1547,7 +1623,594 @@ Object.assign(I18N.en,{
   guideAutoInfo:"Protection is automatic. If the new panel fails to start, the updater will try to restore the previous version and pre-install data.",
   guideTimeout:"Startup check: up to 90 seconds"
 });
-function applyLang(){translateBalancer();document.documentElement.lang=locale;document.getElementById('locale-tag').textContent=locale;document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});}
+Object.assign(I18N.en,{serverDNS:'Server DNS',masterDNS:'Master DNS',checkMasterDNS:'Check DNS',masterDNSHint:'Look up example.com through the system and separately over UDP and TCP. This does not change settings or test node availability.',serverDNSSeparate:'Subscription DNS is configured separately in expert mode.'});
+Object.assign(I18N.en,{dnsCoreTitle:'Master Xray',dnsCoreHint:'Direct queries from the master to DNS servers listed in the Xray file, not through the running core.',dnsCoreTest:'Check Xray addresses',dnsExitTitle:'Node DNS',dnsExitHint:'Each node checks its own DNS. For active AWG, check DNS inside the tunnel separately.',dnsNodesLoad:'Show nodes'});
+async function dnsRequest(path,body,ms=20000){
+  const res=await fetchWithTimeout(BASE+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error'},ms);
+  if(!res.ok){
+    const err=Error(String(res.status));err.status=res.status;
+    const info=await res.json().catch(()=>null);
+    if(/^[a-z_]{1,48}$/.test(info?.reason||''))err.reason=info.reason;
+    if(res.status===409&&path==='server/dns/system'&&Array.isArray(info?.checks))err.probes={proposed:info.proposed,checks:info.checks};
+    throw err;
+  }
+  const data=await res.json();
+  if(!data||typeof data!=='object'||Array.isArray(data))throw Error();
+  return data;
+}
+async function checkDNSPath(button,id,action){
+  const group=button.closest('[data-address-check]'),out=group.querySelector('[role=status]');
+  const buttons=group.querySelectorAll('button');if(button.disabled)return;
+  buttons.forEach(b=>b.disabled=true);out.report={state:'loading'};drawDNSPath(out);
+  try{
+    const d=await dnsRequest('nodes/dns-path',{id,action});
+    if(!group.isConnected)return;
+    if(d.state==='ready'&&(!d.entries?.length||!d.entries.every(e=>typeof e.ip==='string'&&Number.isFinite(e.verified_at)&&Number.isFinite(e.expires_at)&&e.expires_at>e.verified_at)))throw Error();
+    out.report=d;
+  }catch(e){out.report={state:e.status===409?'busy':'error'};}
+  finally{buttons.forEach(b=>b.disabled=false);drawDNSPath(out);}
+}
+function drawDNSPath(out){
+  const d=out.report;if(!d)return;
+  const messages={
+    loading:tr('Проверяем…','Checking…'),
+    busy:tr('Маршрут занят. Повторите позже.','Route busy. Try again later.'),
+    error:tr('Не удалось получить подтверждение.','Confirmation unavailable.'),
+    disabled:tr('Кеш нужен только для домена и выбранного семейства IP в поддерживаемом туннеле Xray.','The cache requires a domain and a managed IP path on a supported Xray tunnel.'),
+    expired:tr('Подтверждение устарело. Обновите адреса.','Confirmation expired. Refresh the addresses.'),
+    empty:tr('Нет подтверждённых адресов.','No confirmed addresses.'),
+    unavailable:tr('Не удалось подтвердить адрес и работу туннеля.','Could not verify the address and tunnel.')
+  };
+  if(d.state!=='ready'){out.textContent=Object.hasOwn(messages,d.state)?messages[d.state]:messages.unavailable;return;}
+  const stamp=t=>new Date(t*1000).toLocaleString(tr('ru-RU','en-GB'));
+  const lines=d.entries.map(e=>e.ip+' · '+tr('проверен ','verified ')+stamp(e.verified_at)+tr(' · срок до ',' · expires ')+stamp(e.expires_at));
+  if(d.reason)lines.push(tr('Подтверждение неполное или относится к другому адресу. Действующий маршрут не менялся.','Evidence is partial or refers to another address. The current route was not changed.'));
+  out.textContent=lines.join('\n');
+}
+function dnsResultText(r,text){
+  const labels={tls_failed:text('ошибка проверки TLS','TLS verification failed'),incomplete:text('проверка не завершена','check incomplete'),timeout:text('нет ответа вовремя','timed out'),empty:text('нет записей','no records'),no_route:text('нет сетевого маршрута','no network route'),not_found:text('имя не найдено','name not found'),refused:text('соединение отклонено','connection refused'),truncated:text('ответ усечён','truncated reply'),invalid:text('некорректный ответ','invalid reply'),cancelled:text('отменено','cancelled'),error:text('ошибка проверки','check failed')};
+  const status=r.status==='tls'?'tls_failed':['nodata','no_data'].includes(r.status)?'empty':r.status;
+  if(status==='unsupported'||status==='unavailable')return status==='unsupported'?text('проверка не поддерживается','check unsupported'):text('проверка недоступна','check unavailable');
+  return (status==='ok'?r.answers.join(', '):labels[status]||status)+' · '+r.ms+text(' мс',' ms');
+}
+function dnsRows(rows,list,text){
+  for(const server of new Set(list.map(r=>r.server))){
+    const checks=list.filter(r=>r.server===server);
+    rows.push('',server+(server.includes(':')?' · IPv6':/^[0-9.]+$/.test(server)?' · IPv4':''));
+    if(checks.some(u=>u.network==='udp'&&u.status==='timeout'&&checks.some(t=>t.network==='tcp'&&t.type===u.type&&t.status==='ok')))rows.push(text('DNS не ответил вовремя по UDP, но ответил по TCP. Система не всегда повторяет такой запрос по TCP.','DNS timed out over UDP but answered over TCP. The system may not retry over TCP.'));
+    for(const c of checks)rows.push((c.network==='doh'?'DoH':c.network==='dot'?'DoT':c.network.toUpperCase())+' · '+c.type+' — '+dnsResultText(c,text));
+  }
+}
+function drawDNSView(out){
+  const d=out.report;
+  if(!d)return;
+  if(d.state==='loading'){out.textContent=tr('Проверяем…','Checking…');return;}
+  if(d.state==='busy'){out.textContent=tr('Проверка уже идёт.','Check in progress.');return;}
+  if(d.state==='unavailable'){
+    out.textContent=out.scope==='awg'?tr('Связь через AWG не подтверждена. Состояние DNS неизвестно.','AWG connectivity not confirmed. DNS status unknown.'):
+      out.scope==='node'?tr('Не удалось получить ответ ноды. Это не означает отказ DNS.','Node response not confirmed. This is not a DNS failure.'):
+      tr('Проверка недоступна. Настройки не изменены.','Check unavailable. Settings unchanged.');return;
+  }
+  const rows=[new Date(d.checked_at*1000).toLocaleString(tr('ru-RU','en-GB'))+' · '+d.name];
+  if(d.system)rows.push((out.scope==='awg'?'AWG: ':tr('Система ноды: ','Node system: '))+dnsResultText(d.system,tr));
+  if(d.stub)rows.push(tr('Локальный посредник. Вышестоящие DNS по файлу: ','Local stub. Upstream servers on disk: ')+(d.upstream?.join(', ')||tr('неизвестны','unknown')));
+  if(d.probe_seconds>0&&d.system?.ms>=d.probe_seconds*1000&&d.system.status!=='incomplete')rows.push(tr('Поиск адреса занял весь лимит проверки ноды или больше: ','Lookup took the full node check budget or longer: ')+d.probe_seconds+tr(' с',' s'));
+  dnsRows(rows,d.checks,tr);
+  if(d.xray_disk?.length)rows.push('',tr('Xray ноды · в файле: ','Node Xray · on disk: ')+d.xray_disk.join(', '));
+  if(d.xray_checks?.length){rows.push(tr('Прямые запросы с ноды','Direct queries from node'));dnsRows(rows,d.xray_checks,tr);}
+  if(d.omitted||d.limited||d.xray_limited)rows.push(tr('Часть записей пропущена: лимит или неподдерживаемые параметры.','Some entries skipped: limit or unsupported settings.'));
+  out.textContent=rows.join('\n');
+}
+async function probeDNSView(button,scope,id){
+  if(button.disabled)return;
+  const out=button.nextElementSibling;
+  button.disabled=true;out.scope=scope;out.report={state:'loading'};drawDNSView(out);
+  try{
+    const d=scope==='xray'?await dnsRequest('server/dns/resolvers',{source:'xray'}):await dnsRequest('server/dns/node',{id,scope},33000);
+    if(scope!=='xray'&&(d.id!==id||d.scope!==scope))throw Error();
+    if(!d.checked_at||!d.name||!Array.isArray(d.checks))throw Error();
+    out.report=d;drawDNSView(out);
+  }catch(e){out.report={state:e.message==='409'?'busy':'unavailable'};drawDNSView(out);}
+  finally{button.disabled=false;}
+}
+function dnsNodeMessage(box,state){
+  const note=document.createElement('span');note.dataset.dnsScope=state;setDNSLabel(note);box.replaceChildren(note);
+}
+function renderDNSNodes(box,nodes){
+  if(!nodes.length)return dnsNodeMessage(box,'empty');
+  const items=[];
+  for(const node of nodes){
+    const section=document.createElement('div');section.className='mt-3 py-2 border-t bd';
+    const title=document.createElement('span');title.className='block font-semibold';title.textContent=node.name||node.id;section.append(title);
+    if(!node.enabled){const note=document.createElement('span');note.dataset.dnsScope='disabled';setDNSLabel(note);section.append(note);}
+    else for(const scope of node.awg?['node','awg']:['node']){
+      const button=document.createElement('button');button.type='button';button.className='cell px-3 py-2 mt-2 rounded-lg text-sm';
+      button.dataset.dnsScope=scope;setDNSLabel(button);
+      const result=document.createElement('div');result.setAttribute('role','status');result.style.whiteSpace='pre-line';result.dataset.dnsReport='';
+      button.onclick=()=>probeDNSView(button,scope,node.id);section.append(button,result);
+    }
+    items.push(section);
+  }
+  box.replaceChildren(...items);
+}
+async function loadDNSNodes(button){
+  if(button.disabled)return;
+  const box=document.getElementById('dns-targets');
+  button.disabled=true;dnsNodeMessage(box,'loading');
+  try{
+    const {nodes}=await dnsRequest('server/dns/targets',{});
+    if(!Array.isArray(nodes)||!nodes.every(n=>n&&typeof n.id==='string'&&typeof n.enabled==='boolean'&&typeof n.awg==='boolean'))throw Error();
+    renderDNSNodes(box,nodes);
+  }catch{dnsNodeMessage(box,'unavailable');}
+  finally{button.disabled=false;}
+}
+Object.assign(I18N.en,{exitDNSTitle:'Exit DNS · Xray and AWG',exitDNSHint:'Panel settings, not a live check. System and subscription DNS stay unchanged.',exitDNSTarget:'Where to change DNS',exitDNSMode:'What to apply',exitDNSPreview:'Check changes',exitDNSReconcile:'Reconcile Xray',exitDNSResult:'Check result'});
+const exitDNS=(()=>{
+  const box=document.getElementById('exit-dns'),field=id=>box.querySelector('#exit-dns-'+id);
+  const target=field('target'),mode=field('mode'),input=field('servers');
+  const request=(body,ms)=>dnsRequest('server/dns/policy',body,ms);
+  const list=a=>Array.isArray(a)&&a.length<=3&&a.every(v=>typeof v==='string'&&v.length>0&&v.length<=96);
+  const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+  const defaults=scope=>scope==='awg'?['1.1.1.1']:['1.1.1.1','8.8.8.8'];
+  const describe=a=>a.length?a.join(', '):tr('штатные','defaults');
+  let data,key='master',busy=false,job=null,message=null;
+  function selection(){
+    const node=data?.nodes.find(n=>'node:'+n.id===key);
+    if(node)return {scope:node.awg?'awg':'node',id:node.id,node,pending:node.pending,saved:node.applied};
+    if(data&&['master','common'].includes(key))return {scope:key,id:'',pending:key==='master'&&data.pending,saved:data[key]};
+  }
+  function pendingLabel(pending){return pending?tr(' · нужна сверка',' · check required'):'';}
+  function label(n){return (n.awg?'AWG':'Xray')+' · '+(n.name||n.id)+(n.enabled?'':tr(' (выключена)',' (disabled)'))+pendingLabel(n.pending);}
+  function render(){
+    const s=selection(),locked=busy||!!job;
+    field('load').textContent=data?tr('Обновить','Refresh'):tr('Настроить DNS','Configure DNS');
+    field('fields').hidden=!data;
+    field('edit').hidden=!s||s.pending||s.node?.enabled===false||!!job;
+    field('reconcile').hidden=!s?.pending||!!job;
+    field('result').hidden=!job||busy;
+    box.querySelectorAll('button,select,textarea').forEach(e=>e.disabled=locked&&e!==field('result'));
+    field('msg').textContent=message?tr(...message):'';
+    field('msg').style.color=message?.[2]||'';
+    if(!data)return;
+    target.replaceChildren(new Option(tr('Xray мастера','Master Xray')+pendingLabel(data.pending),'master'),new Option(tr('Общий шаблон нод','Shared node template'),'common'),...data.nodes.map(n=>new Option(label(n),'node:'+n.id)));
+    target.value=key;
+    if(!s){field('current').textContent=tr('Нода недоступна.','Node unavailable.');return;}
+    const {scope,node,saved}=s;
+    const lines=[tr('В панели: ','In panel: ')+(saved.length||scope==='common'?describe(saved):describe(defaults(scope))+' ('+describe([])+')')];
+    if(scope==='common')lines.push(tr('Сохранение не переключает ноды. Затем выберите каждую ноду и подтвердите отдельно.','Saving does not switch any node. Select and confirm each node separately.'));
+    if(node)lines.push(node.override.length?tr('Сохранено исключение','Override saved'):tr('Без исключения','No override'),tr('Шаблон: ','Template: ')+describe(data.common.length?data.common:defaults(scope)));
+    if(s.pending)lines.push(tr('Результат не подтверждён. Сверьте Xray, не повторяйте применение.','Result unconfirmed. Reconcile Xray instead of applying again.'));
+    field('current').textContent=lines.join('\n');
+    field('custom').hidden=mode.value!=='custom';
+    field('format').textContent=scope==='awg'?tr('1–3 публичных IPv4 без схем и портов, по одному в строке.','1–3 public IPv4 addresses, one per line. No schemes or ports.'):
+      tr('1–3 публичных адреса по порядку, по одному в строке. Без портов: IP, tcp://IP или https://IP/dns-query.','1–3 public addresses in order, one per line. No ports: IP, tcp://IP or https://IP/dns-query.');
+    const value=mode.value;
+    mode.replaceChildren(node?new Option(tr('Наследовать шаблон','Inherit template'),'inherit'):new Option(tr('Вернуть штатные','Restore defaults'),'default'),new Option(node?tr('Исключение для этой ноды','Override for this node'):tr('Свой список','Custom list'),'custom'));
+    if(value)mode.value=value;
+  }
+  function select(next){
+    key=next;message=null;
+    const s=selection(),saved=s?.node?.override||s?.saved||[];
+    mode.replaceChildren(new Option('',saved.length?'custom':s?.node?'inherit':'default'));
+    input.value=saved.join('\n');
+  }
+  target.onchange=()=>{if(!busy&&!job)select(target.value);render();};
+  mode.onchange=()=>{if(!busy&&!job)message=null;render();};
+  input.oninput=()=>{if(!busy&&!job){message=null;field('msg').textContent='';}};
+  function preset(...servers){if(!busy&&!job){input.value=servers.join('\n');input.oninput();}}
+  function note(ru,en,color){message=[ru,en,color];render();}
+  function unknown(){note('Результат не подтверждён. Не повторяйте применение.','Result unconfirmed. Do not apply again.','var(--warn)');}
+  function failure(e){
+    const reason={
+      busy:['Другая операция ещё идёт.','Another operation is in progress.'],
+      changed:['Данные изменились. Обновите список.','Settings changed. Refresh the list.'],
+      unsupported:['Эта конфигурация не поддерживается. Состояние DNS неизвестно.','Unsupported configuration. DNS status unknown.'],
+      verification_failed:['Не удалось проверить DNS или связь с сервером.','Could not verify DNS or the connection to the server.'],
+      unavailable:['Проверка недоступна. Состояние DNS неизвестно.','Check unavailable. DNS status unknown.'],
+      unconfirmed:['Результат не подтверждён. Обновите список и сверьте Xray.','Result unconfirmed. Refresh and reconcile Xray.']
+    }[e.reason];
+    const text=Array.isArray(reason)?reason:e.message==='400'?['Проверьте адреса и порядок DNS.','Check DNS addresses and order.']:e.message==='409'?['Конфликт настроек или сервер занят. Обновите список.','Conflict or server busy. Refresh the list.']:['Не удалось проверить настройки.','Could not check settings.'];
+    note(...text,'var(--bad)');
+  }
+  async function read(next){
+    const d=await request({action:'status'});
+    if(d.state!=='ready'||!list(d.master)||!list(d.common)||typeof d.pending!=='boolean'||!Array.isArray(d.nodes)||
+       !d.nodes.every(n=>n&&typeof n.id==='string'&&n.id&&typeof n.name==='string'&&typeof n.enabled==='boolean'&&typeof n.awg==='boolean'&&typeof n.pending==='boolean'&&list(n.override)&&list(n.applied))||new Set(d.nodes.map(n=>n.id)).size!==d.nodes.length)throw Error();
+    data=d;select(next);
+  }
+  async function load(next=key){
+    if(busy||job)return;
+    busy=true;note('Загрузка…','Loading…');
+    try{await read(next);}catch(e){data=null;key=next;failure(e);}
+    finally{busy=false;render();}
+  }
+  async function poll(){
+    const {scope,id,token,expected,inherit}=job;
+    note('Проверяем результат…','Checking result…');
+    try{
+      for(let i=0;i<60;i++){
+        const r=await request({action:'result',token});
+        if(r.token!==token||r.scope!==scope||r.id!==id)throw Error();
+        if(r.state==='running'){await new Promise(resolve=>setTimeout(resolve,2000));continue;}
+        if(r.state==='reverted'||r.state==='failed'){
+          job=null;
+          if(r.state==='reverted')note('Возвращены прежние DNS.','Previous DNS restored.','var(--warn)');
+          else note('Не удалось применить DNS.','Could not apply DNS.','var(--bad)');
+          return;
+        }
+        if(!['applied','unconfirmed'].includes(r.state))throw Error();
+        await read(key);
+        job=null;
+        const s=selection();
+        if(r.state!=='applied'||!s||s.scope!==scope||s.id!==id||s.pending||!same(s.saved,expected)||
+           (id&&!same(s.node.override,inherit?[]:expected)))return unknown();
+        if(scope==='common')note('Шаблон сохранён. Ноды не переключены.','Template saved. No nodes switched.','var(--ok)');
+        else note('DNS применены. Настройки сверены.','DNS applied. Settings verified.','var(--ok)');
+        return;
+      }
+    }catch(e){
+      if(e.message==='404'){
+        job=null;data=null;
+        try{await read(key);}catch{}
+      }
+    }
+    unknown();
+  }
+  async function result(){
+    if(busy||!job)return;
+    busy=true;
+    try{await poll();}finally{busy=false;render();}
+  }
+  function validServer(raw,awg){
+    let ip=raw;
+    if(!awg&&raw.includes('://')){
+      const m=raw.match(/^(?:tcp:\/\/([^/]+)|https:\/\/([^/]+)\/dns-query)$/);
+      if(!m)return false;
+      ip=m[1]||m[2];
+      if(ip.startsWith('[')&&ip.endsWith(']'))ip=ip.slice(1,-1);
+      else if(ip.includes(':'))return false;
+    }
+    if(ip.includes(':')){
+      if(awg||!/^[23][\da-f]{3}:[\da-f:]+$/i.test(ip))return false;
+      let addr;
+      try{addr=new URL('https://['+ip+']/').hostname.slice(1,-1);}catch{return false;}
+      if(ip!==addr)return false;
+      const [a,b]=addr.split(':').map(v=>parseInt(v||'0',16));
+      return !(a===0x2001&&(b<0x200||b===0xdb8)||a===0x2002||a===0x3fff&&b<0x1000);
+    }
+    if(!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)||raw.includes('['))return false;
+    const parts=ip.split('.').map(Number),[a,b,c]=parts;
+    return parts.join('.')===ip&&parts.every(n=>n<256)&&a>0&&a<224&&a!==10&&a!==127&&
+      !(a===100&&b>=64&&b<128||a===169&&b===254||a===172&&b>=16&&b<32||
+        a===192&&(b===168||b===0&&(c===0||c===2)||b===88&&c===99)||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);
+  }
+  const validList=(a,scope)=>list(a)&&new Set(a).size===a.length&&a.every(v=>validServer(v,scope==='awg'));
+  async function preview(){
+    const s=selection();
+    if(busy||job||!s||s.pending||s.node?.enabled===false)return;
+    const {scope,id}=s,inherit=mode.value==='inherit',custom=mode.value==='custom';
+    const servers=custom?input.value.trim().split(/\s+/):[],expected=inherit?data.common:servers;
+    const proposed=expected.length||scope==='common'?expected:defaults(scope);
+    if(!validList(expected,scope)){
+      if(scope==='awg')note('AWG принимает только 1–3 разных публичных IPv4. Выберите исключение или измените шаблон.','AWG requires 1–3 distinct public IPv4 addresses. Use an override or change the template.','var(--bad)');
+      else note('Укажите 1–3 разных публичных DNS без портов. Для IPv6 используйте каноническую запись, например 2606:4700:4700::1111.','Enter 1–3 distinct public DNS servers without ports. Use canonical IPv6, e.g. 2606:4700:4700::1111.','var(--bad)');
+      return;
+    }
+    const visit=screenVisit,parent=box.parentElement,draft=input.value,choice=mode.value;
+    const stale=()=>visit!==screenVisit||parent!==box.parentElement||!box.getClientRects().length||target.value!==key||mode.value!==choice||input.value!==draft;
+    busy=true;note('Проверяем изменения…','Checking changes…');
+    try{
+      const p=await request({action:'preview',scope,id,servers,inherit},130000);
+      const xray=scope==='master'||scope==='node',saved=s.saved.length||scope==='common'?s.saved:defaults(scope);
+      if(stale()||p.state!=='preview'||p.scope!==scope||p.id!==id||typeof p.token!=='string'||!p.token||p.token.trim()!==p.token||
+         !validList(p.previous,scope)||(!p.previous.length&&scope!=='common')||!list(p.proposed)||!same(p.proposed,proposed)||p.restart!==xray||
+         !validList(saved,scope))throw Error('409');
+      const differs=!same(p.previous,saved);
+      if((differs&&!xray)||(p.drift===undefined?false:p.drift)!==differs)throw Error('409');
+      const until=Date.now()+120000;
+      const risk=p.restart?tr('Xray перезапустится. Соединения могут прерваться.','Xray will restart. Connections may drop.'):scope==='awg'?tr('AWG не перезапустится. Ошибка DNS может помешать открытию сайтов.','AWG will not restart. DNS errors may prevent sites from opening.'):tr('Сохранить только шаблон? Ноды не переключатся.','Save only the template? No nodes will switch.');
+      const change=p.drift?[
+        tr('Расхождение DNS: настройки Xray отличаются от сохранённых в панели.','DNS settings differ between Xray and the panel.'),
+        tr('В панели: ','In panel: ')+describe(saved),tr('Сейчас в Xray: ','Currently in Xray: ')+describe(p.previous),
+        (same(saved,p.proposed)?tr('Восстановить в Xray сохранённую политику DNS: ','Restore the saved DNS policy in Xray: '):tr('Заменить текущие DNS в Xray на выбранные: ','Replace the current Xray DNS settings with: '))+describe(p.proposed)+'?'
+      ].join('\n'):describe(p.previous)+' → '+describe(p.proposed);
+      const prompt=[target.selectedOptions[0].textContent,mode.selectedOptions[0].textContent,change,risk].join('\n');
+      if(!await askPanel(prompt)){message=null;return;}
+      if(stale()||Date.now()>=until)throw Error('409');
+      job={scope,id,expected,inherit,token:p.token};
+      note('Применяем…','Applying…');
+      try{await request({action:'apply',token:p.token,confirm:true,...(p.drift?{accept_drift:true}:{})});}
+      catch(e){if(['400','409'].includes(e.message)){job=null;failure(e);return;}}
+      // A lost reply can still mean the server accepted the change. Never resubmit it.
+      await poll();
+    }catch(e){failure(e);}finally{busy=false;render();}
+  }
+  async function reconcile(){
+    const s=selection();
+    if(busy||job||!s?.pending||!['node','master'].includes(s.scope))return;
+    const visit=screenVisit,parent=box.parentElement;
+    busy=true;render();
+    try{
+      const prompt=target.selectedOptions[0].textContent+'\n'+tr('Сверить Xray с сохранённым решением? Если операция прервалась, панель может восстановить проверенную резервную копию и перезапустить Xray. Соединения могут прерваться. Новые DNS повторно не применяются.','Reconcile Xray with the saved decision? If interrupted, the panel may restore the verified backup and restart Xray. Connections may drop. The new DNS settings will not be reapplied.');
+      if(!await askPanel(prompt)||visit!==screenVisit||parent!==box.parentElement||target.value!==key||!box.getClientRects().length)return;
+      note('Сверяем Xray…','Reconciling Xray…');
+      let reverted;
+      try{
+        const r=await request({action:'reconcile',scope:s.scope,id:s.id,confirm:true},130000);
+        if(r.state==='reconciled'&&r.scope===s.scope&&r.id===s.id&&typeof r.reverted==='boolean')reverted=r.reverted;
+      }catch(e){if(e.message==='409')return failure(e);}
+      await read(key);
+      const now=selection();
+      if(reverted===undefined||!now||now.scope!==s.scope||now.id!==s.id||now.pending)return unknown();
+      if(reverted)note('Сверка завершена. Восстановлены прежние DNS.','Reconciled. Previous DNS restored.','var(--warn)');
+      else note('Сверка завершена. Применение DNS подтверждено.','Reconciled. DNS settings were applied.','var(--ok)');
+    }catch{unknown();}finally{busy=false;render();}
+  }
+  function openNode(id){
+    if(busy||job){toast(tr('Сначала проверьте результат в «DNS серверов».','Check the result in Server DNS first.'),false);return;}
+    if(modal('<div data-panel-page data-node-tool id="exit-dns-slot"></div>')===false)return;
+    const mark=document.createComment('exit DNS'),sheet=document.getElementById('modal');
+    box.before(mark);sheet.querySelector('#exit-dns-slot').appendChild(box);
+    sheet.releaseSection=()=>mark.replaceWith(box);
+    sheet.setAttribute('aria-label',box.querySelector('h2').textContent);
+    data=null;load('node:'+id);
+  }
+  return {render,load,preview,result,preset,reconcile,openNode};
+})();
+function setDNSLabel(el){
+  const scope=el.dataset.dnsScope;
+  if(scope==='loading')return el.textContent=tr('Загрузка…','Loading…');
+  if(scope==='empty')return el.textContent=tr('Нет добавленных нод','No nodes yet');
+  if(scope==='unavailable')return el.textContent=tr('Список нод недоступен.','Node list unavailable.');
+  el.textContent=scope==='disabled'?tr('Нода выключена','Node disabled'):scope==='node'?tr('Проверить на ноде','Check on node'):tr('Проверить внутри AWG','Check inside AWG');
+}
+Object.assign(I18N.en,{
+  sysDNSTitle:'Master OS DNS',sysDNSRefresh:'Refresh status',sysDNSCheck:'Check system and backup',sysDNSProbes:'UDP and TCP replies',
+  sysDNSHint:'Enter 2–3 distinct public IPs, without ports or URLs. The first is primary, the others are backups.',
+  sysDNSPrimary:'Primary',sysDNSBackup:'Backup',sysDNSExtra:'Second backup (optional)',sysDNSUp:'Move up',sysDNSPreview:'Check and compare',
+  sysDNSPrevious:'Restore previous settings',sysDNSOriginal:'Restore pre-XKIT settings',sysDNSKeep:'Confirm DNS',sysDNSUndo:'Roll back now'
+});
+const systemDNS=(()=>{
+  const root=document.getElementById('sysdns'),el=id=>document.getElementById('sysdns-'+id);
+  const inputs=[0,1,2].map(i=>el('ip'+i));
+  let data=null,proposal=null,busy='',notice='',dirty=false,vote='',until=0,timer,refresh;
+  function edited(){dirty=true;proposal=null;notice='';render();}
+  const fill=ips=>{inputs.forEach((field,i)=>field.value=ips[i]||'');edited();};
+  el('fields').oninput=edited;
+  function up(i){
+    const a=inputs[i-1],b=inputs[i];
+    [a.value,b.value]=[b.value,a.value];edited();
+  }
+  function address(value){
+    const ip=value.trim();
+    if(/^[0-9a-f:]+$/i.test(ip)&&ip.includes(':')){
+      try{return new URL('http://['+ip+']/').hostname.slice(1,-1);}catch{return '';}
+    }
+    return /^(\d{1,3}\.){3}\d{1,3}$/.test(ip)&&ip.split('.').every(n=>+n<=255&&String(+n)===n)?ip:'';
+  }
+  function reason(code){
+    switch(code){
+      case 'custom_db':return tr('Нестандартный путь к базе панели.','Nonstandard panel database path.');
+      case 'recovery_unavailable':return tr('Не удалось обеспечить автоматический откат.','Automatic rollback is unavailable.');
+      case 'external_change':return tr('Файл изменён извне. Проверьте его вручную.','File changed outside the panel. Inspect it manually.');
+      case 'unsupported':return tr('Изменять можно только статический resolv.conf без внешнего управления.','Only an unmanaged static resolv.conf can be edited.');
+      case 'reserve_over_budget':return tr('Переход на резерв может занять всё время проверки ноды или дольше.','Failover may take the entire node check timeout or longer.');
+      case 'budget_unavailable':return tr('Неизвестен лимит проверки ноды.','Node check timeout unavailable.');
+      case 'stale_preview':return tr('Предпросмотр устарел. Сравните настройки заново.','Preview expired. Compare settings again.');
+      case 'probe_failed':return tr('Предложенные DNS не прошли проверку UDP и TCP в отведённое время.','Proposed DNS servers failed the timed UDP and TCP checks.');
+      case 'verification_failed':return tr('Не удалось проверить DNS или связь с сервером.','Could not verify DNS or the connection to the server.');
+      case 'unavailable':return tr('Проверка недоступна. Состояние DNS неизвестно.','Check unavailable. DNS status unknown.');
+      case 'lost':return tr('Ответ на команду потерян. Показан статус повторного чтения. Команду не повторяли.','Command response lost. Showing the latest status without repeating the command.');
+      case 'unknown_result':return tr('Результат неизвестен. Обновите статус. Без подтверждения пробные настройки откатятся автоматически.','Result unknown. Refresh status. Unconfirmed trial settings are scheduled to roll back automatically.');
+      case 'invalid':case '400':return tr('Нужны 2–3 разных публичных IP без портов и URL.','Enter 2–3 distinct public IPs without ports or URLs.');
+      case 'session':case '401':case '403':return tr('Войдите заново как владелец панели.','Sign in again as the panel owner.');
+      case 'busy':return tr('Другая операция ещё идёт. Обновите статус позже.','Another operation is still running. Refresh status later.');
+      case 'transaction_refused':case '409':return tr('Операция отклонена. Проверьте, отличаются ли настройки, и обновите статус.','Operation refused. Check for changes and refresh status.');
+      default:return tr('Нет ответа. Обновите статус.','Response unavailable. Refresh status.');
+    }
+  }
+  const seconds=n=>n+tr(' с',' s');
+  function countdown(){
+    const left=Math.max(0,Math.ceil((until-Date.now())/1000));
+    el('vote').hidden=!vote||!left;
+    el('time').textContent=!until?'':!left?tr('Срок истёк. Проверьте результат отката.','Time expired. Check the rollback result.'):
+      tr('Автооткат через ','Automatic rollback in ')+seconds(left)+' · '+new Date(until).toLocaleTimeString(tr('ru-RU','en-GB'));
+    if(!left)clearInterval(timer);
+    return left;
+  }
+  function render(){
+    const d=data,pending=d?.state==='pending',editable=d?.writable&&d.owner==='file'&&!pending&&d.state!=='conflict';
+    for(const button of root.querySelectorAll('button'))button.disabled=!!busy;
+    el('fields').disabled=!!busy;el('fields').hidden=!editable;
+    el('previous').hidden=!d?.previous;el('original').hidden=!d?.original;
+    el('check').hidden=!d||pending;
+    countdown();
+    const messages={status:tr('Читаем статус…','Reading status…'),check:tr('Проверяем текущие DNS…','Checking current DNS…'),preview:tr('Проверяем предложенные DNS…','Checking proposed DNS…'),apply:tr('Пробное применение и проверка…','Applying and checking trial settings…'),confirm:tr('Повторная проверка перед сохранением…','Checking again before saving…'),rollback:tr('Возвращаем настройки…','Rolling back…')};
+    el('message').textContent=messages[busy]||(notice?reason(notice):'');
+    const probes=el('probes'),rows=[];
+    probes.hidden=!proposal&&!d?.checks?.length;
+    if(proposal){
+      probes.lastElementChild.textContent=proposalText(proposal);probes.open=true;
+    }else{
+      if(d?.checks?.length)dnsRows(rows,d.checks,tr);
+      probes.lastElementChild.textContent=rows.join('\n');
+    }
+    if(!d){el('info').textContent=el('results').textContent='';return;}
+    const owners={file:'resolv.conf',networkmanager:'NetworkManager',networkd:'systemd-networkd','systemd-resolved':'systemd-resolved',resolvconf:'resolvconf',dhcp:'DHCP',netplan:'Netplan',provider:tr('провайдер','provider'),other:tr('другая служба','another service')};
+    const info=[tr('Управляет: ','Managed by: ')+(owners[d.owner]||tr('неизвестно','unknown')),tr('В файле: ','On disk: ')+(d.current.join(' → ')||tr('неизвестно','unknown'))];
+    if(pending)info.push(vote?tr('Пробный режим. Проверьте доступ до подтверждения.','Trial in progress. Verify access before confirming.'):
+      tr('Пробный режим. Решение доступно только во вкладке, получившей ответ. Без подтверждения дождитесь отката.','Trial in progress. Only the tab that received the response can vote. Without confirmation, wait for rollback.'));
+    else if(!editable)info.push(tr('Только чтение. ','Read only. ')+reason(d.reason||'unsupported'));
+    else if(d.state==='confirmed')info.push(tr('Настройки подтверждены.','Settings confirmed.'));
+    else if(d.state==='rolled_back')info.push(tr('Прежние настройки восстановлены.','Settings rolled back.'));
+    else if(d.state==='staged')info.push(tr('Подготовка не завершена. Обновите статус.','Preparation incomplete. Refresh status.'));
+    el('info').textContent=info.join('\n');
+    if(proposal){el('results').textContent='';return;}
+    const results=[];
+    if(d.timeout_seconds)results.push(tr('Таймаут DNS: ','DNS timeout: ')+seconds(d.timeout_seconds));
+    if(d.probe_seconds)results.push(tr('Лимит проверки ноды: ','Node check timeout: ')+seconds(d.probe_seconds));
+    const timing=r=>(r.status==='ok'?'OK · '+r.ms+tr(' мс',' ms'):dnsResultText(r,tr));
+    if(d.system)results.push(tr('Система: ','System: ')+timing(d.system));
+    if(d.reserve)results.push(tr('Резерв при имитации таймаута основного: ','Backup with simulated primary timeout: ')+(d.reserve.server||'')+' '+timing(d.reserve));
+    else if(d.system)results.push(tr('Переход на резерв не проверялся.','Failover was not tested.'));
+    if(d.reason==='reserve_over_budget')results.push(reason(d.reason));
+    el('results').textContent=results.join('\n');
+  }
+  const list=ips=>Array.isArray(ips)&&ips.length<=3&&ips.every(ip=>typeof ip==='string'&&ip&&address(ip)===ip);
+  const same=(a,b)=>a.join(',')===b.join(',');
+  // The OS worker returns DNS RCODEs verbatim. These explain a rejected
+  // proposal, never authorize switching to it.
+  const probeErrors=new Set(['invalid','error','timeout','cancelled','incomplete','unavailable','unsupported','refused','no_route','not_found','truncated',
+    'FORMERR','SERVFAIL','NXDOMAIN','NOTIMP','REFUSED','YXDOMAIN','YXRRSET','NXRRSET','NOTAUTH','NOTZONE','DSOTYPENI','BADSIG','BADKEY','BADTIME','BADMODE','BADNAME','BADALG','BADTRUNC','BADCOOKIE']);
+  function validProbes({checks,proposed},expected,preview=false){
+    if(!list(proposed)||!proposed.length||new Set(proposed).size!==proposed.length||expected&&!same(expected,proposed)||
+       !Array.isArray(checks)||!checks.length||checks.length>4*proposed.length)return false;
+    const seen=new Set();
+    for(const c of checks){
+      if(!proposed.includes(c?.server)||!['udp','tcp'].includes(c.network)||!['A','AAAA'].includes(c.type)||!Number.isSafeInteger(c.ms)||c.ms<0)return false;
+      seen.add([c.server,c.network,c.type].join('/'));
+      if(c.status==='ok'){
+        if(!Array.isArray(c.answers)||!c.answers.length||!c.answers.every(a=>typeof a==='string'&&a&&address(a)===a&&a.includes(':')===(c.type==='AAAA')))return false;
+      }else if(['empty','nodata','no_data'].includes(c.status)){
+        if(preview&&c.type!=='AAAA')return false;
+      }else if(preview||!probeErrors.has(c.status))return false;
+    }
+    return seen.size===checks.length&&(!preview||seen.size===4*proposed.length);
+  }
+  function proposalText(d){
+    const rows=[tr('Проверка предложенных DNS','Proposed DNS checks')];
+    dnsRows(rows,d.checks,tr);return rows.join('\n');
+  }
+  function update(d,token=''){
+    if(!list(d.current)||typeof d.writable!=='boolean'||!['idle','pending','confirmed','rolled_back','conflict','staged'].includes(d.state))throw Error();
+    const pending=d.state==='pending',remaining=d.remaining_seconds??0;
+    if(pending&&(!list(d.proposed)||!same(d.current,d.proposed)||!Number.isInteger(remaining)||remaining<0||remaining>90))throw Error();
+    clearInterval(timer);clearTimeout(refresh);
+    // Status never issues a vote. Keep one only for the same trial in this tab.
+    const sameTrial=pending&&data?.state==='pending'&&data.updated_at===d.updated_at&&same(data.current,d.current);
+    if(!sameTrial)vote='';
+    if(pending&&token&&remaining)vote=token;
+    data=d;
+    if(d.writable&&!dirty)inputs.forEach((field,i)=>field.value=d.current[i]||'');
+    until=pending?Date.now()+1000*remaining:0;
+    if(pending&&remaining)timer=setInterval(countdown,1000);
+    // The worker rounds down to seconds. Allow the last fraction and its 100 ms tick.
+    if(pending&&(remaining||!sameTrial))refresh=setTimeout(()=>{
+      if(root.open&&!busy)run('status');
+    },remaining*1000+1250);
+  }
+  function question(d,restore){
+    const lines=[restore==='previous'?tr('Вернуть предыдущие настройки DNS ОС мастера?','Restore previous master OS DNS settings?'):
+      restore==='original'?tr('Вернуть DNS ОС мастера до XKIT?','Restore pre-XKIT master OS DNS?'):tr('Временно изменить DNS ОС мастера?','Try new master OS DNS settings?'),
+      tr('Сейчас: ','Now: ')+d.current.join(' → '),tr('Будет: ','Trial: ')+d.proposed.join(' → '),
+      tr('Таймаут DNS: ','DNS timeout: ')+seconds(d.timeout_seconds)+tr('. Лимит проверки ноды: ','. Node check timeout: ')+seconds(d.probe_seconds)+'.'];
+    if(d.reason==='reserve_over_budget')lines.push(reason(d.reason));
+    if(d.proposed.length===1)lines.push(tr('Без резервного DNS.','No backup DNS.'));
+    lines.push(tr('Запросы ОС пойдут к этим серверам. Возможна потеря связи с нодами, SSH по имени и служебными сервисами. Перезапуска панели и Xray не будет.',
+      'OS queries will go to these servers. Node connections, SSH by name and system services may fail. The panel and Xray will not restart.'),
+      tr('После переключения проверьте доступ и подтвердите отдельно. Без подтверждения — автооткат через 90 с после переключения.',
+      'Verify access and confirm separately. Without confirmation, automatic rollback starts 90 s after the switch.'));
+    return lines.join('\n')+'\n\n'+proposalText(d);
+  }
+  async function run(action,restore){
+    if(busy)return;
+    const decision=action==='confirm'||action==='rollback';
+    if(decision&&(!vote||!countdown())||action==='preview'&&el('fields').hidden)return;
+    const request=(body,ms)=>dnsRequest('server/dns/system',body,ms);
+    let expected=action==='confirm'?data.current:null;
+    proposal=null;
+    if(action==='preview')data={...data,checks:[],system:null,reserve:null,probe_seconds:0,timeout_seconds:0};
+    busy=action;notice='';render();
+    try{
+      if(decision){
+        const d=await request({action,token:vote,confirm:true},65000);
+        if(d.state!==(action==='confirm'?'confirmed':'rolled_back')||action==='confirm'&&!same(data.current,d.current))throw Error();
+        update(d);
+      }else if(action==='preview'){
+        const servers=inputs.map(field=>address(field.value));
+        if(!inputs[2].value.trim())servers.pop();
+        if(!restore&&(servers.includes('')||new Set(servers).size!==servers.length)){notice='invalid';return;}
+        const choice=restore?{restore}:{servers};
+        expected=choice.servers;
+        const d=await request({action,...choice});
+        if(d.state!=='preview'||d.writable!==true||d.owner!=='file'||!list(d.current)||!validProbes(d,expected,true)||
+           typeof d.token!=='string'||!/^\d{10}[0-9a-f]{64}$/.test(d.token)||!Number.isInteger(d.timeout_seconds)||d.timeout_seconds<1||!Number.isInteger(d.probe_seconds)||d.probe_seconds<1)throw Error();
+        expected=d.proposed;proposal={proposed:d.proposed,checks:d.checks};
+        if(!root.open||!root.getClientRects().length||!await askPanel(question(d,restore))||!root.open||!root.getClientRects().length)return;
+        proposal=null;busy='apply';render();
+        const trial=await request({action:'apply',...choice,token:d.token,confirm:true},85000);
+        if(trial.state!=='pending'||!same(trial.current,d.proposed)||!/^[0-9a-f]{64}$/.test(trial.token))throw Error();
+        dirty=false;update(trial,trial.token);
+      }else update(await request({action},action==='check'?60000:20000));
+    }catch(e){
+      notice=e.reason||e.message||'unknown';
+      if(decision||busy==='apply'){
+        // A lost response is not a failed write. Read state, never replay a command.
+        busy='status';render();
+        try{
+          update(await request({action:'status'}));
+          if(!e.reason&&!/^\d{3}$/.test(e.message))notice='lost';
+        }catch{notice='unknown_result';if(!until)data=null;}
+      }else if(action==='status'&&!until)data=null;
+      if(e.probes&&['preview','confirm'].includes(action)){
+        const probes={checks:e.probes.checks,proposed:e.probes.proposed??expected};
+        if(validProbes(probes,expected))proposal=probes;
+      }
+    }finally{busy='';render();}
+  }
+  return {run,render,fill,up};
+})();
+function openSubscriptionDNS(){
+  if(!expertMode)return;
+  showPanelSection('route-editor');
+  const block=document.getElementById('route-dns').closest('details');
+  if(block.closest('#section-slot')){block.open=true;block.scrollIntoView({block:'center'});}
+}
+function showServerDNS(){
+  const out=document.getElementById('server-dns-result'),d=out.report;
+  if(!d)return;
+  const text=(ru,en)=>locale==='en'?en:ru;
+  if(typeof d==='string'){
+    out.textContent=d==='loading'?text('Проверяем DNS…','Checking DNS…'):d==='busy'?text('Проверка уже идёт. Повторите позже.','Check in progress. Try again later.'):text('Не удалось получить результаты. Повторите проверку.','Could not retrieve results. Try again.');
+    return;
+  }
+  const rows=[new Date(d.checked_at*1000).toLocaleString(text('ru-RU','en-GB'))+' · '+d.name,text('Система: ','System: ')+dnsResultText(d.system,text)];
+  if(!['incomplete','cancelled'].includes(d.system.status) && d.probe_seconds>0 && d.system.ms>=d.probe_seconds*1000)rows.push(text('Поиск адреса занял столько же или дольше, чем отведено на всю проверку ноды. При подключении по имени времени может не хватить.','The lookup took as long as the entire node check or longer. Connections by name may time out.'));
+  if(d.probe_seconds>0)rows.push(text('Лимит всей проверки ноды: ','Full node check timeout: ')+d.probe_seconds+text(' с',' s'));
+  if(d.stub)rows.push(text('Локальный DNS-посредник. До трёх вышестоящих DNS по файлу: ','Local DNS stub. Up to three upstream servers on disk: ')+(d.upstream?.join(', ')||text('неизвестны','unknown')));
+  if(!d.checks.length||d.limited)rows.push(text('Список DNS неполный или недоступен. Проверяем до трёх адресов из resolv.conf.','DNS list incomplete or unavailable. Checking up to three addresses from resolv.conf.'));
+  dnsRows(rows,d.checks,text);
+  rows.push('',text('Xray мастера · в файле: ','Master Xray · on disk: ')+(d.xray_disk?.join(', ')||text('неизвестно','unknown')),text('Загруженные настройки Xray не проверялись.','Active Xray settings were not checked.'));
+  out.textContent=rows.join('\n');
+}
+async function checkServerDNS(){
+  const button=document.getElementById('server-dns-check'),out=document.getElementById('server-dns-result');
+  if(button.disabled)return;
+  button.disabled=true;out.report='loading';showServerDNS();
+  try{
+    const resp=await fetchWithTimeout(BASE+'/api/server/dns/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store'},14000);
+    if(resp.status===409){out.report='busy';return;}
+    if(!resp.ok)throw Error();
+    const d=await resp.json();
+    const valid=r=>typeof r?.status==='string'&&Number.isFinite(r.ms)&&(r.status!=='ok'||(Array.isArray(r.answers)&&r.answers.length));
+    if(!valid(d?.system)||!Number.isFinite(d.checked_at)||!Array.isArray(d.checks)||
+       !d.checks.every(r=>valid(r)&&typeof r.server==='string'&&['udp','tcp'].includes(r.network)&&['A','AAAA'].includes(r.type))||
+       (d.xray_disk!=null&&!Array.isArray(d.xray_disk))||(d.upstream!=null&&!Array.isArray(d.upstream)))throw Error();
+    out.report=d;
+  }catch{out.report='error';}
+  finally{button.disabled=false;showServerDNS();}
+}
+function applyLang(){
+  showServerDNS();systemDNS.render();exitDNS.render();
+  document.querySelectorAll('[data-dns-scope]').forEach(setDNSLabel);
+  document.querySelectorAll('[data-dns-report]').forEach(drawDNSView);
+  document.querySelectorAll('[data-address-check]').forEach(group=>{
+    const labels=dnsPathLabels();
+    group.querySelectorAll('[data-address-label]').forEach(el=>el.textContent=labels[el.dataset.addressLabel]);
+    drawDNSPath(group.querySelector('[role=status]'));
+  });
+  translateBalancer();document.documentElement.lang=locale;document.getElementById('locale-tag').textContent=locale;document.querySelectorAll('[data-i18n]').forEach(e=>{const k=e.dataset.i18n;e.textContent=locale==='en'?(I18N.en[k]||orig[k]):orig[k];});
+}
 Object.assign(I18N.en, {
   quality_sub:'Quality score: latency + VPN uptime + load. Best first.',
   sceneHologram:'Hologram',
@@ -2012,9 +2675,10 @@ function renderDashEvents(evs,count24){
 }
 function nodeDashState(n){
   if(!n.enabled)return 'disabled';
-  return ['alive','degraded','down'].includes(n.health)?n.health:'unknown';
+  return ['alive','degraded','down','unverified'].includes(n.health)?n.health:'unknown';
 }
 function nodeHealthLabel(state){
+  if(state==='unverified')return tr('VPN: связь не подтверждена','VPN: connectivity unconfirmed');
   if(state==='provisioning')return tr('Установка','Installing');
   if(state==='disabled')return tr('Нода отключена · VPN: Не проверяется','Node disabled · VPN: Not monitored');
   const labels={alive:tr('Доступен','Available'),down:tr('Недоступен','Unavailable'),degraded:tr('Проблема со связью · проверяем','Connection issue · confirming')};
@@ -2028,11 +2692,14 @@ function nodeLatency(n){return n?.health==='alive'&&n.enabled!==false?latencyLab
 function nodeProbeDetails(n){
   if(!n.enabled||n.health==='provisioning')return '';
   let html='';
-  if(n.health==='down'&&[0,1,2].includes(n.probe_recovery)){
+  if(['down','unverified'].includes(n.health)&&[0,1,2].includes(n.probe_recovery)){
     html=`<span class="block text-xs muted">${tr('Восстановление','Recovery')}: ${n.probe_recovery}/3 ${tr('успешных проверок подряд','consecutive checks passed')}</span>`;
   }
   if(!n.probe_skip)return html;
   const reasons={
+    dns_endpoint:tr('DNS мастера не вернул адрес VPN-подключения. Это не доказывает отказ ноды.','Master DNS did not return the VPN endpoint address. This does not prove a node outage.'),
+    dns_exit:tr('не удалось разрешить контрольное имя внутри AWG','could not resolve the test hostname inside AWG'),
+    dns_path_unverified:tr('адрес туннеля не подтверждён заново','tunnel address has not been reconfirmed'),
     rules_busy:tr('обновляются правила','rules are being updated'),
     path_busy:tr('маршрут занят другой операцией','another operation is using the route'),
     path_changed:tr('маршрут изменился','the route changed'),
@@ -2062,7 +2729,7 @@ function expireNodeSSH(){
 function nodeStatusBadge(n){
   const installing=n.health==='provisioning';
   const s=installing?(window.__provisionWatch?.[n.id]?.done?'unknown':'provisioning'):nodeDashState(n);
-  const cls=s==='alive'?'text-ok':s==='down'?'text-bad':s==='degraded'?'text-warn':'muted';
+  const cls=s==='alive'?'text-ok':s==='down'?'text-bad':['degraded','unverified'].includes(s)?'text-warn':'muted';
   const pending=installing?` data-provision-health="${escHtml(n.id)}"`:'';
   const enabled=!installing&&n.enabled?`<span class="block muted">${tr('Нода включена','Node enabled')}</span>`:'';
   return `<span class="block text-xs" data-node-status${pending}>${enabled}<span class="block ${cls}">${nodeHealthLabel(s)}</span>${nodeProbeDetails(n)}${nodeSSHStatus(n)}</span>`;
@@ -2070,7 +2737,7 @@ function nodeStatusBadge(n){
 function nodeBarClass(n){
   const s=nodeDashState(n);
   if(s==='alive')return 'sbar sbar-ok';
-  if(s==='degraded')return 'sbar sbar-warn';
+  if(s==='degraded'||s==='unverified')return 'sbar sbar-warn';
   if(s==='down')return 'sbar sbar-bad';
   return 'sbar sbar-off';
 }
@@ -2248,14 +2915,20 @@ function renderDoctorDetails(){
   const group=c=>c.node_id?tr('Ноды','Nodes'):c.id==='backup'?tr('Резервные копии','Backups'):/^(ufw|f2b)/.test(c.id)?tr('Безопасность','Security'):tr('Мастер','Master');
   const groups=list=>{const buckets=new Map();for(const c of list){const k=group(c);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(c)}return Array.from(buckets,([name,items])=>`<div class="text-xs muted mt-2">${name}</div>`+items.map(row).join('')).join('')};
   const steps=box.querySelector?.('#doctor-ssh-steps')?.textContent||'';
+  const checkDNS=[...v.issues,...v.advice].some(c=>c.node_id&&['ssh','paths'].includes(c.code));
   box.innerHTML=`<div id="doctor-ssh-steps" role="status" class="cell rounded-lg" style="white-space:pre-line;overflow-wrap:anywhere">${escHtml(steps)}</div>`+groups(v.issues)+(v.partial?`<div class="muted py-2">${tr('Не все результаты получены. Повторите проверку.','Some results are missing. Check again.')}</div>`:'')+groups(v.pending)+
     (v.advice.length?`<div class="text-sm mt-3" style="color:var(--warn)">${tr('Рекомендации','Recommendations')}</div>`+groups(v.advice):'')+
     (v.details.length?`<details ${open?'open':''} class="mt-3"><summary class="cursor-pointer text-xs muted">${tr('Пройдено и справочно','Passed and informational')} · ${v.details.length}</summary>${groups(v.details)}</details>`:'')+
+    (checkDNS?`<div class="mt-2"><button type="button" class="text-xs cell px-2 py-1 rounded" onclick="doctorNext('server-dns')">${tr('Проверить DNS мастера','Check master DNS')}</button></div>`:'')+
     `<div class="mt-2"><button class="text-xs cell px-2 py-1 rounded" onclick="openEventsModal('Доктор:')">${tr('История исправлений','Repair history')}</button></div>`+
     '<div class="mt-2"><button onclick="doctorReport()" class="text-[11px] px-2 py-1 rounded cell border bd muted">'+tr('Отчёт для комьюнити','Community report')+'</button></div>';
   applyExpert();
 }
 function doctorNext(screen){
+  if(screen==='server-dns'){
+    show('settings');const group=document.querySelector('[data-group=server-dns]');
+    group.open=true;group.scrollIntoView();document.getElementById('server-dns-check').focus();return;
+  }
   if(screen==='disk'){openMetrics('disk');return;}
   show(screen);
   if(screen==='settings'){const el=document.querySelector('[data-group=server]');if(el){el.open=true;el.scrollIntoView();}}
@@ -2646,7 +3319,7 @@ function balanceNode(n){
   const name=escHtml(n.name||n.id);
   return `<button type="button" class="bal-node flex justify-between p-2 rounded cell" data-node-id="${escHtml(n.id)}" data-node-name="${name}">
     <span>${name} ${Number.isFinite(n.priority)?`<small data-expert style="display:none">★${n.priority}</small>`:''}
-      ${n.health==='down'?`<small class="text-bad">${nodeHealthLabel(n.health)}</small>`:''}</span>
+      ${['down','unverified'].includes(n.health)?`<small class="${n.health==='down'?'text-bad':'text-warn'}">${nodeHealthLabel(n.health)}</small>`:''}</span>
     <span class="bal-usage muted">${tr('Назначено','Assigned')}: ${n.clients??'—'} · ${tr('Онлайн','Online')}: ${measured?n.online_clients:'—'} · ${tr('Загрузка','Load')}: ${measured?n.load+'%':'—'} ›</span></button>`;
 }
 let balAssignments=null;
@@ -4895,6 +5568,7 @@ async function openNodeHub(id,name){
   const trLabel=nodeTunnelLabel(n);
   const traffic=Number.isFinite(n.traffic_today_bytes)?fmtBytes(n.traffic_today_bytes).join(' '):'—';
   const sec='node-options';
+  const addressLabels=dnsPathLabels();
   const btn='px-3 py-2 rounded-lg cell text-xs btn-neon';
   if(modal(`<div id="node-page" data-id="${escHtml(id)}"><button class="back" onclick="closeModal()">‹ ${tr('Назад','Back')}</button>
   <header class="node-heading"><h2 id="node-title">${escHtml(name)}</h2>${nodeStatusBadge(n)}</header>
@@ -4945,8 +5619,15 @@ async function openNodeHub(id,name){
       <p class="node-hint" id="nt-mtu-route" hidden>${tr('MTU можно применить только на подтверждённом исходном маршруте.','MTU can only be applied on the confirmed original route.')}</p>
       <div id="nt-mtu-msg" class="node-hint" role="status"></div>
     </div>
+    <button type="button" class="${btn} mt-2" id="node-exit-dns" onclick="exitDNS.openNode(this.closest('#node-page').dataset.id)">${tr('DNS выхода','Exit DNS')}</button>
     <div id="nt-msg" class="text-xs mt-1" role="status"></div>
     ${nodePathControl()}
+    <div data-address-check class="text-xs mb-3" style="overflow-wrap:anywhere">
+      <p class="muted" data-address-label="hint">${addressLabels.hint}</p>
+      <button type="button" class="${btn} mt-2" data-address-label="status" onclick="checkDNSPath(this,${idArg},'status')">${addressLabels.status}</button>
+      <button type="button" class="${btn} mt-2" data-address-label="refresh" onclick="checkDNSPath(this,${idArg},'refresh')">${addressLabels.refresh}</button>
+      <div role="status" class="mt-2" style="white-space:pre-line"></div>
+    </div>
     <div class="node-actions">
     <button onclick="openNodeSurvey(${idArg},${nameArg},${tunnelArg},${nodeArg(enabled||n.health==='provisioning'?n.health:'disabled')})" class="${btn}" style="color:var(--acc)">${en?'Compare transports':'Сравнить транспорты'}</button>
   <button data-expert style="display:none" onclick="openNodeTunnelEdit(${idArg},${nameArg})" class="${btn}">${en?'Tunnel fields':'Поля туннеля'}</button>
@@ -4995,6 +5676,12 @@ async function openNodeHub(id,name){
     loadNodeFacts(id);
   },0);
   return rent;
+}
+function dnsPathLabels(){
+  return {
+    hint:tr('Подтверждённые IP туннеля. Обновление проверяет адреса, не переключая маршрут.','Verified tunnel IPs. Refresh checks addresses without switching routes.'),
+    status:tr('Показать адреса','Show addresses'),refresh:tr('Обновить адреса','Refresh addresses')
+  };
 }
 async function loadNodeFacts(id){
   const online=document.getElementById('node-online'),latency=document.getElementById('node-latency');

@@ -59,9 +59,9 @@ func traceSource(r *router.RoutingRule) string {
 	return "config"
 }
 
-// Only expose configured host names. An endpoint can contain a password,
+// ConfiguredDNSHosts only exposes configured host names. An endpoint can contain a password,
 // a private DoH path or a token. TestRoute does not identify a DNS responder.
-func traceDNSHosts(data []byte) []string {
+func ConfiguredDNSHosts(data []byte) []string {
 	var cfg struct {
 		DNS struct{ Servers []json.RawMessage }
 	}
@@ -125,7 +125,7 @@ func (c *Controller) TracePacket(ctx context.Context, email, target, network str
 		return out, nil
 	}
 	if rc.TargetDomain != "" {
-		out.DNSHosts = traceDNSHosts(data)
+		out.DNSHosts = ConfiguredDNSHosts(data)
 	}
 	snap, err := parseRoutingSnapshot(data)
 	if err != nil {

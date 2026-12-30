@@ -23,6 +23,9 @@ import (
 // Main 1.9.3–1.9.5 speaks protocol 1. Only the optional step timeline is absent.
 const mainWorkerV1 = "d695c2ea5a5ff67435421b3ef26808f5ec161d451e405502b8324a19213fda61"
 
+// MAIN 2.1.4 has the timeline but no post-stop DNS admission check.
+const mainWorkerTimeline = "bc4f74d24cb4c0e8a5f9a3bb5ad9418cfa09f8cc8d8d5348042997bd8aeb5d7b"
+
 //go:embed update_worker.py
 var recoveryWorker []byte
 
@@ -202,44 +205,92 @@ func InstallRecovery(c RecoveryConfig, source, signers string) error {
 	return util.WriteFileAtomic(filepath.Join(c.Root, "installed.json"), data, 0600)
 }
 func RecoveryReady(c RecoveryConfig) error {
-	c = c.Defaults()
-	var seal map[string]string
+	_, err := checkedSeal(c.Defaults(), CurrentBuild().Channel == "dev")
+	return err
+}
+
+func checkedSeal(c RecoveryConfig, allowLegacy bool) (string, error) {
 	data, e := os.ReadFile(filepath.Join(c.Root, "installed.json"))
 	if e != nil {
-		return fmt.Errorf("install independent recovery helper first: %w", e)
+		return "", fmt.Errorf("install independent recovery helper first: %w", e)
 	}
+	var seal map[string]string
 	if e = json.Unmarshal(data, &seal); e != nil {
-		return e
+		return "", e
 	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	for _, name := range []string{"xkit-panel-tool", "update_worker.py", "allowed_signers", "config.json", "xkit-panel-recovery.sh"} {
 		got, e := FileDigest(filepath.Join(c.Root, name))
 		if e != nil || got != seal[name] {
-			return fmt.Errorf("recovery helper damaged: %s", name)
+			return "", fmt.Errorf("recovery helper damaged: %s", name)
 		}
 	}
-	// Only dev can reuse the audited predecessor. Main must refresh its own
-	// recovery bundle. Never accept arbitrary workers just because they are sealed.
-	if seal["update_worker.py"] != fmt.Sprintf("%x", sha256.Sum256(recoveryWorker)) {
-		if CurrentBuild().Channel != "dev" || seal["update_worker.py"] != mainWorkerV1 {
-			return fmt.Errorf("recovery worker differs from the running panel build")
+	// MAIN updates still require the current bundle. DEV and explicit guarded
+	// offline recovery can reuse a clean MAIN tool, not its legacy orchestrator.
+	if worker := seal["update_worker.py"]; worker != fmt.Sprintf("%x", sha256.Sum256(recoveryWorker)) {
+		if !allowLegacy || (worker != mainWorkerV1 && worker != mainWorkerTimeline) {
+			return "", fmt.Errorf("recovery worker differs from the running panel build")
 		}
 		tool, err := InspectBuild(filepath.Join(c.Root, "xkit-panel-tool"))
 		if err != nil || tool.Channel != "main" || tool.Dirty {
-			return fmt.Errorf("legacy recovery requires a clean main tool")
+			return "", fmt.Errorf("legacy recovery requires a clean main tool")
 		}
 	}
 	var installed RecoveryConfig
 	data, e = os.ReadFile(filepath.Join(c.Root, "config.json"))
 	if e != nil {
-		return e
+		return "", e
 	}
 	if e = json.Unmarshal(data, &installed); e != nil {
-		return e
+		return "", e
 	}
 	if installed.DB != c.DB || installed.Bin != c.Bin || installed.HealthURL != c.HealthURL || installed.Result != c.Result || installed.Service != c.Service || installed.Root != c.Root {
-		return fmt.Errorf("recovery helper configuration differs from effective panel paths")
+		return "", fmt.Errorf("recovery helper configuration differs from effective panel paths")
 	}
-	return nil
+	return digest, nil
+}
+
+// Reuse the sealed MAIN bundle, but never let a pre-DNS worker supervise a
+// downgrade. The private script is loaded before acknowledgement; neither the
+// service executable nor the candidate is needed to finish a rollback.
+func guardedWorker(c RecoveryConfig, allowLegacy bool) ([]string, func(), error) {
+	seal, err := checkedSeal(c, allowLegacy)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(c.DB), ".panel-worker-")
+	if err != nil {
+		return nil, nil, err
+	}
+	path := filepath.Join(dir, "guarded_worker.py")
+	cleanup := func() { os.Remove(path); os.Remove(dir) }
+	if err = util.WriteFileAtomic(path, recoveryWorker, 0600); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return []string{"-I", path, "--bundle", c.Root, seal}, cleanup, nil
+}
+
+// RecoverOffline runs from a separately verified release even if the primary
+// is missing. The old SSH wrapper cannot enforce DNS compatibility on its own.
+// This entry point never downloads a release or rolls back user data.
+func RecoverOffline(root string) error {
+	var c RecoveryConfig
+	raw, err := os.ReadFile(filepath.Join(root, "config.json"))
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(raw, &c) != nil || c.Root != root || c.Validate() != nil {
+		return fmt.Errorf("invalid independent recovery configuration")
+	}
+	worker, cleanup, err := guardedWorker(c, true)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd := exec.Command("python3", append(worker, "recover", "--offline")...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }
 
 // RunFileHelper is shared by the independent Python orchestrator and Go CLI.

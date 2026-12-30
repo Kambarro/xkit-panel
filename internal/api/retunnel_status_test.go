@@ -55,7 +55,7 @@ func TestRetunnelTransaction(t *testing.T) {
 				stubSystemctl(t, 1)
 			}
 			dir := t.TempDir()
-			const original = `{"inbounds":[{"tag":"vless-tunnel","streamSettings":{"network":"ws"}}],"outbounds":[]}`
+			original := legacyMTUConfig(t, srv.paramsFromCfg(before.Tunnel, before.Host, before.Port, before.TunnelCfg))
 			path := filepath.Join(dir, "node.json")
 			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 				t.Fatal(err)

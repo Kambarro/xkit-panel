@@ -44,7 +44,7 @@ type Controller struct {
 	loads       map[string]NodeLoad
 	oneWay      map[string]uint8              // passive traffic evidence; never a failure by itself
 	retryRoutes bool                          // owned by the single health round
-	checkedDown bool                          // persisted outages need an initial placement pass
+	checkedDown map[string]bool               // persisted outages need an initial placement pass
 	samples     map[string]uint64             // successful quality measurements (under mu)
 	ranking     map[[2]string]rankObservation // observation from previous tick (under LockRules)
 	noTargets   bool                          // rules omitted because no eligible node existed on last tick
@@ -188,7 +188,7 @@ func (c *Controller) runProbes(ctx context.Context, confirmations int) {
 	c.mu.Lock()
 	next := time.Now().Add(c.ProbeInterval)
 	c.mu.Unlock()
-	round := new(cascadeRound)
+	round := &cascadeRound{notify: confirmations > 0}
 	c.probeRound(ctx, round)
 	for i := 0; i < confirmations && round.reserve && len(round.retry) > 0 && time.Until(next) > time.Second; i++ {
 		select {
@@ -203,6 +203,7 @@ func (c *Controller) runProbes(ctx context.Context, confirmations int) {
 type cascadeRound struct {
 	retry   map[string]bool
 	reserve bool
+	notify  bool // manual rounds journal the observation without messaging the operator
 }
 
 // Only authenticated end-to-end results participate in placement.
@@ -224,8 +225,8 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 
 	failed := map[string]bool{}
 	for _, n := range nodes {
-		if n.Enabled && n.Health == "down" {
-			failed[n.ID] = true
+		if n.Enabled && store.RouteUnavailable(n.Health) {
+			failed[n.ID] = !c.bal.dnsSticky(n)
 		}
 	}
 	reconcile := c.retryRoutes
@@ -264,35 +265,41 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 			return
 		}
 	}
+	var dns dnsRound
+	dns.partial = only != nil
 	for result := range c.probeResults(ctx, nodes, awgNodes, bs.ProbeTimeoutSec) {
 		if ctx.Err() != nil {
 			// Wait for cancelled workers to reset their own recovery runs.
 			continue
 		}
-		n, ok, latencyMs := result.node, result.ok, result.latency
+		n := result.node
 		stalled := oneWay[n.ID] >= 3 && loads[n.ID].Clients > 0
-		state, err := c.bal.recordProbe(ctx, result, stalled, time.Duration(3*bs.ProbeSec+bs.ProbeTimeoutSec)*time.Second)
+		state, err := c.bal.recordProbe(ctx, &result, stalled, time.Duration(3*bs.ProbeSec+bs.ProbeTimeoutSec)*time.Second)
 		if err != nil {
 			logf("probe %s: результат не сохранён", n.ID)
+			dns.partial = true
 			continue
+		}
+		dns.observe(state, result)
+		// Even an inconclusive DNS round may revoke eligibility. Reconcile
+		// the guard before returning, without writing any quality samples.
+		if store.RouteUnavailable(state) {
+			current := n
+			current.Health = state
+			failed[n.ID] = !c.bal.dnsSticky(current)
+		} else {
+			delete(failed, n.ID)
 		}
 		if !result.known {
 			continue
 		}
+		ok, latencyMs := result.ok, result.latency
 		if state == "alive" && ok {
 			round.reserve = true
 			newReserve = newReserve || n.Health != "alive"
 		}
 		if state == "degraded" && !ok {
 			round.retry[n.ID] = true
-		}
-		if state == "down" {
-			failed[n.ID] = true
-		} else {
-			delete(failed, n.ID)
-		}
-		if (state == "down") != (n.Health == "down") {
-			reconcile = true
 		}
 		if stalled && ok {
 			// A successful independent connection does not clear a stalled live path.
@@ -324,8 +331,11 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 		}
 
 	}
+	if ctx.Err() == nil {
+		c.reportDNS(ctx, dns, round.notify, bs.NotifyCooldownMin)
+	}
 	// A guarded client can still be stranded when only the reserve recovers.
-	if reconcile || len(failed) != 0 && (newReserve || !c.checkedDown) {
+	if reconcile || !maps.Equal(c.checkedDown, failed) || len(failed) != 0 && newReserve {
 		wasPending := c.retryRoutes
 		c.retryRoutes = true
 		if ctx.Err() != nil {
@@ -346,7 +356,7 @@ func (c *Controller) probeRound(ctx context.Context, round *cascadeRound) {
 			return
 		}
 		c.retryRoutes = false
-		c.checkedDown = len(failed) != 0
+		c.checkedDown = failed
 		if moved > 0 {
 			_ = c.store.AddEvent("failover", "warn", fmt.Sprintf("перенесено клиентов: %d", moved), "{}")
 		}
@@ -411,7 +421,7 @@ func (c *Controller) reevaluateLocked(ctx context.Context) ([]capacityNotice, er
 	if in.budgetBlocked() {
 		// Point assignments can supersede the last tick, and a failed sync
 		// can leave only the file updated. Require Xray to acknowledge the deny.
-		return nil, c.publishRoutingInputs(ctx, in)
+		return nil, c.publishRoutingInputs(ctx, in, false)
 	}
 	bs := in.policy
 	online, _ := ReadOnline(ctx, c.xray)
@@ -700,7 +710,7 @@ func (c *Controller) RulesMissingChecked(ctx context.Context) (bool, error) {
 	}
 	c.xray.LockRules()
 	defer c.xray.UnlockRules()
-	in, err := loadRoutingInputs(c.store)
+	in, err := c.bal.routingInputs(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -834,21 +844,28 @@ func (c *Controller) syncAllRules(ctx context.Context) {
 	if c == nil || c.xray == nil {
 		return
 	}
-	if err := c.SyncRulesChecked(ctx); err != nil {
+	if err := c.RestoreRulesChecked(ctx); err != nil {
 		_ = c.store.AddEvent("routing", "error", err.Error(), "{}")
 		logf("syncAllRules: %v", err)
 	}
 }
 
+// RestoreRulesChecked allows hot recovery of an existing listener while DNS
+// owns the file. It is not a persistence receipt for a configuration change.
+func (c *Controller) RestoreRulesChecked(ctx context.Context) error {
+	_, err := c.syncRulesChecked(ctx, true)
+	return err
+}
+
 // SyncRulesChecked confirms both disk and runtime routing before a managed inbound is admitted.
 func (c *Controller) SyncRulesChecked(ctx context.Context) error {
-	_, err := c.syncRulesChecked(ctx)
+	_, err := c.syncRulesChecked(ctx, false)
 	return err
 }
 
 // SyncAdsBlockChecked confirms the requested preset against the published inputs, not a later DB read.
 func (c *Controller) SyncAdsBlockChecked(ctx context.Context, email string, level int) (bool, error) {
-	in, err := c.syncRulesChecked(ctx)
+	in, err := c.syncRulesChecked(ctx, false)
 	if err != nil {
 		return false, err
 	}
@@ -863,14 +880,14 @@ func (c *Controller) SyncAdsBlockChecked(ctx context.Context, email string, leve
 	return false, nil
 }
 
-func (c *Controller) syncRulesChecked(ctx context.Context) (*routingInputs, error) {
+func (c *Controller) syncRulesChecked(ctx context.Context, restore bool) (*routingInputs, error) {
 	if c == nil || c.xray == nil {
 		return nil, fmt.Errorf("routing: Xray недоступен")
 	}
 	c.xray.LockRules()
 	in, err := c.bal.routingInputs(ctx)
 	if err == nil {
-		err = c.publishRoutingInputs(ctx, in)
+		err = c.publishRoutingInputs(ctx, in, restore)
 	}
 	c.xray.UnlockRules()
 	if err != nil {
@@ -880,17 +897,24 @@ func (c *Controller) syncRulesChecked(ctx context.Context) (*routingInputs, erro
 	return in, nil
 }
 
-func (c *Controller) publishRoutingInputs(ctx context.Context, in *routingInputs) error {
+func (c *Controller) publishRoutingInputs(ctx context.Context, in *routingInputs, restore bool) error {
 	c.bal.checkGuard = true
 	userPB, userJSON, err := in.userRules(nil)
 	if err != nil {
 		return err
 	}
 	// Same checked inputs/selection as Assign and RulesMissing.
-	if err := c.applyRoutingRules(in.mode, in.hasNodes, in.datFile, in.always, nil, userJSON); err != nil {
+	var snapshot *router.Config
+	err = c.applyRoutingRules(in.mode, in.hasNodes, in.datFile, in.always, nil, userJSON)
+	if frozen, ok := err.(*frozenRouting); restore && ok {
+		// After rollback/startup enforce current denies even while the evidence
+		// on disk is frozen. A checked save must never report this as persisted.
+		snapshot, err = parseRoutingSnapshot(frozen.config)
+	} else if err == nil {
+		snapshot, err = c.routingSnapshot()
+	} else {
 		return err
 	}
-	snapshot, err := c.routingSnapshot()
 	if err != nil {
 		return fmt.Errorf("снапшот routing недоступен, live-набор сохранён: %w", err)
 	}
@@ -1025,6 +1049,9 @@ func LockProbeConfig(ctx context.Context) bool { return util.LockProbe(ctx, &mas
 // (rewriteMasterOutbound, ensureMasterIPv4DNS, masking, откат транспорта) не
 // держал вторую копию того же кода: одна логика — одна точка.
 func WriteConfigAtomic(cfgPath string, data []byte) error {
+	if err := MasterConfigFence(cfgPath, nil); err != nil {
+		return err
+	}
 	return util.WriteFileAtomic(cfgPath, data, 0644)
 }
 
@@ -1174,6 +1201,13 @@ func (c *Controller) applyRoutingRules(mode string, hasNodes bool, datFile strin
 		return err
 	}
 	if string(out) != strings.TrimSuffix(string(data), "\n") {
+		if err := MasterConfigFence(cfgPath, c.store); err != nil {
+			// A restart still needs hot rules, never a formatting-only rename.
+			if sameRouting(data, out) {
+				return nil
+			}
+			return &frozenRouting{config: out}
+		}
 		return WriteConfigAtomic(cfgPath, out)
 	}
 	return nil

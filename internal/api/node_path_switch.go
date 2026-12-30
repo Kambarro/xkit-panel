@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/nodesapi"
@@ -53,7 +54,20 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	}
 	ops := s.pathOperations()
 	background := !manual && s.cascadeChecks != nil
-	if background && n.Tunnel != "awg" {
+	var dnsRun *dnsPathRun
+	_, numericErr := netip.ParseAddr(n.Host)
+	if mode != "legacy" && n.Tunnel != "awg" && numericErr != nil {
+		dnsRun, e = s.beginDNSPath(ctx, slot, n, old, mode)
+		if e != nil {
+			if manual {
+				return 0, errDNSPath
+			}
+			return 0, e
+		}
+		local := *ops
+		local.test = dnsRun.test
+		ops = &local
+	} else if background && n.Tunnel != "awg" {
 		raw, err := s.cascadeChecks.snapshot(ctx)
 		if err != nil {
 			return 0, errors.Join(errHealthUnknown, err)
@@ -87,7 +101,14 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	samples := make(map[string]time.Duration)
 	endpoints := make(map[string]string)
 	if mode != "legacy" {
-		if manual || now.Sub(slot.checked) > 5*time.Minute {
+		// Don't spend a health check waiting for SSH when the exact active
+		// endpoint still has a lease. Never copy a cached IP to another family.
+		leased := false
+		if dnsRun != nil {
+			entry := slot.dns.entries[previous]
+			leased = entry.valid(now) && entry.IP == slot.endpoint
+		}
+		if manual || (!leased && now.Sub(slot.checked) > 5*time.Minute) {
 			slot.paths = ops.discover(ctx, n.ID, n.Host)
 			slot.checked = time.Now()
 		}
@@ -126,13 +147,13 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		verified := false
 		primaryHealthy := false
 		rollbackFailed := false
-		testEndpoint := func(family, ip string, explicit bool) bool {
+		testEndpoint := func(family, ip string, explicit bool, budget time.Duration) bool {
 			primaryHealthy = false
 			if ip == "" || ctx.Err() != nil {
 				return false
 			}
 			endpoints[family] = ip
-			attempt, cancel := context.WithTimeout(ctx, probeBudget)
+			attempt, cancel := context.WithTimeout(ctx, budget)
 			defer cancel()
 			var err error
 			if awg {
@@ -161,19 +182,39 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		}
 		check := func(family string) bool {
 			// Retrying another endpoint cannot validate a replaced SOCKS outbound.
-			if background && awg && unavailable != nil {
+			// An unknown DNS lease is not a failed active path. Do not let
+			// the normal emergency policy turn it into a new family switch.
+			if background && unavailable != nil && (awg || dnsRun != nil) {
 				return false
 			}
 			ip := pathIP(slot.paths, family)
+			if dnsRun != nil {
+				end := time.Now().Add(probeBudget)
+				lookup, stop := context.WithDeadline(ctx, end)
+				first, spare, withdrawn := dnsRun.candidates(lookup, family, ip)
+				stop()
+				budget := time.Until(end)
+				if spare != "" {
+					budget /= 2
+				}
+				if testEndpoint(family, first, manual, budget) || spare != "" && unavailable == nil && testEndpoint(family, spare, manual, time.Until(end)) {
+					return true
+				}
+				if withdrawn || first == "" && (ip != "" || !manual && family == old.Active) {
+					unavailable = errors.Join(errHealthUnknown, errDNSPath)
+					slot.dns.reason = errDNSPath.Error()
+				}
+				return false
+			}
 			// An inventory outage isn't evidence of data-plane failure.
 			if !manual && ip == "" && family == previous {
 				ip = slot.endpoint
 			}
-			if testEndpoint(family, ip, manual) {
+			if testEndpoint(family, ip, manual, probeBudget) {
 				return true
 			}
 			// Inventory may have changed the IP within the same family.
-			return primaryHealthy && family == previous && ip != slot.endpoint && testEndpoint(previous, slot.endpoint, false)
+			return primaryHealthy && family == previous && ip != slot.endpoint && testEndpoint(previous, slot.endpoint, false, probeBudget)
 		}
 		active := old.Active
 		if manual {
@@ -193,7 +234,7 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 				if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*probeBudget+installReserve {
 					return false
 				}
-				return testEndpoint(family, pathIP(slot.paths, family), true)
+				return testEndpoint(family, pathIP(slot.paths, family), true, probeBudget)
 			}
 			monitor.Spare = func(family string) bool {
 				p := familyAddress(slot.paths, family)
@@ -222,12 +263,15 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 		selected = slot.policy.Select(now, mode, active, monitor)
 		// A failed promotion normally leaves the verified route intact. If
 		// rollback failed, re-confirm its exact IP, not the inventory address.
-		if rollbackFailed && (selected == "" || !testEndpoint(selected, endpoints[selected], false)) {
+		if rollbackFailed && (selected == "" || !testEndpoint(selected, endpoints[selected], false, probeBudget)) {
 			return 0, errAWGRollback
 		}
 		// The guard may have caught recovery after both active probes failed.
-		if selected == "" && primaryHealthy && testEndpoint(previous, slot.endpoint, false) {
+		if selected == "" && primaryHealthy && testEndpoint(previous, slot.endpoint, false, probeBudget) {
 			selected = previous
+		}
+		if selected == "" && manual && errors.Is(unavailable, errDNSPath) {
+			return 0, errDNSPath
 		}
 		if selected == "" && background && unavailable != nil {
 			return 0, unavailable
@@ -254,8 +298,26 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 	}
 	// Xray's in-memory route may have disappeared on restart. Reconciliation
 	// is idempotent. AWG already changed its endpoint in the verified attempt.
+	installCtx := ctx
+	if dnsRun != nil {
+		entry := slot.dns.entries[selected]
+		if !dnsRun.current(ctx) || !entry.valid(time.Now()) || entry.IP != endpoints[selected] {
+			slot.dns.lease.Revoke()
+			slot.dns = dnsPathCache{}
+			if manual {
+				return 0, errDNSPath
+			}
+			return 0, errors.Join(errHealthUnknown, errDNSPath)
+		}
+		if slot.endpoint != entry.IP {
+			slot.dns.lease.Revoke()
+		}
+		var release context.CancelFunc
+		installCtx, release = context.WithDeadline(ctx, entry.until.Add(-time.Duration(entry.until.Nanosecond())))
+		defer release()
+	}
 	if !awg || selected == "legacy" {
-		if err := install(ctx, selected, candidates[selected], slot.paths, background); err != nil {
+		if err := install(installCtx, selected, candidates[selected], slot.paths, background); err != nil {
 			if background {
 				return 0, errors.Join(errHealthUnknown, err)
 			}
@@ -287,6 +349,9 @@ func (s *Server) selectWithAWG(ctx context.Context, slot *pathSlot, n store.Node
 				_ = s.botMgr.SendAdmin(ctx, "Маршрут мастер → нода "+n.ID+": "+message)
 			}()
 		}
+	}
+	if dnsRun == nil {
+		slot.dns = dnsPathCache{}
 	}
 	slot.active = selected
 	slot.installed = candidates[selected]

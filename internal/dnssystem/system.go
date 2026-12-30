@@ -1,0 +1,256 @@
+// Package dnssystem manages only a proven static resolv.conf, not Xray or client DNS.
+package dnssystem
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json/v2"
+	"io"
+	"net/netip"
+	"os/exec"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/kambarro/xkit-panel/internal/systemapi"
+)
+
+//go:embed worker.py
+var worker string
+
+const DefaultDB = "/var/lib/xkit-panel/panel.db"
+
+type Request struct {
+	Action  string   `json:"action"`
+	Servers []string `json:"servers"`
+	Restore string   `json:"restore"`
+	Token   string   `json:"token"`
+	Confirm bool     `json:"confirm"`
+}
+
+type Response struct {
+	Owner        string                `json:"owner"`
+	Writable     bool                  `json:"writable"`
+	Current      []string              `json:"current"`
+	Proposed     []string              `json:"proposed,omitempty"`
+	State        string                `json:"state"`
+	Reason       string                `json:"reason,omitempty"`
+	Token        string                `json:"token,omitempty"`
+	Previous     bool                  `json:"previous"`
+	Original     bool                  `json:"original"`
+	UpdatedAt    int64                 `json:"updated_at,omitempty"`
+	Remaining    int                   `json:"remaining_seconds,omitempty"`
+	Timeout      int                   `json:"timeout_seconds,omitempty"`
+	ProbeSeconds int                   `json:"probe_seconds,omitempty"`
+	System       *systemapi.DNSResult  `json:"system,omitempty"`
+	Reserve      *systemapi.DNSResult  `json:"reserve,omitempty"`
+	Checks       []systemapi.DNSResult `json:"checks,omitempty"`
+}
+
+func Failure(reason string) Response {
+	return Response{Owner: "unknown", Current: []string{}, State: "error", Reason: reason}
+}
+
+func validServers(ips []string) bool {
+	if len(ips) < 2 || len(ips) > 3 {
+		return false
+	}
+	for i, s := range ips {
+		ip, err := netip.ParseAddr(s)
+		if err != nil || !acceptable(ip) || ip.String() != s || slices.Contains(ips[:i], s) {
+			return false
+		}
+	}
+	return true
+}
+
+// Compare the exact field set too: null or an explicit zero value is not omission.
+func Decode(body io.Reader) (Request, bool) {
+	var r Request
+	var fields map[string]any
+	b, err := io.ReadAll(io.LimitReader(body, 2049))
+	if err != nil || len(b) > 2048 || json.Unmarshal(b, &r, json.RejectUnknownMembers(true)) != nil || json.Unmarshal(b, &fields) != nil {
+		return r, false
+	}
+	switch r.Action {
+	case "check", "status":
+		return r, len(fields) == 1
+	case "preview", "apply":
+		n := 2
+		if r.Action == "apply" {
+			n += 2
+			if !r.Confirm || len(r.Token) != 74 {
+				return r, false
+			}
+		}
+		return r, len(fields) == n && (validServers(r.Servers) || r.Restore == "previous" || r.Restore == "original")
+	case "confirm", "rollback":
+		_, err := hex.DecodeString(r.Token)
+		return r, len(fields) == 3 && r.Confirm && len(r.Token) == 64 && err == nil
+	}
+	return r, false
+}
+
+// Preview expires on process restart; the actual vote must survive a panel restart.
+var previewKey = []byte(rand.Text())
+
+func previewToken(session, stamp string, budget int, expires int64) string {
+	m := hmac.New(sha256.New, previewKey)
+	m.Write([]byte(session + ":" + stamp + ":" + strconv.Itoa(budget) + ":" + strconv.FormatInt(expires, 10)))
+	return strconv.FormatInt(expires, 10) + hex.EncodeToString(m.Sum(nil))
+}
+
+func Execute(ctx context.Context, session string, budget int, req Request) Response {
+	return execute(ctx, worker, session, budget, req)
+}
+
+func execute(ctx context.Context, script, session string, budget int, req Request) Response {
+	if (req.Action == "confirm" || req.Action == "rollback" || req.Action == "apply") && !req.Confirm {
+		return Failure("invalid")
+	}
+	if (req.Action == "preview" || req.Action == "apply") && (req.Restore == "" && !validServers(req.Servers) || req.Restore != "" && (len(req.Servers) != 0 || req.Restore != "original" && req.Restore != "previous")) {
+		return Failure("invalid")
+	}
+	if session == "" {
+		return Failure("session")
+	}
+	var stamp string
+	raw := req.Token
+	call := func(ctx context.Context, action string) Response {
+		if action == "apply" {
+			b := make([]byte, 32)
+			rand.Read(b)
+			raw = hex.EncodeToString(b)
+		}
+		vote := sha256.Sum256([]byte(session + ":" + raw))
+		args := map[string]any{"action": action, "servers": req.Servers, "restore": req.Restore, "stamp": stamp, "vote": hex.EncodeToString(vote[:])}
+		if action == "apply" {
+			args["source"] = script
+		}
+		in, err := json.Marshal(args)
+		if err != nil {
+			return Failure("worker_error")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 13*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-ISB", "-c", script)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+		cmd.Stdin = bytes.NewReader(in)
+		out, err := cmd.Output()
+		var result struct {
+			Response
+			Stamp string `json:"stamp"`
+		}
+		if err != nil || json.Unmarshal(out, &result) != nil || result.State == "" {
+			return Failure("worker_error")
+		}
+		stamp = result.Stamp
+		result.ProbeSeconds = budget
+		return result.Response
+	}
+	if req.Action == "status" || req.Action == "rollback" {
+		return call(ctx, req.Action)
+	}
+	if budget < 1 || budget > 30 {
+		return Failure("budget_unavailable")
+	}
+	if req.Action == "check" {
+		r := call(ctx, "status")
+		report := systemapi.CheckServerDNS(ctx)
+		r.System = &report.System
+		r.Checks = report.Checks
+		if r.Writable && len(r.Current) > 1 {
+			r.measureReserve(ctx)
+		}
+		return r
+	}
+	rollback := func(r Response) Response {
+		back := call(context.WithoutCancel(ctx), "rollback")
+		if back.State == "rolled_back" {
+			back.Reason = "verification_failed"
+			back.System = r.System
+			back.Reserve = r.Reserve
+			back.Checks = r.Checks
+		}
+		return back
+	}
+	if req.Action == "confirm" {
+		r := call(ctx, "vote")
+		if r.State != "pending" {
+			return r
+		}
+		if !r.preflight(ctx) || !r.verify(ctx) {
+			return rollback(r)
+		}
+		confirmed := call(ctx, "confirm")
+		if confirmed.State == "confirmed" {
+			confirmed.System = r.System
+			confirmed.Reserve = r.Reserve
+			confirmed.Checks = r.Checks
+			confirmed.Reason = r.Reason
+		}
+		return confirmed
+	}
+	if req.Action != "apply" && req.Action != "preview" {
+		return Failure("invalid")
+	}
+	r := call(ctx, "preview")
+	if !r.Writable || stamp == "" || len(r.Proposed) == 0 {
+		return r
+	}
+	if req.Action == "apply" {
+		if !req.Confirm || len(raw) != 74 {
+			return Failure("stale_preview")
+		}
+		exp, err := strconv.ParseInt(raw[:10], 10, 64)
+		if err != nil || time.Now().Unix() >= exp || !hmac.Equal([]byte(raw), []byte(previewToken(session, stamp, budget, exp))) {
+			return Failure("stale_preview")
+		}
+	}
+	if len(r.Proposed) > 1 && r.Timeout >= budget {
+		r.Reason = "reserve_over_budget"
+		if req.Restore == "" {
+			r.State = "error"
+			return r
+		}
+	}
+	if !r.preflight(ctx) {
+		r.State = "error"
+		r.Reason = "probe_failed"
+		return r
+	}
+	if req.Action == "preview" {
+		r.Token = previewToken(session, stamp, budget, time.Now().Unix()+120)
+		r.State = "preview"
+		return r
+	}
+	applied := call(ctx, "apply")
+	if applied.State != "pending" {
+		return applied
+	}
+	// Go caches resolver settings for five seconds. A premature lookup could
+	// succeed through the old servers even though the file has changed.
+	select {
+	case <-ctx.Done():
+		return rollback(applied)
+	case <-time.After(5100 * time.Millisecond):
+	}
+	if !slices.Equal(applied.Current, r.Proposed) || !applied.verify(ctx) {
+		return rollback(applied)
+	}
+	current := call(ctx, "vote")
+	if current.State != "pending" || !slices.Equal(current.Current, r.Proposed) {
+		return rollback(applied)
+	}
+	current.Token = raw
+	current.Reason = applied.Reason
+	current.System = applied.System
+	current.Reserve = applied.Reserve
+	current.Checks = r.Checks
+	return current
+}

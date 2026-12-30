@@ -74,7 +74,12 @@ func (s *Server) restoreManagedAWGInboundLocked(ctx context.Context, m *managedA
 			return fmt.Errorf("replace managed AWG inbound: %w", err)
 		}
 	}
-	if err := s.ctrl.SyncRulesChecked(ctx); err != nil {
+	syncRules := s.ctrl.SyncRulesChecked
+	if m.bridge != nil && !exists && m.accounts == fingerprint {
+		// Restart of an already admitted bridge, not a new account set.
+		syncRules = s.ctrl.RestoreRulesChecked
+	}
+	if err := syncRules(ctx); err != nil {
 		return fmt.Errorf("install managed AWG policy: %w", err)
 	}
 	probe, err := s.xray.TestRoute(ctx, xray.ManagedAWGInboundTag, "")

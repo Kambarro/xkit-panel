@@ -280,7 +280,7 @@ func (a *API) nodeSite(parent context.Context, id, action string) (string, error
 	if action == "check" {
 		budget = 10 * time.Second
 	} else {
-		unlock, err := a.LockNodeChange(id)
+		unlock, err := a.LockNodeEdit(id)
 		if err != nil {
 			return "warn", err
 		}

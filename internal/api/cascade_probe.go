@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
@@ -20,6 +21,7 @@ import (
 var errHealthUnknown = nodesapi.ErrProbeUnavailable
 var errHealthFailed = errors.New("нет подтверждённого HTTPS-ответа через туннель")
 var errVerifiedFailure = fmt.Errorf("маршрут проверен повторно: %w", errHealthFailed)
+var errAWGExitDNS = errors.New("не удалось разрешить контрольное имя внутри AWG")
 
 // Keep the first provider's original budget. The other two share the
 // remaining wall time, not two sequential timeouts or two failure votes.
@@ -43,6 +45,9 @@ func probeTargets(ctx context.Context, first int, check func(context.Context, no
 		stop()
 		if errors.Is(err, errHealthUnknown) || errors.Is(ctx.Err(), context.Canceled) {
 			return 0, errHealthUnknown
+		}
+		if errors.Is(err, nodesapi.ErrCascadeEndpointDNS) {
+			return 0, nodesapi.ErrCascadeEndpointDNS
 		}
 		if err == nil {
 			if !within || d <= 0 || d >= budget {
@@ -160,6 +165,25 @@ func (s *Server) probeLegacy(ctx context.Context, n store.Node, first int) (time
 	return d, ob, err
 }
 
+// SOCKS5 has no DNS-specific reply. Associate the exact local CONNECT with
+// its probe before the greeting; ordinary client connections never supply evidence.
+type awgProbeDial struct {
+	net.Dialer
+	cascade   *awgCascade
+	ctx       context.Context
+	addr, key string
+	dnsFailed atomic.Bool
+}
+
+func (p *awgProbeDial) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := p.Dialer.DialContext(ctx, network, addr)
+	if err == nil {
+		p.key = conn.LocalAddr().String()
+		p.cascade.probes.Store(p.key, p)
+	}
+	return conn, err
+}
+
 // AWG's public port can differ from the stored fallback Xray port. Bind the
 // proof to the live peer and the loopback SOCKS handler selected by Xray.
 func (s *Server) probeActiveAWG(ctx context.Context, id string, first int) (time.Duration, error) {
@@ -189,23 +213,41 @@ func (s *Server) probeLockedAWG(ctx context.Context, c *awgCascade, first int) (
 	h := s.cascadeChecks
 	ob := map[string]any{"protocol": "socks", "settings": map[string]any{"address": "127.0.0.1", "port": local}}
 	// Send the hostname in CONNECT: only the AWG netstack may resolve it.
-	socks, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", local), nil, nil)
-	dialer, ok := socks.(proxy.ContextDialer)
-	if err != nil || !ok {
-		return 0, errHealthUnknown
-	}
+	var failedDNS atomic.Int32
 	dial := func(ctx context.Context, addr string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp", addr)
+		p := &awgProbeDial{cascade: c, ctx: ctx, addr: addr}
+		socks, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", local), nil, p)
+		dialer, ok := socks.(proxy.ContextDialer)
+		if err != nil || !ok {
+			return nil, errHealthUnknown
+		}
+		conn, err := dialer.DialContext(ctx, "tcp", addr)
+		c.probes.CompareAndDelete(p.key, p)
+		if err != nil && ctx.Err() == nil && p.dnsFailed.Load() {
+			failedDNS.Add(1)
+		}
+		return conn, err
 	}
 	d, err := h.probeRunning(ctx, c.nodeID, ob, func(network context.Context) (time.Duration, error) {
-		return probeTargets(network, first, func(attempt context.Context, stage nodesapi.CascadeAttempt) (time.Duration, error) {
+		d, err := probeTargets(network, first, func(attempt context.Context, stage nodesapi.CascadeAttempt) (time.Duration, error) {
 			return h.https(attempt, stage, dial)
 		})
+		// Only when all three lookups failed, prove the tunnel independently.
+		// Numeric HTTPS alone is never a successful health measurement.
+		if err == errHealthFailed && failedDNS.Load() == 3 {
+			if _, e := c.pathTarget.probe(network, client); e == nil && network.Err() == nil {
+				return 0, errAWGExitDNS
+			}
+		}
+		return d, err
 	})
 	cascadesMu.Lock()
 	defer cascadesMu.Unlock()
 	if cascades[c.nodeID] != c {
 		return 0, errors.Join(errHealthUnknown, xray.ErrCascadeChanged)
+	}
+	if err == errAWGExitDNS {
+		return 0, errors.Join(errHealthUnknown, err)
 	}
 	return d, err
 }
