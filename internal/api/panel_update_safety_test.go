@@ -59,6 +59,44 @@ func seedMixedReleases(t *testing.T, repo string, rels []githubRelease) {
 	})
 }
 
+func TestPanelUpdateFivePreviews(t *testing.T) {
+	const repo = "kambarro/xkit-panel"
+	releases := []githubRelease{}
+	for i := 5; i > 0; i-- {
+		releases = append(releases, githubRelease{Tag: fmt.Sprintf("2.1.4-dev.%d", i), Prerelease: true})
+	}
+	seedMixedReleases(t, repo, releases)
+	ghCache.Lock()
+	ghCache.m[repo+":14"] = ghCacheEntry{rels: append(releases, githubRelease{Tag: "2.1.3"}), ts: time.Now()}
+	ghCache.Unlock()
+	srv := NewServer(testStoreAPI(t), nil, "2.1.2", "test.local")
+	w := httptest.NewRecorder()
+	srv.panelUpdateCheck(w, httptest.NewRequest(http.MethodGet, "/api/system/panel-update", nil))
+	var got struct {
+		Latest    string `json:"latest"`
+		Available bool   `json:"update_available"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Latest != "2.1.3" || !got.Available {
+		t.Fatalf("stable release after five previews: %+v, %v", got, err)
+	}
+
+	// The unpinned legacy POST must choose exactly what the check offered.
+	isolateRestoreLock(t)
+	old := panelUpdateDownload
+	t.Cleanup(func() { panelUpdateDownload = old })
+	panelUpdateDownload = func(string, string, string) error { return fmt.Errorf("stop before download") }
+	applied := httptest.NewRecorder()
+	srv.panelUpdateApply(applied, httptest.NewRequest(http.MethodPost, "/api/system/panel-update", nil))
+	if applied.Code != http.StatusOK {
+		t.Fatalf("automatic MAIN selection: HTTP %d", applied.Code)
+	}
+	waitPanelUpdateStatus(t, srv, "error")
+	selection := panelUpdateResponse(t, applied)
+	if selection["version"] != got.Latest || selection["channel"] != "main" {
+		t.Fatalf("expected MAIN %s, got %v / %v", got.Latest, selection["channel"], selection["version"])
+	}
+}
+
 // TestStablePanelUpdateDoesNotSelectPrerelease — дефект #1:
 // panelUpdateCheck отдаёт стабильный 8.0.0, panelUpdateApply не должен выбирать
 // prerelease 9.0.0. Оба должны использовать стабильный канал.

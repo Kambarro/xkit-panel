@@ -169,6 +169,24 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
 }
 
+// PanelSession checks the durable session and account in one read. A password reset
+// in a different process can revoke a cookie still present in the API memory cache.
+func (a *Auth) PanelSession(r *http.Request) (string, bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	var user string
+	var change bool
+	err = a.store.DB().QueryRowContext(r.Context(), `SELECT s.username, a.must_change
+		FROM sessions s JOIN admins a ON a.username = s.username
+		WHERE s.token = ? AND s.expires > ?`, c.Value, time.Now().Unix()).Scan(&user, &change)
+	if err != nil {
+		return "", false
+	}
+	return user, change
+}
+
 // User возвращает username активной сессии или "".
 func (a *Auth) User(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)

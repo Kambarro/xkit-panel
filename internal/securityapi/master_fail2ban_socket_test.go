@@ -10,7 +10,7 @@ func TestMasterFail2banBlock(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"no-ss", "ssh_listener"}, {"foreign", "ssh_listener"}, {"mismatch", "ssh_port"},
 		{"custom-package", "f2b_policy"}, {"multiple", "f2b_policy"}, {"jail", "f2b_jail"},
-		{"absent", "f2b_nft"}, {"ban-current", "f2b_bans"}, {"pending", "f2b_pending"},
+		{"absent", "f2b_nft_absent"}, {"ban-current", "f2b_bans"}, {"pending", "f2b_pending"},
 		{"inactive-jail", ""}, {"inactive", ""}, {"repairable", ""}, {"protected", ""},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -62,8 +62,8 @@ func socketFixture(t *testing.T) string {
 case "$*" in
  'is-active --quiet fail2ban') exit 0;;
  'is-enabled fail2ban') echo enabled;;
- show*ssh.socket*) [ "$MODE" != alias ] || exit 1; /bin/cat "$D/socket";;
- show*sshd.socket*) [ "$MODE" = alias ] || exit 1; /bin/cat "$D/socket";;
+ show*ssh.socket*) [ "$SOCKET_MODE" != alias ] || exit 1; /bin/cat "$D/socket";;
+ show*sshd.socket*) [ "$SOCKET_MODE" = alias ] || exit 1; /bin/cat "$D/socket";;
  show*ssh.service*|show*sshd.service*) /bin/cat "$D/service";;
  *) exit 99;;
 esac`)
@@ -112,7 +112,9 @@ func TestMasterFail2banSocket(t *testing.T) {
 		{"no-sshd", `,("sshd",pid=9,fd=4)`, "", "ssh_socket"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			t.Setenv("MODE", tc.mode)
+			// Пустой ответ ssh.socket не должен одновременно обнулять статус jail.
+			t.Setenv("MODE", "")
+			t.Setenv("SOCKET_MODE", tc.mode)
 			if pid := map[string]string{"fake-init": "1", "fake-sshd": "9"}[tc.mode]; pid != "" {
 				exe := d + "/proc/" + pid + "/exe"
 				if err := os.Rename(exe, exe+".orig"); err != nil {

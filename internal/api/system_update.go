@@ -170,9 +170,19 @@ func (s *Server) reconcileXray() {
 	s.reconcileXrayServer()
 }
 
+// After five consecutive previews the short feed contains no MAIN. Use the
+// same stable-only fallback as the explicit version picker for check and apply.
+func panelStableReleases() []string {
+	tags := githubReleases("kambarro/xkit-panel", 1)
+	if len(tags) == 0 {
+		tags = githubReleases("kambarro/xkit-panel", 10)
+	}
+	return tags
+}
+
 // GET /api/system/panel-update — проверка обновления панели (GitHub releases).
 func (s *Server) panelUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	rels := githubReleases("kambarro/xkit-panel", 1)
+	rels := panelStableReleases()
 	latest := ""
 	if len(rels) > 0 {
 		latest = rels[0]
@@ -398,7 +408,7 @@ func (s *Server) panelUpdateApply(w http.ResponseWriter, r *http.Request) {
 			}
 			tag = devRels[0]
 		} else {
-			tags := githubReleases("kambarro/xkit-panel", 1)
+			tags := panelStableReleases()
 			if len(tags) == 0 {
 				http.Error(w, "не удалось получить стабильные релизы", 500)
 				return

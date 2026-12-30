@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,6 +18,28 @@ import (
 
 var errUnknownCheck = errors.New("unknown check id")
 var certificateName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,251}[a-zA-Z0-9]$`)
+
+// Checking a live certificate and checking the next renewal are different questions.
+// Only an understood renewal policy may offer the existing manual renew action.
+func (a *API) tlsChecks(ctx context.Context, domain string) []Check {
+	if net.ParseIP(domain) != nil {
+		return []Check{{ID: "cert", Name: "Сертификат TLS", Status: "info", Detail: "Установка по IP: автопродление домена не применяется"}}
+	}
+	leaf := certificateCheck(domain)
+	renew := Check{ID: "cert_renewal", Name: "Автопродление TLS", Status: "unknown", Detail: "Не удалось проверить настройки Certbot"}
+	if a.CheckRenewal != nil && certificateName.MatchString(domain) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if v := a.CheckRenewal(ctx, domain); ctx.Err() == nil && v.ID == renew.ID && v.Detail != "" {
+			renew = v
+		}
+	}
+	renew.Fixable, renew.Repairable, renew.FixLabel = false, false, ""
+	if renew.Status != "ok" {
+		leaf.Fixable, leaf.FixLabel = false, ""
+	}
+	return []Check{leaf, renew}
+}
 
 func certificateCheck(domain string) Check {
 	c := Check{ID: "cert", Name: "Сертификат TLS", Status: "unknown", Detail: "Проверьте домен и сертификат"}
@@ -68,7 +91,23 @@ func serviceCheck(id, name string) Check {
 func (a *API) backupCheck() Check {
 	c := Check{ID: "backup", Name: "Бэкап", Status: "unknown", Detail: "Хранилище копий недоступно"}
 	mgr := a.backupMgr()
-	if mgr == nil {
+	if mgr == nil || a.Store == nil {
+		return c
+	}
+	if _, err := mgr.Encrypted(); err != nil {
+		c.Detail = "Не удалось проверить настройки защиты копий"
+		return c
+	}
+	enabled, err := a.Store.GetSettingChecked("backup_enabled", "")
+	if err != nil {
+		return c
+	}
+	switch enabled {
+	case "0", "protected:0":
+		c.Status, c.Detail = "info", "Автоматическое создание копий отключено"
+		return c
+	case "1", "protected:1":
+	default:
 		return c
 	}
 	for _, item := range mgr.List() {
@@ -99,7 +138,7 @@ func (a *API) Restore(r *http.Request, id string) error {
 	switch id {
 	case "cert":
 		domain := a.domain()
-		if !certificateCheck(domain).Fixable {
+		if !a.tlsChecks(ctx, domain)[0].Fixable {
 			return errors.New("Продление не требуется или не настроено")
 		}
 		if exec.CommandContext(ctx, "certbot", "renew", "--quiet", "--cert-name", domain).Run() != nil || certificateCheck(domain).Status != "ok" {

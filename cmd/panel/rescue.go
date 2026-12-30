@@ -54,6 +54,8 @@ const rescueHelp = `XKIT Panel — аварийный CLI (через SSH на �
   xkit-panel reset-password   Сбросить пароль админа (новый одноразовый, сменить при входе)
   xkit-panel admin-url        Показать адрес панели + логин (если забыли URL)
   xkit-panel status           Статус: панель/Xray/ноды/клиенты/бэкапы
+  xkit-panel --check-tls-renewal   Проверить настройки продления TLS без изменений
+  xkit-panel --repair-tls-renewal --confirm ДОМЕН   Проверить и настроить продление через webroot
   xkit-panel restore [файл]   Восстановить из бэкапа (последний или указанный tar.gz)
   xkit-panel help             Эта справка
 

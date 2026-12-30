@@ -27,6 +27,7 @@ func randHex(n int) string { return util.RandomHex(n) }
 
 // listInbounds — GET /api/inbounds: список протоколов мастера.
 func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	ibs, err := s.store.AllInbounds()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -46,14 +47,16 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 		Mask       string `json:"mask"`
 		MaskRu     string `json:"mask_ru"`
 		MaskEn     string `json:"mask_en"`
+		CoverID    string `json:"cover_id,omitempty"`
 	}
+	sites, _ := s.readCovers() // No proof on read failure; mutations recheck under the gate.
 	var out []iv
 	for _, ib := range ibs {
 		if ib.Tag == dispatcherTag {
 			continue
 		} // служебный — не показываем
 		lvl, ru, en := maskBadge(ib)
-		out = append(out, iv{ib.Tag, ib.Protocol, ib.Port, ib.Network, ib.Security, ib.Enabled, ib.InSub, len(ib.Clients()), ib.Hidden, ib.ClientPort(), lvl, ru, en})
+		out = append(out, iv{ib.Tag, ib.Protocol, ib.Port, ib.Network, ib.Security, ib.Enabled, ib.InSub, len(ib.Clients()), ib.Hidden, ib.ClientPort(), lvl, ru, en, sites.publicationID(&ib)})
 	}
 	if out == nil {
 		out = []iv{}
@@ -65,6 +68,8 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 // Тело: {protocol, port, network, security, reality:{dest,sni,...} или tls:{...}}.
 // Ключи REALITY генерируются автоматически если не заданы.
 func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
+	s.cover.inboundMu.Lock()
+	defer s.cover.inboundMu.Unlock()
 	s.inboundRepair.RLock()
 	defer s.inboundRepair.RUnlock()
 	var body struct {
@@ -232,9 +237,12 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 
 // deleteInbound — POST /api/inbounds/delete: удалить протокол (горячо).
 func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
+	s.cover.inboundMu.Lock()
+	defer s.cover.inboundMu.Unlock()
 	s.inboundRepair.RLock()
 	defer s.inboundRepair.RUnlock()
 	var body struct {
+		coverConsent
 		Tag string `json:"tag"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Tag == "" {
@@ -251,13 +259,20 @@ func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нельзя удалить служебный api-inbound", 400)
 		return
 	}
+	if err := s.withdrawConfirmedCover(r.Context(), ib, body.coverConsent); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if s.xray != nil {
 		if err := s.xray.RemoveInbound(r.Context(), body.Tag); err != nil {
 			// не фатально: mungkin уже удалён из Xray — продолжаем чистить базу
 			s.store.AddEvent("inbound_delete", "warn", "gRPC RemoveInbound: "+err.Error(), "{}")
 		}
 	}
-	s.store.DeleteInbound(body.Tag)
+	if err := s.store.DeleteInbound(body.Tag); err != nil {
+		http.Error(w, "Не удалось удалить вход", http.StatusInternalServerError)
+		return
+	}
 	// УРОК (QA): убрать tag из наборов групп и override клиентов (висячие ссылки).
 	s.store.RemoveProtocolEverywhere(body.Tag)
 	s.AddEventWithRollback("inbound_deleted", "ok", "протокол "+body.Tag+" удалён", RollbackSnapshot{

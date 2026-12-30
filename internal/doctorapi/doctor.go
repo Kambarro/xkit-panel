@@ -47,7 +47,9 @@ type API struct {
 	RestoreXray  func(context.Context) error
 	RealityReady func(context.Context) bool
 
+	MasterSecurity    func() (securityapi.Fail2banState, []Check)
 	CheckMasterCamo   func(string) (status, detail string)
+	CheckRenewal      func(context.Context, string) Check
 	CheckNodeSecurity func(context.Context, string) (securityapi.NodeSecurity, error)
 	CheckNodeCamo     func(context.Context, string) (status, detail string)
 	RepairNodeCamo    func(context.Context, string) error
@@ -110,9 +112,17 @@ func (a *API) congestion() (string, error) {
 }
 
 type Check struct {
-	Key      string `json:"key,omitempty"`
-	NodeHost string `json:"-"`
-	NodePort int    `json:"-"`
+	// Never send the local evidence to clients or include it in shared reports.
+	Stamp       string `json:"-"`
+	TLSTemplate bool   `json:"tls_template,omitempty"`
+	TLSMethod   bool   `json:"tls_method,omitempty"`
+	TLSHook     bool   `json:"tls_hook,omitempty"`
+	TLSWebroot  bool   `json:"tls_webroot,omitempty"`
+	TLSTimer    bool   `json:"tls_timer,omitempty"`
+	Domain      string `json:"domain,omitempty"` // set only on the owner's TLS offer
+	Key         string `json:"key,omitempty"`
+	NodeHost    string `json:"-"`
+	NodePort    int    `json:"-"`
 
 	NodeID string `json:"node_id,omitempty"`
 	Code   string `json:"code,omitempty"` // assigned by the panel, not by a remote action
@@ -203,7 +213,7 @@ func (a *API) Checks() []Check {
 		checks = append(checks, Check{ID: id, Name: name, Status: status, Detail: detail, Fixable: fixable, FixLabel: fixLabel})
 	}
 
-	checks = append(checks, certificateCheck(a.domain()))
+	checks = append(checks, a.tlsChecks(context.Background(), a.domain())...)
 
 	// 2. Camo alive
 	if a.CheckMasterCamo != nil {
@@ -244,16 +254,16 @@ func (a *API) Checks() []Check {
 	// старая проверка была фиктивной. Берём sub_id реального клиента и проверяем
 	// 200 + непустое тело; при отсутствии клиентов честно говорим, что проверить
 	// нечего.
-	subPrefix := a.Store.SubPrefix()
+	subPrefix, prefixErr := a.Store.GetSettingChecked("sub_prefix", "")
 	var subID string
-	if subPrefix != "" {
-		_ = a.Store.DB().QueryRow(`SELECT sub_id FROM clients WHERE enabled=1 AND sub_id<>'' ORDER BY created_at LIMIT 1`).Scan(&subID)
-	}
+	clientErr := a.Store.DB().QueryRow(`SELECT sub_id FROM clients WHERE enabled=1 AND sub_id<>'' ORDER BY created_at LIMIT 1`).Scan(&subID)
 	switch {
+	case prefixErr != nil || clientErr != nil && !errors.Is(clientErr, sql.ErrNoRows):
+		add("sub", "Подписки", "unknown", "Не удалось прочитать настройки или список клиентов", false, "")
+	case errors.Is(clientErr, sql.ErrNoRows):
+		add("sub", "Подписки", "info", "Нет активных клиентов с подпиской — выдача не проверялась", false, "")
 	case subPrefix == "":
 		add("sub", "Подписки", "warn", "Префикс не задан", false, "")
-	case subID == "":
-		add("sub", "Подписки", "info", "Префикс задан; активных клиентов нет — выдача не проверялась", false, "")
 	default:
 		testURL := "https://" + a.domain() + "/" + subPrefix + "/" + subID
 		if out, err := exec.Command("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", "--max-time", "5", testURL).Output(); err == nil {
@@ -276,12 +286,12 @@ func (a *API) Checks() []Check {
 	}
 
 	// 7. BBR
-	if congestion, err := a.congestion(); err != nil {
+	if congestion, err := a.congestion(); err != nil || congestion == "" {
 		add("bbr", "BBR", "unknown", "Не удалось проверить", false, "")
 	} else if congestion == "bbr" {
 		add("bbr", "BBR", "ok", "Включён", false, "")
 	} else {
-		add("bbr", "BBR", "warn", "Не включён", false, "")
+		add("bbr", "BBR", "info", "Не используется", false, "")
 	}
 
 	// 8. UFW
@@ -291,7 +301,13 @@ func (a *API) Checks() []Check {
 		add("ufw", "Firewall (UFW)", "warn", "Проверка недоступна", false, "")
 	}
 
-	checks = append(checks, fail2banCheck(a.Store))
+	if a.MasterSecurity != nil {
+		state, ssh := a.MasterSecurity()
+		checks = append(checks, masterSecurityCheck(state))
+		checks = append(checks, ssh...)
+	} else {
+		checks = append(checks, fail2banCheck(a.Store))
+	}
 
 	// 10. Disk space
 	if out, err := exec.Command("df", "--output=avail", "-B1", "/").Output(); err == nil {
@@ -383,6 +399,10 @@ func (a *API) Checks() []Check {
 				if nc.ID == "ufw" || nc.ID == "f2b" || nc.ID == "fail2ban" {
 					continue
 				}
+				// Старый агент не отличает другой алгоритм от ошибки sysctl.
+				if nc.ID == "bbr" && nc.Status == "warn" && nc.Detail == "Не включён" {
+					nc.Status, nc.Detail = "info", "Использование BBR не подтверждено"
+				}
 				nodeCheck(nc.ID, nc.Name, nc.Status, nc.Detail)
 			}
 		}
@@ -446,6 +466,8 @@ func (a *API) nodeSecurityChecks(nodes []store.Node) []Check {
 					f.Status = "ok"
 				} else if state.SSHPort == f.NodePort && f.NodePort > 0 && state.RepairBlock == "" {
 					f.Fixable, f.FixLabel = true, "Восстановить Fail2ban"
+				} else if state.RepairBlock != "" {
+					f.RepairHint = repairHint(masterHints, state.RepairBlock)
 				}
 				if state.UFW.OK {
 					u.Status = "ok"
@@ -660,10 +682,7 @@ func (a *API) Report(w http.ResponseWriter, r *http.Request) {
 		}
 		report["inbounds"] = ibList
 	}
-	// UFW status
-	if out, e := exec.Command("ufw", "status", "numbered").Output(); e == nil {
-		report["ufw_status"] = strings.TrimSpace(string(out))
-	}
+	// В отчёт идут проверки UFW, а не адреса и метки из списка правил.
 	// cert expiry
 	certPath := "/etc/letsencrypt/live/" + a.domain() + "/fullchain.pem"
 	if out, e := exec.Command("openssl", "x509", "-enddate", "-noout", "-in", certPath).Output(); e == nil {
@@ -705,6 +724,7 @@ func sanitizeStr(v string) string {
 func sanitizeReport(m map[string]any) {
 	// xray_log_tail: содержит IP клиентов + посещённые домены — убираем целиком
 	delete(m, "xray_log_tail")
+	delete(m, "ufw_status")
 	// nodes: host убираем, имена оставляем (пользователь сам их называл, но лучше обобщить)
 	if nodes, ok := m["nodes"].([]map[string]any); ok {
 		for i, n := range nodes {
@@ -731,7 +751,14 @@ func sanitizeReport(m map[string]any) {
 	// doctor_checks: имена нод в ID/name/detail → обобщить
 	if checks, ok := m["doctor_checks"].([]Check); ok {
 		for i, c := range checks {
-			c.NodeID, c.Code, c.Key = "", "", ""
+			c.NodeID, c.Code, c.Key, c.Domain, c.Stamp = "", "", "", "", ""
+			if c.ID == "cert_renewal" {
+				c.TLSTemplate, c.TLSMethod, c.TLSHook, c.TLSWebroot, c.TLSTimer = false, false, false, false, false
+				c.Fixable, c.FixLabel = false, ""
+			}
+			if c.ID == "ssh_fallback" || c.ID == "ssh_primary" {
+				c.Fixable, c.FixLabel = false, ""
+			}
 			c.ID = reDomainInID.ReplaceAllString(c.ID, "<domain>")
 			c.ID = reIPv6.ReplaceAllString(c.ID, "<ip>")
 			c.ID = reIPv4.ReplaceAllString(c.ID, "<ip>")

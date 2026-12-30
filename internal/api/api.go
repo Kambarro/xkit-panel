@@ -44,6 +44,8 @@ type Server struct {
 	cascadeChecks *cascadeChecks
 	storageMu     sync.Mutex
 	storageJob    storageTracker
+	cover         coverControl
+	doctorSSH     sshControl
 	doctorBusy    atomic.Bool
 	inboundRepair sync.RWMutex // Doctor owns the gate exclusively through rollback.
 	doctorLast    atomic.Pointer[doctorSnapshot]
@@ -93,11 +95,13 @@ type Server struct {
 }
 
 func NewServer(s *store.Store, x *xray.Client, version, domain string) *Server {
-	return &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
+	srv := &Server{store: s, xray: x, bal: balancer.New(s, x), version: version, domain: domain,
 		master:             subscription.MasterParams{Address: domain, Port: 443, SNI: domain, Fingerprint: "firefox", Flow: "xtls-rprx-vision"},
 		rollbackMarkerPath: panelupdate.PanelRollbackMarker,
 		rollbackResultPath: panelupdate.PanelRollbackResult,
 	}
+	srv.cover.driver = systemCover{srv}
+	return srv
 }
 
 func (s *Server) SetController(c *balancer.Controller) {
@@ -208,6 +212,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/clients/activity", s.clientsActivity)
 	r.Get("/api/nodes", s.nodes)
 	r.Get("/api/doctor", s.doctorRun)
+	r.Get("/api/doctor/ssh", s.doctorSSHPreview)
+	r.Post("/api/doctor/ssh", s.doctorSSHMigrate)
 	r.Post("/api/doctor/fix", s.doctorRepair)
 	r.Post("/api/doctor/repair-ssh", s.repairMasterSSHProtection)
 	r.Get("/api/doctor/report", s.doctorReport)
@@ -327,6 +333,8 @@ func (s *Server) Router() http.Handler {
 	// управление протоколами мастера (inbounds, горячо gRPC)
 	r.Get("/api/inbounds", s.listInbounds)
 	r.Get("/api/inbounds/get", s.getInbound)
+	r.Get("/api/inbounds/cover", s.coverPreview)
+	r.Post("/api/inbounds/cover", s.changeCover)
 	r.Post("/api/inbounds", s.createInbound)
 	r.Post("/api/inbounds/update", s.updateInbound)
 	r.Post("/api/inbounds/delete", s.deleteInbound)
@@ -605,7 +613,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"protocols_count": protocolsCount, "events_24h": events24h,
 		"hardware": hw,
 		"nodes":    nv, "events": events,
-		"doctor":        s.doctorLast.Load(),
+		"doctor":        s.doctorForRequest(r, s.doctorLast.Load()),
 		"master_expiry": s.store.MasterExpiry(),
 	})
 }
@@ -720,7 +728,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,hwid_limit,ip_limit,`+store.IPControlSQL+`,
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT email,name,country,enabled,expiry,quota_bytes,used_bytes,ads_block,note,mtu,hwid_limit,ip_limit,`+store.IPControlSQL+`,
         (SELECT COUNT(*) FROM client_devices d WHERE d.email=clients.email)
         FROM clients ORDER BY email`)
 	if err != nil {
@@ -740,6 +748,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 		Used            int64                 `json:"used_bytes"`
 		AdsBlock        int                   `json:"ads_block"`
 		Note            string                `json:"note"`
+		MTU             int                   `json:"mtu"` // Raw override; zero means inherit.
 		DeviceCount     int                   `json:"device_count"`
 		HWIDLimit       int                   `json:"hwid_limit"`
 		IPLimit         int                   `json:"ip_limit"`
@@ -755,7 +764,7 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c cv
 		var en int
-		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.HWIDLimit, &c.IPLimit, &c.IPControl, &c.DeviceCount); err != nil {
+		if err := rows.Scan(&c.Email, &c.Name, &c.Country, &en, &c.Expiry, &c.Quota, &c.Used, &c.AdsBlock, &c.Note, &c.MTU, &c.HWIDLimit, &c.IPLimit, &c.IPControl, &c.DeviceCount); err != nil {
 			http.Error(w, "clients unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -925,7 +934,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key required", 400)
 		return
 	}
-	if key == "backup_protection" || key == "tg_token" {
+	if key == coverSetting || key == "backup_protection" || key == "tg_token" || key == "webhook_url" || key == "webhook_secret" {
 		http.NotFound(w, r)
 		return
 	}

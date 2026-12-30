@@ -66,7 +66,7 @@ func TestIsolatedSurveyUI(t *testing.T) {
 	html := nodeControlsHTML(t)
 	script := fnBody(html, "const checkLabels=", "async function nodeCheck(") + fnBody(html, "function transportPort(", "async function openNodeTunnelEdit(")
 	cmd := exec.Command("node", "-")
-	cmd.Stdin = strings.NewReader(`
+	cmd.Stdin = strings.NewReader(uiHintJS(t) + `
 const assert=require('node:assert/strict');
 let locale='ru', body, start, family, addresses, markup, requests=[], pending=[], timer, confirmation;
 const BASE='', tr=(ru,en)=>locale==='en'?en:ru;
@@ -230,7 +230,7 @@ func TestNodePathUI(t *testing.T) {
 		}
 	}
 	cmd := exec.Command("node", "-")
-	cmd.Stdin = strings.NewReader(`
+	cmd.Stdin = strings.NewReader(uiHintJS(t) + uiEscapingFunction(t) + `
 const assert=require('node:assert/strict'),BASE='/panel',tr=(ru,en)=>en;
 const root={},status={},select={options:['legacy','auto','optimal','ipv4','ipv6'].map(value=>({value}))},button={},protocol={};
 const document={getElementById:id=>({'node-path':root,'path-status':status,'path-mode':select,'path-apply':button}[id]),querySelectorAll:()=>[protocol]};

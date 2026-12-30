@@ -1,6 +1,9 @@
 package store
 
-import "strconv"
+import (
+	"errors"
+	"strconv"
+)
 
 // MTU-регулировка туннелей. УРОК владельца: «для каскада что для подключения
 // клиентов нужна регулировка mtu иногда это очень решает». 0 = наследовать дефолт.
@@ -86,11 +89,19 @@ func (s *Store) ClientMTU(email string) int {
 	return s.DefaultClientMTU()
 }
 
-func (s *Store) SetClientMTU(email string, n int) {
+// SetClientMTU reports the value from this write, not a later edit of the same client.
+func (s *Store) SetClientMTU(email string, n int) (int, error) {
 	if n != 0 && (n < MTUMin || n > MTUMax) {
-		return
+		return 0, errors.New("invalid client MTU")
 	}
-	s.execLogged(`UPDATE clients SET mtu=? WHERE email=?`, n, email)
+	var saved int
+	if err := s.db.QueryRow(`UPDATE clients SET mtu=? WHERE email=? RETURNING mtu`, n, email).Scan(&saved); err != nil {
+		return 0, err
+	}
+	if saved == 0 {
+		return s.DefaultClientMTU(), nil
+	}
+	return saved, nil
 }
 
 // LastGoodCfg — последний рабочий конфиг ноды (откат при провале туннеля).

@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,10 +22,19 @@ func SetupMasterFail2ban(port string, manual bool) error {
 		return errors.New("настройка Fail2ban уже идёт")
 	}
 	defer masterSetup.Unlock()
-	return setupMasterFail2ban("/etc/fail2ban", port, manual)
+	return setupMasterFail2ban(masterFail2banDir, port, manual)
 }
 
 func setupMasterFail2ban(dir, port string, manual bool) error {
+	return setupWithReceipt(dir, port, manual, "")
+}
+
+func setupWithReceipt(dir, port string, manual bool, witness string) error {
+	primary, fallback := strings.CutSuffix(port, ",22")
+	n, err := strconv.ParseUint(primary, 10, 16)
+	if err != nil || n == 0 || strconv.FormatUint(n, 10) != primary || fallback && (manual || n == 22) {
+		return errors.New("не подтверждён сохранённый SSH-порт мастера")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	run := func(name string, args ...string) error {
@@ -34,15 +45,10 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		return nil
 	}
-	if manual {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
-			return errors.New("не подтверждён сохранённый SSH-порт мастера")
-		}
-	}
 	_, lookup := exec.LookPath("fail2ban-client")
 	if lookup == nil {
 		if !manual {
-			return nil
+			return verifyMasterSetup(ctx, port)
 		}
 		if err := run("systemctl", "is-active", "--quiet", "fail2ban"); err != nil {
 			var exit *exec.ExitError
@@ -59,18 +65,11 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 		}
 		// Даже оставленный после удаления каталог может содержать политику владельца.
 		if _, err := os.Lstat(dir); err == nil {
-			if manual {
-				return errors.New("найдена конфигурация Fail2ban без клиента; проверьте её вручную")
-			}
-			return nil
+			return errors.New("найдена конфигурация Fail2ban без клиента; проверьте её вручную")
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n == 0 {
-			return errors.New("неизвестен SSH-порт мастера")
-		}
-		if err := run("apt-get", "install", "-y", "-qq", "fail2ban"); err != nil {
+		if err := runFail2banInstall(ctx, "install_fresh(sys.argv[1])", dir); err != nil {
 			return err
 		}
 		// За время apt могла появиться сторонняя политика. Не перекрываем её drop-in.
@@ -86,25 +85,34 @@ func setupMasterFail2ban(dir, port string, manual bool) error {
 			}
 		}
 		path := filepath.Join(dir, "jail.d", "xkit-sshd.local")
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		stage := path
+		if witness != "" {
+			stage = witness
+		}
+		f, err := os.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}
-		_, writeErr := fmt.Fprintf(f, `[sshd]
-enabled = true
-port = %d
-backend = systemd
-mode = aggressive
-maxretry = 5
-findtime = 10m
-bantime = 5m
-bantime.increment = true
-bantime.factor = 12
-`, n)
-		if err := errors.Join(writeErr, f.Close()); err != nil {
-			return errors.Join(err, os.Remove(path))
+		body := masterJailBody(port)
+		_, writeErr := f.WriteString(body)
+		if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+			return errors.Join(err, os.Remove(stage))
+		}
+		if witness != "" {
+			if err = os.Link(witness, path); err != nil {
+				return errors.Join(err, os.Remove(witness))
+			}
+			if !jailOwned(path, witness, body) {
+				return errors.New("политика Fail2ban изменилась")
+			}
 		}
 		if err := run("fail2ban-client", "-t"); err != nil {
+			if witness != "" {
+				if !jailOwned(path, witness, body) {
+					return err
+				}
+				return errors.Join(err, os.Remove(path), os.Remove(witness))
+			}
 			return errors.Join(err, os.Remove(path))
 		}
 		if err := run("systemctl", "enable", "fail2ban"); err != nil {
@@ -122,13 +130,64 @@ bantime.factor = 12
 	// Type=simple: сокет может появиться чуть позже успешного systemctl.
 	for i := 0; i < 10; i++ {
 		if run("fail2ban-client", "status", "sshd") == nil {
-			state := masterProtection(ctx, port)
-			if !state.Protected {
-				return errors.New(state.Detail)
-			}
-			return nil
+			return verifyMasterSetup(ctx, port)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	return errors.New("jail sshd не активен; проверьте настройки Fail2ban вручную")
+}
+
+func verifyMasterSetup(ctx context.Context, port string) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	primary, fallback := strings.CutSuffix(port, ",22")
+	var actions []Fail2banAction
+	var mismatch string
+	confirmed := 0
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		s := inspectMasterAt(ctx, primary, "", "")
+		state := s.bootstrapState()
+		if !state.Running || !state.Enabled || !state.PortMatch || state.RepairBlock == "f2b_check" {
+			return errors.New(state.Detail)
+		}
+		if (fallback && (len(state.Actions) != 1 || state.Actions[0].Port != port)) || (s.report.Fallback && !s.report.actionState(22).PortMatch) {
+			return errors.New("не подтверждено действие sshd для обоих SSH-портов")
+		}
+		if actions != nil && !slices.Equal(actions, state.Actions) {
+			return errors.New("изменилось действие sshd")
+		}
+		actions = state.Actions
+		// Между status и чтением nft бан мог добавиться или истечь.
+		switch s.report.NFT {
+		case "":
+			if !state.Protected || slices.ContainsFunc(actions, func(a Fail2banAction) bool { return a.Name == "nftables" || strings.HasPrefix(a.Name, "nftables-") }) {
+				return errors.New("не подтверждено действие sshd")
+			}
+			return nil
+		case "verified", "pending":
+			if !state.Protected || !state.matchesBans(s.report.Members) {
+				return errors.New("не подтверждены баны sshd")
+			}
+			confirmed++
+			if confirmed == 2 {
+				return runFail2banInstall(ctx, "require_nft()")
+			}
+		case "bans", "absent":
+			if s.report.NFT == "bans" && s.report.BanFamily == "" || !state.matchesBans(state.Banned) || s.report.actionState(s.SSHPort).RepairBlock != "" {
+				return errors.New(state.Detail)
+			}
+			confirmed = 0
+			mismatch = state.Detail
+		default:
+			return errors.New(state.Detail)
+		}
+	}
+	return errors.New(mismatch)
 }

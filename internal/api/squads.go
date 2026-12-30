@@ -166,7 +166,7 @@ func (s *Server) applyClientGroupDefaults(email, uuid string, sq *store.Squad) e
 	code, _ := s.store.LookupCountryCode(sq.Country)
 	inbounds, _ := json.Marshal(sq.Inbounds)
 	res, err := s.store.DB().Exec(`UPDATE clients SET hwid_limit=?,quota_bytes=?,expiry=?,
-  autorenew_mode=?,autorenew_days=30,autorenew_reset_traffic=0,
+  autorenew_mode=?,autorenew_days=30,autorenew_reset_traffic=0,last_renew_at=0,
   country=CASE WHEN ?='' THEN country ELSE ? END,
   country_code=CASE WHEN ?='' THEN country_code ELSE ? END,updated_at=unixepoch()
   WHERE email=? AND uuid=? AND squad_id=? AND EXISTS(

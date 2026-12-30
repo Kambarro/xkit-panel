@@ -18,7 +18,7 @@ func TestBackupHistoryAndExpert(t *testing.T) {
  (async()=>{await openBackupConfig();assert.ok(html.includes('Проверить')&&html.includes('Восстановить')&&html.includes('🔒'));assert.ok(!html.includes('<unsafe>'));assert.ok(!html.includes('id="backup-encrypt"'));expertMode=true;await openBackupConfig();assert.ok(html.includes('id="backup-encrypt"')&&html.includes('type="password"'))})().catch(e=>{console.error(e);process.exit(1)})`)
 }
 func TestZeroRetentionEditable(t *testing.T) {
-	runUIJavaScript(t, uiEscapingFunction(t)+uiFunctionBetween(t, "async function openBackupConfig()", "async function openRestoreUpload()")+`
+	runUIJavaScript(t, uiHintJS(t) + uiEscapingFunction(t)+uiFunctionBetween(t, "async function openBackupConfig()", "async function openRestoreUpload()")+`
  const assert=require('node:assert/strict'),BASE='/test',locale='ru',tr=(ru,en)=>ru,expertMode=true,document={getElementById:()=>null};let html;const modal=s=>html=s;
  global.fetch=async()=>({ok:true,json:async()=>({enabled:true,interval_h:24,keep_days:0,keep_min:0})});
  (async()=>{await openBackupConfig();for(const k of ['backup_keep_min','backup_keep_days'])assert.match(html.split('name="'+k+'"')[1].split('>')[0],/min="0"/)})().catch(e=>{console.error(e);process.exit(1)})`)

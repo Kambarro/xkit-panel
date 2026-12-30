@@ -79,42 +79,62 @@ func F2bSetupScript(ports ...int) string {
 	return `set -e
 python3 -I - '` + expected + `' <<'PY'
 ` + nodeJailPython + `
-` + nodeSessionPython + `
+` + nodeSessionPython + packagePython + `
 fresh = not shutil.which(client)
 if fresh:
     if os.path.lexists(base):
         sys.exit('F2B_FAIL: конфигурация без клиента, проверьте Fail2ban вручную')
-    os.environ['DEBIAN_FRONTEND'] = 'noninteractive'
-    f2b_run('apt-get', 'update', '-qq')
-    f2b_run('apt-get', 'install', '-y', '-qq', 'fail2ban')
+    install_fresh(base, update=True)
 
 def verify_boot():
     if f2b_run('systemctl', 'is-enabled', 'fail2ban').stdout.strip() != 'enabled':
         sys.exit('F2B_FAIL: автозапуск Fail2ban не подтверждён')
 
+def verify_nft_action(expected=None):
+    actions = [a for a in active_actions() if a == 'nftables' or a.startswith('nftables-')]
+    if not actions:
+        return
+    jail = f2b_run(client, 'status', 'sshd')
+    ports, tcp, data = {}, {}, {}
+    for action in actions:
+        ports[action], tcp[action] = action_properties(action)
+    ` + strings.ReplaceAll(strings.TrimSpace(inspectNFTPython), "\n", "\n    ") + `
+    bans = [ipaddress.ip_address(a) for a in f2b_run(client, 'get', 'sshd', 'banip').stdout.split()]
+    if peer in bans:
+        install_error('адрес текущей SSH-сессии под баном, проверьте доступ вручную')
+    if (len(actions) != 1 or data.get('nft') not in ('verified', 'pending') or
+            sorted(map(str, bans)) != data.get('members', []) or
+            expected is not None and ports[actions[0]] != expected):
+        install_error('проверьте действие sshd и действующие баны в nftables вручную')
+
 state, old = open_jail(peer, fresh)
 if not fresh:
     verify_boot()
+    verify_nft_action()
 new = config.format(port=port, peer=peer).encode()
 if old is not None and re.sub(b'(?m)^port = [0-9]+$', b'port = '+port.encode(), old) != new:
     sys.exit(conflict)
 if new != old:
     replace(old, new)
 reloading = False
+started = False
 try:
     f2b_run(client, '-t')
     if fresh:
         f2b_run('systemctl', 'enable', 'fail2ban')
     if state == 3:
         f2b_run('systemctl', 'start', 'fail2ban')
+        started = True
     elif new != old:
         reloading = True
         f2b_run(client, 'reload', 'sshd')
     verify_jail(port)
+    verify_nft_action(port)
     f2b_run('systemctl', 'is-active', '--quiet', 'fail2ban')
     verify_boot()
 except (SystemExit, Exception):
-    if new != old:
+    # После первого запуска нет прежней конфигурации для отката работающей службы.
+    if new != old and not started:
         replace(new, old)
         if reloading:
             f2b_run(client, '-t')
@@ -125,7 +145,7 @@ PY`
 }
 
 // Installation and the SSH supervisor must agree on ownership and action ports.
-const nodeJailPython = `import configparser, fcntl, ipaddress, os, re, shutil, subprocess, sys, tempfile, time
+const nodeJailPython = fail2banDefaultsPython + `import configparser, fcntl, ipaddress, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 def f2b_run(*args, check=True):
@@ -184,6 +204,10 @@ def check_policy():
         data = path.read_bytes()
         if path == local and data == legacy:
             continue
+        if path.name == 'defaults-debian.conf':
+            if not stock_defaults(path):
+                sys.exit(conflict)
+            continue
         policy = configparser.RawConfigParser()
         try:
             policy.read_string(data.decode())
@@ -192,9 +216,7 @@ def check_policy():
         if policy.defaults() or policy.has_section('INCLUDES'):
             sys.exit(conflict)
         if policy.has_section('sshd'):
-            if path.name != 'defaults-debian.conf' or dict(policy['sshd']) not in (
-                    {'enabled': 'true'}, {'enabled': 'true', 'backend': 'systemd'}):
-                sys.exit(conflict)
+            sys.exit(conflict)
 
 def open_jail(peer, fresh):
     # Keep the directory locked until this short-lived process exits.

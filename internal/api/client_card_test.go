@@ -179,3 +179,30 @@ func TestCardSquadAcknowledgement(t *testing.T) {
 		t.Fatal("wrong group defaults")
 	}
 }
+
+func TestCardSquadRenewalSchedule(t *testing.T) {
+	s := cardSquadFixture(t)
+	const email = "family@xkit.local"
+	if _, err := s.store.DB().Exec(`UPDATE clients SET last_renew_at=1,autorenew_mode='daily',autorenew_reset_traffic=1,used_bytes=42;
+		UPDATE squads SET expiry_days=10,autorenew_mode='weekly'`); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/api/squads/assign", nil)
+	for _, applyDefaults := range []bool{false, true} {
+		if _, err := s.assignClientSquad(r, email, "kids", applyDefaults); err != nil {
+			t.Fatal(err)
+		}
+		ar := s.store.GetAutoRenew(email)
+		if !applyDefaults {
+			if ar.LastRenewAt != 1 || ar.Mode != "daily" || !ar.ResetTraffic {
+				t.Fatalf("bulk changed schedule: %+v", ar)
+			}
+		} else if ar.LastRenewAt != 0 || ar.Mode != "weekly" || ar.ResetTraffic {
+			t.Fatalf("new tariff kept old renewal period: %+v", ar)
+		}
+		cl, err := s.store.GetClient(email)
+		if err != nil || cl == nil || cl.Enabled || cl.UsedBytes != 42 || applyDefaults && cl.Expiry <= 0 {
+			t.Fatalf("client=%+v err=%v", cl, err)
+		}
+	}
+}

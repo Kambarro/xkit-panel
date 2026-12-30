@@ -69,3 +69,13 @@ func TestFixRejectsUnknownCheckID(t *testing.T) {
 		t.Fatalf("status=%d, want 400 (%s)", w.Code, w.Body.String())
 	}
 }
+func TestDoctorSSHReport(t *testing.T) {
+	report := map[string]any{"ufw_status": "[ 1] 22/tcp ALLOW IN 2001:db8::1 # XKIT:ssh-private", "doctor_checks": []Check{{ID: "ssh_fallback", Fixable: true, Key: "private", Stamp: "private"}}}
+	sanitizeReport(report)
+	if _, ok := report["ufw_status"]; ok {
+		t.Error("raw ACL in shared report")
+	}
+	if c := report["doctor_checks"].([]Check)[0]; c.Fixable || c.Key != "" {
+		t.Error("shared SSH offer")
+	}
+}

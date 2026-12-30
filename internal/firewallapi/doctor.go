@@ -5,29 +5,16 @@ import (
 	"github.com/kambarro/xkit-panel/internal/firewall"
 )
 
-// Сайт проверяем независимо от inbounds, в том числе при UDP на 443.
-// Автоматика протоколов не добавляет правила сайта сама.
-func includeSite(needed map[int]string) {
-	for _, p := range []int{80, 443} {
-		switch needed[p] {
-		case "":
-			needed[p] = "tcp"
-		case "udp":
-			needed[p] = firewall.Both
-		}
-	}
-}
-
 func (a *API) Checks() []doctorapi.Check {
 	checks := []doctorapi.Check{
 		{ID: "ufw", Name: "Firewall (UFW)"},
 		{ID: "ufw-http", Name: "UFW · сайт HTTP 80/tcp"},
 		{ID: "ufw-https", Name: "UFW · сайт HTTPS 443/tcp"},
 	}
-	needed, ssh, err := a.plan()
+	needed, ssh, err := a.ufwPlan(true)
 	var state firewall.Snapshot
 	if err == nil {
-		state, err = firewall.Inspect()
+		state, ssh, err = inspectPlan(needed, ssh, true)
 	}
 	if err != nil {
 		for i := range checks {
@@ -36,13 +23,14 @@ func (a *API) Checks() []doctorapi.Check {
 		}
 		return checks
 	}
-	includeSite(needed)
 	summary := &checks[0]
 	summary.Status, summary.Detail = "ok", "UFW активен, правила соответствуют портам сайта и протоколов"
-	if safe, issue := state.Audit(needed, ssh); issue != nil {
-		summary.Status, summary.Detail = "warn", issue.Error()
-		if safe {
-			summary.Fixable, summary.FixLabel = true, "Синхронизировать UFW"
+	if ssh != 0 {
+		if safe, issue := state.Audit(needed, ssh); issue != nil {
+			summary.Status, summary.Detail = "warn", issue.Error()
+			if safe {
+				summary.Fixable, summary.FixLabel = true, "Синхронизировать UFW"
+			}
 		}
 	}
 	for i, p := range []int{80, 443} {

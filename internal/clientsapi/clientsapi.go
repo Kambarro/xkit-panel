@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/kambarro/xkit-panel/internal/balancer"
 	"github.com/kambarro/xkit-panel/internal/bot"
@@ -207,7 +206,11 @@ func (a *API) SetAutoRenew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Store.AddEvent("autorenew_config", "ok", "автопродление "+body.Email+": "+body.Mode, "{}")
-	httpx.WriteJSON(w, map[string]any{"ok": true, "email": body.Email, "mode": saved.Mode, "days": saved.Days, "reset_traffic": saved.ResetTraffic})
+	httpx.WriteJSON(w, struct {
+		OK    bool   `json:"ok"`
+		Email string `json:"email"`
+		store.AutoRenewSchedule
+	}{true, body.Email, saved})
 }
 
 func (a *API) GetAutoRenew(w http.ResponseWriter, r *http.Request) {
@@ -216,18 +219,16 @@ func (a *API) GetAutoRenew(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email required", 400)
 		return
 	}
-	ar := a.Store.GetAutoRenew(email)
-	var expiry int64
-	a.Store.DB().QueryRow(`SELECT expiry FROM clients WHERE email=?`, email).Scan(&expiry)
-	base := ar.LastRenewAt
-	if base == 0 {
-		base = expiry
+	ar, err := a.Store.GetAutoRenewSchedule(email)
+	if err == sql.ErrNoRows {
+		http.Error(w, "client not found", http.StatusNotFound)
+		return
 	}
-	if base == 0 {
-		base = time.Now().Unix()
+	if err != nil {
+		http.Error(w, "autorenew unavailable", http.StatusInternalServerError)
+		return
 	}
-	next := store.NextRenewTime(ar.Mode, ar.Days, base)
-	httpx.WriteJSON(w, map[string]any{"mode": ar.Mode, "days": ar.Days, "reset_traffic": ar.ResetTraffic, "last_renew_at": ar.LastRenewAt, "next_renew": next, "expiry": expiry})
+	httpx.WriteJSON(w, ar)
 }
 
 func (a *API) ClaimLink(w http.ResponseWriter, r *http.Request) {

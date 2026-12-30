@@ -169,7 +169,8 @@ func TestTransportBrowser(t *testing.T) {
  await el('#node-page [data-node-section=connection][open]').waitFor();
  await click('#node-page .back');await el('#modal').waitFor({state:'detached'});
  Object.assign(node,{health:'down',probe_skip:'path_changed',probe_recovery:2});
- await page.evaluate(()=>show('nodes'));await el('#nodes-table .node-link').waitFor();
+ await page.evaluate(()=>show('nodes'));
+ await el('#nodes-table tr').filter({hasText:'VPN: Недоступен'}).waitFor();
  assert.match(await el('#nodes-table').innerText(),/VPN: Недоступен.*2\/3.*маршрут изменился/s);
  await fits('#nodes-table');
  assert.match(await el('#nodes-table').innerText(),/Сервер \(SSH\): Недоступен/);

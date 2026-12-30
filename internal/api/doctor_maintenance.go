@@ -84,6 +84,9 @@ func (s *Server) doctorRepair(w http.ResponseWriter, r *http.Request) {
 	request := r.Clone(context.WithoutCancel(r.Context()))
 	s.confirmedMaintenance(w, target, "doctor", "Доктор: "+target+" · "+c.ID+" · "+c.Name, func() error {
 		return s.runDoctorRepair(request.Context(), snap, c, func(ctx context.Context) error {
+			if masterOfferID(c.ID) {
+				return s.repairMasterCheck(ctx, c)
+			}
 			if c.ID == "f2b" {
 				state := securityapi.MasterFail2ban(ctx, s.store)
 				if state.ServiceActive || state.RepairBlock != "" {
@@ -138,9 +141,15 @@ func (s *Server) doctorRealityReady(parent context.Context) bool {
 func (s *Server) doctorOffer(id, key string) (*doctorSnapshot, DoctorCheck) {
 	snap := s.doctorLast.Load()
 	var c DoctorCheck
+	if id == "ssh_primary" || id == "ssh_fallback" || id == "f2b_bans" || retiredCoverID(id) {
+		return snap, c // Diagnostic only, including a stale confirmation.
+	}
 	if snap != nil && time.Since(time.Unix(snap.TS, 0)) >= 0 && time.Since(time.Unix(snap.TS, 0)) < time.Hour && key != "" {
 		for _, row := range snap.Checks {
 			if row.Key == key && row.ID == id && row.Fixable && !row.Repairable {
+				if masterOfferID(id) && (!s.validMasterOffer(row) || time.Since(time.Unix(snap.TS, 0)) >= 5*time.Minute) {
+					break
+				}
 				c = row
 				break
 			}
@@ -157,7 +166,11 @@ func (s *Server) runDoctorRepair(parent context.Context, snap *doctorSnapshot, c
 	if !s.doctorLast.CompareAndSwap(snap, nil) {
 		return errors.New("Повторите проверку")
 	}
-	ctx, stop := context.WithTimeout(parent, 4*time.Minute)
+	limit := 4 * time.Minute
+	if c.ID == "cert_renewal" && c.NodeID == "" {
+		limit = 7 * time.Minute
+	}
+	ctx, stop := context.WithTimeout(parent, limit)
 	defer stop()
 	if c.NodeID != "" {
 		// Do not mask the transport receipt or suspend failover during SSH maintenance.

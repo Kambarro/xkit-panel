@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,13 +31,9 @@ func nginxLegacy() string {
 
 func nginxInstall(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../install.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, conf, _ := strings.Cut(string(b), "cat > /etc/nginx/conf.d/xkit-panel.conf << XEOF\n")
-	conf, _, _ = strings.Cut(conf, "XEOF\n")
-	return strings.NewReplacer(`\$`, "$", "$DOMAIN", nginxTestDomain, "$CERT_DIR", "/etc/letsencrypt/live/"+nginxTestDomain, "$CAMO_DIR", "/var/www/camo", "/$SECRET", nginxTestPrefix).Replace(conf)
+	// An API-only migration preserves the legacy socket declaration.
+	conf := strings.Replace(renderTLSVhost(t, ""), "127.0.0.1:8081 bind;", "127.0.0.1:8081;", 1)
+	return strings.Replace(conf, "    listen 127.0.0.1:8443 ssl;\n", "    listen 127.0.0.1:8443 ssl;\n    listen 8443 ssl;\n", 1)
 }
 
 const nginxWebroot = `    # ACME challenge для renew (certbot --webroot): должен отдаваться до try_files
@@ -409,6 +407,12 @@ func TestNginxAPIHealthAndRecovery(t *testing.T) {
 		t.Error("recovery config overwritten")
 	}
 	// Recovery can restore a different snapshot before releasing its descriptor.
+	// Only resume a transaction for which a previous panel recorded intent.
+	next := insertTGWebBlock(nginxInstall(t), "test01")
+	pending := fmt.Sprintf("pending %o %x\n", 0600, sha256.Sum256([]byte(next)))
+	if e := os.WriteFile(path+".api-state", []byte(pending), 0600); e != nil {
+		t.Fatal(e)
+	}
 	withTG := insertTGWebBlock(nginxLegacy(), "test01")
 	if err := os.WriteFile(path, []byte(withTG), 0600); err != nil {
 		t.Error(err)

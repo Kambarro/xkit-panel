@@ -48,6 +48,9 @@ if ! validate_version "$VERSION" "$CHANNEL"; then
     exit 1
 fi
 
+# Keep the offline guide within budget and reject dangling contextual links.
+GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go test -run '^TestEmbeddedGuide$' ./cmd/panel
+
 # --- Git metadata ---
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
 DIRTY="false"

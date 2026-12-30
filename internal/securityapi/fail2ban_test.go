@@ -92,6 +92,7 @@ printf '%s %s\n' "${0##*/}" "$*" >> log
 if [ -f failure ] && [ "$(/bin/cat failure)" = "$*" ]; then exit 1; fi
 case "${0##*/} $*" in
  'apt-get install '*) /bin/mkdir -p fail2ban/jail.d && /bin/cp client fail2ban-client;;
+ 'systemctl is-active --quiet fail2ban') [ -f fail2ban-client ] || exit 3;;
  'systemctl is-enabled fail2ban') echo enabled;;
  'fail2ban-client get sshd banip') /bin/cat bans;;
  'fail2ban-client get sshd actions') printf 'The jail sshd has the following actions:\niptables-multiport\n';;
@@ -155,6 +156,7 @@ func TestSetupNodeChecksSessionBeforeInstall(t *testing.T) {
 func TestSetupFreshNodeSSHPort(t *testing.T) {
 	for _, script := range []string{F2bSetupScript(32223), F2bSetupScript()} {
 		d := nodeSandbox(t)
+		readyNFT(t, d)
 		out, err := runNodeScript(t, d, script, "2001:db8::1 45000 2001:db8::2 32223")
 		if err != nil || strings.TrimSpace(out) != "F2B_OK" {
 			t.Fatalf("setup: %v %s", err, out)

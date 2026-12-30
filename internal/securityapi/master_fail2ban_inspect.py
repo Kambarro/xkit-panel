@@ -1,84 +1,9 @@
 
-import hashlib, ipaddress, os, re, shutil, sys
+import hashlib, ipaddress, os, re, sys
 from pathlib import Path
 
 port, directory, candidate = sys.argv[1:]
 
-
-def nft(*args):
-    return json.loads(f2b_run('nft', '-j', 'list', *args).stdout)['nftables']
-
-def nft_state():
-    if not shutil.which('nft'):
-        return 'unavailable'
-    if not any(t.get('table', {}).get('name') == 'f2b-table' and t['table']['family'] == 'inet' for t in nft('tables')):
-        return 'pending'
-    items = nft('table', 'inet', 'f2b-table')
-    sets = {'addr-set-sshd': 'ip', 'addr6-set-sshd': 'ip6'}
-    present, rules, addresses = set(), set(), set()
-    hooked = drift = bypass = False
-    for item in items:
-        chain = item.get('chain', {})
-        if chain.get('name') == 'f2b-chain':
-            hooked = chain.get('hook') == 'input' and chain.get('type') == 'filter'
-        s = item.get('set', {})
-        if s.get('name') in sets:
-            present.add(s['name'])
-            addresses.update(str(ipaddress.ip_address(a)) for a in s.get('elem', []))
-        if 'rule' not in item:
-            continue
-        rule = item['rule']
-        expr = rule['expr']
-        matches = [e['match'] for e in expr if 'match' in e]
-        names = [m['right'][1:] for m in matches if isinstance(m.get('right'), str) and m['right'].startswith('@') and m['right'][1:] in sets]
-        if not names:
-            # До каждого правила sshd допускаем лишь проверку, учёт и блокировку.
-            if rule['chain'] == 'f2b-chain' and any(not e.keys() <= {'match', 'counter', 'drop', 'reject'} for e in expr):
-                bypass = True
-            continue
-        name = names[0]
-        if (bypass or rule['chain'] != 'f2b-chain' or len(matches) != 2 or len(expr) != 3 or
-                not ('reject' in expr[-1] or 'drop' in expr[-1])):
-            return 'unknown'
-        for m in matches:
-            if m['op'] not in ('==', 'in'):
-                return 'unknown'
-            payload = m['left']['payload']
-            if payload == {'protocol': sets[name], 'field': 'saddr'} and m['right'] == '@'+name:
-                continue
-            if payload != {'protocol':'tcp', 'field':'dport'} or name in rules:
-                return 'unknown'
-            value = m['right']
-            ports = value['set'] if isinstance(value, dict) else [value]
-            if set(ports) != {22 if p.strip() == 'ssh' else int(p) for p in raw_port.split(',')}:
-                drift = True
-            rules.add(name)
-    if not present and not rules:
-        return 'unknown' if bypass else 'pending'
-    if not hooked or not rules or rules != present:
-        return 'unknown'
-    data['members'] = sorted(addresses)
-    try:
-        data['target'] = nft_target(items)
-    except KeyError:
-        pass
-    return 'drift' if drift else 'verified'
-
-native = [a for a in actions if a in ('nftables', 'nftables-multiport') and tcp.get(a)]
-if len(actions) > 1:
-    native = [a for a in native if port in ['22' if p.strip() == 'ssh' else p.strip() for p in ports[a].split(',')]]
-if len(native) > 1:
-    data['nft'] = 'unknown'
-elif native:
-    raw_port = ports[native[0]]
-    try:
-        data['nft'] = nft_state()
-        if data['nft'] == 'pending' and not (
-                re.search(r'Currently banned:\s*0\s*$', jail.stdout, re.M) and
-                action_property(native[0], 'actionstart_on_demand').lower() in ('true','yes','1')):
-            data['nft'] = 'unknown'
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        data['nft'] = 'unknown'
 
 def unit_state(unit, properties):
     result = f2b_run('systemctl', 'show', '-p', 'Id,LoadState,ActiveState,'+properties, unit)
@@ -156,6 +81,14 @@ def listener():
             if addr == '*:'+p and 'v6only:0' in fields[5].split():
                 addr = '[::]:'+p
             shared.append((addr, owners, inode[1]))
+        host = addr.rsplit(':', 1)[0].strip('[]').split('%')[0]
+        if host != '*':
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                return False
+            if (getattr(ip, 'ipv4_mapped', None) or ip).is_loopback and p == port:
+                continue
         ports.add(p)
     if shared:
         data['socket_unverified'] = True
@@ -235,9 +168,9 @@ def policy():
     return files
 
 
-if directory and data.get('nft') in ('verified', 'pending', 'drift') and data['service_active'] and data['enabled']:
+if data.get('nft') in ('verified', 'pending', 'drift', 'missing', 'absent', 'failed', 'bans') and data['service_active'] and data['enabled']:
     data['listener'] = listener()
-    if (data['listener'] and len(actions) == 1 and port != '22' and (candidate or raw_port in ('22', 'ssh')) and
+    if (directory and data['nft'] in ('verified', 'pending', 'drift') and data['listener'] and len(actions) == 1 and port != '22' and (candidate or raw_port in ('22', 'ssh')) and
             re.search(r'Currently banned:\s*[0-9]+\s*$', jail.stdout, re.M) and
             action_property(actions[0], 'protocol').lower() == 'tcp'):
         try:

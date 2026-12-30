@@ -20,6 +20,15 @@ func stub(t *testing.T, status string) func() string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
+	t.Setenv("SSH_CONFIGURED", "port 22")
+	t.Setenv("SSH_ERR", "0")
+	if err := os.WriteFile(dir+"/sshd", []byte(`#!/bin/sh
+[ "$1" = -T ] || exit 1
+printf '%s\n' "$SSH_CONFIGURED"
+exit "$SSH_ERR"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("STATE", status)
 	t.Setenv("CALLS", dir+"/log")
 	if err := os.WriteFile(dir+"/ufw", []byte(`#!/bin/sh
@@ -29,6 +38,104 @@ echo "$*" >> "$CALLS"
 		t.Fatal(err)
 	}
 	return func() string { b, _ := os.ReadFile(dir + "/log"); return string(b) }
+}
+
+func TestSSHReserveBetweenInspections(t *testing.T) {
+	for _, tc := range []struct {
+		saved, configured, reads string
+	}{
+		{"22", "port 22\nport 31001\nlistenaddress [::]:31001", "vv"},
+		{"31001", "port 22\nport 31001", "vv"},
+		{"31000", "port 22\nlistenaddress [::]:31001", "v"},
+		{"22", "port 31000\nport 31001", "v"},
+	} {
+		t.Run(tc.saved+"-"+tc.reads, func(t *testing.T) {
+			a, st := newAPI(t)
+			if err := st.SetSetting("ssh_port", tc.saved); err != nil {
+				t.Fatal(err)
+			}
+			calls := stub(t, active)
+			t.Setenv("SSH_CONFIGURED", tc.configured)
+			// Правило появляется со второго чтения и исчезает только после delete.
+			if err := os.WriteFile(os.Getenv("PATH")+"/ufw", []byte(`#!/bin/sh
+	rule='31001/tcp ALLOW IN Anywhere # XKIT:auto'
+	case "$*" in
+	  'status verbose')
+	    printf '%s' "$STATE"
+	    if [ -e "$CALLS.reads" ] && [ ! -e "$CALLS" ]; then echo "$rule"; fi
+	    printf v >> "$CALLS.reads" ;;
+	  'status numbered') printf 'Status: active\n[ 1] %s\n' "$rule" ;;
+	  *) echo "$*" >> "$CALLS" ;;
+	esac
+`), 0700); err != nil {
+				t.Fatal(err)
+			}
+			needed, state, err := a.sync(true, false)
+			reads, readErr := os.ReadFile(os.Getenv("CALLS") + ".reads")
+			if err != nil || readErr != nil || string(reads) != tc.reads || calls() != "" || len(needed) != 0 || strings.Contains(state.Status, "31001/tcp") != (tc.reads == "vv") {
+				t.Fatalf("sync=%v reads=%q (%v) writes=%q needed=%v status=%q", err, reads, readErr, calls(), needed, state.Status)
+			}
+		})
+	}
+}
+
+func TestMultipleSSHPortsRequireManualChanges(t *testing.T) {
+	a, st := newAPI(t)
+	if err := st.SetSetting("ssh_port", "31000"); err != nil {
+		t.Fatal(err)
+	}
+	calls := stub(t, active+site)
+	t.Setenv("SSH_CONFIGURED", "port 22\nport 31001")
+	if _, err := st.DB().Exec(`UPDATE awg_server SET port=31001,enabled=1`); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.Checks()[0]; c.Status != "warn" || c.Fixable || !strings.Contains(c.Detail, "SSH") || !strings.Contains(c.Detail, "вручную") {
+		t.Error(c)
+	}
+	for _, sync := range []func() error{a.Init, a.Sync} {
+		if err := sync(); err == nil || !strings.Contains(err.Error(), "SSH") || calls() != "" {
+			t.Errorf("sync=%v writes=%q", err, calls())
+		}
+	}
+	a.Owner = func(*http.Request) bool { return true }
+	w := httptest.NewRecorder()
+	a.SyncNow(w, httptest.NewRequest("POST", "/api/firewall/sync", nil))
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "SSH") || calls() != "" {
+		t.Errorf("%d %s %s", w.Code, w.Body, calls())
+	}
+}
+
+func TestSSHReserveWithUDP(t *testing.T) {
+	a, st := newAPI(t)
+	a.InstalledSSH = func() string { return "22" }
+	if _, err := st.DB().Exec(`UPDATE awg_server SET port=31001,enabled=1`); err != nil {
+		t.Fatal(err)
+	}
+	const rules = active + site + "31001/udp ALLOW IN Anywhere\n31001/udp (v6) ALLOW IN Anywhere (v6)\n"
+	calls := stub(t, rules+"31001/tcp ALLOW IN Anywhere # XKIT:auto\n")
+	t.Setenv("SSH_CONFIGURED", "port 22\nport 31001")
+	if c := a.Checks()[0]; c.Status != "ok" || c.Fixable {
+		t.Error(c)
+	}
+	if _, _, err := a.sync(true, true); err != nil || calls() != "" {
+		t.Fatalf("single reserve: %v %s", err, calls())
+	}
+	t.Setenv("SSH_CONFIGURED", "port 31000\nport 31001")
+	for _, tc := range []struct {
+		extra string
+		ok    bool
+	}{
+		{"", true},
+		{"9203/tcp ALLOW IN Anywhere # XKIT:xhttp\n", true},
+		{"31001/tcp ALLOW IN Anywhere # XKIT:xhttp\n", false},
+		{"9203/udp ALLOW IN Anywhere # XKIT:auto\n", false},
+		{"9203/tcp ALLOW IN Anywhere # XKIT:auto\n", false},
+	} {
+		t.Setenv("STATE", rules+tc.extra)
+		if err := a.Sync(); (err == nil) != tc.ok || calls() != "" {
+			t.Errorf("extra=%q: %v %s", tc.extra, err, calls())
+		}
+	}
 }
 
 func TestSyncNowRequiresOwner(t *testing.T) {
@@ -203,6 +310,32 @@ func TestSyncRequiresKnownSSHPort(t *testing.T) {
 	}
 }
 
+func TestMissingSSHDBPortKnown(t *testing.T) {
+	a, st := newAPI(t)
+	if err := st.SetSetting("ssh_port", "41234"); err != nil {
+		t.Fatal(err)
+	}
+	a.Owner = func(*http.Request) bool { return true }
+	calls := stub(t, active+site+"9203/tcp ALLOW IN Anywhere # XKIT:auto")
+	if !a.Checks()[0].Fixable {
+		t.Fatal("expected a repair before losing sshd")
+	}
+	if err := os.Remove(os.Getenv("PATH") + "/sshd"); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []*http.Request{httptest.NewRequest("GET", "/api/firewall", nil), httptest.NewRequest("POST", "/api/firewall/sync", nil)} {
+		w := httptest.NewRecorder()
+		if req.Method == "GET" {
+			a.Status(w, req)
+		} else {
+			a.SyncNow(w, req)
+		}
+		if w.Code != 503 || !strings.Contains(w.Body.String(), "SSH") || calls() != "" {
+			t.Errorf("%s: %d %s %s", req.Method, w.Code, w.Body, calls())
+		}
+	}
+}
+
 func TestInstalledSSHPortCannotBeCleaned(t *testing.T) {
 	a, st := newAPI(t)
 	a.InstalledSSH = func() string { return "41234" }
@@ -215,5 +348,31 @@ func TestInstalledSSHPortCannotBeCleaned(t *testing.T) {
 	}
 	if err := a.Init(); err == nil || !strings.Contains(err.Error(), "SSH") || calls() != "" {
 		t.Fatalf("stale DB: %v %s", err, calls())
+	}
+}
+func TestDoctorSSHSyncPreservesBoth(t *testing.T) {
+	for _, acl := range []string{
+		"22/tcp ALLOW IN Anywhere\n22/tcp (v6) ALLOW IN Anywhere (v6)\n31001/tcp ALLOW IN 192.0.2.1 # XKIT:ssh-legacy\n",
+		"22/tcp ALLOW IN 192.0.2.1 # XKIT:ssh-fallback-x\n31001/tcp ALLOW IN Anywhere # XKIT:ssh-primary-x\n31001/tcp (v6) ALLOW IN Anywhere (v6) # XKIT:ssh-primary-x\n",
+		"22/tcp ALLOW IN Anywhere # XKIT:auto\n31001/tcp ALLOW IN Anywhere # XKIT:auto\n",
+	} {
+		a, st := newAPI(t)
+		a.InstalledSSH = func() string { return "31001" }
+		if err := st.SetSetting("ssh_port", "31001"); err != nil {
+			t.Fatal(err)
+		}
+		calls := stub(t, active+site+acl)
+		t.Setenv("SSH_CONFIGURED", "port 31001\nport 22")
+		for _, sync := range []func() error{a.Init, a.Sync} {
+			if err := sync(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.Owner = func(*http.Request) bool { return true }
+		w := httptest.NewRecorder()
+		a.SyncNow(w, httptest.NewRequest("POST", "/api/doctor/fix", nil))
+		if w.Code != 200 || calls() != "" {
+			t.Fatalf("repair=%d %s writes=%q", w.Code, w.Body, calls())
+		}
 	}
 }

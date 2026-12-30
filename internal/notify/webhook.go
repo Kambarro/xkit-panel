@@ -6,13 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kambarro/xkit-panel/internal/store"
+	"golang.org/x/net/idna"
 )
 
 // Webhook-уведомления (P1 #14, Remnawave/Marzban webhook с подписью + ретраи).
@@ -24,7 +30,7 @@ import (
 type Webhook struct {
 	store  *store.Store
 	client *http.Client
-	queue  chan payload
+	queue  chan delivery
 	once   sync.Once
 }
 
@@ -38,9 +44,12 @@ type payload struct {
 
 func NewWebhook(s *store.Store) *Webhook {
 	return &Webhook{
-		store:  s,
-		client: &http.Client{Timeout: 10 * time.Second},
-		queue:  make(chan payload, 256),
+		store: s,
+		client: &http.Client{Timeout: 10 * time.Second,
+			// A redirect could forward the signed body to a different recipient.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		queue: make(chan delivery, 256),
 	}
 }
 
@@ -51,85 +60,126 @@ func (w *Webhook) Start() {
 	})
 }
 
-// Emit ставит событие в очередь (вызывается из AddEvent-обёртки/control loop).
+type delivery struct {
+	payload
+	settings store.WebhookSettings
+}
+
+var webhookHost = idna.New(idna.MapForLookup(), idna.VerifyDNSLength(true))
+
+// Only a literal loopback address can receive unencrypted requests.
+func ValidWebhookURL(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(address, "#\\") || strings.IndexFunc(address, unicode.IsSpace) >= 0 || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil {
+		_, err = webhookHost.ToASCII(u.Hostname())
+		return u.Scheme == "https" && err == nil
+	}
+	if ip.Zone() != "" || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && ip.IsLoopback()
+}
+
+func matches(events, kind string) bool {
+	if events == "" {
+		return true
+	}
+	for _, code := range strings.Split(events, ",") {
+		if k := strings.TrimSpace(code); k == kind || k == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// Emit never waits for the receiver.
 func (w *Webhook) Emit(kind, severity, message, meta string) {
-	url := w.store.GetSetting("webhook_url", "")
-	if url == "" {
+	c, err := w.store.WebhookSettings()
+	if err != nil || c.URL == "" || !matches(c.Events, kind) {
 		return
 	}
-	// фильтр по kind'ам
-	events := w.store.GetSetting("webhook_events", "")
-	if events != "" {
-		ok := false
-		for _, k := range strings.Split(events, ",") {
-			if strings.TrimSpace(k) == kind || strings.TrimSpace(k) == "*" {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return
-		}
+	// Local rollback snapshots include credentials; API audit paths can include the panel prefix.
+	if strings.Contains(meta, `"rollback"`) || strings.HasPrefix(kind, "api_key_") {
+		meta = "{}"
 	}
+	p := payload{Event: kind, Severity: severity, Message: message, Meta: meta, Timestamp: time.Now().Unix()}
 	select {
-	case w.queue <- payload{Event: kind, Severity: severity, Message: message, Meta: meta, Timestamp: time.Now().Unix()}:
+	case w.queue <- delivery{p, c}:
 	default:
-		// очередь полна — не блокируем, логируем потерю
 		w.store.AddEvent("webhook", "warn", "очередь уведомлений по HTTP заполнена, пропущено событие: "+kind, "{}")
 	}
 }
 
 func (w *Webhook) worker() {
-	for p := range w.queue {
-		w.send(p)
+	for d := range w.queue {
+		w.send(d)
 	}
 }
 
-func (w *Webhook) send(p payload) {
-	url := w.store.GetSetting("webhook_url", "")
-	if url == "" {
-		return
-	}
-	secret := w.store.GetSetting("webhook_secret", "")
-	body, _ := json.Marshal(p)
-	// ретраи 3× с backoff (1s, 2s, 4s)
+func (w *Webhook) send(d delivery) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			time.Sleep(time.Duration(1<<(attempt-1)) * time.Second) // M-3: 1s,2s (согласно комментарию)
+			time.Sleep(time.Duration(1<<(attempt-1)) * time.Second)
 		}
-		req, err := http.NewRequest("POST", url, bytes.NewReader(body))
-		if err != nil {
-			lastErr = err
-			continue
+		c, err := w.store.WebhookSettings()
+		if err != nil || c.URL != d.settings.URL || c.Secret != d.settings.Secret || !matches(c.Events, d.Event) {
+			return
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "XKIT-Panel-Webhook/1.0")
-		if secret != "" {
-			mac := hmac.New(sha256.New, []byte(secret))
-			mac.Write(body)
-			req.Header.Set("X-XKIT-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		if lastErr = w.post(c, d.payload); lastErr == nil {
+			return
 		}
-		resp, err := w.client.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return // успех
-		}
-		lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	w.store.AddEvent("webhook", "error", fmt.Sprintf("не удалось доставить уведомление по HTTP за 3 попытки: %v", lastErr), "{}")
 }
 
-// Test отправляет тестовое событие (из UI «Проверить webhook»).
-func (w *Webhook) Test() error {
-	url := w.store.GetSetting("webhook_url", "")
-	if url == "" {
-		return fmt.Errorf("не указан адрес для уведомлений по HTTP")
+var ErrWebhookAddress = errors.New("не указан или неверен адрес для уведомлений по HTTP")
+
+// Never return transport errors: they can contain credentials from the URL.
+func (w *Webhook) post(c store.WebhookSettings, p payload) error {
+	if !ValidWebhookURL(c.URL) {
+		return ErrWebhookAddress
 	}
-	w.Emit("webhook_test", "ok", "Тестовое событие XKIT Panel", "{}")
+	body, err := json.Marshal(p)
+	if err != nil {
+		return errors.New("не удалось подготовить уведомление")
+	}
+	req, err := http.NewRequest(http.MethodPost, c.URL, bytes.NewReader(body))
+	if err != nil {
+		return ErrWebhookAddress
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "XKIT-Panel-Webhook/1.0")
+	if c.Secret != "" {
+		mac := hmac.New(sha256.New, []byte(c.Secret))
+		mac.Write(body)
+		req.Header.Set("X-XKIT-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return errors.New("нет ответа от получателя")
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
 	return nil
+}
+
+// Test bypasses both the event filter and the retry queue. One click, one POST.
+func (w *Webhook) Test() error {
+	c, err := w.store.WebhookSettings()
+	if err != nil {
+		return errors.New("не удалось прочитать настройки уведомлений")
+	}
+	return w.post(c, payload{Event: "webhook_test", Severity: "ok", Message: "Тестовое событие XKIT Panel", Meta: "{}", Timestamp: time.Now().Unix()})
 }

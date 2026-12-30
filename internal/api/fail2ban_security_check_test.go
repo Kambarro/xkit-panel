@@ -30,7 +30,7 @@ func TestNodeSecurityCheck(t *testing.T) {
 	}
 	t.Setenv("PATH", d)
 	t.Setenv("LOG", d+"/log")
-	for _, name := range []string{"ssh", "systemctl", "fail2ban-client", "ufw", "ip"} {
+	for _, name := range []string{"ssh", "systemctl", "fail2ban-client", "ufw", "ip", "nft"} {
 		if err = os.WriteFile(d+"/"+name, []byte(`#!/bin/sh
 case "${0##*/}" in
  ssh)
@@ -46,7 +46,12 @@ esac
 case "${0##*/} $*" in
  'systemctl is-active --quiet fail2ban') exit 0;;
  'systemctl is-enabled fail2ban') echo enabled;;
- 'fail2ban-client status sshd') echo 'Banned IP list: 192.0.2.8';;
+ 'fail2ban-client status sshd') echo 'Currently banned: 1'; echo 'Banned IP list: 192.0.2.8';;
+ 'nft -j list tables') echo '{"nftables":[{"table":{"family":"inet","name":"f2b-table"}}]}';;
+ 'nft -j list table inet f2b-table') echo '{"nftables":[
+ {"chain":{"family":"inet","table":"f2b-table","name":"f2b-chain","hook":"input","type":"filter"}},
+ {"set":{"family":"inet","table":"f2b-table","name":"addr-set-sshd","type":"ipv4_addr","elem":["192.0.2.8"]}},
+ {"rule":{"family":"inet","table":"f2b-table","chain":"f2b-chain","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":32123}},{"match":{"op":"in","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":"@addr-set-sshd"}},{"drop":null}]}}]}';;
  'fail2ban-client get sshd actions') echo 'actions: nftables-multiport';;
  'fail2ban-client get sshd action nftables-multiport port') if [ "$MODE" = stale ];then echo 22;else echo 32123;fi;;
  'fail2ban-client get sshd action nftables-multiport protocol')

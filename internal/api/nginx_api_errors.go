@@ -39,6 +39,35 @@ const nginxAPI = `        location /$SECRET/api/ {
 
 var errUnknownNginx = errors.New("нестандартный или неполный xkit-panel.conf, требуется ручная проверка")
 
+// Reusing a valid leaf does not make an arbitrary Certbot configuration ours.
+// Only the installer vhost with the exact domain, ACME root and secret may opt in.
+func masterRenewalVhost(path, prefix, domain string) bool {
+	return renewalVhostStamp(path, prefix, domain) != ""
+}
+
+func renewalVhostStamp(path, prefix, domain string) string {
+	conf, _, err := panelNginxFile(path)
+	if err != nil || !strings.Contains(conf, "ssl_certificate /etc/letsencrypt/live/"+domain+"/fullchain.pem;") ||
+		!strings.Contains(conf, "location /.well-known/acme-challenge/ { root /var/www/xkit-acme;") {
+		return ""
+	}
+	if _, err = splitNginxAPI(conf, prefix, domain); err != nil {
+		return ""
+	}
+	if path == nginxConfPath && coverFilesPresent() {
+		// The deploy hook reloads all vhosts. Pin the managed set as well,
+		// without requiring an unexpired leaf before certificate renewal.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		layout := coverFiles(ctx, domain, conf)
+		if layout == nil || len(layout.owners) == 0 {
+			return ""
+		}
+		conf = layout.dump()
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(conf)))
+}
+
 func splitNginxAPI(conf, prefix, domain string) (string, error) {
 	if !regexp.MustCompile(`^/[0-9a-f]{16}$`).MatchString(prefix) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`).MatchString(domain) {
 		return "", errUnknownNginx
@@ -55,6 +84,10 @@ func splitNginxAPI(conf, prefix, domain string) (string, error) {
 // Pin the entire installer heredoc, not just two matching fragments in a
 // possibly custom vhost. Undo only substitutions made by XKIT itself.
 func stockPanelNginx(conf, prefix, domain string) bool {
+	const oldTG = "# XKIT-TGWEB\nlocation /"
+	if strings.Contains(conf, "$TGWEB") {
+		return false
+	}
 	if _, rest, ok := strings.Cut(conf, "# XKIT-TGWEB-LOC\nlocation ^~ /"); ok {
 		slug, _, _ := strings.Cut(rest, "/")
 		bare := removeTGWebBlock(conf)
@@ -62,6 +95,14 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 			return false
 		}
 		conf = bare
+	} else if _, rest, ok := strings.Cut(conf, oldTG); ok {
+		// Before 265a555: one TLS location, ten lowercase base64 characters
+		// from seven bytes, and an extra newline from the shell heredoc.
+		slug, _, _ := strings.Cut(rest, "/")
+		if !regexp.MustCompile(`^[a-z0-9]{9}[agqw]$`).MatchString(slug) {
+			return false
+		}
+		conf = strings.Replace(conf, oldTG+slug+"/", oldTG+"$TGWEB/", 1)
 	}
 	cert := "/etc/letsencrypt/live/" + domain
 	if strings.Contains(conf, "ssl_certificate /etc/xkit-panel/tls/") {
@@ -80,8 +121,19 @@ func stockPanelNginx(conf, prefix, domain string) bool {
 		"root "+root+";", "root $CAMO_DIR;",
 		prefix, "/$SECRET",
 	).Replace(conf)
+	// Only the installer removed the public listener. Normalize for comparison,
+	// never reintroduce it into a migration or a restored vhost.
+	const local = "    listen 127.0.0.1:8443 ssl;\n"
+	normalized = strings.Replace(normalized, local+"    server_name ", local+"    listen 8443 ssl;\n    server_name ", 1)
+	const http4 = "    listen 80;\n"
+	normalized = strings.Replace(normalized, http4+"    listen [::]:80;\n    server_name ", http4+"    server_name ", 1)
+	// An explicit bind prevents nginx from merging the plaintext fallback
+	// into a concurrent wildcard. Only normalize the stock loopback address.
+	normalized = strings.Replace(normalized, "    listen 127.0.0.1:8081 bind;\n", "    listen 127.0.0.1:8081;\n", 1)
 	switch fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) {
-	case "1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
+	case "5bc53d5d0cb116d740ce083b7f4df4cc41abacea72d49f3fe88ce67994c54e6a", // 864c4c6 with original Telegram Web
+		"3cf9f676a14426d44f6be298a6555f7f9dcd2cecb5c33e6c82425086c4936456", // baf0b34..3cbd6d7 with original Telegram Web
+		"1ff4c0b12a135c095903d5b4dbead532d6941f5e3f595a4adfdee43631ddf7c6", // no explicit upload limit or ACME webroot
 		"1a64fed7aee73938003052e522d9262b665283ecfc97cbf8755b2a0bfef489c3", // 1.9.5 (no explicit upload limit)
 		"489a0feb269a95fa2610bbd0ae850eeaabe5c3171d347fd74f3250df86562527": // DEV.8
 		return true
@@ -115,6 +167,9 @@ func migrateNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
 	}
 	resume := next == old
 	if !resume {
+		if path == nginxConfPath && coverFilesPresent() {
+			return errUnknownNginx
+		}
 		if err = run("nginx", "-t"); err != nil {
 			return fmt.Errorf("исходный nginx -t: %w", err)
 		}
@@ -136,6 +191,9 @@ func migrateNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
 	if resume {
 		if errors.Is(e, os.ErrNotExist) && state == "" {
 			return nil // fresh install, not a migration
+		}
+		if path == nginxConfPath && coverFilesPresent() {
+			return errUnknownNginx
 		}
 		// Also handles interrupted migrations predating the state file.
 		candidate, splitErr := splitNginxAPI(b, prefix, domain)
@@ -247,5 +305,30 @@ func (s *Server) migrateNginxAfterHealth(path string, run nginxRunFunc, wait tim
 		return err
 	}
 	defer release()
-	return migrateNginxAPI(path, s.apiPrefix, s.domain, run)
+	if path == nginxConfPath {
+		if err := s.recoverTLS(); err != nil {
+			return err
+		}
+	}
+	return resumeNginxAPI(path, s.apiPrefix, s.domain, run)
+}
+
+// A startup may finish an operation already journaled by an older panel,
+// but it must never initiate a new vhost migration without consent.
+func resumeNginxAPI(path, prefix, domain string, run nginxRunFunc) error {
+	state, mode, err := panelNginxFile(path + ".api-state")
+	if err == nil && state == "applied\n" && mode == 0600 {
+		return nil
+	}
+	if os.IsNotExist(err) {
+		if _, e := os.Lstat(path + ".pre-api.bak"); os.IsNotExist(e) {
+			return nil
+		}
+		live, _, e := panelNginxFile(path)
+		target, verify := splitNginxAPI(live, prefix, domain)
+		if e != nil || verify != nil || target != live {
+			return errUnknownNginx
+		}
+	}
+	return migrateNginxAPI(path, prefix, domain, run)
 }

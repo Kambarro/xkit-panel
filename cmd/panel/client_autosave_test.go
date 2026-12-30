@@ -6,7 +6,7 @@ import "testing"
 // edits between request and acknowledgement are deterministic.
 func clientAutosaveJS(t *testing.T, checks string) {
 	t.Helper()
-	runUIJavaScript(t, uiEscapingFunction(t)+"\n"+
+	runUIJavaScript(t, uiHintJS(t) + uiEscapingFunction(t)+"\n"+
 		uiFunctionBetween(t, "async function mutationReceipt(", "async function doctorReport(")+
 		uiFunctionBetween(t, "function modal(html){", "function toast(")+
 		uiFunctionBetween(t, "async function openClientSettings(", "async function genClaimLink(")+`
@@ -90,6 +90,19 @@ func TestClientAutosaveDevicesAndRenewal(t *testing.T) {
  edit(days,'1');days.blur();await tick();assert.deepEqual(posts[6].body,{email:'alex',settings_only:true,days_left:1});
  await reply(new Response('<html>proxy</html>',{headers:{'Content-Type':'text/html'}}));
  assert.equal(fields['cl-days-left-status'].dataset.state,'error');
+`)
+}
+
+func TestClientAutosaveRenewalSchedule(t *testing.T) {
+	clientAutosaveJS(t, `
+ const first=new Date(2028,1,1,12).getTime()/1000,tenth=new Date(2028,1,10,12).getTime()/1000;
+ for(const [next_action,next_renew,label] of [['reset',first,'Next traffic reset'],['renew',tenth,'Next renewal'],['renew_reset',tenth,'Next renewal and traffic reset']]){
+  read['/api/clients/autorenew']={mode:'monthly',days:30,reset_traffic:true,expiry:tenth,next_action,next_renew};
+  await openClientSettings('alex');await tick();
+  assert.equal(fields['ar-next'].textContent,label+': '+new Date(next_renew*1000).toLocaleDateString('en-US'));
+ }
+ assert.match(openClientSettings.toString(),/Reset traffic on schedule/);
+ assert.match(openClientSettings.toString(),/Сбрасывать трафик по расписанию/);
 `)
 }
 

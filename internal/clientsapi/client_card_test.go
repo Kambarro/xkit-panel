@@ -186,3 +186,98 @@ func TestCardNoCombinedReset(t *testing.T) {
 		}
 	}
 }
+
+func TestCardAutoRenewAction(t *testing.T) {
+	a := cardAPI(t)
+	const email = "test@example.org"
+	const last = int64(1800000000)
+	period := store.NextRenewTime("daily", 30, last)
+	if err := a.Store.UpsertClient(store.Client{Email: email, UUID: "u", SubID: "s", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		expiry, anchor int64
+		reset          bool
+		next           int64
+		action         string
+	}{
+		{last + 60, last, true, last + 60, "renew"},
+		{period + 60, last, true, period, "reset"},
+		{period + 60, last, false, period + 60, "renew"},
+		{period, last, true, period, "renew_reset"},
+		{period, 0, true, period, "renew_reset"},
+		{0, last, true, period, "reset"},
+		{0, last, false, 0, ""},
+	} {
+		if _, err := a.Store.DB().Exec(`UPDATE clients SET expiry=?,last_renew_at=?`, tc.expiry, tc.anchor); err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(map[string]any{"email": email, "mode": "daily", "days": 30, "reset_traffic": tc.reset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		post, get := httptest.NewRecorder(), httptest.NewRecorder()
+		a.SetAutoRenew(post, httptest.NewRequest("POST", "/api/clients/autorenew", strings.NewReader(string(body))))
+		a.GetAutoRenew(get, httptest.NewRequest("GET", "/api/clients/autorenew?email="+email, nil))
+		for _, w := range []*httptest.ResponseRecorder{post, get} {
+			var got struct {
+				Next   *int64 `json:"next_renew"`
+				Action string `json:"next_action"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Next == nil || *got.Next != tc.next || got.Action != tc.action {
+				t.Errorf("want %s at %d, got %d: %s", tc.action, tc.next, w.Code, w.Body)
+			}
+		}
+		if due, err := a.Store.ClientsDueForRenewal(period); err != nil || (len(due) == 1) != (tc.next > 0 && tc.next <= period) {
+			t.Errorf("unexpected due at period: %+v %v", due, err)
+		}
+	}
+}
+
+func TestCardAutoRenewSchedule(t *testing.T) {
+	a := cardAPI(t)
+	const email = "test@example.org"
+	const expiry = int64(1800000000)
+	if err := a.Store.UpsertClient(store.Client{Email: email, UUID: "u", SubID: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	last := expiry - 60
+	period := store.NextRenewTime("daily", 30, last)
+	for _, tc := range []struct {
+		name, mode         string
+		enabled, reset     bool
+		expiry, last, want int64
+	}{
+		{"first", "monthly", true, false, expiry, 0, expiry},
+		{"late-tick", "daily", true, true, expiry, last, expiry},
+		{"period", "daily", true, true, period + 86400, last, period},
+		{"no-anchor", "monthly", true, true, 0, 0, 0},
+		{"unlimited", "daily", true, false, 0, last, 0},
+		{"period-only", "daily", true, true, 0, last, period},
+		{"disabled", "daily", false, true, expiry, last, 0},
+		{"off", "none", true, true, expiry, last, 0},
+		{"invalid", "other", true, true, expiry, last, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := a.Store.DB().Exec(`UPDATE clients SET enabled=?,autorenew_mode=?,autorenew_reset_traffic=?,expiry=?,last_renew_at=?`, tc.enabled, tc.mode, tc.reset, tc.expiry, tc.last); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			a.GetAutoRenew(w, httptest.NewRequest("GET", "/api/clients/autorenew?email="+email, nil))
+			var got struct {
+				store.AutoRenew
+				Next   *int64 `json:"next_renew"`
+				Expiry int64  `json:"expiry"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Next == nil || *got.Next != tc.want || got.Expiry != tc.expiry || got.AutoRenew != a.Store.GetAutoRenew(email) {
+				t.Fatalf("want next=%d got %d: %s", tc.want, w.Code, w.Body)
+			}
+			for _, cutoff := range []int64{tc.want - 1, tc.want, period + 86400} {
+				due, err := a.Store.ClientsDueForRenewal(cutoff)
+				if err != nil || (len(due) == 1) != (tc.want > 0 && cutoff >= tc.want) {
+					t.Fatalf("GET and processing disagree at %d: %v %v", cutoff, due, err)
+				}
+			}
+		})
+	}
+}
