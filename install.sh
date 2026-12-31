@@ -26,7 +26,7 @@ if [[ $EUID -ne 0 ]]; then echo "Запустите от root: sudo bash install
 # === RESTORE MODE: install.sh --restore <archive> ===
 RESTORE_ARCHIVE=""
 # Только точная пара установщика и сборки. Никакого выбора DEV из окружения.
-DEV_TAG='v2.1.5-dev.2'
+DEV_TAG='v2.1.5-dev.3'
 DEV_MAIN='v2.1.4'
 if [[ ${1:-} == --dev && $# == 2 && $2 == "$DEV_TAG" ]]; then
   BRANCH=$DEV_TAG

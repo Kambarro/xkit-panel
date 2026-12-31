@@ -13,7 +13,8 @@ func TestDNSWorker(t *testing.T) {
 	const script = `set -eu
 umask 022
 ip link set lo up
-for d in /etc /var /run /tmp /usr/lib/netplan /usr/lib/systemd/network; do [ ! -d "$d" ] || mount -t tmpfs -o mode=0755 none $d; done
+for d in /etc /var /run /tmp /usr/local /usr/lib/netplan /usr/lib/systemd/network; do [ ! -d "$d" ] || mount -t tmpfs -o mode=0755 none $d; done
+mkdir -p /usr/local/lib/systemd/network
 mkdir -p /etc/systemd/system/multi-user.target.wants /run/systemd/system /var/lib/xkit-panel /run/bin
 touch /run/xkit-private-dns
 exec /usr/bin/python3 -ISB worker_test.py -v`

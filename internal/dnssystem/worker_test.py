@@ -193,14 +193,44 @@ class Worker(unittest.TestCase):
         stub = ('#!/bin/sh\ncase "$*" in *systemd-networkd.service) echo active;; '
                 '*) echo inactive;; esac\n')
         ctl.write_text(stub)
-        r = self.run_worker()
-        self.assertTrue(r['writable'], r)
-        self.assertTrue(r.get('reorder_only'), r)
-        self.assertEqual((r['owner'], r.get('interface_manager')), ('file', 'networkd'))
-        self.assertFalse(self.run_worker('preview', servers=IPS[:2]).get('stamp'))
+        # networkd can serialize its empty list as two literal quotes.
+        key = 'NETWORK_FILE_DROPINS='
+        for extra in ('', key+'\n', key+'""\n'):
+            with self.subTest(empty_dropins=extra):
+                link.write_text(runtime+extra)
+                r = self.run_worker()
+                self.assertTrue(r['writable'], r)
+                self.assertTrue(r.get('reorder_only'), r)
+                self.assertEqual((r['owner'], r.get('interface_manager')), ('file', 'networkd'))
+                self.assertEqual((r['current'], r['resolver_limit'], r['timeout_seconds']), (IPS, 3, 5))
+        for bad in ('/run/systemd/network/override.conf', '"/etc/override.conf"', '?', ' ', '\v',
+                    '" "', '"', '"" extra', '""\n'+key, '/etc/override.conf\n'+key+'""'):
+            with self.subTest(dropins=bad):
+                link.write_text(runtime+key+bad+'\n')
+                r = self.run_worker()
+                self.assertFalse(r['writable'])
+                self.assertEqual(r['reason'], 'ownership_uncertain')
+                self.assertFalse(self.run_worker('preview', servers=IPS[::-1], reorder=True).get('stamp'))
+        link.write_text(runtime)
         args = dict(servers=IPS[::-1], reorder=True)
-        stamp = self.run_worker('preview', **args)['stamp']
+        for directory in (network.parent, Path('/usr/local/lib/systemd/network')):
+            with self.subTest(directory=directory):
+                dropin = directory/(network.name+'.d')
+                dropin.mkdir()
+                try:
+                    self.assertFalse(self.run_worker()['writable'])
+                    self.assertFalse(self.run_worker('preview', **args).get('stamp'))
+                finally:
+                    dropin.rmdir()
+        # Exercise the full transaction with the quoted form, not only status.
+        runtime += key+'""\n'
+        link.write_text(runtime)
+        self.assertFalse(self.run_worker('preview', servers=IPS[:2]).get('stamp'))
+        preview = self.run_worker('preview', **args)
+        self.assertTrue(preview.get('stamp'), preview)
+        stamp = preview['stamp']
         for path, data in [(yaml, config.replace('false', 'true')), (yaml, config.replace('networkd','NetworkManager')),
+                           (link, runtime.replace(str(network), '/run/systemd/network/other.network')),
                            (network, effective+'DHCP=ipv6\n'), (link, runtime.replace('configured','pending')),
                            (ctl, stub.replace('systemd-networkd.service', 'systemd-networkd.service|*NetworkManager.service')),
                            (ctl, stub.replace('inactive', 'unknown')), (ctl, stub.replace('echo active;', 'echo inactive;')),
@@ -222,9 +252,14 @@ class Worker(unittest.TestCase):
         self.exchange(dict(restore='original'), IPS, flat(IPS).encode(), 5)
 
     def test_guard_upgrade(self):
+        self.check_guard_upgrade('7f5aae69ee0b3855ad8cfab0bf840e2445b734b4ae6c88d6891f0fd125410bf9')
+
+    def test_guard_upgrade_dev2(self):
+        self.check_guard_upgrade('ea1e32b7b76b1eaf71ce70eef2a69d37de12a682ba900204fd5a42e5de97b8b6')
+
+    def check_guard_upgrade(self, pin):
         # Substitute a tiny legacy fixture but assert the embedded production pin too.
         previous = b'# old guard\n'
-        pin = '7f5aae69ee0b3855ad8cfab0bf840e2445b734b4ae6c88d6891f0fd125410bf9'
         script = WORKER.replace(pin, hashlib.sha256(previous).hexdigest())
         guard = Path('/etc/xkit-dns/guard.py')
         guard.parent.mkdir(mode=0o700)

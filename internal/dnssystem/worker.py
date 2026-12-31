@@ -25,6 +25,7 @@ WANTS = SYSTEM + '/multi-user.target.wants'
 UNIT = 'xkit-dns-recovery.service'
 GUARD = DIR + '/guard.py'
 DEV1 = '7f5aae69ee0b3855ad8cfab0bf840e2445b734b4ae6c88d6891f0fd125410bf9'
+DEV2 = 'ea1e32b7b76b1eaf71ce70eef2a69d37de12a682ba900204fd5a42e5de97b8b6'
 OPTIONS = 'options timeout:1 attempts:2'
 WINDOW = 90
 
@@ -202,18 +203,24 @@ def netplan_link(index, name):
         import pwd
         require(pwd.getpwuid(s.st_uid).pw_name == 'systemd-network')
     info = {}
-    for line in read(runtime, limit=65536).splitlines():
+    # Only LF separates records. Other control bytes must not hide a value.
+    records = read(runtime, limit=65536)
+    require(not re.search(r'[\x00-\x08\x0b-\x1f\x7f]', records))
+    for line in records.split('\n'):
         if line.startswith('#') or not line:
             continue
         key, sep, value = line.partition('=')
-        require(sep and key not in info)
+        require(sep and key and key == key.strip() and key not in info)
         info[key] = value
     profile = '/run/systemd/network/10-netplan-'+ident+'.network'
     require(info['ADMIN_STATE'] == 'configured' and info['OPER_STATE'] == 'routable')
-    require(info['NETWORK_FILE'] == profile and not info.get('NETWORK_FILE_DROPINS'))
+    require(info['NETWORK_FILE'] == profile)
+    # networkd also writes an empty list as two quotes. Never unquote arbitrary input.
+    require(info.get('NETWORK_FILE_DROPINS') in (None, '', '""'))
     require(not any(k.startswith('DHCP') and k.endswith('_ADDRESS') and v for k,v in info.items()))
     require(sorted(str(ipaddress.ip_address(ip)) for ip in info.get('DNS', '').split()) == sorted(dns))
-    for directory in ('/etc/systemd/network','/run/systemd/network','/usr/lib/systemd/network'):
+    for directory in ('/etc/systemd/network', '/run/systemd/network',
+                      '/usr/local/lib/systemd/network', '/usr/lib/systemd/network'):
         if exists(directory):
             trusted(directory)
             require(not any(x.endswith('.network.d') for x in os.listdir(directory)))
@@ -331,7 +338,7 @@ def invocation():
 
 
 def previous_guard(source):
-    return hashlib.sha256(source.encode('ascii')).hexdigest() == DEV1
+    return hashlib.sha256(source.encode('ascii')).hexdigest() in (DEV1, DEV2)
 
 
 def inspect():
@@ -470,12 +477,14 @@ def install(source):
         elif path == GUARD and read(path, mode, 65536) != source:
             # Keep even a last-moment foreign edit. The restore lock is held;
             # no outstanding guard may depend on the old script at this point.
-            require(previous_guard(read(GUARD, mode, 65536)))
+            previous = read(GUARD, mode, 65536)
+            require(previous_guard(previous))
             candidate = DIR+'/.guard-'+os.urandom(12).hex()
             write(candidate, source, mode)
             swap(GUARD, candidate)
             try:
-                require(previous_guard(read(candidate, mode, 65536)))
+                # Even a different known version is a concurrent change.
+                require(read(candidate, mode, 65536) == previous)
             except (OSError, ValueError):
                 if read(GUARD, mode, 65536) == source:
                     swap(GUARD, candidate)
