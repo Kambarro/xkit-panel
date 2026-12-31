@@ -104,26 +104,53 @@ func probe(ctx context.Context, ip, network string, typ uint16) systemapi.DNSRes
 }
 
 func (r *Response) preflight(ctx context.Context) bool {
+	r.Degraded = false
+	if len(r.Proposed) == 0 || len(r.Proposed) > 16 {
+		return false
+	}
+	// Bound the burst and leave each query its own timeout after admission.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	slots := make(chan struct{}, 16)
 	r.Checks = make([]systemapi.DNSResult, len(r.Proposed)*4)
 	var wg sync.WaitGroup
 	for i, ip := range r.Proposed {
 		for j, network := range []string{"udp", "tcp"} {
 			for k, typ := range []uint16{dns.TypeA, dns.TypeAAAA} {
-				wg.Go(func() { r.Checks[i*4+j*2+k] = probe(ctx, ip, network, typ) })
+				slots <- struct{}{}
+				wg.Go(func() {
+					r.Checks[i*4+j*2+k] = probe(ctx, ip, network, typ)
+					<-slots
+				})
 			}
 		}
 	}
 	wg.Wait()
-	for _, c := range r.Checks {
-		// A is mandatory for each server and transport, even when AAAA is absent.
-		if c.Status != "ok" && !(c.Type == "AAAA" && c.Status == "empty") {
-			return false
-		}
-		if c.MS >= int64(r.ProbeSeconds)*1000 || c.Network == "udp" && r.Timeout > 0 && c.MS >= int64(r.Timeout)*1000 {
-			return false
-		}
+	if interrupted(ctx) || r.Reorder && len(r.Proposed) < 2 {
+		return false
 	}
-	return len(r.Checks) > 0 && ctx.Err() == nil
+	degraded := false
+	for i, c := range r.Checks {
+		if c.Status == "incomplete" || c.Status == "" {
+			return false
+		}
+		// A is mandatory for each server and transport, even when AAAA is absent.
+		ok := c.Status == "ok" || c.Type == "AAAA" && c.Status == "empty"
+		if ok && c.MS < int64(r.ProbeSeconds)*1000 && (c.Network != "udp" || r.Timeout <= 0 || c.MS < int64(r.Timeout)*1000) {
+			continue
+		}
+		if !r.Reorder {
+			return false
+		}
+		// A working third server does not justify placing a broken one second.
+		if i/4 < 2 {
+			r.Reason = "unsafe_priority"
+			return false
+		}
+		degraded = true
+	}
+	r.Degraded = degraded
+	return true
 }
 
 // Only this resolver experiences the simulated loss. Let Go choose the next
@@ -175,26 +202,60 @@ func lookup(ctx context.Context, servers []string) *systemapi.DNSResult {
 }
 
 func (r *Response) measureReserve(ctx context.Context) {
-	// A byte-exact restore can reinstate the default five-second timeout. Report
-	// that cost even when it exceeds the health budget; never shorten it silently.
-	window := 5*(len(r.Current)-1) + 2 // one timeout per skipped server plus the final reply
+	// The Go resolver reads at most three nameservers, regardless of inventory size.
+	servers := r.Current[:min(len(r.Current), 3)]
+	if len(servers) < 2 {
+		r.Reserve = nil
+		return
+	}
+	// Preserve the real resolver timeout; bound the diagnostic, not the resolver.
+	timeout := r.Timeout
+	if timeout <= 0 {
+		timeout = 5
+	}
+	// Allow a full 30s primary timeout plus the same 2s reply window as preflight.
+	window := min(30, timeout*(len(servers)-1)) + 2
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(max(window, r.ProbeSeconds))*time.Second)
 	defer cancel()
-	r.Reserve = lookup(ctx, r.Current)
+	r.Reserve = lookup(ctx, servers)
 	if r.Reserve.MS >= int64(r.ProbeSeconds)*1000 {
 		r.Reason = "reserve_over_budget"
 	}
 }
 
-func (r *Response) verify(ctx context.Context) bool {
+func (r *Response) verifyTrial(ctx context.Context, nodes NodeCheck, expected int) bool {
+	if len(r.Current) == 0 || r.Reorder && len(r.Current) < 2 {
+		return false
+	}
 	system, cancel := context.WithTimeout(ctx, time.Duration(r.ProbeSeconds)*time.Second)
-	defer cancel()
+	r.System = lookup(system, nil)
+	cancel()
+	if interrupted(ctx) || r.System.Status != "ok" || r.System.MS >= int64(r.ProbeSeconds)*1000 {
+		return false
+	}
+	// Let Go reload resolv.conf before starting independent route and reserve probes.
 	var wg sync.WaitGroup
-	wg.Go(func() { r.System = lookup(system, nil) })
 	if len(r.Current) > 1 {
 		wg.Go(func() { r.measureReserve(ctx) })
 	}
+	nodesOK := r.checkNodes(ctx, nodes, expected, false)
 	wg.Wait()
-	return ctx.Err() == nil && r.System.Status == "ok" && r.System.MS < int64(r.ProbeSeconds)*1000 &&
-		(r.Reserve == nil || r.Reserve.Status == "ok" && (r.Timeout == 5 || r.Reason != "reserve_over_budget"))
+	if !nodesOK {
+		r.Reason = "nodes_unverified"
+		return false
+	}
+	if interrupted(ctx) {
+		return false
+	}
+	if len(r.Current) == 1 {
+		return true // exact restore of a single-server file
+	}
+	if r.Reserve == nil || r.Reserve.Status != "ok" {
+		return false
+	}
+	if r.Reorder {
+		// Report a working third in diagnostics, not as evidence for the second.
+		return r.Reserve.Server == r.Current[1]
+	}
+	return r.Timeout == 5 || r.Reason != "reserve_over_budget"
 }

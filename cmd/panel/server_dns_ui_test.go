@@ -32,7 +32,10 @@ func TestServerDNSBrowser(t *testing.T) {
  const errors=[],posts=[],diagnostics=[];p.on('pageerror',e=>errors.push(e.message));
  const fixture=k=>({nodes:[],dashboard:{nodes:[]},'settings?key=expert_mode':{value:''},'setup-status':{complete:true}}[k]||{});
  const server='2001:db8:ffff:ffff:ffff:ffff:ffff:ffff';
- const result={checked_at:1700000000,name:'example.com.',probe_seconds:5,xray_disk:['resolver.example'],system:{status:'ok',ms:5800,answers:['192.0.2.1']},checks:['udp','tcp'].flatMap(network=>['A','AAAA'].map(type=>({network,type,server,ms:network==='udp'?2000:17,status:network==='udp'?'timeout':'ok',answers:network==='udp'?[]:[type==='A'?'192.0.2.1':server]})))};
+ const configured=[server,...Array.from({length:16},(_,i)=>'192.0.2.'+(i+11))];
+ const result={configured,limited:true,resolver_limit:3,checked_at:1700000000,name:'example.com.',probe_seconds:5,xray_disk:['resolver.example'],system:{status:'ok',ms:5800,answers:['192.0.2.1']},checks:['udp','tcp'].flatMap(network=>['A','AAAA'].map(type=>({network,type,server,ms:network==='udp'?2000:17,status:network==='udp'?'timeout':'ok',answers:network==='udp'?[]:[type==='A'?'192.0.2.1':server]})))};
+ result.checks=configured.slice(0,16).flatMap(ip=>result.checks.map(c=>({...c,server:ip})));
+ result.system.server=configured[1];
  await p.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url()),k=u.pathname.replace('/lab/api/','');
   if(u.pathname==='/lab/')return route.fulfill({contentType:'text/html',body:html});
@@ -63,17 +66,24 @@ func TestServerDNSBrowser(t *testing.T) {
  await group.locator('summary').first().click();assert.equal(posts.length,0);
  const button=p.locator('#server-dns-check'),out=p.locator('#server-dns-result');
  await button.click();await out.getByText(/resolver.example/).first().waitFor();
+ assert.ok((await out.innerText()).includes(configured.join(' → ')),'do not infer the file contents from direct checks');
+ assert.match(await out.innerText(),/первые 3/i);assert.match(await out.innerText(),/16/);
  assert.match(await out.innerText(),/5800/);assert.match(await out.innerText(),/UDP/);assert.match(await out.innerText(),/TCP/);
  assert.match(await out.innerText(),/дольше/);assert.match(await out.innerText(),/не ответил/);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth===innerWidth));
  await p.evaluate(()=>{locale='en';document.documentElement.dataset.theme='light';applyLang()});
+ assert.match(await out.innerText(),/responded.*192\.0\.2\.11/i);
+ assert.match(await out.innerText(),/192\.0\.2\.25 · IPv4/);assert.doesNotMatch(await out.innerText(),/192\.0\.2\.26 · IPv4/);
+ assert.match(await out.innerText(),/first 3/i);assert.match(await out.innerText(),/limited/i);
  assert.match(await out.innerText(),/longer/);assert.doesNotMatch(await out.innerText(),/[а-яё]/i);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth===innerWidth));
  await p.evaluate(()=>{
   const out=document.getElementById('server-dns-result');
+  out.report.resolver_limit=0;
   for(const r of out.report.checks)if(r.network==='udp'){r.status='incomplete';r.ms=0;}
   showServerDNS();
  });
+ assert.match(await out.innerText(),/limit unknown/i);assert.doesNotMatch(await out.innerText(),/first 3/i);
  assert.doesNotMatch(await out.innerText(),/incomplete\s*·\s*0 ms.*2 s|timed out over UDP|after 2 s/i);
  await p.evaluate(()=>{locale='ru';applyLang()});
  assert.doesNotMatch(await out.innerText(),/incomplete|не ответил по UDP|за 2 с/);

@@ -24,7 +24,8 @@ nameserver 192.0.2.2
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hosts, partial := nameservers(path); !partial || !slices.Equal(hosts, []string{"127.0.0.53", "::1", "192.0.2.1"}) {
+	if hosts, partial := nameservers(path); !partial || !slices.Equal(hosts, []string{"127.0.0.53", "::1", "192.0.2.1", "192.0.2.2"}) ||
+		!slices.Equal(hosts[:ResolverLimit], []string{"127.0.0.53", "::1", "192.0.2.1"}) {
 		t.Error(hosts, partial)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kambarro/xkit-panel/internal/dnssystem"
 	"github.com/kambarro/xkit-panel/internal/doctorapi"
 )
 
@@ -141,7 +142,16 @@ func (s *Server) runDoctorChecks() []DoctorCheck {
 	}()
 	port := make(chan []DoctorCheck, 1)
 	go func() { port <- s.doctorCoverChecks(ctx) }()
+	dnsStatus := make(chan dnssystem.Response, 1)
+	go func() { dnsStatus <- dnssystem.SavedStatus(ctx) }()
 	checks := s.doctorAPI().Checks()
+	if status := <-dnsStatus; status.Changed || status.State == "conflict" || status.State == "error" {
+		detail := "Сохранённые настройки DNS не удалось проверить. Откройте Настройки → DNS серверов."
+		if status.Changed || status.Reason == "external_change" {
+			detail = "Системный DNS изменён вне панели. Проверьте порядок в Настройки → DNS серверов. Автоматического восстановления нет."
+		}
+		checks = append(checks, DoctorCheck{ID: "dns_system", Name: "Системный DNS", Status: "warn", Detail: detail})
+	}
 	// Do not consume the local confirmation budget waiting for remote nodes.
 	offerCtx, stop := context.WithTimeout(context.Background(), 19*time.Second)
 	defer stop()

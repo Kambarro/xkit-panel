@@ -492,13 +492,25 @@ After saving, refresh through the subscription page and check exclusions. If you
 
 ### Server DNS <!-- server-dns -->
 
-Open Settings → Server DNS → Check DNS. The master looks up example.com through the system and separately on the resolvers in resolv.conf. This does not change settings, routes or node health.
+Open Settings → Server DNS → Check DNS. The master looks up a test name through the system and separately on the resolvers in resolv.conf. This does not change settings, routes or node health.
 
 The system may use cached or local records. Direct checks request IPv4 (A) and IPv6 (AAAA) records over UDP and TCP. An empty AAAA response is not a DNS outage. If UDP times out but TCP works, connections by name may be delayed. This does not prove a node outage.
 
 Master Xray checks the resolvers in the file directly. It does not identify which resolver the running core used. In Node DNS, select a node. The node runs its own checks over the management channel. The AWG check runs inside the active tunnel. If the node is unreachable, the result is unknown. Use Subscription DNS separately for client profiles.
 
-System DNS changes require a supported static resolv.conf. If another service manages the file or ownership is uncertain, only diagnostics are available. Enter public IPs for the primary and backup, then check their order and the test results. After a trial change, verify that the panel is reachable. Confirm before the timer expires or revert. Without confirmation, an independent service attempts a rollback. If another program has modified the file, do not overwrite it blindly.
+In Master OS DNS, On disk shows the order in resolv.conf, not the last server to reply. The direct system resolver considers the first three addresses. The fourth and later entries are not backups even when they answer direct queries. If the limit is unknown or a local stub is in use, do not infer actual order from the file. Both checks query up to 16 addresses directly. Longer lists are shown in full but cannot be edited.
+
+Choose Check system and backup. When failover testing is available, only the test lookup simulates a primary timeout. Compare the failover time with the entire node check timeout. Even a working backup may answer too late. A responding address identifies the server for that lookup only.
+
+If a service manages the file, change DNS through that service. If the list is incomplete or ownership uncertain, check network settings first. Managing a network interface does not necessarily mean managing the file. An independent static file may allow reordering only. The panel does not copy interface DNS into the file.
+
+In either mode, use Move up and Move down or press Alt + ↑ / ↓ in an address field. For example, move a working server from fourth to second. Reordering the same addresses preserves other lines and options. The first two servers must respond over both UDP and TCP. If the second fails, move a working server into its place. Reordering can retain other failed entries with a warning. The panel checks enabled nodes with hostnames before switching. After the switch and again before saving, their names must resolve and their current routes must work.
+
+If replacement is available, enter 2–16 distinct public IPs without ports or URLs. Use Add address and Remove. Replacement requires all proposed addresses to pass and sets options timeout:1 attempts:2. Only master OS DNS changes, not node, Xray, AWG or subscription settings.
+
+Choose Check and compare. Review both lists, warnings and replies. The preview expires in 120 s. A trial starts only after confirmation. Access by name may fail. Check the panel and node connectivity. Before the countdown ends, choose Confirm DNS in the same tab or Roll back now. Failed checks or no confirmation within 90 s of switching trigger a rollback attempt. If a response is lost, refresh status instead of repeating the command. To undo a saved change, choose an available previous or pre-XKIT copy and check it again.
+
+After a reboot, refresh status. The order can change: the panel compares the file with the saved result but does not automatically reapply it. If the file changed outside the panel, find out why before editing DNS.
 
 The common list is a template, not a bulk command. Check and confirm each node separately. A custom list replaces the template for the selected exit. Xray supports IP, tcp://IP and https://IP/dns-query. Changing Xray DNS restarts that core and may interrupt connections. AWG only accepts IPv4 addresses without schemes or ports. Tunnel DNS does not replace the node’s Xray settings. If the result is unknown, reconcile it before attempting another change.
 

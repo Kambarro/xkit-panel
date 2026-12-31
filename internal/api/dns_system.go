@@ -27,17 +27,24 @@ func (s *Server) systemDNS(w http.ResponseWriter, r *http.Request) {
 		respond(403, dnssystem.Failure("session"))
 		return
 	}
+	// The worker can also report busy, but only admission knows no vote was attempted.
+	rejectBusy := func() {
+		if req.Action == "confirm" {
+			w.Header().Set("X-XKIT-DNS-Confirm", "not-started")
+		}
+		respond(http.StatusConflict, dnssystem.Failure("busy"))
+	}
 	// An emergency veto must not queue behind a diagnostic lookup or a DB read.
 	if req.Action != "rollback" {
 		if !s.dnsBusy.CompareAndSwap(false, true) {
-			respond(409, dnssystem.Failure("busy"))
+			rejectBusy()
 			return
 		}
 		defer s.dnsBusy.Store(false)
 	}
-	if req.Action == "apply" {
+	if req.Action == "apply" || req.Action == "confirm" {
 		if !s.reserveSystemDNS() {
-			respond(409, dnssystem.Failure("busy"))
+			rejectBusy()
 			return
 		}
 		defer s.pathGuard.Unlock()
@@ -55,13 +62,13 @@ func (s *Server) systemDNS(w http.ResponseWriter, r *http.Request) {
 			budget = bs.ProbeTimeoutSec
 		}
 	}
-	result := dnssystem.Execute(r.Context(), cookie.Value, budget, req)
+	result := dnssystem.Execute(r.Context(), cookie.Value, budget, req, s.checkSystemDNSNodes)
 	if !standard {
 		result.Writable = false
 		result.Reason = "custom_db"
 	}
 	code := 200
-	if result.State == "error" || result.Reason == "verification_failed" || result.State == "conflict" && req.Action != "status" && req.Action != "check" {
+	if result.State == "error" || result.Reason == "verification_failed" || result.Reason == "nodes_unverified" || result.State == "conflict" && req.Action != "status" && req.Action != "check" {
 		code = 409
 	}
 	switch req.Action {

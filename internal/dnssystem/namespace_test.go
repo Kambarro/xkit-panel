@@ -12,7 +12,8 @@ import (
 )
 
 // Mount over the entire trees, not a bind-mounted resolv.conf (which cannot be renamed).
-func TestDNSLive(t *testing.T) { t.Setenv("XKIT_DNS_LIVE", "1"); TestDNSNamespace(t) }
+func TestDNSLive(t *testing.T)        { t.Setenv("XKIT_DNS_LIVE", "1"); TestDNSNamespace(t) }
+func TestDNSReorderLive(t *testing.T) { t.Setenv("XKIT_DNS_LIVE", "reorder"); TestDNSNamespace(t) }
 func TestDNSNamespace(t *testing.T) {
 	if os.Getenv("XKIT_DNS_TEST_CHILD") != "yes" {
 		if os.Geteuid() == 0 {
@@ -22,6 +23,10 @@ func TestDNSNamespace(t *testing.T) {
 umask 022
 ip link set lo up
 for ip in 192.0.2.1 192.0.2.2 192.0.2.3; do ip addr add $ip/32 dev lo; done
+if [ "$XKIT_DNS_LIVE" = reorder ]; then
+  ip -6 addr add 2001:db8::11/128 dev lo nodad
+  ip -6 addr add 2001:db8::12/128 dev lo nodad
+fi
 for d in /etc /var /run; do mount -t tmpfs -o mode=0755 none $d; done
 mkdir -p /etc/systemd/system/multi-user.target.wants /run/systemd/system /var/lib/xkit-panel /run/bin
 printf 'hosts: files dns\n' >/etc/nsswitch.conf
@@ -107,7 +112,7 @@ exec "$1" -test.run '^TestDNSNamespace$' -test.v`
 		t.Fatal("inspection installed files")
 	}
 
-	if os.Getenv("XKIT_DNS_LIVE") != "1" {
+	if os.Getenv("XKIT_DNS_LIVE") == "" {
 		script = strings.Replace(script, "write(SLOT, after, 0o644)", "write(SLOT, after, 0o644); time.sleep(0.15)", 1)
 		script = strings.Replace(script, "WINDOW = 90", "WINDOW = 2", 1)
 	}
@@ -153,6 +158,10 @@ while [ "$1" != /usr/bin/python3 ]; do shift; done
 "$@" >>/run/guard.log 2>&1 </dev/null &
 echo $! >/run/watch.pid
 `)
+	if os.Getenv("XKIT_DNS_LIVE") == "reorder" {
+		liveReorder(t, script)
+		return
+	}
 	if os.Getenv("XKIT_DNS_LIVE") == "1" {
 		live(t, script)
 		return

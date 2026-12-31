@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -20,6 +21,11 @@ import (
 // A fixed public name avoids sending node or client names to individual resolvers.
 const checkName = "example.com."
 
+// Go's Unix resolver reads three valid nameserver entries. A separate
+// ceiling bounds network work, never the number of addresses we display.
+const ResolverLimit = 3
+const MaxDNSChecks = 16
+
 type DNSResult struct {
 	Server  string   `json:"server,omitempty"`
 	Network string   `json:"network,omitempty"`
@@ -30,17 +36,19 @@ type DNSResult struct {
 }
 
 type DNSReport struct {
-	Name      string      `json:"name"`
-	CheckedAt int64       `json:"checked_at"`
-	System    DNSResult   `json:"system"`
-	Checks    []DNSResult `json:"checks"`
-	Limited   bool        `json:"limited"`
-	Stub      bool        `json:"stub"`
-	Upstream  []string    `json:"upstream,omitempty"`
+	Configured    []string    `json:"configured,omitempty"`
+	ResolverLimit int         `json:"resolver_limit,omitempty"`
+	Name          string      `json:"name"`
+	CheckedAt     int64       `json:"checked_at"`
+	System        DNSResult   `json:"system"`
+	Checks        []DNSResult `json:"checks"`
+	Limited       bool        `json:"limited"`
+	Stub          bool        `json:"stub"`
+	Upstream      []string    `json:"upstream,omitempty"`
 }
 
-// The Go resolver uses at most three nameservers. Do not silently report a
-// partial inventory as complete, or treat a missing file as a failed probe.
+// Keep file order and duplicates. Invalid or oversized files are explicitly
+// incomplete, not evidence of a DNS timeout. Never read arbitrary data to EOF.
 func nameservers(path string) ([]string, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -49,24 +57,25 @@ func nameservers(path string) ([]string, bool) {
 	defer f.Close()
 	var servers []string
 	limited := false
-	sc := bufio.NewScanner(f)
+	src := &io.LimitedReader{R: f, N: 65537}
+	sc := bufio.NewScanner(src)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) == 0 || fields[0] != "nameserver" {
 			continue
 		}
-		if len(fields) < 2 || len(servers) >= 3 {
+		if len(fields) < 2 {
 			limited = true
 			continue
 		}
 		ip, err := netip.ParseAddr(fields[1])
-		if err != nil || ip.IsMulticast() || ip.IsUnspecified() {
+		if err != nil || ip.IsMulticast() || ip.IsUnspecified() || ip.Zone() != "" {
 			limited = true
 			continue
 		}
 		servers = append(servers, ip.String())
 	}
-	return servers, limited || sc.Err() != nil
+	return servers, limited || sc.Err() != nil || src.N == 0
 }
 
 func dnsInterrupted(parent context.Context) bool {
@@ -217,7 +226,7 @@ func LookupIPv4WithDial(ctx context.Context, host string, servers []string, dial
 // A direct reply does not identify which server the system actually used.
 func CheckServerDNS(ctx context.Context) DNSReport {
 	hosts, limited := nameservers("/etc/resolv.conf")
-	r := CheckDNSWithDial(ctx, hosts, (&net.Dialer{}).DialContext, func(ctx context.Context, name string) ([]string, error) {
+	r := CheckDNSWithDial(ctx, hosts[:min(len(hosts), MaxDNSChecks)], (&net.Dialer{}).DialContext, func(ctx context.Context, name string) ([]string, error) {
 		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 		var out []string
 		for _, ip := range ips {
@@ -225,11 +234,17 @@ func CheckServerDNS(ctx context.Context) DNSReport {
 		}
 		return out, err
 	})
-	r.Limited = limited
+	r.Configured = hosts
+	r.Limited = limited || len(hosts) > MaxDNSChecks
+	if !limited && len(hosts) != 0 {
+		r.ResolverLimit = ResolverLimit
+	}
 	if slices.Contains(hosts, "127.0.0.53") || slices.Contains(hosts, "127.0.0.54") {
 		r.Stub = true
+		r.ResolverLimit = 0
 		if path, _ := filepath.EvalSymlinks("/etc/resolv.conf"); path == "/run/systemd/resolve/stub-resolv.conf" {
-			r.Upstream, _ = nameservers("/run/systemd/resolve/resolv.conf") // inventory only; never contact upstream behind a stub
+			r.Upstream, limited = nameservers("/run/systemd/resolve/resolv.conf") // inventory only; never contact upstream behind a stub
+			r.Limited = r.Limited || limited
 		}
 	}
 	return r

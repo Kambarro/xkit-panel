@@ -40,6 +40,8 @@ func ipv4Reply(r *dns.Msg, h dns.RR_Header, mode any) {
 	}
 }
 
+func noDomainNodes(context.Context, int) (int, int, error) { return 0, 0, nil }
+
 func live(t *testing.T, script string) {
 	t.Helper()
 	var udp *dns.Server
@@ -141,7 +143,7 @@ func live(t *testing.T, script string) {
 	}
 	do := func(session, action, token string, ips ...string) Response {
 		t.Helper()
-		return execute(t.Context(), script, session, 5, Request{Action: action, Servers: ips, Token: token, Confirm: token != ""})
+		return execute(t.Context(), script, session, 5, Request{Action: action, Servers: ips, Token: token, Confirm: token != ""}, noDomainNodes)
 	}
 	candidates := []string{"192.0.2.2", "192.0.2.3"}
 	p := do("alice", "preview", "", candidates...)
@@ -183,14 +185,14 @@ func live(t *testing.T, script string) {
 	}
 	time.Sleep(250 * time.Millisecond)
 	restore := Request{Action: "preview", Restore: "original"}
-	rp := execute(t.Context(), script, "alice", 5, restore)
+	rp := execute(t.Context(), script, "alice", 5, restore, noDomainNodes)
 	if rp.Timeout != 5 || rp.Token == "" {
 		t.Fatalf("restore preview: %+v", rp)
 	}
 	restore.Action = "apply"
 	restore.Token = rp.Token
 	restore.Confirm = true
-	rv := execute(t.Context(), script, "alice", 5, restore)
+	rv := execute(t.Context(), script, "alice", 5, restore, noDomainNodes)
 	if rv.State != "pending" || rv.Reserve == nil || rv.Reserve.Status != "ok" || rv.Reserve.MS < 4900 || rv.Reason != "reserve_over_budget" {
 		t.Fatalf("restore vote: %+v", rv)
 	}

@@ -57,6 +57,33 @@ func TestSystemDNSAccess(t *testing.T) {
 	}
 }
 
+func TestSystemDNSConfirmBusyBeforeExecution(t *testing.T) {
+	s, owner := newAPITestServer(t)
+	h := s.auth.Require("/login", http.HandlerFunc(s.systemDNS))
+	t.Setenv("XKIT_DB", t.TempDir()+"/panel.db")
+	for _, tc := range []struct{ name, reason, marker string }{
+		{"dns", "busy", "not-started"},
+		{"path", "busy", "not-started"},
+		{"custom_db", "custom_db", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.dnsBusy.Store(tc.name == "dns")
+			if tc.name == "path" {
+				s.pathGuard.Lock()
+				defer s.pathGuard.Unlock()
+			}
+			r := migrationRequest(`{"action":"confirm","confirm":true,"token":"` + strings.Repeat("a", 64) + `"}`)
+			r.URL.Path = "/api/server/dns/system"
+			owner(r)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"`+tc.reason+`"`) || w.Header().Get("X-XKIT-DNS-Confirm") != tc.marker {
+				t.Fatalf("confirm refusal: %d marker=%q %s", w.Code, w.Header().Get("X-XKIT-DNS-Confirm"), w.Body.String())
+			}
+		})
+	}
+}
+
 func TestSystemDNSAdmission(t *testing.T) {
 	s := &Server{}
 	s.pathGuard.Lock()
